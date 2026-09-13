@@ -82,6 +82,11 @@ WSGI_APPLICATION = "config.wsgi.application"
 
 postgres_host = os.getenv("POSTGRES_HOST")
 if postgres_host:
+    postgres_options = {}
+    postgres_sslmode = os.getenv("POSTGRES_SSLMODE")
+    if postgres_sslmode:
+        postgres_options["sslmode"] = postgres_sslmode
+
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -90,7 +95,8 @@ if postgres_host:
             "PASSWORD": os.getenv("POSTGRES_PASSWORD", "webhooks"),
             "HOST": postgres_host,
             "PORT": os.getenv("POSTGRES_PORT", "5432"),
-            "CONN_MAX_AGE": 60,
+            "CONN_MAX_AGE": int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
+            "OPTIONS": postgres_options,
         }
     }
 elif DEBUG:
@@ -184,6 +190,7 @@ WEBHOOK_MAX_ATTEMPTS = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "6"))
 WEBHOOK_REQUEST_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_REQUEST_TIMEOUT_SECONDS", "10"))
 WEBHOOK_DELIVERY_LEASE_SECONDS = int(os.getenv("WEBHOOK_DELIVERY_LEASE_SECONDS", "60"))
 WEBHOOK_MAX_PAYLOAD_BYTES = int(os.getenv("WEBHOOK_MAX_PAYLOAD_BYTES", str(256 * 1024)))
+WEBHOOK_MAX_RESPONSE_BODY_BYTES = int(os.getenv("WEBHOOK_MAX_RESPONSE_BODY_BYTES", "4096"))
 WEBHOOK_EVENT_RETENTION_DAYS = int(os.getenv("WEBHOOK_EVENT_RETENTION_DAYS", "30"))
 WEBHOOK_RECONCILE_INTERVAL_SECONDS = int(os.getenv("WEBHOOK_RECONCILE_INTERVAL_SECONDS", "60"))
 WEBHOOK_RECONCILE_BATCH_SIZE = int(os.getenv("WEBHOOK_RECONCILE_BATCH_SIZE", "500"))
@@ -196,6 +203,8 @@ if WEBHOOK_DELIVERY_LEASE_SECONDS < 1:
     raise ImproperlyConfigured("WEBHOOK_DELIVERY_LEASE_SECONDS must be at least 1.")
 if WEBHOOK_MAX_PAYLOAD_BYTES < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_PAYLOAD_BYTES must be at least 1.")
+if WEBHOOK_MAX_RESPONSE_BODY_BYTES < 0:
+    raise ImproperlyConfigured("WEBHOOK_MAX_RESPONSE_BODY_BYTES cannot be negative.")
 if WEBHOOK_EVENT_RETENTION_DAYS < 1:
     raise ImproperlyConfigured("WEBHOOK_EVENT_RETENTION_DAYS must be at least 1.")
 if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
