@@ -14,23 +14,18 @@ def validate_public_webhook_url(value: str) -> str:
     if parsed.username or parsed.password:
         raise ValidationError("Webhook URL must not include credentials.")
 
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
     try:
-        addresses = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+        addresses = socket.getaddrinfo(parsed.hostname, port)
     except socket.gaierror as exc:
         raise ValidationError("Webhook hostname could not be resolved.") from exc
 
+    if not addresses:
+        raise ValidationError("Webhook hostname could not be resolved.")
+
     for address in addresses:
         ip = ipaddress.ip_address(address[4][0])
-        if any(
-            [
-                ip.is_private,
-                ip.is_loopback,
-                ip.is_link_local,
-                ip.is_multicast,
-                ip.is_reserved,
-                ip.is_unspecified,
-            ]
-        ):
+        if not ip.is_global:
             raise ValidationError("Webhook URL must resolve only to public IP addresses.")
 
     return value
