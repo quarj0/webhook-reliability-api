@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
 from .security import validate_public_webhook_url
+from .usage import record_delivery_attempt, record_terminal_event
 
 RETRYABLE_STATUS_CODES = {408, 409, 425, 429}
 MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
@@ -88,6 +89,7 @@ def deliver_event(self, event_id: str) -> None:
             event.last_error = "Endpoint is disabled."
             event.next_attempt_at = None
             event.save(update_fields=["status", "last_error", "next_attempt_at"])
+            record_terminal_event(event.endpoint.project_id, delivered=False)
             return
 
         attempt_number = event.attempt_count + 1
@@ -151,6 +153,7 @@ def deliver_event(self, event_id: str) -> None:
             response_body=response_body,
             error=error,
         )
+        record_delivery_attempt(event.endpoint.project_id)
         event.attempt_count = attempt_number
 
         if succeeded:
@@ -167,6 +170,7 @@ def deliver_event(self, event_id: str) -> None:
                     "attempt_count",
                 ]
             )
+            record_terminal_event(event.endpoint.project_id, delivered=True)
             return
 
         event.last_error = error or "Webhook delivery failed."
@@ -176,6 +180,7 @@ def deliver_event(self, event_id: str) -> None:
             event.save(
                 update_fields=["status", "last_error", "next_attempt_at", "attempt_count"]
             )
+            record_terminal_event(event.endpoint.project_id, delivered=False)
             return
 
         countdown = retry_after or _backoff_seconds(attempt_number)
