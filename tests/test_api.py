@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
@@ -55,6 +56,13 @@ class WebhookAPITests(APITestCase):
             "/api/v1/project/",
             HTTP_AUTHORIZATION="Bearer whrk_deadbeefdeadbeef_invalid",
         )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_revoked_api_key_is_rejected(self):
+        self.api_key.revoke()
+
+        response = self.client.get("/api/v1/project/", **self.auth)
 
         self.assertEqual(response.status_code, 401)
 
@@ -138,6 +146,22 @@ class WebhookAPITests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Event.objects.count(), 0)
+
+    @override_settings(WEBHOOK_MAX_PAYLOAD_BYTES=16)
+    def test_event_payload_size_limit(self):
+        response = self.client.post(
+            "/api/v1/events/",
+            {
+                "endpoint": str(self.endpoint.id),
+                "event_type": "payload.too-large",
+                "payload": {"data": "x" * 50},
+            },
+            format="json",
+            **self.auth,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("payload", response.data)
 
     def test_endpoint_api_rejects_private_destination(self):
         response = self.client.post(
