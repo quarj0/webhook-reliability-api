@@ -15,7 +15,7 @@ Reliable webhook delivery infrastructure for developers and SaaS products.
 
 ## Stack
 
-- Python 3.14
+- Python 3.14.6
 - Django 6.1
 - Django REST Framework 3.18
 - PostgreSQL
@@ -24,6 +24,11 @@ Reliable webhook delivery infrastructure for developers and SaaS products.
 - uv
 
 ## Local setup
+
+The local Docker services deliberately use non-default host ports so they can run alongside other PostgreSQL and Redis instances:
+
+- PostgreSQL: `localhost:5434` -> container `5432`
+- Redis: `localhost:6380` -> container `6379`
 
 ```bash
 cp .env.example .env
@@ -39,11 +44,24 @@ In another terminal:
 uv run celery -A config worker -l info
 ```
 
+If `.env` was created before the port defaults changed, update it to:
+
+```env
+POSTGRES_PORT=5434
+POSTGRES_HOST_PORT=5434
+REDIS_HOST_PORT=6380
+CELERY_BROKER_URL=redis://localhost:6380/0
+CELERY_RESULT_BACKEND=redis://localhost:6380/1
+```
+
 ## Initial API
 
 ```http
 GET /health/
-POST /api/v1/events/
+GET|POST /api/v1/endpoints/
+GET|POST /api/v1/events/
+GET /api/v1/events/{id}/
+GET /api/v1/stats/
 ```
 
-More endpoints, API-key authentication, replay controls, delivery analytics, and SDKs will be added incrementally.
+API requests use bearer authentication through `WEBHOOK_API_KEY`. Event creation supports the `Idempotency-Key` header.
