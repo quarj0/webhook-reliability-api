@@ -171,8 +171,7 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
-    "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.LimitOffsetPagination",
-    "PAGE_SIZE": 50,
+    "DEFAULT_PAGINATION_CLASS": "apps.webhooks.pagination.APIResultsPagination",
     "DEFAULT_THROTTLE_CLASSES": [
         "apps.webhooks.throttling.ProjectRateThrottle",
     ],
