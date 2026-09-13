@@ -12,6 +12,7 @@ from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
@@ -274,3 +275,32 @@ def deliver_event(self, event_id: str) -> None:
         )
 
     raise self.retry(countdown=countdown)
+
+
+@shared_task
+def reconcile_delivery_queue() -> int:
+    """Re-enqueue due pending events and stale delivery leases.
+
+    Duplicate task publication is safe because `deliver_event` acquires a
+    database-backed delivery lease before making network calls. This reconciler
+    closes the gap when broker publication is interrupted after an event has
+    already been committed, or when a worker dies and leaves a stale lease.
+    """
+
+    now = timezone.now()
+    due_pending = Q(status=Event.Status.PENDING) & (
+        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+    )
+    stale_delivery = Q(status=Event.Status.DELIVERING) & (
+        Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)
+    )
+    event_ids = list(
+        Event.objects.filter(due_pending | stale_delivery)
+        .order_by("created_at")
+        .values_list("id", flat=True)[: settings.WEBHOOK_RECONCILE_BATCH_SIZE]
+    )
+
+    for event_id in event_ids:
+        deliver_event.delay(str(event_id))
+
+    return len(event_ids)
