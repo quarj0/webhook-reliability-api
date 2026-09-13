@@ -9,11 +9,11 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
-RUN uv sync --no-dev --no-install-project
+COPY pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
-RUN uv sync --no-dev \
+RUN uv sync --frozen --no-dev \
     && uv run python manage.py collectstatic --noinput \
     && useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /app
