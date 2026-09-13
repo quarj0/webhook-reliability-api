@@ -34,8 +34,21 @@ jobs:
       - name: Check migrations
         run: uv run python manage.py makemigrations --check --dry-run
 
+      - name: Validate OpenAPI schema
+        run: uv run python manage.py spectacular --file /tmp/schema.yml --validate
+
       - name: Lint
         run: uv run ruff check .
 
       - name: Test
         run: uv run pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Build production image
+        run: docker build -t webhook-reliability-api:test .
