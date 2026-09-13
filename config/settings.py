@@ -1,18 +1,42 @@
 import os
 from pathlib import Path
 
+from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
-SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "dev-only-change-me")
-DEBUG = os.getenv("DJANGO_DEBUG", "1") == "1"
-ALLOWED_HOSTS = [
-    host.strip()
-    for host in os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
-    if host.strip()
-]
+
+def env_bool(name: str, default: bool = False) -> bool:
+    value = os.getenv(name)
+    if value is None:
+        return default
+
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be a boolean value.")
+
+
+DEBUG = env_bool("DJANGO_DEBUG", True)
+
+SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "dev-only-change-me"
+    else:
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY is required when DJANGO_DEBUG=0.")
+
+allowed_hosts_value = os.getenv("DJANGO_ALLOWED_HOSTS")
+if not allowed_hosts_value:
+    if DEBUG:
+        allowed_hosts_value = "localhost,127.0.0.1"
+    else:
+        raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS is required when DJANGO_DEBUG=0.")
+ALLOWED_HOSTS = [host.strip() for host in allowed_hosts_value.split(",") if host.strip()]
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -56,25 +80,28 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-if os.getenv("POSTGRES_HOST"):
+postgres_host = os.getenv("POSTGRES_HOST")
+if postgres_host:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
             "NAME": os.getenv("POSTGRES_DB", "webhooks"),
             "USER": os.getenv("POSTGRES_USER", "webhooks"),
             "PASSWORD": os.getenv("POSTGRES_PASSWORD", "webhooks"),
-            "HOST": os.getenv("POSTGRES_HOST", "localhost"),
+            "HOST": postgres_host,
             "PORT": os.getenv("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": 60,
         }
     }
-else:
+elif DEBUG:
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.sqlite3",
             "NAME": BASE_DIR / "db.sqlite3",
         }
     }
+else:
+    raise ImproperlyConfigured("POSTGRES_HOST is required when DJANGO_DEBUG=0.")
 
 CACHE_URL = os.getenv("CACHE_URL")
 if CACHE_URL:
@@ -84,20 +111,22 @@ if CACHE_URL:
             "LOCATION": CACHE_URL,
         }
     }
-else:
+elif DEBUG:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "webhook-reliability-api",
         }
     }
+else:
+    raise ImproperlyConfigured("CACHE_URL is required when DJANGO_DEBUG=0.")
 
 AUTH_PASSWORD_VALIDATORS = []
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
@@ -133,8 +162,19 @@ SPECTACULAR_SETTINGS = {
     "COMPONENT_SPLIT_REQUEST": True,
 }
 
-CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL", "redis://localhost:6379/0")
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND", "redis://localhost:6379/1")
+broker_url = os.getenv("CELERY_BROKER_URL")
+result_backend = os.getenv("CELERY_RESULT_BACKEND")
+if DEBUG:
+    CELERY_BROKER_URL = broker_url or "redis://localhost:6379/0"
+    CELERY_RESULT_BACKEND = result_backend or "redis://localhost:6379/1"
+else:
+    if not broker_url:
+        raise ImproperlyConfigured("CELERY_BROKER_URL is required when DJANGO_DEBUG=0.")
+    if not result_backend:
+        raise ImproperlyConfigured("CELERY_RESULT_BACKEND is required when DJANGO_DEBUG=0.")
+    CELERY_BROKER_URL = broker_url
+    CELERY_RESULT_BACKEND = result_backend
+
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TRACK_STARTED = True
@@ -145,15 +185,39 @@ WEBHOOK_REQUEST_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_REQUEST_TIMEOUT_SECON
 WEBHOOK_DELIVERY_LEASE_SECONDS = int(os.getenv("WEBHOOK_DELIVERY_LEASE_SECONDS", "60"))
 WEBHOOK_MAX_PAYLOAD_BYTES = int(os.getenv("WEBHOOK_MAX_PAYLOAD_BYTES", str(256 * 1024)))
 WEBHOOK_EVENT_RETENTION_DAYS = int(os.getenv("WEBHOOK_EVENT_RETENTION_DAYS", "30"))
+WEBHOOK_RECONCILE_INTERVAL_SECONDS = int(os.getenv("WEBHOOK_RECONCILE_INTERVAL_SECONDS", "60"))
+WEBHOOK_RECONCILE_BATCH_SIZE = int(os.getenv("WEBHOOK_RECONCILE_BATCH_SIZE", "500"))
 
-if os.getenv("DJANGO_TRUST_PROXY_SSL_HEADER", "0") == "1":
+if WEBHOOK_MAX_ATTEMPTS < 1:
+    raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
+if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
+    raise ImproperlyConfigured("WEBHOOK_REQUEST_TIMEOUT_SECONDS must be greater than 0.")
+if WEBHOOK_DELIVERY_LEASE_SECONDS < 1:
+    raise ImproperlyConfigured("WEBHOOK_DELIVERY_LEASE_SECONDS must be at least 1.")
+if WEBHOOK_MAX_PAYLOAD_BYTES < 1:
+    raise ImproperlyConfigured("WEBHOOK_MAX_PAYLOAD_BYTES must be at least 1.")
+if WEBHOOK_EVENT_RETENTION_DAYS < 1:
+    raise ImproperlyConfigured("WEBHOOK_EVENT_RETENTION_DAYS must be at least 1.")
+if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
+    raise ImproperlyConfigured("WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10.")
+if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
+    raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
+
+CELERY_BEAT_SCHEDULE = {
+    "reconcile-webhook-delivery-queue": {
+        "task": "apps.webhooks.tasks.reconcile_delivery_queue",
+        "schedule": WEBHOOK_RECONCILE_INTERVAL_SECONDS,
+    }
+}
+
+if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SECURE_SSL_REDIRECT = os.getenv("DJANGO_SECURE_SSL_REDIRECT", "0") == "1"
-SESSION_COOKIE_SECURE = os.getenv("DJANGO_SESSION_COOKIE_SECURE", "0") == "1"
-CSRF_COOKIE_SECURE = os.getenv("DJANGO_CSRF_COOKIE_SECURE", "0") == "1"
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT")
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
+CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
 SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_SECURE_HSTS_SECONDS", "0"))
-SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
-SECURE_HSTS_PRELOAD = SECURE_HSTS_SECONDS > 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
+SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD")
 
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
 LOGGING = {
