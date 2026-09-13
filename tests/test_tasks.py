@@ -101,9 +101,11 @@ class DeliveryTaskTests(TestCase):
         post.return_value = Mock(status_code=500, text="server error", headers={})
         event = self.make_event()
 
-        with patch.object(deliver_event, "retry", side_effect=Retry()) as retry:
-            with self.assertRaises(Retry):
-                deliver_event.run(str(event.id))
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
 
         event.refresh_from_db()
         self.assertEqual(event.status, Event.Status.PENDING)
@@ -121,8 +123,10 @@ class DeliveryTaskTests(TestCase):
         )
         event = self.make_event()
 
-        with patch.object(deliver_event, "retry", side_effect=Retry()) as retry:
-            with self.assertRaises(Retry):
-                deliver_event.run(str(event.id))
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
 
         retry.assert_called_once_with(countdown=75)
