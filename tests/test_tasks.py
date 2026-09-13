@@ -1,6 +1,6 @@
 import uuid
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 from celery.exceptions import Retry
 from django.test import TestCase, override_settings
@@ -14,6 +14,7 @@ from apps.webhooks.tasks import (
     _retry_after_seconds,
     _signature,
     deliver_event,
+    reconcile_delivery_queue,
 )
 
 
@@ -221,3 +222,37 @@ class DeliveryTaskTests(TestCase):
             deliver_event.run(str(event.id))
 
         retry.assert_called_once_with(countdown=75)
+
+    @patch("apps.webhooks.tasks.deliver_event.delay")
+    def test_reconciler_enqueues_due_and_stale_events_only(self, delay):
+        now = timezone.now()
+        due = self.make_event()
+
+        future = self.make_event()
+        future.next_attempt_at = now + timedelta(minutes=5)
+        future.save(update_fields=["next_attempt_at"])
+
+        stale = self.make_event()
+        stale.status = Event.Status.DELIVERING
+        stale.delivery_lease_id = uuid.uuid4()
+        stale.delivery_lease_until = now - timedelta(seconds=1)
+        stale.save(
+            update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
+        )
+
+        active = self.make_event()
+        active.status = Event.Status.DELIVERING
+        active.delivery_lease_id = uuid.uuid4()
+        active.delivery_lease_until = now + timedelta(minutes=5)
+        active.save(
+            update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
+        )
+
+        recovered = reconcile_delivery_queue.run()
+
+        self.assertEqual(recovered, 2)
+        delay.assert_has_calls(
+            [call(str(due.id)), call(str(stale.id))],
+            any_order=True,
+        )
+        self.assertEqual(delay.call_count, 2)
