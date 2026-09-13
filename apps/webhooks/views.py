@@ -1,5 +1,8 @@
+import uuid
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -90,7 +93,11 @@ class EndpointRotateSecretView(APIView):
         parameters=[
             OpenApiParameter("status", str, description="Filter by event status."),
             OpenApiParameter("event_type", str, description="Filter by exact event type."),
-            OpenApiParameter("endpoint", str, description="Filter by endpoint UUID."),
+            OpenApiParameter(
+                "endpoint",
+                OpenApiTypes.UUID,
+                description="Filter by endpoint UUID.",
+            ),
         ]
     ),
     post=extend_schema(
@@ -128,7 +135,11 @@ class EventListView(ListCreateAPIView):
 
         endpoint_id = self.request.query_params.get("endpoint")
         if endpoint_id:
-            queryset = queryset.filter(endpoint_id=endpoint_id)
+            try:
+                endpoint_uuid = uuid.UUID(endpoint_id)
+            except (ValueError, AttributeError) as exc:
+                raise ValidationError({"endpoint": "Invalid endpoint UUID."}) from exc
+            queryset = queryset.filter(endpoint_id=endpoint_uuid)
 
         return queryset
 
