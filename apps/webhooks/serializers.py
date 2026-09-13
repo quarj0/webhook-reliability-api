@@ -77,6 +77,11 @@ class EndpointCreateSerializer(EndpointSerializer):
         read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]
 
 
+class EndpointSecretRotationSerializer(serializers.Serializer):
+    endpoint = serializers.UUIDField()
+    signing_secret = serializers.CharField()
+
+
 class DeliveryAttemptSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryAttempt
@@ -152,3 +157,16 @@ class EventCreateSerializer(serializers.ModelSerializer):
                 f"Payload exceeds {settings.WEBHOOK_MAX_PAYLOAD_BYTES} bytes."
             )
         return value
+
+
+class DeliveryStatsEventsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    delivered = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    success_rate = serializers.FloatField()
+
+
+class DeliveryStatsSerializer(serializers.Serializer):
+    project = serializers.UUIDField()
+    events = DeliveryStatsEventsSerializer()
