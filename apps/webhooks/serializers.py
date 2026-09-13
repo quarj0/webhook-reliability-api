@@ -46,7 +46,7 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
-    def get_events_remaining(self, obj):
+    def get_events_remaining(self, obj: UsageMonthly) -> int | None:
         quota = obj.project.monthly_event_quota
         if quota is None:
             return None
