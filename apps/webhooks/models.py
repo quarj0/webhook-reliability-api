@@ -161,6 +161,8 @@ class Event(models.Model):
     attempt_count = models.PositiveIntegerField(default=0)
     last_error = models.TextField(blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
+    delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)
+    delivery_lease_until = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
 
@@ -169,6 +171,10 @@ class Event(models.Model):
         indexes = [
             models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
             models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
+            models.Index(
+                fields=["status", "delivery_lease_until"],
+                name="wh_event_delivery_lease_idx",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
