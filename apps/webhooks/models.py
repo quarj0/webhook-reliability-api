@@ -73,7 +73,7 @@ class APIKey(models.Model):
         ordering = ["-created_at"]
 
     @classmethod
-    def issue(cls, *, project: Project, name: str) -> tuple["APIKey", str]:
+    def issue(cls, *, project: Project, name: str) -> tuple[APIKey, str]:
         raw_key, prefix, digest = generate_api_key_material()
         api_key = cls.objects.create(
             project=project,
