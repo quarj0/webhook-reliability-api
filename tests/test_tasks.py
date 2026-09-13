@@ -39,6 +39,12 @@ class DeliveryTaskTests(TestCase):
             payload={"payment_id": "pay_123"},
         )
 
+    def set_stream_response(self, stream, *, status_code=200, body=b"ok", headers=None):
+        response = Mock(status_code=status_code, headers=headers or {})
+        response.iter_bytes.return_value = [body]
+        stream.return_value.__enter__.return_value = response
+        return response
+
     def test_backoff_schedule_is_bounded(self):
         self.assertEqual(_backoff_seconds(1), 30)
         self.assertEqual(_backoff_seconds(2), 120)
@@ -73,8 +79,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(first, second)
         self.assertTrue(first.startswith("v1="))
 
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_active_delivery_lease_defers_duplicate_worker(self, post):
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_active_delivery_lease_defers_duplicate_worker(self, stream):
         event = self.make_event()
         event.status = Event.Status.DELIVERING
         event.delivery_lease_id = uuid.uuid4()
@@ -89,7 +95,7 @@ class DeliveryTaskTests(TestCase):
         ):
             deliver_event.run(str(event.id))
 
-        post.assert_not_called()
+        stream.assert_not_called()
         countdown = retry.call_args.kwargs["countdown"]
         self.assertGreaterEqual(countdown, 1)
         self.assertLessEqual(countdown, 45)
@@ -98,9 +104,9 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNotNone(event.delivery_lease_id)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_expired_delivery_lease_can_be_reclaimed(self, post, validate_url):
-        post.return_value = Mock(status_code=200, text="ok", headers={})
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_expired_delivery_lease_can_be_reclaimed(self, stream, validate_url):
+        self.set_stream_response(stream)
         event = self.make_event()
         old_lease_id = uuid.uuid4()
         event.status = Event.Status.DELIVERING
@@ -117,10 +123,10 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNone(event.delivery_lease_id)
         self.assertIsNone(event.delivery_lease_until)
-        post.assert_called_once()
+        stream.assert_called_once()
 
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_pending_event_waits_until_next_attempt(self, post):
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_pending_event_waits_until_next_attempt(self, stream):
         event = self.make_event()
         event.next_attempt_at = timezone.now() + timedelta(seconds=40)
         event.save(update_fields=["next_attempt_at"])
@@ -131,15 +137,15 @@ class DeliveryTaskTests(TestCase):
         ):
             deliver_event.run(str(event.id))
 
-        post.assert_not_called()
+        stream.assert_not_called()
         countdown = retry.call_args.kwargs["countdown"]
         self.assertGreaterEqual(countdown, 1)
         self.assertLessEqual(countdown, 40)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_successful_delivery_is_recorded(self, post, validate_url):
-        post.return_value = Mock(status_code=200, text="ok", headers={})
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_successful_delivery_is_recorded(self, stream, validate_url):
+        self.set_stream_response(stream)
         event = self.make_event()
 
         deliver_event.run(str(event.id))
@@ -153,19 +159,32 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
+        self.assertEqual(event.attempts.get().response_body, "ok")
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_delivered, 1)
         self.assertEqual(usage.events_failed, 0)
         validate_url.assert_called_once_with(event.endpoint.url)
 
-        _, kwargs = post.call_args
+        args, kwargs = stream.call_args
+        self.assertEqual(args[0], "POST")
         self.assertEqual(kwargs["headers"]["X-Webhook-Event"], "payment.completed")
         self.assertTrue(kwargs["headers"]["X-Webhook-Signature"].startswith("v1="))
 
+    @override_settings(WEBHOOK_MAX_RESPONSE_BODY_BYTES=4)
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_non_retryable_400_fails_immediately(self, post, validate_url):
-        post.return_value = Mock(status_code=400, text="bad request", headers={})
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_response_body_capture_is_bounded(self, stream, validate_url):
+        self.set_stream_response(stream, body=b"abcdefgh")
+        event = self.make_event()
+
+        deliver_event.run(str(event.id))
+
+        self.assertEqual(event.attempts.get().response_body, "abcd")
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_non_retryable_400_fails_immediately(self, stream, validate_url):
+        self.set_stream_response(stream, status_code=400, body=b"bad request")
         event = self.make_event()
 
         deliver_event.run(str(event.id))
@@ -183,9 +202,9 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(usage.events_failed, 1)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_retryable_500_schedules_backoff(self, post, validate_url):
-        post.return_value = Mock(status_code=500, text="server error", headers={})
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_retryable_500_schedules_backoff(self, stream, validate_url):
+        self.set_stream_response(stream, status_code=500, body=b"server error")
         event = self.make_event()
 
         with (
@@ -206,11 +225,12 @@ class DeliveryTaskTests(TestCase):
         retry.assert_called_once_with(countdown=30)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.post")
-    def test_retry_after_header_overrides_backoff(self, post, validate_url):
-        post.return_value = Mock(
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_retry_after_header_overrides_backoff(self, stream, validate_url):
+        self.set_stream_response(
+            stream,
             status_code=429,
-            text="slow down",
+            body=b"slow down",
             headers={"Retry-After": "75"},
         )
         event = self.make_event()
