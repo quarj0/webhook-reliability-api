@@ -46,14 +46,8 @@ class Event(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(
-                fields=["status", "created_at"],
-                name="webhook_event_status_created_idx",
-            ),
-            models.Index(
-                fields=["endpoint", "created_at"],
-                name="webhook_event_endpoint_created_idx",
-            ),
+            models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
+            models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
         ]
         constraints = [
             models.UniqueConstraint(
