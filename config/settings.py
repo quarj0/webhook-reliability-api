@@ -29,6 +29,10 @@ if not SECRET_KEY:
         SECRET_KEY = "dev-only-change-me"
     else:
         raise ImproperlyConfigured("DJANGO_SECRET_KEY is required when DJANGO_DEBUG=0.")
+if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY in {"change-me", "dev-only-change-me"}):
+    raise ImproperlyConfigured(
+        "DJANGO_SECRET_KEY must be a strong, unique value of at least 50 characters in production."
+    )
 
 allowed_hosts_value = os.getenv("DJANGO_ALLOWED_HOSTS")
 if not allowed_hosts_value:
@@ -37,6 +41,8 @@ if not allowed_hosts_value:
     else:
         raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS is required when DJANGO_DEBUG=0.")
 ALLOWED_HOSTS = [host.strip() for host in allowed_hosts_value.split(",") if host.strip()]
+if not DEBUG and "*" in ALLOWED_HOSTS:
+    raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must not contain '*' in production.")
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -79,6 +85,22 @@ TEMPLATES = [
 ]
 
 WSGI_APPLICATION = "config.wsgi.application"
+
+if not DEBUG:
+    required_postgres_settings = [
+        "POSTGRES_HOST",
+        "POSTGRES_DB",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+    ]
+    missing_postgres_settings = [
+        name for name in required_postgres_settings if not os.getenv(name)
+    ]
+    if missing_postgres_settings:
+        raise ImproperlyConfigured(
+            "Missing required production PostgreSQL settings: "
+            + ", ".join(missing_postgres_settings)
+        )
 
 postgres_host = os.getenv("POSTGRES_HOST")
 if postgres_host:
