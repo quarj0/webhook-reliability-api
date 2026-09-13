@@ -18,6 +18,7 @@ from .serializers import (
     EndpointSecretRotationSerializer,
     EndpointSerializer,
     EventCreateSerializer,
+    EventListSerializer,
     EventSerializer,
     ProjectSerializer,
     UsageMonthlySerializer,
@@ -116,10 +117,8 @@ class EventListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = (
-            Event.objects.select_related("endpoint", "replayed_from")
-            .prefetch_related("attempts")
-            .filter(endpoint__project=self.request.auth.project)
+        queryset = Event.objects.select_related("endpoint", "replayed_from").filter(
+            endpoint__project=self.request.auth.project
         )
 
         event_status = self.request.query_params.get("status")
@@ -146,7 +145,7 @@ class EventListView(ListCreateAPIView):
     def get_serializer_class(self):
         if self.request.method == "POST":
             return EventCreateSerializer
-        return EventSerializer
+        return EventListSerializer
 
     def create(self, request, *args, **kwargs):
         serializer = EventCreateSerializer(
