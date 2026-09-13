@@ -96,6 +96,24 @@ def _signature(secret: str, timestamp: str, body: bytes) -> str:
     return f"v1={digest}"
 
 
+def _fail_without_delivery(event: Event, error: str) -> None:
+    event.status = Event.Status.FAILED
+    event.last_error = error
+    event.next_attempt_at = None
+    event.delivery_lease_id = None
+    event.delivery_lease_until = None
+    event.save(
+        update_fields=[
+            "status",
+            "last_error",
+            "next_attempt_at",
+            "delivery_lease_id",
+            "delivery_lease_until",
+        ]
+    )
+    record_terminal_event(event.endpoint.project_id, delivered=False)
+
+
 @shared_task(bind=True, max_retries=None)
 def deliver_event(self, event_id: str) -> None:
     lease_id = uuid.uuid4()
@@ -112,7 +130,7 @@ def deliver_event(self, event_id: str) -> None:
     with transaction.atomic():
         event = (
             Event.objects.select_for_update()
-            .select_related("endpoint")
+            .select_related("endpoint__project__account")
             .get(id=event_id)
         )
         if event.status in {Event.Status.DELIVERED, Event.Status.FAILED}:
@@ -131,22 +149,14 @@ def deliver_event(self, event_id: str) -> None:
             and event.delivery_lease_until > now
         ):
             retry_countdown = _seconds_until(event.delivery_lease_until, now)
+        elif not event.endpoint.project.account.is_active:
+            _fail_without_delivery(event, "Account is disabled.")
+            return
+        elif not event.endpoint.project.is_active:
+            _fail_without_delivery(event, "Project is disabled.")
+            return
         elif not event.endpoint.is_active:
-            event.status = Event.Status.FAILED
-            event.last_error = "Endpoint is disabled."
-            event.next_attempt_at = None
-            event.delivery_lease_id = None
-            event.delivery_lease_until = None
-            event.save(
-                update_fields=[
-                    "status",
-                    "last_error",
-                    "next_attempt_at",
-                    "delivery_lease_id",
-                    "delivery_lease_until",
-                ]
-            )
-            record_terminal_event(event.endpoint.project_id, delivered=False)
+            _fail_without_delivery(event, "Endpoint is disabled.")
             return
         else:
             attempt_number = event.attempt_count + 1
@@ -218,11 +228,7 @@ def deliver_event(self, event_id: str) -> None:
     countdown = None
 
     with transaction.atomic():
-        event = (
-            Event.objects.select_for_update()
-            .select_related("endpoint")
-            .get(id=event_id)
-        )
+        event = Event.objects.select_for_update().get(id=event_id)
 
         # A newer worker may have reclaimed an expired lease. Never let an old
         # worker overwrite the newer claimant's state.
