@@ -40,6 +40,7 @@ class Project(models.Model):
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
+    monthly_event_quota = models.PositiveBigIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -205,3 +206,28 @@ class DeliveryAttempt(models.Model):
 
     def __str__(self) -> str:
         return f"{self.event_id} attempt {self.attempt_number}"
+
+
+class UsageMonthly(models.Model):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="usage_months")
+    period_start = models.DateField()
+    events_ingested = models.PositiveBigIntegerField(default=0)
+    delivery_attempts = models.PositiveBigIntegerField(default=0)
+    events_delivered = models.PositiveBigIntegerField(default=0)
+    events_failed = models.PositiveBigIntegerField(default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-period_start"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "period_start"],
+                name="uniq_project_usage_month",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["period_start"], name="wh_usage_period_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.project} / {self.period_start:%Y-%m}"
