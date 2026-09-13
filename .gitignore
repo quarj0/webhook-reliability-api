@@ -7,6 +7,8 @@ __pycache__/
 .coverage
 htmlcov/
 db.sqlite3
+staticfiles/*
+!staticfiles/.gitkeep
 .DS_Store
 .idea/
 .vscode/
