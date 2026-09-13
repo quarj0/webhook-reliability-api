@@ -3,7 +3,7 @@ from unittest.mock import Mock, patch
 from celery.exceptions import Retry
 from django.test import TestCase
 
-from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import (
     _backoff_seconds,
     _is_retryable_status,
@@ -70,11 +70,15 @@ class DeliveryTaskTests(TestCase):
         deliver_event.run(str(event.id))
 
         event.refresh_from_db()
+        usage = UsageMonthly.objects.get(project=self.project)
         self.assertEqual(event.status, Event.Status.DELIVERED)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNotNone(event.delivered_at)
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
+        self.assertEqual(usage.delivery_attempts, 1)
+        self.assertEqual(usage.events_delivered, 1)
+        self.assertEqual(usage.events_failed, 0)
         validate_url.assert_called_once_with(event.endpoint.url)
 
         _, kwargs = post.call_args
@@ -90,10 +94,14 @@ class DeliveryTaskTests(TestCase):
         deliver_event.run(str(event.id))
 
         event.refresh_from_db()
+        usage = UsageMonthly.objects.get(project=self.project)
         self.assertEqual(event.status, Event.Status.FAILED)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNone(event.next_attempt_at)
         self.assertEqual(event.attempts.get().status_code, 400)
+        self.assertEqual(usage.delivery_attempts, 1)
+        self.assertEqual(usage.events_delivered, 0)
+        self.assertEqual(usage.events_failed, 1)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.post")
@@ -108,9 +116,12 @@ class DeliveryTaskTests(TestCase):
             deliver_event.run(str(event.id))
 
         event.refresh_from_db()
+        usage = UsageMonthly.objects.get(project=self.project)
         self.assertEqual(event.status, Event.Status.PENDING)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNotNone(event.next_attempt_at)
+        self.assertEqual(usage.delivery_attempts, 1)
+        self.assertEqual(usage.events_failed, 0)
         retry.assert_called_once_with(countdown=30)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
