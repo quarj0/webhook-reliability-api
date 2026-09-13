@@ -28,6 +28,13 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups
 
+      - name: Emit generated lockfile
+        run: |
+          echo 'UV_LOCK_BASE64_START'
+          base64 -w 0 uv.lock
+          echo
+          echo 'UV_LOCK_BASE64_END'
+
       - name: Django system check
         run: uv run python manage.py check
 
