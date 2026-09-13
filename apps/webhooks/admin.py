@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 
 
 @admin.register(Account)
@@ -13,7 +13,14 @@ class AccountAdmin(admin.ModelAdmin):
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "account", "slug", "is_active", "created_at")
+    list_display = (
+        "name",
+        "account",
+        "slug",
+        "monthly_event_quota",
+        "is_active",
+        "created_at",
+    )
     list_filter = ("is_active", "account")
     search_fields = ("name", "slug", "account__name")
     readonly_fields = ("id", "created_at", "updated_at")
@@ -110,3 +117,29 @@ class DeliveryAttemptAdmin(admin.ModelAdmin):
         "error",
         "created_at",
     )
+
+
+@admin.register(UsageMonthly)
+class UsageMonthlyAdmin(admin.ModelAdmin):
+    list_display = (
+        "project",
+        "period_start",
+        "events_ingested",
+        "delivery_attempts",
+        "events_delivered",
+        "events_failed",
+    )
+    list_filter = ("period_start", "project__account")
+    search_fields = ("project__name", "project__account__name")
+    readonly_fields = (
+        "project",
+        "period_start",
+        "events_ingested",
+        "delivery_attempts",
+        "events_delivered",
+        "events_failed",
+        "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
