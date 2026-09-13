@@ -1,13 +1,62 @@
 from django.contrib import admin
 
-from .models import DeliveryAttempt, Endpoint, Event
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+
+
+@admin.register(Account)
+class AccountAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "is_active", "created_at")
+    list_filter = ("is_active",)
+    search_fields = ("name", "slug")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.register(Project)
+class ProjectAdmin(admin.ModelAdmin):
+    list_display = ("name", "account", "slug", "is_active", "created_at")
+    list_filter = ("is_active", "account")
+    search_fields = ("name", "slug", "account__name")
+    readonly_fields = ("id", "created_at", "updated_at")
+
+
+@admin.action(description="Revoke selected API keys")
+def revoke_api_keys(modeladmin, request, queryset):
+    for api_key in queryset.filter(is_active=True):
+        api_key.revoke()
+
+
+@admin.register(APIKey)
+class APIKeyAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "project",
+        "masked_key",
+        "is_active",
+        "last_used_at",
+        "created_at",
+    )
+    list_filter = ("is_active", "project__account")
+    search_fields = ("name", "prefix", "project__name", "project__account__name")
+    readonly_fields = (
+        "id",
+        "prefix",
+        "last_four",
+        "last_used_at",
+        "revoked_at",
+        "created_at",
+    )
+    exclude = ("key_hash",)
+    actions = [revoke_api_keys]
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(Endpoint)
 class EndpointAdmin(admin.ModelAdmin):
-    list_display = ("name", "url", "is_active", "created_at")
-    list_filter = ("is_active",)
-    search_fields = ("name", "url")
+    list_display = ("name", "project", "url", "is_active", "created_at")
+    list_filter = ("is_active", "project__account")
+    search_fields = ("name", "url", "project__name", "project__account__name")
     readonly_fields = ("id", "signing_secret", "created_at", "updated_at")
 
 
@@ -27,11 +76,18 @@ class DeliveryAttemptInline(admin.TabularInline):
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
-    list_display = ("event_type", "endpoint", "status", "attempt_count", "created_at")
-    list_filter = ("status", "event_type")
-    search_fields = ("id", "event_type", "idempotency_key")
+    list_display = (
+        "event_type",
+        "endpoint",
+        "status",
+        "attempt_count",
+        "created_at",
+    )
+    list_filter = ("status", "event_type", "endpoint__project__account")
+    search_fields = ("id", "event_type", "idempotency_key", "endpoint__project__name")
     readonly_fields = (
         "id",
+        "replayed_from",
         "status",
         "attempt_count",
         "last_error",
