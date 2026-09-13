@@ -35,6 +35,7 @@ class Event(models.Model):
     endpoint = models.ForeignKey(Endpoint, on_delete=models.PROTECT, related_name="events")
     event_type = models.CharField(max_length=160, db_index=True)
     payload = models.JSONField()
+    idempotency_key = models.CharField(max_length=255, null=True, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
     attempt_count = models.PositiveIntegerField(default=0)
     last_error = models.TextField(blank=True)
@@ -47,6 +48,13 @@ class Event(models.Model):
         indexes = [
             models.Index(fields=["status", "created_at"]),
             models.Index(fields=["endpoint", "created_at"]),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["endpoint", "idempotency_key"],
+                condition=models.Q(idempotency_key__isnull=False),
+                name="unique_endpoint_idempotency_key",
+            )
         ]
 
     def __str__(self) -> str:
