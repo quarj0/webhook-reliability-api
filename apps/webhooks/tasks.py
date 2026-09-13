@@ -87,7 +87,12 @@ def _event_body(event: Event) -> bytes:
         "created_at": event.created_at.isoformat(),
         "data": event.payload,
     }
-    return json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode()
+    return json.dumps(
+        envelope,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
 
 
 def _signature(secret: str, timestamp: str, body: bytes) -> str:
