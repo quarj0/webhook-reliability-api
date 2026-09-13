@@ -58,6 +58,9 @@ class APIKeyAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(Endpoint)
 class EndpointAdmin(admin.ModelAdmin):
@@ -80,6 +83,9 @@ class DeliveryAttemptInline(admin.TabularInline):
         "created_at",
     )
 
+    def has_add_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
@@ -94,15 +100,27 @@ class EventAdmin(admin.ModelAdmin):
     search_fields = ("id", "event_type", "idempotency_key", "endpoint__project__name")
     readonly_fields = (
         "id",
+        "endpoint",
         "replayed_from",
+        "event_type",
+        "payload",
+        "idempotency_key",
         "status",
         "attempt_count",
         "last_error",
         "next_attempt_at",
+        "delivery_lease_id",
+        "delivery_lease_until",
         "created_at",
         "delivered_at",
     )
     inlines = [DeliveryAttemptInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(DeliveryAttempt)
@@ -117,6 +135,12 @@ class DeliveryAttemptAdmin(admin.ModelAdmin):
         "error",
         "created_at",
     )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(UsageMonthly)
@@ -142,4 +166,7 @@ class UsageMonthlyAdmin(admin.ModelAdmin):
     )
 
     def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
         return False
