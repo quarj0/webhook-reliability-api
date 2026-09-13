@@ -3,7 +3,7 @@ import json
 from django.conf import settings
 from rest_framework import serializers
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .security import validate_public_webhook_url
 
 
@@ -18,7 +18,39 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Project
-        fields = ["id", "name", "slug", "is_active", "account", "created_at"]
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "is_active",
+            "monthly_event_quota",
+            "account",
+            "created_at",
+        ]
+
+
+class UsageMonthlySerializer(serializers.ModelSerializer):
+    event_quota = serializers.IntegerField(source="project.monthly_event_quota", allow_null=True)
+    events_remaining = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UsageMonthly
+        fields = [
+            "period_start",
+            "events_ingested",
+            "delivery_attempts",
+            "events_delivered",
+            "events_failed",
+            "event_quota",
+            "events_remaining",
+            "updated_at",
+        ]
+
+    def get_events_remaining(self, obj):
+        quota = obj.project.monthly_event_quota
+        if quota is None:
+            return None
+        return max(quota - obj.events_ingested, 0)
 
 
 class EndpointSerializer(serializers.ModelSerializer):
