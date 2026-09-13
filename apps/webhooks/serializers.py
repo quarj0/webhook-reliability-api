@@ -95,6 +95,24 @@ class DeliveryAttemptSerializer(serializers.ModelSerializer):
         ]
 
 
+class EventListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Event
+        fields = [
+            "id",
+            "endpoint",
+            "replayed_from",
+            "event_type",
+            "idempotency_key",
+            "status",
+            "attempt_count",
+            "last_error",
+            "next_attempt_at",
+            "created_at",
+            "delivered_at",
+        ]
+
+
 class EventSerializer(serializers.ModelSerializer):
     attempts = DeliveryAttemptSerializer(many=True, read_only=True)
 
