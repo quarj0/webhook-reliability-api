@@ -1,9 +1,8 @@
 from datetime import timedelta
 
+from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
-
-from django.utils import timezone
 
 from .models import APIKey
 
