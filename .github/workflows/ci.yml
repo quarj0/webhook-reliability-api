@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -37,6 +37,22 @@ jobs:
       - name: Validate OpenAPI schema
         run: uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
 
+      - name: Validate production settings
+        env:
+          DJANGO_DEBUG: "0"
+          DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
+          DJANGO_ALLOWED_HOSTS: "api.example.com"
+          DJANGO_TRUST_PROXY_SSL_HEADER: "1"
+          DJANGO_SECURE_SSL_REDIRECT: "1"
+          DJANGO_SESSION_COOKIE_SECURE: "1"
+          DJANGO_CSRF_COOKIE_SECURE: "1"
+          DJANGO_SECURE_HSTS_SECONDS: "31536000"
+          POSTGRES_HOST: "localhost"
+          CACHE_URL: "redis://localhost:6379/2"
+          CELERY_BROKER_URL: "redis://localhost:6379/0"
+          CELERY_RESULT_BACKEND: "redis://localhost:6379/1"
+        run: uv run python manage.py check --deploy --fail-level WARNING
+
       - name: Lint
         run: uv run ruff check .
 
@@ -48,7 +64,7 @@ jobs:
     needs: test
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build production image
         run: docker build -t webhook-reliability-api:test .
