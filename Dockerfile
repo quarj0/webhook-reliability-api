@@ -9,7 +9,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 
 WORKDIR /app
 
-COPY pyproject.toml ./
+COPY pyproject.toml README.md ./
 RUN uv sync --no-dev --no-install-project
 
 COPY . .
