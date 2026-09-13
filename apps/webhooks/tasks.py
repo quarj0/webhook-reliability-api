@@ -63,6 +63,23 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
+def _response_preview(response: httpx.Response) -> str:
+    limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
+    if limit <= 0:
+        return ""
+
+    captured = bytearray()
+    for chunk in response.iter_bytes():
+        remaining = limit - len(captured)
+        if remaining <= 0:
+            break
+        captured.extend(chunk[:remaining])
+        if len(captured) >= limit:
+            break
+
+    return bytes(captured).decode("utf-8", errors="replace")
+
+
 def _event_body(event: Event) -> bytes:
     envelope = {
         "id": str(event.id),
@@ -174,20 +191,21 @@ def deliver_event(self, event_id: str) -> None:
 
     try:
         validate_public_webhook_url(endpoint_url)
-        response = httpx.post(
+        with httpx.stream(
+            "POST",
             endpoint_url,
             content=body,
             headers=headers,
             timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
             follow_redirects=False,
-        )
-        status_code = response.status_code
-        response_body = response.text[:4000]
-        if not 200 <= response.status_code < 300:
-            error = f"Destination returned HTTP {response.status_code}."
-            retryable = _is_retryable_status(response.status_code)
-            if retryable:
-                retry_after = _retry_after_seconds(response)
+        ) as response:
+            status_code = response.status_code
+            response_body = _response_preview(response)
+            if not 200 <= response.status_code < 300:
+                error = f"Destination returned HTTP {response.status_code}."
+                retryable = _is_retryable_status(response.status_code)
+                if retryable:
+                    retry_after = _retry_after_seconds(response)
     except ValidationError as exc:
         error = "; ".join(exc.messages)
         retryable = False
