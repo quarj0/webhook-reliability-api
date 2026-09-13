@@ -9,10 +9,12 @@ from .views import (
     EventListView,
     EventReplayView,
     ProjectDetailView,
+    UsageView,
 )
 
 urlpatterns = [
     path("project/", ProjectDetailView.as_view(), name="project-detail"),
+    path("usage/", UsageView.as_view(), name="usage"),
     path("endpoints/", EndpointListCreateView.as_view(), name="endpoint-list-create"),
     path("endpoints/<uuid:id>/", EndpointDetailView.as_view(), name="endpoint-detail"),
     path(
