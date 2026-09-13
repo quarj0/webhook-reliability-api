@@ -1,3 +1,6 @@
+import json
+
+from django.conf import settings
 from rest_framework import serializers
 
 from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
@@ -105,3 +108,15 @@ class EventCreateSerializer(serializers.ModelSerializer):
             )
         else:
             self.fields["endpoint"].queryset = Endpoint.objects.none()
+
+    def validate_payload(self, value):
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        if len(encoded) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
+            raise serializers.ValidationError(
+                f"Payload exceeds {settings.WEBHOOK_MAX_PAYLOAD_BYTES} bytes."
+            )
+        return value
