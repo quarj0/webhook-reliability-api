@@ -172,6 +172,10 @@ class Event(models.Model):
             models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
             models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
             models.Index(
+                fields=["status", "next_attempt_at"],
+                name="wh_event_status_next_idx",
+            ),
+            models.Index(
                 fields=["status", "delivery_lease_until"],
                 name="wh_event_delivery_lease_idx",
             ),
