@@ -10,6 +10,7 @@ dependencies = [
     "djangorestframework>=3.18.1,<4",
     "httpx>=0.28,<1",
     "psycopg[binary]>=3.2,<4",
+    "python-dotenv>=1.1,<2",
 ]
 
 [dependency-groups]
