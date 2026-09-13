@@ -14,8 +14,10 @@ from .serializers import (
     EventCreateSerializer,
     EventSerializer,
     ProjectSerializer,
+    UsageMonthlySerializer,
 )
 from .tasks import deliver_event
+from .usage import consume_event_quota, get_current_usage
 
 
 class ProjectDetailView(APIView):
@@ -23,6 +25,14 @@ class ProjectDetailView(APIView):
 
     def get(self, request):
         return Response(ProjectSerializer(request.auth.project).data)
+
+
+class UsageView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        usage = get_current_usage(request.auth.project)
+        return Response(UsageMonthlySerializer(usage).data)
 
 
 class EndpointListCreateView(ListCreateAPIView):
@@ -142,6 +152,7 @@ class EventListView(ListCreateAPIView):
                 created = True
 
             if created:
+                consume_event_quota(request.auth.project)
                 transaction.on_commit(lambda: deliver_event.delay(str(event.id)))
 
         output = EventSerializer(event, context={"request": request})
@@ -183,6 +194,7 @@ class EventReplayView(APIView):
             )
 
         with transaction.atomic():
+            consume_event_quota(request.auth.project)
             replay = Event.objects.create(
                 endpoint=source.endpoint,
                 replayed_from=source,
