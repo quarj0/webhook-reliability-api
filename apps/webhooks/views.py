@@ -190,7 +190,10 @@ class EventListView(ListCreateAPIView):
 
             if created:
                 consume_event_quota(request.auth.project)
-                transaction.on_commit(lambda: deliver_event.delay(str(event.id)))
+                transaction.on_commit(
+                    lambda: deliver_event.delay(str(event.id)),
+                    robust=True,
+                )
 
         output = EventSerializer(event, context={"request": request})
         return Response(
@@ -239,7 +242,10 @@ class EventReplayView(APIView):
                 event_type=source.event_type,
                 payload=source.payload,
             )
-            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)))
+            transaction.on_commit(
+                lambda: deliver_event.delay(str(replay.id)),
+                robust=True,
+            )
 
         return Response(
             EventSerializer(replay, context={"request": request}).data,
