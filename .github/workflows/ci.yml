@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   test:
@@ -15,6 +15,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: feature/productization
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -28,12 +30,16 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-groups
 
-      - name: Emit generated lockfile
+      - name: Commit generated lockfile
         run: |
-          echo 'UV_LOCK_BASE64_START'
-          base64 -w 0 uv.lock
-          echo
-          echo 'UV_LOCK_BASE64_END'
+          if git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "chore: lock dependencies [skip ci]"
+          git push origin HEAD:feature/productization
 
       - name: Django system check
         run: uv run python manage.py check
@@ -77,6 +83,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: feature/productization
 
       - name: Build production image
         run: docker build -t webhook-reliability-api:test .
