@@ -1,11 +1,15 @@
+import uuid
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 from celery.exceptions import Retry
-from django.test import TestCase
+from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import (
     _backoff_seconds,
+    _delivery_lease_seconds,
     _is_retryable_status,
     _retry_after_seconds,
     _signature,
@@ -40,6 +44,13 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(_backoff_seconds(3), 600)
         self.assertEqual(_backoff_seconds(99), 21600)
 
+    @override_settings(
+        WEBHOOK_DELIVERY_LEASE_SECONDS=10,
+        WEBHOOK_REQUEST_TIMEOUT_SECONDS=20,
+    )
+    def test_delivery_lease_exceeds_http_timeout_with_margin(self):
+        self.assertEqual(_delivery_lease_seconds(), 35)
+
     def test_retryable_status_classification(self):
         self.assertTrue(_is_retryable_status(408))
         self.assertTrue(_is_retryable_status(429))
@@ -61,6 +72,69 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(first, second)
         self.assertTrue(first.startswith("v1="))
 
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_active_delivery_lease_defers_duplicate_worker(self, post):
+        event = self.make_event()
+        event.status = Event.Status.DELIVERING
+        event.delivery_lease_id = uuid.uuid4()
+        event.delivery_lease_until = timezone.now() + timedelta(seconds=45)
+        event.save(
+            update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
+        )
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
+
+        post.assert_not_called()
+        countdown = retry.call_args.kwargs["countdown"]
+        self.assertGreaterEqual(countdown, 1)
+        self.assertLessEqual(countdown, 45)
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.DELIVERING)
+        self.assertIsNotNone(event.delivery_lease_id)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_expired_delivery_lease_can_be_reclaimed(self, post, validate_url):
+        post.return_value = Mock(status_code=200, text="ok", headers={})
+        event = self.make_event()
+        old_lease_id = uuid.uuid4()
+        event.status = Event.Status.DELIVERING
+        event.delivery_lease_id = old_lease_id
+        event.delivery_lease_until = timezone.now() - timedelta(seconds=1)
+        event.save(
+            update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
+        )
+
+        deliver_event.run(str(event.id))
+
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.DELIVERED)
+        self.assertEqual(event.attempt_count, 1)
+        self.assertIsNone(event.delivery_lease_id)
+        self.assertIsNone(event.delivery_lease_until)
+        post.assert_called_once()
+
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_pending_event_waits_until_next_attempt(self, post):
+        event = self.make_event()
+        event.next_attempt_at = timezone.now() + timedelta(seconds=40)
+        event.save(update_fields=["next_attempt_at"])
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
+
+        post.assert_not_called()
+        countdown = retry.call_args.kwargs["countdown"]
+        self.assertGreaterEqual(countdown, 1)
+        self.assertLessEqual(countdown, 40)
+
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.post")
     def test_successful_delivery_is_recorded(self, post, validate_url):
@@ -74,6 +148,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.status, Event.Status.DELIVERED)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNotNone(event.delivered_at)
+        self.assertIsNone(event.delivery_lease_id)
+        self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
         self.assertEqual(usage.delivery_attempts, 1)
@@ -98,6 +174,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.status, Event.Status.FAILED)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNone(event.next_attempt_at)
+        self.assertIsNone(event.delivery_lease_id)
+        self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(event.attempts.get().status_code, 400)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_delivered, 0)
@@ -120,6 +198,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.status, Event.Status.PENDING)
         self.assertEqual(event.attempt_count, 1)
         self.assertIsNotNone(event.next_attempt_at)
+        self.assertIsNone(event.delivery_lease_id)
+        self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_failed, 0)
         retry.assert_called_once_with(countdown=30)
