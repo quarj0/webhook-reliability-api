@@ -1,0 +1,66 @@
+from datetime import timedelta
+
+from rest_framework.authentication import BaseAuthentication, get_authorization_header
+from rest_framework.exceptions import AuthenticationFailed
+
+from django.utils import timezone
+
+from .models import APIKey
+
+
+class APIKeyPrincipal:
+    def __init__(self, api_key: APIKey):
+        self.api_key = api_key
+
+    @property
+    def is_authenticated(self) -> bool:
+        return True
+
+    @property
+    def is_anonymous(self) -> bool:
+        return False
+
+    @property
+    def pk(self):
+        return self.api_key.pk
+
+    def __str__(self) -> str:
+        return f"api-key:{self.api_key.prefix}"
+
+
+class ProjectAPIKeyAuthentication(BaseAuthentication):
+    keyword = "Bearer"
+
+    def authenticate(self, request):
+        header = get_authorization_header(request).decode("utf-8").strip()
+        if not header:
+            return None
+
+        scheme, separator, raw_key = header.partition(" ")
+        if not separator or scheme.lower() != self.keyword.lower() or not raw_key.strip():
+            raise AuthenticationFailed("Invalid Authorization header.")
+
+        raw_key = raw_key.strip()
+        parts = raw_key.split("_", 2)
+        if len(parts) != 3 or parts[0] != "whrk" or not parts[1]:
+            raise AuthenticationFailed("Invalid API key.")
+
+        try:
+            api_key = APIKey.objects.select_related("project", "project__account").get(
+                prefix=parts[1]
+            )
+        except APIKey.DoesNotExist as exc:
+            raise AuthenticationFailed("Invalid API key.") from exc
+
+        if not api_key.is_usable() or not api_key.matches(raw_key):
+            raise AuthenticationFailed("Invalid or inactive API key.")
+
+        now = timezone.now()
+        if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(minutes=5):
+            APIKey.objects.filter(pk=api_key.pk).update(last_used_at=now)
+            api_key.last_used_at = now
+
+        return APIKeyPrincipal(api_key), api_key
+
+    def authenticate_header(self, request) -> str:
+        return self.keyword
