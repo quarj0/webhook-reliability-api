@@ -1,17 +1,57 @@
 from unittest.mock import Mock, patch
 
+from celery.exceptions import Retry
 from django.test import TestCase
 
-from apps.webhooks.models import Endpoint, Event
-from apps.webhooks.tasks import _backoff_seconds, _signature, deliver_event
+from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.tasks import (
+    _backoff_seconds,
+    _is_retryable_status,
+    _retry_after_seconds,
+    _signature,
+    deliver_event,
+)
 
 
 class DeliveryTaskTests(TestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Acme", slug="acme")
+        self.project = Project.objects.create(
+            account=account,
+            name="Production",
+            slug="production",
+        )
+
+    def make_event(self):
+        endpoint = Endpoint.objects.create(
+            project=self.project,
+            name="Example",
+            url="https://example.com/webhooks",
+        )
+        return Event.objects.create(
+            endpoint=endpoint,
+            event_type="payment.completed",
+            payload={"payment_id": "pay_123"},
+        )
+
     def test_backoff_schedule_is_bounded(self):
         self.assertEqual(_backoff_seconds(1), 30)
         self.assertEqual(_backoff_seconds(2), 120)
         self.assertEqual(_backoff_seconds(3), 600)
         self.assertEqual(_backoff_seconds(99), 21600)
+
+    def test_retryable_status_classification(self):
+        self.assertTrue(_is_retryable_status(408))
+        self.assertTrue(_is_retryable_status(429))
+        self.assertTrue(_is_retryable_status(500))
+        self.assertTrue(_is_retryable_status(503))
+        self.assertFalse(_is_retryable_status(400))
+        self.assertFalse(_is_retryable_status(401))
+        self.assertFalse(_is_retryable_status(404))
+
+    def test_retry_after_seconds_header(self):
+        response = Mock(headers={"Retry-After": "90"})
+        self.assertEqual(_retry_after_seconds(response), 90)
 
     def test_signature_is_deterministic(self):
         body = b'{"hello":"world"}'
@@ -24,16 +64,8 @@ class DeliveryTaskTests(TestCase):
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.post")
     def test_successful_delivery_is_recorded(self, post, validate_url):
-        post.return_value = Mock(status_code=200, text="ok")
-        endpoint = Endpoint.objects.create(
-            name="Example",
-            url="https://example.com/webhooks",
-        )
-        event = Event.objects.create(
-            endpoint=endpoint,
-            event_type="payment.completed",
-            payload={"payment_id": "pay_123"},
-        )
+        post.return_value = Mock(status_code=200, text="ok", headers={})
+        event = self.make_event()
 
         deliver_event.run(str(event.id))
 
@@ -43,8 +75,58 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNotNone(event.delivered_at)
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
-        validate_url.assert_called_once_with(endpoint.url)
+        validate_url.assert_called_once_with(event.endpoint.url)
 
         _, kwargs = post.call_args
         self.assertEqual(kwargs["headers"]["X-Webhook-Event"], "payment.completed")
         self.assertTrue(kwargs["headers"]["X-Webhook-Signature"].startswith("v1="))
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_non_retryable_400_fails_immediately(self, post, validate_url):
+        post.return_value = Mock(status_code=400, text="bad request", headers={})
+        event = self.make_event()
+
+        deliver_event.run(str(event.id))
+
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.FAILED)
+        self.assertEqual(event.attempt_count, 1)
+        self.assertIsNone(event.next_attempt_at)
+        self.assertEqual(event.attempts.get().status_code, 400)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_retryable_500_schedules_backoff(self, post, validate_url):
+        post.return_value = Mock(status_code=500, text="server error", headers={})
+        event = self.make_event()
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
+
+        event.refresh_from_db()
+        self.assertEqual(event.status, Event.Status.PENDING)
+        self.assertEqual(event.attempt_count, 1)
+        self.assertIsNotNone(event.next_attempt_at)
+        retry.assert_called_once_with(countdown=30)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.post")
+    def test_retry_after_header_overrides_backoff(self, post, validate_url):
+        post.return_value = Mock(
+            status_code=429,
+            text="slow down",
+            headers={"Retry-After": "75"},
+        )
+        event = self.make_event()
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
+
+        retry.assert_called_once_with(countdown=75)

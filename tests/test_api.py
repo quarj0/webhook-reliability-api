@@ -3,17 +3,39 @@ from unittest.mock import patch
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from apps.webhooks.models import Endpoint, Event
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 
 
-@override_settings(WEBHOOK_API_KEY="test-api-key")
 class WebhookAPITests(APITestCase):
     def setUp(self):
+        self.account = Account.objects.create(name="Acme", slug="acme")
+        self.project = Project.objects.create(
+            account=self.account,
+            name="Production",
+            slug="production",
+        )
+        self.api_key, self.raw_key = APIKey.issue(
+            project=self.project,
+            name="Test key",
+        )
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {self.raw_key}"}
         self.endpoint = Endpoint.objects.create(
+            project=self.project,
             name="Example",
             url="https://example.com/webhooks",
         )
-        self.auth = {"HTTP_AUTHORIZATION": "Bearer test-api-key"}
+
+        self.other_account = Account.objects.create(name="Other", slug="other")
+        self.other_project = Project.objects.create(
+            account=self.other_account,
+            name="Production",
+            slug="production",
+        )
+        self.other_endpoint = Endpoint.objects.create(
+            project=self.other_project,
+            name="Private",
+            url="https://example.org/webhooks",
+        )
 
     def test_event_ingest_requires_api_key(self):
         response = self.client.post(
@@ -26,8 +48,31 @@ class WebhookAPITests(APITestCase):
             format="json",
         )
 
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 401)
         self.assertEqual(Event.objects.count(), 0)
+
+    def test_invalid_api_key_is_rejected(self):
+        response = self.client.get(
+            "/api/v1/project/",
+            HTTP_AUTHORIZATION="Bearer whrk_deadbeefdeadbeef_invalid",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_revoked_api_key_is_rejected(self):
+        self.api_key.revoke()
+
+        response = self.client.get("/api/v1/project/", **self.auth)
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_project_endpoint_isolation(self):
+        response = self.client.get("/api/v1/endpoints/", **self.auth)
+
+        self.assertEqual(response.status_code, 200)
+        ids = {item["id"] for item in response.data["results"]}
+        self.assertIn(str(self.endpoint.id), ids)
+        self.assertNotIn(str(self.other_endpoint.id), ids)
 
     @patch("apps.webhooks.views.deliver_event.delay")
     def test_idempotency_key_returns_original_event(self, delay):
@@ -51,6 +96,73 @@ class WebhookAPITests(APITestCase):
         self.assertEqual(Event.objects.count(), 1)
         delay.assert_called_once_with(first.data["id"])
 
+    @patch("apps.webhooks.views.deliver_event.delay")
+    def test_idempotency_key_conflict_is_rejected(self, delay):
+        headers = {
+            **self.auth,
+            "HTTP_IDEMPOTENCY_KEY": "checkout-456",
+        }
+        first_body = {
+            "endpoint": str(self.endpoint.id),
+            "event_type": "payment.completed",
+            "payload": {"payment_id": "pay_123"},
+        }
+        second_body = {
+            **first_body,
+            "payload": {"payment_id": "pay_DIFFERENT"},
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.client.post(
+                "/api/v1/events/",
+                first_body,
+                format="json",
+                **headers,
+            )
+        second = self.client.post(
+            "/api/v1/events/",
+            second_body,
+            format="json",
+            **headers,
+        )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 409)
+        self.assertEqual(second.data["code"], "IDEMPOTENCY_KEY_CONFLICT")
+        self.assertEqual(Event.objects.count(), 1)
+        delay.assert_called_once()
+
+    def test_cannot_send_to_another_projects_endpoint(self):
+        response = self.client.post(
+            "/api/v1/events/",
+            {
+                "endpoint": str(self.other_endpoint.id),
+                "event_type": "payment.completed",
+                "payload": {"payment_id": "pay_123"},
+            },
+            format="json",
+            **self.auth,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Event.objects.count(), 0)
+
+    @override_settings(WEBHOOK_MAX_PAYLOAD_BYTES=16)
+    def test_event_payload_size_limit(self):
+        response = self.client.post(
+            "/api/v1/events/",
+            {
+                "endpoint": str(self.endpoint.id),
+                "event_type": "payload.too-large",
+                "payload": {"data": "x" * 50},
+            },
+            format="json",
+            **self.auth,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("payload", response.data)
+
     def test_endpoint_api_rejects_private_destination(self):
         response = self.client.post(
             "/api/v1/endpoints/",
@@ -61,3 +173,96 @@ class WebhookAPITests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("url", response.data)
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_signing_secret_is_only_returned_when_endpoint_is_created(self, validate_url):
+        created = self.client.post(
+            "/api/v1/endpoints/",
+            {"name": "Receiver", "url": "https://receiver.example/webhook"},
+            format="json",
+            **self.auth,
+        )
+        listed = self.client.get("/api/v1/endpoints/", **self.auth)
+
+        self.assertEqual(created.status_code, 201)
+        self.assertIn("signing_secret", created.data)
+        self.assertNotIn("signing_secret", listed.data["results"][0])
+        validate_url.assert_called_once()
+
+    def test_rotate_endpoint_signing_secret(self):
+        old_secret = self.endpoint.signing_secret
+
+        response = self.client.post(
+            f"/api/v1/endpoints/{self.endpoint.id}/rotate-secret/",
+            format="json",
+            **self.auth,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.data["signing_secret"], old_secret)
+        self.endpoint.refresh_from_db()
+        self.assertEqual(self.endpoint.signing_secret, response.data["signing_secret"])
+
+    @patch("apps.webhooks.views.deliver_event.delay")
+    def test_terminal_event_can_be_replayed(self, delay):
+        source = Event.objects.create(
+            endpoint=self.endpoint,
+            event_type="invoice.paid",
+            payload={"invoice": "inv_123"},
+            status=Event.Status.DELIVERED,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/v1/events/{source.id}/replay/",
+                format="json",
+                **self.auth,
+            )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["replayed_from"], source.id)
+        replay = Event.objects.get(id=response.data["id"])
+        self.assertEqual(replay.replayed_from, source)
+        self.assertEqual(replay.payload, source.payload)
+        delay.assert_called_once_with(str(replay.id))
+
+    def test_pending_event_cannot_be_replayed(self):
+        source = Event.objects.create(
+            endpoint=self.endpoint,
+            event_type="invoice.paid",
+            payload={"invoice": "inv_123"},
+        )
+
+        response = self.client.post(
+            f"/api/v1/events/{source.id}/replay/",
+            format="json",
+            **self.auth,
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "EVENT_NOT_REPLAYABLE")
+
+    def test_stats_are_scoped_to_project(self):
+        Event.objects.create(
+            endpoint=self.endpoint,
+            event_type="a",
+            payload={},
+            status=Event.Status.DELIVERED,
+        )
+        Event.objects.create(
+            endpoint=self.other_endpoint,
+            event_type="b",
+            payload={},
+            status=Event.Status.FAILED,
+        )
+
+        response = self.client.get("/api/v1/stats/", **self.auth)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["events"]["total"], 1)
+        self.assertEqual(response.data["events"]["delivered"], 1)
+        self.assertEqual(response.data["events"]["failed"], 0)
+
+    def test_raw_api_key_is_not_stored(self):
+        self.assertNotEqual(self.api_key.key_hash, self.raw_key)
+        self.assertTrue(self.api_key.matches(self.raw_key))

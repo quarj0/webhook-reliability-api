@@ -1,24 +1,100 @@
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.generics import ListCreateAPIView, RetrieveAPIView
+from rest_framework.exceptions import ValidationError
+from rest_framework.generics import ListCreateAPIView, RetrieveAPIView, RetrieveUpdateAPIView
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Endpoint, Event
-from .permissions import HasServiceAPIKey
-from .serializers import EndpointSerializer, EventCreateSerializer, EventSerializer
+from .models import Endpoint, Event, generate_signing_secret
+from .serializers import (
+    EndpointCreateSerializer,
+    EndpointSerializer,
+    EventCreateSerializer,
+    EventSerializer,
+    ProjectSerializer,
+)
 from .tasks import deliver_event
 
 
+class ProjectDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(ProjectSerializer(request.auth.project).data)
+
+
 class EndpointListCreateView(ListCreateAPIView):
-    permission_classes = [HasServiceAPIKey]
-    queryset = Endpoint.objects.all()
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Endpoint.objects.filter(project=self.request.auth.project)
+
+    def get_serializer_class(self):
+        if self.request.method == "POST":
+            return EndpointCreateSerializer
+        return EndpointSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(project=self.request.auth.project)
+
+
+class EndpointDetailView(RetrieveUpdateAPIView):
+    permission_classes = [IsAuthenticated]
     serializer_class = EndpointSerializer
+    lookup_field = "id"
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_queryset(self):
+        return Endpoint.objects.filter(project=self.request.auth.project)
+
+
+class EndpointRotateSecretView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        endpoint = get_object_or_404(
+            Endpoint,
+            id=id,
+            project=request.auth.project,
+        )
+        endpoint.signing_secret = generate_signing_secret()
+        endpoint.save(update_fields=["signing_secret", "updated_at"])
+        return Response(
+            {
+                "endpoint": str(endpoint.id),
+                "signing_secret": endpoint.signing_secret,
+            }
+        )
 
 
 class EventListView(ListCreateAPIView):
-    permission_classes = [HasServiceAPIKey]
-    queryset = Event.objects.select_related("endpoint").prefetch_related("attempts").all()
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        queryset = (
+            Event.objects.select_related("endpoint", "replayed_from")
+            .prefetch_related("attempts")
+            .filter(endpoint__project=self.request.auth.project)
+        )
+
+        event_status = self.request.query_params.get("status")
+        if event_status:
+            valid_statuses = {choice for choice, _ in Event.Status.choices}
+            if event_status not in valid_statuses:
+                raise ValidationError({"status": "Invalid event status."})
+            queryset = queryset.filter(status=event_status)
+
+        event_type = self.request.query_params.get("event_type")
+        if event_type:
+            queryset = queryset.filter(event_type=event_type)
+
+        endpoint_id = self.request.query_params.get("endpoint")
+        if endpoint_id:
+            queryset = queryset.filter(endpoint_id=endpoint_id)
+
+        return queryset
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -26,7 +102,10 @@ class EventListView(ListCreateAPIView):
         return EventSerializer
 
     def create(self, request, *args, **kwargs):
-        serializer = EventCreateSerializer(data=request.data)
+        serializer = EventCreateSerializer(
+            data=request.data,
+            context=self.get_serializer_context(),
+        )
         serializer.is_valid(raise_exception=True)
         validated = serializer.validated_data
 
@@ -47,6 +126,17 @@ class EventListView(ListCreateAPIView):
                         "payload": validated["payload"],
                     },
                 )
+                if not created and (
+                    event.event_type != validated["event_type"]
+                    or event.payload != validated["payload"]
+                ):
+                    return Response(
+                        {
+                            "detail": "Idempotency-Key was already used with different data.",
+                            "code": "IDEMPOTENCY_KEY_CONFLICT",
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
             else:
                 event = Event.objects.create(**validated)
                 created = True
@@ -62,29 +152,72 @@ class EventListView(ListCreateAPIView):
 
 
 class EventDetailView(RetrieveAPIView):
-    permission_classes = [HasServiceAPIKey]
-    queryset = Event.objects.select_related("endpoint").prefetch_related("attempts")
+    permission_classes = [IsAuthenticated]
     serializer_class = EventSerializer
     lookup_field = "id"
 
+    def get_queryset(self):
+        return (
+            Event.objects.select_related("endpoint", "replayed_from")
+            .prefetch_related("attempts")
+            .filter(endpoint__project=self.request.auth.project)
+        )
+
+
+class EventReplayView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, id):
+        source = get_object_or_404(
+            Event.objects.select_related("endpoint"),
+            id=id,
+            endpoint__project=request.auth.project,
+        )
+        if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
+            return Response(
+                {
+                    "detail": "Only delivered or failed events can be replayed.",
+                    "code": "EVENT_NOT_REPLAYABLE",
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        with transaction.atomic():
+            replay = Event.objects.create(
+                endpoint=source.endpoint,
+                replayed_from=source,
+                event_type=source.event_type,
+                payload=source.payload,
+            )
+            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)))
+
+        return Response(
+            EventSerializer(replay, context={"request": request}).data,
+            status=status.HTTP_201_CREATED,
+        )
+
 
 class DeliveryStatsView(APIView):
-    permission_classes = [HasServiceAPIKey]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        total = Event.objects.count()
-        delivered = Event.objects.filter(status=Event.Status.DELIVERED).count()
-        failed = Event.objects.filter(status=Event.Status.FAILED).count()
-        pending = Event.objects.filter(
+        events = Event.objects.filter(endpoint__project=request.auth.project)
+        total = events.count()
+        delivered = events.filter(status=Event.Status.DELIVERED).count()
+        failed = events.filter(status=Event.Status.FAILED).count()
+        pending = events.filter(
             status__in=[Event.Status.PENDING, Event.Status.DELIVERING]
         ).count()
+        success_rate = round((delivered / total) * 100, 2) if total else 0.0
         return Response(
             {
+                "project": str(request.auth.project_id),
                 "events": {
                     "total": total,
                     "delivered": delivered,
                     "failed": failed,
                     "pending": pending,
-                }
+                    "success_rate": success_rate,
+                },
             }
         )

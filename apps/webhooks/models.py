@@ -1,24 +1,132 @@
+import hashlib
+import hmac
 import secrets
 import uuid
 
 from django.db import models
+from django.utils import timezone
 
 
 def generate_signing_secret() -> str:
     return secrets.token_urlsafe(48)
 
 
-class Endpoint(models.Model):
+def generate_api_key_material() -> tuple[str, str, str]:
+    prefix = secrets.token_hex(8)
+    secret = secrets.token_urlsafe(32)
+    raw_key = f"whrk_{prefix}_{secret}"
+    digest = hashlib.sha256(raw_key.encode()).hexdigest()
+    return raw_key, prefix, digest
+
+
+class Account(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=80, unique=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Project(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
+    name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=80)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["account__name", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "slug"],
+                name="uniq_project_account_slug",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.account.name} / {self.name}"
+
+
+class APIKey(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="api_keys")
+    name = models.CharField(max_length=120)
+    prefix = models.CharField(max_length=16, unique=True, editable=False)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    last_four = models.CharField(max_length=4, editable=False)
+    is_active = models.BooleanField(default=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @classmethod
+    def issue(cls, *, project: Project, name: str) -> tuple[APIKey, str]:
+        raw_key, prefix, digest = generate_api_key_material()
+        api_key = cls.objects.create(
+            project=project,
+            name=name,
+            prefix=prefix,
+            key_hash=digest,
+            last_four=raw_key[-4:],
+        )
+        return api_key, raw_key
+
+    def matches(self, raw_key: str) -> bool:
+        digest = hashlib.sha256(raw_key.encode()).hexdigest()
+        return hmac.compare_digest(digest, self.key_hash)
+
+    def is_usable(self) -> bool:
+        if not self.is_active or self.revoked_at is not None:
+            return False
+        if self.expires_at is not None and self.expires_at <= timezone.now():
+            return False
+        return self.project.is_active and self.project.account.is_active
+
+    @property
+    def masked_key(self) -> str:
+        return f"whrk_{self.prefix}_...{self.last_four}"
+
+    def revoke(self) -> None:
+        self.is_active = False
+        self.revoked_at = timezone.now()
+        self.save(update_fields=["is_active", "revoked_at"])
+
+    def __str__(self) -> str:
+        return f"{self.project} / {self.name} ({self.masked_key})"
+
+
+class Endpoint(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
+    name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
-    signing_secret = models.CharField(max_length=128, default=generate_signing_secret, editable=False)
+    signing_secret = models.CharField(
+        max_length=128,
+        default=generate_signing_secret,
+        editable=False,
+    )
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.name} ({self.url})"
@@ -33,10 +141,22 @@ class Event(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     endpoint = models.ForeignKey(Endpoint, on_delete=models.PROTECT, related_name="events")
+    replayed_from = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        related_name="replays",
+        null=True,
+        blank=True,
+    )
     event_type = models.CharField(max_length=160, db_index=True)
     payload = models.JSONField()
     idempotency_key = models.CharField(max_length=255, null=True, blank=True)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING,
+        db_index=True,
+    )
     attempt_count = models.PositiveIntegerField(default=0)
     last_error = models.TextField(blank=True)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
@@ -57,6 +177,10 @@ class Event(models.Model):
             )
         ]
 
+    @property
+    def project(self) -> Project:
+        return self.endpoint.project
+
     def __str__(self) -> str:
         return f"{self.event_type} [{self.status}]"
 
@@ -73,7 +197,10 @@ class DeliveryAttempt(models.Model):
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["event", "attempt_number"], name="unique_event_attempt_number")
+            models.UniqueConstraint(
+                fields=["event", "attempt_number"],
+                name="unique_event_attempt_number",
+            )
         ]
 
     def __str__(self) -> str:

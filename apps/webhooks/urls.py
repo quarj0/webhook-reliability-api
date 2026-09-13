@@ -1,10 +1,27 @@
 from django.urls import path
 
-from .views import DeliveryStatsView, EndpointListCreateView, EventDetailView, EventListView
+from .views import (
+    DeliveryStatsView,
+    EndpointDetailView,
+    EndpointListCreateView,
+    EndpointRotateSecretView,
+    EventDetailView,
+    EventListView,
+    EventReplayView,
+    ProjectDetailView,
+)
 
 urlpatterns = [
+    path("project/", ProjectDetailView.as_view(), name="project-detail"),
     path("endpoints/", EndpointListCreateView.as_view(), name="endpoint-list-create"),
+    path("endpoints/<uuid:id>/", EndpointDetailView.as_view(), name="endpoint-detail"),
+    path(
+        "endpoints/<uuid:id>/rotate-secret/",
+        EndpointRotateSecretView.as_view(),
+        name="endpoint-rotate-secret",
+    ),
     path("events/", EventListView.as_view(), name="event-list-create"),
     path("events/<uuid:id>/", EventDetailView.as_view(), name="event-detail"),
+    path("events/<uuid:id>/replay/", EventReplayView.as_view(), name="event-replay"),
     path("stats/", DeliveryStatsView.as_view(), name="delivery-stats"),
 ]

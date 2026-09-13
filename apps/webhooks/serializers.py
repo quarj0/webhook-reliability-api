@@ -1,7 +1,24 @@
+import json
+
+from django.conf import settings
 from rest_framework import serializers
 
-from .models import DeliveryAttempt, Endpoint, Event
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 from .security import validate_public_webhook_url
+
+
+class AccountSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Account
+        fields = ["id", "name", "slug"]
+
+
+class ProjectSerializer(serializers.ModelSerializer):
+    account = AccountSummarySerializer(read_only=True)
+
+    class Meta:
+        model = Project
+        fields = ["id", "name", "slug", "is_active", "account", "created_at"]
 
 
 class EndpointSerializer(serializers.ModelSerializer):
@@ -11,16 +28,21 @@ class EndpointSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "url",
-            "signing_secret",
             "is_active",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "signing_secret", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
+
+
+class EndpointCreateSerializer(EndpointSerializer):
+    class Meta(EndpointSerializer.Meta):
+        fields = [*EndpointSerializer.Meta.fields, "signing_secret"]
+        read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]
 
 
 class DeliveryAttemptSerializer(serializers.ModelSerializer):
@@ -44,6 +66,7 @@ class EventSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "endpoint",
+            "replayed_from",
             "event_type",
             "payload",
             "idempotency_key",
@@ -57,6 +80,7 @@ class EventSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "replayed_from",
             "idempotency_key",
             "status",
             "attempt_count",
@@ -72,3 +96,27 @@ class EventCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Event
         fields = ["endpoint", "event_type", "payload"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        api_key = getattr(request, "auth", None) if request is not None else None
+        if isinstance(api_key, APIKey):
+            self.fields["endpoint"].queryset = Endpoint.objects.filter(
+                project=api_key.project,
+                is_active=True,
+            )
+        else:
+            self.fields["endpoint"].queryset = Endpoint.objects.none()
+
+    def validate_payload(self, value):
+        encoded = json.dumps(
+            value,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        if len(encoded) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
+            raise serializers.ValidationError(
+                f"Payload exceeds {settings.WEBHOOK_MAX_PAYLOAD_BYTES} bytes."
+            )
+        return value

@@ -1,8 +1,9 @@
 import uuid
 
-import apps.webhooks.models
-from django.db import migrations, models
 import django.db.models.deletion
+from django.db import migrations, models
+
+import apps.webhooks.models
 
 
 class Migration(migrations.Migration):
@@ -14,12 +15,24 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="Endpoint",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 ("name", models.CharField(max_length=120)),
                 ("url", models.URLField(max_length=500)),
                 (
                     "signing_secret",
-                    models.CharField(default=apps.webhooks.models.generate_signing_secret, editable=False, max_length=128),
+                    models.CharField(
+                        default=apps.webhooks.models.generate_signing_secret,
+                        editable=False,
+                        max_length=128,
+                    ),
                 ),
                 ("is_active", models.BooleanField(default=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
@@ -30,7 +43,15 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="Event",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4,
+                        editable=False,
+                        primary_key=True,
+                        serialize=False,
+                    ),
+                ),
                 ("event_type", models.CharField(db_index=True, max_length=160)),
                 ("payload", models.JSONField()),
                 ("idempotency_key", models.CharField(blank=True, max_length=255, null=True)),
@@ -65,15 +86,29 @@ class Migration(migrations.Migration):
             options={
                 "ordering": ["-created_at"],
                 "indexes": [
-                    models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
-                    models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
+                    models.Index(
+                        fields=["status", "created_at"],
+                        name="wh_event_status_created_idx",
+                    ),
+                    models.Index(
+                        fields=["endpoint", "created_at"],
+                        name="wh_event_endpoint_created_idx",
+                    ),
                 ],
             },
         ),
         migrations.CreateModel(
             name="DeliveryAttempt",
             fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
                 ("attempt_number", models.PositiveIntegerField()),
                 ("status_code", models.PositiveSmallIntegerField(blank=True, null=True)),
                 ("duration_ms", models.PositiveIntegerField(blank=True, null=True)),
