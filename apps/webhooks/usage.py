@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
@@ -31,9 +31,12 @@ def _get_or_create_usage(project_id) -> UsageMonthly:
     return usage
 
 
+@transaction.atomic
 def consume_event_quota(project: Project) -> UsageMonthly:
-    usage = _get_or_create_usage(project.id)
-    usage = UsageMonthly.objects.select_for_update().get(pk=usage.pk)
+    usage, _ = UsageMonthly.objects.select_for_update().get_or_create(
+        project_id=project.id,
+        period_start=current_period_start(),
+    )
 
     quota = project.monthly_event_quota
     if quota is not None and usage.events_ingested >= quota:
