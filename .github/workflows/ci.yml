@@ -22,8 +22,8 @@ jobs:
           version: latest-known
           enable-cache: true
 
-      - name: Install Python 3.14
-        run: uv python install 3.14
+      - name: Install Python 3.14.6
+        run: uv python install 3.14.6
 
       - name: Install dependencies
         run: uv sync --all-groups
