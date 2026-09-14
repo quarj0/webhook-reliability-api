@@ -1,12 +1,14 @@
 from unittest.mock import Mock, patch
 
-from django.test import TestCase
+from django.test import TransactionTestCase
 
 from apps.webhooks.models import Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
 
-class GeventWorkerDatabaseTests(TestCase):
+class GeventWorkerDatabaseTests(TransactionTestCase):
+    reset_sequences = True
+
     def setUp(self):
         account = Account.objects.create(name="Gevent", slug="gevent")
         project = Project.objects.create(account=account, name="Production", slug="production")
