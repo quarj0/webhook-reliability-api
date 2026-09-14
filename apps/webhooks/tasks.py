@@ -101,6 +101,20 @@ def _signature(secret: str, timestamp: str, body: bytes) -> str:
     return f"v1={digest}"
 
 
+def _release_database_connection_before_network_wait() -> None:
+    """Drop the current task's idle DB connection before external I/O.
+
+    Celery's gevent pool monkey-patches thread-local state so Django's default
+    connection wrapper is greenlet-local. In normal worker execution the lease
+    transaction has completed here, so it is safe to close the connection and
+    reconnect for the result write. The guard keeps Django TestCase's outer
+    transaction intact and protects callers that intentionally wrap the task.
+    """
+
+    if not connection.in_atomic_block:
+        connection.close()
+
+
 def _fail_without_delivery(event: Event, error: str) -> None:
     event.status = Event.Status.FAILED
     event.last_error = error
@@ -194,10 +208,10 @@ def deliver_event(self, event_id: str) -> None:
                 ]
             )
 
-    # Celery gevent workers may have many greenlets waiting on remote webhook
-    # servers at the same time. Do not let each waiting greenlet retain a Neon
-    # connection. The final state-write below will obtain a fresh connection.
-    connection.close()
+    # A greenlet can now spend seconds waiting on a remote server. Avoid
+    # retaining a Neon connection during that wait. The result-write below
+    # obtains a fresh connection.
+    _release_database_connection_before_network_wait()
 
     if retry_countdown is not None:
         raise self.retry(countdown=retry_countdown)
