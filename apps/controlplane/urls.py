@@ -19,8 +19,16 @@ urlpatterns = [
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
-    path("projects/<uuid:project_id>/", ProjectDetailView.as_view(), name="control-project-detail"),
-    path("projects/<uuid:project_id>/usage/", ProjectUsageView.as_view(), name="control-project-usage"),
+    path(
+        "projects/<uuid:project_id>/",
+        ProjectDetailView.as_view(),
+        name="control-project-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/usage/",
+        ProjectUsageView.as_view(),
+        name="control-project-usage",
+    ),
     path(
         "projects/<uuid:project_id>/subscription/",
         ProjectSubscriptionView.as_view(),
