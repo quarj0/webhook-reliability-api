@@ -57,7 +57,7 @@ services:
           "CMD",
           "python",
           "-c",
-          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/', timeout=3)",
+          "import http.client,os;c=http.client.HTTPConnection('127.0.0.1',8000,timeout=3);h={'Host':os.environ['DJANGO_ALLOWED_HOSTS'].split(',')[0].strip(),'X-Forwarded-Proto':'https'};c.request('GET','/health/',headers=h);r=c.getresponse();raise SystemExit(0 if r.status==200 else 1)",
         ]
       interval: 15s
       timeout: 5s
