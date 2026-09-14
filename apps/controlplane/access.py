@@ -17,6 +17,8 @@ def get_project_membership(user, project_id) -> tuple[Project, AccountMembership
     project = get_object_or_404(
         Project.objects.select_related("account").prefetch_related("subscription"),
         id=project_id,
+        is_active=True,
+        account__is_active=True,
         account__memberships__user=user,
         account__memberships__is_active=True,
     )
