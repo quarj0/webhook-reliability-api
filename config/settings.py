@@ -207,13 +207,18 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
-        "WebhookEventStatusEnum": ["pending", "delivering", "delivered", "failed"],
+        "WebhookEventStatusEnum": [
+            ("pending", "Pending"),
+            ("delivering", "Delivering"),
+            ("delivered", "Delivered"),
+            ("failed", "Failed"),
+        ],
         "SubscriptionStatusEnum": [
-            "active",
-            "trialing",
-            "past_due",
-            "cancelled",
-            "inactive",
+            ("active", "Active"),
+            ("trialing", "Trialing"),
+            ("past_due", "Past due"),
+            ("cancelled", "Cancelled"),
+            ("inactive", "Inactive"),
         ],
     },
 }
