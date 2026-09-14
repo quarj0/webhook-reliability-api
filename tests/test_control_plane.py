@@ -113,7 +113,7 @@ class ControlPlaneTests(APITestCase):
         self.assertIsNotNone(api_key.revoked_at)
 
     def test_viewer_cannot_issue_api_keys(self):
-        registration = self.register()
+        self.register()
         owner = User.objects.get(username="owner@example.com")
         membership = AccountMembership.objects.get(user=owner)
         project = Project.objects.get(account=membership.account)
