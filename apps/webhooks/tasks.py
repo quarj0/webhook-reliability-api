@@ -11,7 +11,7 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -130,7 +130,7 @@ def deliver_event(self, event_id: str) -> None:
     headers = None
 
     # Claim a short-lived lease while holding the row lock, then release the
-    # transaction before any network I/O. This avoids holding a DB connection
+    # transaction before any network I/O. This avoids holding a DB transaction
     # and row lock for the full outbound HTTP timeout.
     with transaction.atomic():
         event = (
@@ -169,7 +169,7 @@ def deliver_event(self, event_id: str) -> None:
             timestamp = str(int(time.time()))
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "WebhookReliability/0.2",
+                "User-Agent": "WebhookReliability/0.3",
                 "X-Webhook-Id": str(event.id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
@@ -193,6 +193,11 @@ def deliver_event(self, event_id: str) -> None:
                     "delivery_lease_until",
                 ]
             )
+
+    # Celery gevent workers may have many greenlets waiting on remote webhook
+    # servers at the same time. Do not let each waiting greenlet retain a Neon
+    # connection. The final state-write below will obtain a fresh connection.
+    connection.close()
 
     if retry_countdown is not None:
         raise self.retry(countdown=retry_countdown)
