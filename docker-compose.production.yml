@@ -5,19 +5,6 @@ x-app: &app
   restart: unless-stopped
 
 services:
-  postgres:
-    image: postgres:17-alpine
-    env_file:
-      - .env.production
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    restart: unless-stopped
-
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
@@ -34,9 +21,9 @@ services:
     <<: *app
     command: ["python", "manage.py", "migrate", "--noinput"]
     restart: "no"
+    environment:
+      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
@@ -62,8 +49,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
     healthcheck:
@@ -81,26 +66,39 @@ services:
 
   worker:
     <<: *app
-    command: ["celery", "-A", "config", "worker", "-l", "info"]
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-P",
+        "gevent",
+        "-c",
+        "100",
+        "--prefetch-multiplier",
+        "1",
+        "-l",
+        "info",
+      ]
+    environment:
+      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
       migrate:
         condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
   beat:
     <<: *app
     command: ["celery", "-A", "config", "beat", "-l", "info"]
+    environment:
+      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
       migrate:
         condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
       redis:
         condition: service_healthy
 
 volumes:
-  postgres_data:
   redis_data:
