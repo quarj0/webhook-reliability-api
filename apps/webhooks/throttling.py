@@ -1,17 +1,16 @@
 from rest_framework.throttling import SimpleRateThrottle
 
-from .models import APIKey
-
 
 class ProjectRateThrottle(SimpleRateThrottle):
     scope = "project"
 
     def get_cache_key(self, request, view):
-        api_key = getattr(request, "auth", None)
-        if not isinstance(api_key, APIKey):
+        auth = getattr(request, "auth", None)
+        project_id = getattr(auth, "project_id", None)
+        if project_id is None:
             return None
 
         return self.cache_format % {
             "scope": self.scope,
-            "ident": str(api_key.project_id),
+            "ident": str(project_id),
         }
