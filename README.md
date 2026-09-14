@@ -2,17 +2,20 @@
 
 Reliable, project-isolated webhook delivery infrastructure for developers and SaaS products.
 
-The service accepts an event, persists it before delivery, queues it through Celery, signs the outbound request, retries transient failures, records every attempt, and supports manual replay of terminal events.
+The service accepts an event, persists it before delivery, meters usage, queues delivery through Celery, signs outbound requests, retries transient failures, records every attempt, self-recovers stale/due deliveries, and supports manual replay of terminal events.
 
 ## Current capabilities
 
 - Multi-tenant `Account -> Project -> API key` isolation
 - Project API keys stored only as SHA-256 digests
 - API key revocation, expiry support, and last-used tracking
-- Project-scoped endpoints, events, statistics, and replay
+- Project-scoped endpoints, events, statistics, usage, and replay
+- Monthly event metering and optional per-project quotas
 - HMAC SHA-256 webhook signatures
 - Durable event persistence before delivery
 - Celery + Redis asynchronous delivery
+- Database-backed delivery leases to prevent concurrent workers from normally delivering the same event
+- Periodic delivery reconciliation for stale leases and due events
 - Retry backoff with `Retry-After` support
 - Idempotent event ingestion through `Idempotency-Key`
 - Idempotency conflict detection
@@ -20,9 +23,14 @@ The service accepts an event, persists it before delivery, queues it through Cel
 - Endpoint signing-secret rotation
 - SSRF protection for webhook destinations
 - Redirects disabled for outbound delivery
-- Payload-size limits
+- Payload-size limits and bounded response-body capture
 - Per-project API throttling
-- Pagination and basic event filtering
+- Pagination and event filtering
+- OpenAPI schema and Swagger UI
+- Liveness and readiness endpoints
+- Event-retention pruning command
+- Production Gunicorn + WhiteNoise support
+- Production Docker image
 - Django admin for operational visibility
 
 ## Stack
@@ -34,6 +42,9 @@ The service accepts an event, persists it before delivery, queues it through Cel
 - Redis
 - Celery 5.6
 - httpx
+- drf-spectacular
+- Gunicorn
+- WhiteNoise
 - uv
 
 ## Architecture
@@ -45,14 +56,15 @@ Client application
       v
 Django REST API
       |
-      | persist event
+      | persist + meter event
       v
 PostgreSQL
       |
-      | enqueue after transaction commit
+      | publish delivery task after commit
       v
 Redis -> Celery worker
       |
+      | claim DB delivery lease
       | signed HTTP POST
       v
 Customer webhook endpoint
@@ -62,7 +74,13 @@ Customer webhook endpoint
       +--> transient failure -> retry
       |
       +--> permanent failure -> failed / replayable
+
+Celery Beat
+      |
+      +--> periodically re-enqueues due events and stale delivery leases
 ```
+
+Delivery is intentionally **at least once**. Receivers should deduplicate with `X-Webhook-Id`.
 
 ## Local setup
 
@@ -95,17 +113,30 @@ Project: default
 
 The default `bootstrap_project` command reuses that same tenant and issues a new key for it.
 
-Start Django:
+Issue additional keys later with:
 
 ```bash
+uv run python manage.py issue_api_key \
+  --account-slug legacy \
+  --project-slug default \
+  --name "Production API key" \
+  --expires-days 90
+```
+
+Run the local processes in separate terminals:
+
+```bash
+# API
 uv run python manage.py runserver 8006
-```
 
-Start Celery in another terminal:
-
-```bash
+# Delivery workers
 uv run celery -A config worker -l info
+
+# Recovery/reconciliation scheduler
+uv run celery -A config beat -l info
 ```
+
+Celery Beat is required for periodic delivery reconciliation. The worker still performs normal retries itself; Beat provides recovery when task publication is interrupted or a worker leaves a stale delivery lease.
 
 ## Environment
 
@@ -114,6 +145,9 @@ Important local values from `.env.example`:
 ```env
 POSTGRES_PORT=5434
 POSTGRES_HOST_PORT=5434
+POSTGRES_CONN_MAX_AGE=60
+# POSTGRES_SSLMODE=require
+
 REDIS_HOST_PORT=6380
 CELERY_BROKER_URL=redis://localhost:6380/0
 CELERY_RESULT_BACKEND=redis://localhost:6380/1
@@ -122,10 +156,17 @@ CACHE_URL=redis://localhost:6380/2
 WEBHOOK_API_RATE=600/min
 WEBHOOK_MAX_ATTEMPTS=6
 WEBHOOK_REQUEST_TIMEOUT_SECONDS=10
+WEBHOOK_DELIVERY_LEASE_SECONDS=60
 WEBHOOK_MAX_PAYLOAD_BYTES=262144
+WEBHOOK_MAX_RESPONSE_BODY_BYTES=4096
+WEBHOOK_EVENT_RETENTION_DAYS=30
+WEBHOOK_RECONCILE_INTERVAL_SECONDS=60
+WEBHOOK_RECONCILE_BATCH_SIZE=500
 ```
 
-When `CACHE_URL` is not set, Django falls back to an in-memory cache. Production should use Redis so project throttling works consistently across multiple API processes.
+Development can fall back to an in-memory cache, but production requires `CACHE_URL` so throttling is shared across API processes. When `DJANGO_DEBUG=0`, the service also requires a real Django secret key, allowed hosts, PostgreSQL, and explicit Celery broker/result-backend configuration instead of silently falling back to development defaults.
+
+`POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
 ## Authentication
 
@@ -141,8 +182,12 @@ API keys are scoped to exactly one project. A key from one project cannot list, 
 
 ```http
 GET  /health/
+GET  /ready/
+GET  /schema/
+GET  /docs/
 
 GET  /api/v1/project/
+GET  /api/v1/usage/
 
 GET  /api/v1/endpoints/
 POST /api/v1/endpoints/
@@ -158,6 +203,10 @@ POST /api/v1/events/{id}/replay/
 GET  /api/v1/stats/
 ```
 
+`/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
+
+Interactive API documentation is available at `/docs/`; the OpenAPI document is exposed at `/schema/`.
+
 List endpoints and events are paginated. Events can currently be filtered with:
 
 ```text
@@ -165,6 +214,8 @@ List endpoints and events are paginated. Events can currently be filtered with:
 ?event_type=payment.completed
 ?endpoint=<endpoint-uuid>
 ```
+
+An invalid endpoint UUID filter returns `400` rather than propagating a database conversion error.
 
 ## Create an endpoint
 
@@ -198,9 +249,36 @@ curl -X POST http://127.0.0.1:8006/api/v1/events/ \
   }'
 ```
 
-The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery.
+The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional monthly quota.
 
 Reusing the same idempotency key with different event data returns `409 Conflict`.
+
+## Usage and quotas
+
+Each newly accepted event, including a manual replay, increments `events_ingested` for the current month. Delivery attempts and terminal outcomes are also metered.
+
+```bash
+curl \
+  -H "Authorization: Bearer $API_KEY" \
+  http://127.0.0.1:8006/api/v1/usage/
+```
+
+Example response:
+
+```json
+{
+  "period_start": "2026-09-01",
+  "events_ingested": 125,
+  "delivery_attempts": 142,
+  "events_delivered": 120,
+  "events_failed": 3,
+  "event_quota": 10000,
+  "events_remaining": 9875,
+  "updated_at": "2026-09-13T22:30:00Z"
+}
+```
+
+`Project.monthly_event_quota` is optional. When configured and exhausted, new events return `429` with code `EVENT_QUOTA_EXCEEDED`. Existing idempotent requests can still retrieve their original event without being charged again.
 
 ## Replay an event
 
@@ -211,7 +289,7 @@ curl -X POST http://127.0.0.1:8006/api/v1/events/EVENT_UUID/replay/ \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-Replay creates a new event linked through `replayed_from`, preserving the original event and attempt history.
+Replay creates a new event linked through `replayed_from`, preserving the original event and attempt history. A replay counts as a newly ingested event for quota purposes.
 
 ## Rotate an endpoint signing secret
 
@@ -254,7 +332,7 @@ v1 = hex(HMAC-SHA256(signing_secret, timestamp + "." + raw_request_body))
 
 Receivers should verify the signature against the exact raw request body and reject timestamps outside their chosen tolerance window. Receivers should also deduplicate using `X-Webhook-Id`; webhook delivery is intentionally at-least-once.
 
-## Retry policy
+## Retry and recovery policy
 
 Default retry delays are:
 
@@ -279,6 +357,21 @@ Retries are performed for network failures and transient HTTP responses:
 
 `Retry-After` is respected when present, capped at 24 hours. Other `4xx` responses are treated as permanent failures and are not repeatedly retried.
 
+Before sending, a worker claims a short-lived database delivery lease. The database transaction is released before network I/O, so an outbound timeout does not hold a row lock for the duration of the request. If a worker dies, the lease eventually expires and the periodic reconciler can re-enqueue the event. This reduces stuck deliveries while preserving at-least-once semantics.
+
+The reconciler also re-enqueues due pending events. That closes the common gap where an event commits successfully but publishing its Celery task is interrupted.
+
+## Data retention
+
+Terminal events can be pruned without touching pending or delivering events:
+
+```bash
+uv run python manage.py prune_webhook_data --dry-run
+uv run python manage.py prune_webhook_data
+```
+
+The default retention window is controlled by `WEBHOOK_EVENT_RETENTION_DAYS`. Production should schedule this command with cron, a platform scheduler, or another periodic job.
+
 ## Security behavior
 
 - API keys are never stored in plaintext.
@@ -289,21 +382,81 @@ Retries are performed for network failures and transient HTTP responses:
 - Endpoint signing secrets are hidden from normal API reads.
 - Event payloads are limited by `WEBHOOK_MAX_PAYLOAD_BYTES`.
 - API requests are throttled per project.
-- Response bodies captured for diagnostics are truncated to 4,000 characters.
+- Receiver response bodies are streamed and only the first `WEBHOOK_MAX_RESPONSE_BODY_BYTES` bytes are retained for diagnostics.
+- Production configuration fails closed when required secret/database/cache/broker settings are missing.
+- HTTPS redirect, secure cookies, HSTS subdomains, and HSTS preload are independently configurable.
 
 For high-security production deployment, outbound webhook traffic should additionally pass through a controlled egress layer. DNS validation in application code reduces SSRF risk but cannot by itself eliminate every DNS-rebinding or network-level attack.
 
-## Tests
+## Production container
+
+Build the API image:
+
+```bash
+docker build -t webhook-reliability-api .
+```
+
+Before starting a new release, run migrations once:
+
+```bash
+uv run python manage.py migrate
+```
+
+The default container command starts Gunicorn on port `8000`. Run the API, Celery worker, and Celery Beat as separate processes/containers from the same image/codebase:
+
+```bash
+gunicorn config.wsgi:application \
+  --bind 0.0.0.0:8000 \
+  --workers 3 \
+  --timeout 30 \
+  --access-logfile - \
+  --error-logfile -
+
+celery -A config worker -l info
+celery -A config beat -l info
+```
+
+For a reverse-proxy deployment, configure production settings explicitly, for example:
+
+```env
+DJANGO_DEBUG=0
+DJANGO_SECRET_KEY=<long-random-production-secret>
+DJANGO_ALLOWED_HOSTS=api.example.com
+DJANGO_TRUST_PROXY_SSL_HEADER=1
+DJANGO_SECURE_SSL_REDIRECT=1
+DJANGO_SESSION_COOKIE_SECURE=1
+DJANGO_CSRF_COOKIE_SECURE=1
+DJANGO_SECURE_HSTS_SECONDS=31536000
+DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=0
+DJANGO_SECURE_HSTS_PRELOAD=0
+
+POSTGRES_HOST=<production-postgres-host>
+POSTGRES_DB=webhooks
+POSTGRES_USER=<production-user>
+POSTGRES_PASSWORD=<production-password>
+# POSTGRES_SSLMODE=require
+
+CACHE_URL=redis://<redis-host>/2
+CELERY_BROKER_URL=redis://<redis-host>/0
+CELERY_RESULT_BACKEND=redis://<redis-host>/1
+```
+
+Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
+
+## Tests and CI
 
 ```bash
 uv run python manage.py check
 uv run python manage.py makemigrations --check --dry-run
+uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
 uv run ruff check .
 uv run pytest
 ```
 
-CI runs the same checks for pull requests and `main`.
+CI runs system checks, migration checks, warning-free OpenAPI validation, Django deployment checks, linting, the full test suite, and a production Docker build for pull requests and `main`.
 
 ## Product direction
 
-The core delivery engine is intentionally provider-agnostic. It can be exposed directly as a SaaS API, placed behind RapidAPI, or reused later as the webhook subsystem for a unified payment-gateway API.
+The core delivery engine is provider-agnostic. It can be exposed directly as a SaaS API, placed behind RapidAPI, or reused as the webhook subsystem for a unified payment-gateway API.
+
+This phase deliberately stops at the commercial API backend boundary. A customer-facing dashboard, billing-provider integration, and platform-specific RapidAPI identity/metering can be layered on top without changing the delivery core.

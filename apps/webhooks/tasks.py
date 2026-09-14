@@ -3,6 +3,7 @@ import hmac
 import json
 import math
 import time
+import uuid
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 
@@ -11,10 +12,12 @@ from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
 from .security import validate_public_webhook_url
+from .usage import record_delivery_attempt, record_terminal_event
 
 RETRYABLE_STATUS_CODES = {408, 409, 425, 429}
 MAX_RETRY_AFTER_SECONDS = 24 * 60 * 60
@@ -24,6 +27,15 @@ def _backoff_seconds(attempt_number: int) -> int:
     schedule = [30, 120, 600, 3600, 21600]
     index = min(max(attempt_number - 1, 0), len(schedule) - 1)
     return schedule[index]
+
+
+def _delivery_lease_seconds() -> int:
+    minimum = math.ceil(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS) + 15
+    return max(settings.WEBHOOK_DELIVERY_LEASE_SECONDS, minimum)
+
+
+def _seconds_until(value: datetime, now: datetime) -> int:
+    return max(1, math.ceil((value - now).total_seconds()))
 
 
 def _is_retryable_status(status_code: int) -> bool:
@@ -51,6 +63,23 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
+def _response_preview(response: httpx.Response) -> str:
+    limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
+    if limit <= 0:
+        return ""
+
+    captured = bytearray()
+    for chunk in response.iter_bytes():
+        remaining = limit - len(captured)
+        if remaining <= 0:
+            break
+        captured.extend(chunk[:remaining])
+        if len(captured) >= limit:
+            break
+
+    return bytes(captured).decode("utf-8", errors="replace")
+
+
 def _event_body(event: Event) -> bytes:
     envelope = {
         "id": str(event.id),
@@ -58,7 +87,12 @@ def _event_body(event: Event) -> bytes:
         "created_at": event.created_at.isoformat(),
         "data": event.payload,
     }
-    return json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode()
+    return json.dumps(
+        envelope,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
 
 
 def _signature(secret: str, timestamp: str, body: bytes) -> str:
@@ -67,81 +101,144 @@ def _signature(secret: str, timestamp: str, body: bytes) -> str:
     return f"v1={digest}"
 
 
+def _fail_without_delivery(event: Event, error: str) -> None:
+    event.status = Event.Status.FAILED
+    event.last_error = error
+    event.next_attempt_at = None
+    event.delivery_lease_id = None
+    event.delivery_lease_until = None
+    event.save(
+        update_fields=[
+            "status",
+            "last_error",
+            "next_attempt_at",
+            "delivery_lease_id",
+            "delivery_lease_until",
+        ]
+    )
+    record_terminal_event(event.endpoint.project_id, delivered=False)
+
+
 @shared_task(bind=True, max_retries=None)
 def deliver_event(self, event_id: str) -> None:
-    countdown = None
+    lease_id = uuid.uuid4()
+    retry_countdown = None
+    attempt_number = None
+    endpoint_url = None
+    project_id = None
+    body = None
+    headers = None
 
-    # Keep the event row locked through the outbound request. This prevents two
-    # workers from normally delivering the same event concurrently. A receiver
-    # must still deduplicate by X-Webhook-Id because at-least-once delivery can
-    # duplicate a request if a worker dies after the remote server accepts it.
+    # Claim a short-lived lease while holding the row lock, then release the
+    # transaction before any network I/O. This avoids holding a DB connection
+    # and row lock for the full outbound HTTP timeout.
     with transaction.atomic():
         event = (
             Event.objects.select_for_update()
-            .select_related("endpoint")
+            .select_related("endpoint__project__account")
             .get(id=event_id)
         )
         if event.status in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return
-        if not event.endpoint.is_active:
-            event.status = Event.Status.FAILED
-            event.last_error = "Endpoint is disabled."
-            event.next_attempt_at = None
-            event.save(update_fields=["status", "last_error", "next_attempt_at"])
+
+        now = timezone.now()
+        if (
+            event.status == Event.Status.PENDING
+            and event.next_attempt_at is not None
+            and event.next_attempt_at > now
+        ):
+            retry_countdown = _seconds_until(event.next_attempt_at, now)
+        elif (
+            event.status == Event.Status.DELIVERING
+            and event.delivery_lease_until is not None
+            and event.delivery_lease_until > now
+        ):
+            retry_countdown = _seconds_until(event.delivery_lease_until, now)
+        elif not event.endpoint.project.account.is_active:
+            _fail_without_delivery(event, "Account is disabled.")
             return
-
-        attempt_number = event.attempt_count + 1
-        max_attempts = settings.WEBHOOK_MAX_ATTEMPTS
-        body = _event_body(event)
-        timestamp = str(int(time.time()))
-        headers = {
-            "Content-Type": "application/json",
-            "User-Agent": "WebhookReliability/0.2",
-            "X-Webhook-Id": str(event.id),
-            "X-Webhook-Event": event.event_type,
-            "X-Webhook-Timestamp": timestamp,
-            "X-Webhook-Signature": _signature(
-                event.endpoint.signing_secret,
-                timestamp,
-                body,
-            ),
-        }
-
-        event.status = Event.Status.DELIVERING
-        event.save(update_fields=["status"])
-
-        started = time.monotonic()
-        status_code = None
-        response_body = ""
-        error = ""
-        retryable = True
-        retry_after = None
-
-        try:
-            validate_public_webhook_url(event.endpoint.url)
-            response = httpx.post(
-                event.endpoint.url,
-                content=body,
-                headers=headers,
-                timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
-                follow_redirects=False,
+        elif not event.endpoint.project.is_active:
+            _fail_without_delivery(event, "Project is disabled.")
+            return
+        elif not event.endpoint.is_active:
+            _fail_without_delivery(event, "Endpoint is disabled.")
+            return
+        else:
+            attempt_number = event.attempt_count + 1
+            body = _event_body(event)
+            timestamp = str(int(time.time()))
+            headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "WebhookReliability/0.2",
+                "X-Webhook-Id": str(event.id),
+                "X-Webhook-Event": event.event_type,
+                "X-Webhook-Timestamp": timestamp,
+                "X-Webhook-Signature": _signature(
+                    event.endpoint.signing_secret,
+                    timestamp,
+                    body,
+                ),
+            }
+            endpoint_url = event.endpoint.url
+            project_id = event.endpoint.project_id
+            event.status = Event.Status.DELIVERING
+            event.next_attempt_at = None
+            event.delivery_lease_id = lease_id
+            event.delivery_lease_until = now + timedelta(seconds=_delivery_lease_seconds())
+            event.save(
+                update_fields=[
+                    "status",
+                    "next_attempt_at",
+                    "delivery_lease_id",
+                    "delivery_lease_until",
+                ]
             )
+
+    if retry_countdown is not None:
+        raise self.retry(countdown=retry_countdown)
+
+    started = time.monotonic()
+    status_code = None
+    response_body = ""
+    error = ""
+    retryable = True
+    retry_after = None
+
+    try:
+        validate_public_webhook_url(endpoint_url)
+        with httpx.stream(
+            "POST",
+            endpoint_url,
+            content=body,
+            headers=headers,
+            timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+            follow_redirects=False,
+        ) as response:
             status_code = response.status_code
-            response_body = response.text[:4000]
+            response_body = _response_preview(response)
             if not 200 <= response.status_code < 300:
                 error = f"Destination returned HTTP {response.status_code}."
                 retryable = _is_retryable_status(response.status_code)
                 if retryable:
                     retry_after = _retry_after_seconds(response)
-        except ValidationError as exc:
-            error = "; ".join(exc.messages)
-            retryable = False
-        except httpx.HTTPError as exc:
-            error = str(exc)
-            retryable = True
+    except ValidationError as exc:
+        error = "; ".join(exc.messages)
+        retryable = False
+    except httpx.HTTPError as exc:
+        error = str(exc)
+        retryable = True
 
-        duration_ms = max(0, int((time.monotonic() - started) * 1000))
-        succeeded = status_code is not None and 200 <= status_code < 300
+    duration_ms = max(0, int((time.monotonic() - started) * 1000))
+    succeeded = status_code is not None and 200 <= status_code < 300
+    countdown = None
+
+    with transaction.atomic():
+        event = Event.objects.select_for_update().get(id=event_id)
+
+        # A newer worker may have reclaimed an expired lease. Never let an old
+        # worker overwrite the newer claimant's state.
+        if event.delivery_lease_id != lease_id:
+            return
 
         DeliveryAttempt.objects.create(
             event=event,
@@ -151,7 +248,10 @@ def deliver_event(self, event_id: str) -> None:
             response_body=response_body,
             error=error,
         )
+        record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
+        event.delivery_lease_id = None
+        event.delivery_lease_until = None
 
         if succeeded:
             event.status = Event.Status.DELIVERED
@@ -165,24 +265,71 @@ def deliver_event(self, event_id: str) -> None:
                     "last_error",
                     "next_attempt_at",
                     "attempt_count",
+                    "delivery_lease_id",
+                    "delivery_lease_until",
                 ]
             )
+            record_terminal_event(project_id, delivered=True)
             return
 
         event.last_error = error or "Webhook delivery failed."
-        if not retryable or attempt_number >= max_attempts:
+        if not retryable or attempt_number >= settings.WEBHOOK_MAX_ATTEMPTS:
             event.status = Event.Status.FAILED
             event.next_attempt_at = None
             event.save(
-                update_fields=["status", "last_error", "next_attempt_at", "attempt_count"]
+                update_fields=[
+                    "status",
+                    "last_error",
+                    "next_attempt_at",
+                    "attempt_count",
+                    "delivery_lease_id",
+                    "delivery_lease_until",
+                ]
             )
+            record_terminal_event(project_id, delivered=False)
             return
 
         countdown = retry_after or _backoff_seconds(attempt_number)
         event.status = Event.Status.PENDING
         event.next_attempt_at = timezone.now() + timedelta(seconds=countdown)
         event.save(
-            update_fields=["status", "last_error", "next_attempt_at", "attempt_count"]
+            update_fields=[
+                "status",
+                "last_error",
+                "next_attempt_at",
+                "attempt_count",
+                "delivery_lease_id",
+                "delivery_lease_until",
+            ]
         )
 
     raise self.retry(countdown=countdown)
+
+
+@shared_task
+def reconcile_delivery_queue() -> int:
+    """Re-enqueue due pending events and stale delivery leases.
+
+    Duplicate task publication is safe because `deliver_event` acquires a
+    database-backed delivery lease before making network calls. This reconciler
+    closes the gap when broker publication is interrupted after an event has
+    already been committed, or when a worker dies and leaves a stale lease.
+    """
+
+    now = timezone.now()
+    due_pending = Q(status=Event.Status.PENDING) & (
+        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+    )
+    stale_delivery = Q(status=Event.Status.DELIVERING) & (
+        Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)
+    )
+    event_ids = list(
+        Event.objects.filter(due_pending | stale_delivery)
+        .order_by("created_at")
+        .values_list("id", flat=True)[: settings.WEBHOOK_RECONCILE_BATCH_SIZE]
+    )
+
+    for event_id in event_ids:
+        deliver_event.delay(str(event_id))
+
+    return len(event_ids)

@@ -1,0 +1,64 @@
+from django.db import models, transaction
+from django.utils import timezone
+from rest_framework.exceptions import APIException
+
+from .models import Project, UsageMonthly
+
+
+class EventQuotaExceeded(APIException):
+    status_code = 429
+    default_code = "EVENT_QUOTA_EXCEEDED"
+
+    def __init__(self, quota: int):
+        super().__init__(
+            {
+                "detail": "The project has reached its monthly event quota.",
+                "code": self.default_code,
+                "quota": quota,
+            }
+        )
+
+
+def current_period_start():
+    return timezone.localdate().replace(day=1)
+
+
+def _get_or_create_usage(project_id) -> UsageMonthly:
+    usage, _ = UsageMonthly.objects.get_or_create(
+        project_id=project_id,
+        period_start=current_period_start(),
+    )
+    return usage
+
+
+@transaction.atomic
+def consume_event_quota(project: Project) -> UsageMonthly:
+    usage, _ = UsageMonthly.objects.select_for_update().get_or_create(
+        project_id=project.id,
+        period_start=current_period_start(),
+    )
+
+    quota = project.monthly_event_quota
+    if quota is not None and usage.events_ingested >= quota:
+        raise EventQuotaExceeded(quota)
+
+    usage.events_ingested += 1
+    usage.save(update_fields=["events_ingested", "updated_at"])
+    return usage
+
+
+def record_delivery_attempt(project_id) -> None:
+    usage = _get_or_create_usage(project_id)
+    UsageMonthly.objects.filter(pk=usage.pk).update(
+        delivery_attempts=models.F("delivery_attempts") + 1
+    )
+
+
+def record_terminal_event(project_id, *, delivered: bool) -> None:
+    usage = _get_or_create_usage(project_id)
+    field = "events_delivered" if delivered else "events_failed"
+    UsageMonthly.objects.filter(pk=usage.pk).update(**{field: models.F(field) + 1})
+
+
+def get_current_usage(project: Project) -> UsageMonthly:
+    return _get_or_create_usage(project.id)

@@ -1,5 +1,9 @@
+import uuid
+
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListCreateAPIView, RetrieveAPIView, RetrieveUpdateAPIView
@@ -9,20 +13,35 @@ from rest_framework.views import APIView
 
 from .models import Endpoint, Event, generate_signing_secret
 from .serializers import (
+    DeliveryStatsSerializer,
     EndpointCreateSerializer,
+    EndpointSecretRotationSerializer,
     EndpointSerializer,
     EventCreateSerializer,
+    EventListSerializer,
     EventSerializer,
     ProjectSerializer,
+    UsageMonthlySerializer,
 )
 from .tasks import deliver_event
+from .usage import consume_event_quota, get_current_usage
 
 
 class ProjectDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=ProjectSerializer)
     def get(self, request):
         return Response(ProjectSerializer(request.auth.project).data)
+
+
+class UsageView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=UsageMonthlySerializer)
+    def get(self, request):
+        usage = get_current_usage(request.auth.project)
+        return Response(UsageMonthlySerializer(usage).data)
 
 
 class EndpointListCreateView(ListCreateAPIView):
@@ -53,6 +72,7 @@ class EndpointDetailView(RetrieveUpdateAPIView):
 class EndpointRotateSecretView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses=EndpointSecretRotationSerializer)
     def post(self, request, id):
         endpoint = get_object_or_404(
             Endpoint,
@@ -69,14 +89,36 @@ class EndpointRotateSecretView(APIView):
         )
 
 
+@extend_schema_view(
+    get=extend_schema(
+        parameters=[
+            OpenApiParameter("status", str, description="Filter by event status."),
+            OpenApiParameter("event_type", str, description="Filter by exact event type."),
+            OpenApiParameter(
+                "endpoint",
+                OpenApiTypes.UUID,
+                description="Filter by endpoint UUID.",
+            ),
+        ]
+    ),
+    post=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "Idempotency-Key",
+                str,
+                location=OpenApiParameter.HEADER,
+                required=False,
+                description="Deduplicates event ingestion for an endpoint.",
+            )
+        ]
+    ),
+)
 class EventListView(ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = (
-            Event.objects.select_related("endpoint", "replayed_from")
-            .prefetch_related("attempts")
-            .filter(endpoint__project=self.request.auth.project)
+        queryset = Event.objects.select_related("endpoint", "replayed_from").filter(
+            endpoint__project=self.request.auth.project
         )
 
         event_status = self.request.query_params.get("status")
@@ -92,14 +134,18 @@ class EventListView(ListCreateAPIView):
 
         endpoint_id = self.request.query_params.get("endpoint")
         if endpoint_id:
-            queryset = queryset.filter(endpoint_id=endpoint_id)
+            try:
+                endpoint_uuid = uuid.UUID(endpoint_id)
+            except (ValueError, AttributeError) as exc:
+                raise ValidationError({"endpoint": "Invalid endpoint UUID."}) from exc
+            queryset = queryset.filter(endpoint_id=endpoint_uuid)
 
         return queryset
 
     def get_serializer_class(self):
         if self.request.method == "POST":
             return EventCreateSerializer
-        return EventSerializer
+        return EventListSerializer
 
     def create(self, request, *args, **kwargs):
         serializer = EventCreateSerializer(
@@ -142,7 +188,11 @@ class EventListView(ListCreateAPIView):
                 created = True
 
             if created:
-                transaction.on_commit(lambda: deliver_event.delay(str(event.id)))
+                consume_event_quota(request.auth.project)
+                transaction.on_commit(
+                    lambda: deliver_event.delay(str(event.id)),
+                    robust=True,
+                )
 
         output = EventSerializer(event, context={"request": request})
         return Response(
@@ -167,6 +217,7 @@ class EventDetailView(RetrieveAPIView):
 class EventReplayView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(request=None, responses={201: EventSerializer})
     def post(self, request, id):
         source = get_object_or_404(
             Event.objects.select_related("endpoint"),
@@ -183,13 +234,17 @@ class EventReplayView(APIView):
             )
 
         with transaction.atomic():
+            consume_event_quota(request.auth.project)
             replay = Event.objects.create(
                 endpoint=source.endpoint,
                 replayed_from=source,
                 event_type=source.event_type,
                 payload=source.payload,
             )
-            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)))
+            transaction.on_commit(
+                lambda: deliver_event.delay(str(replay.id)),
+                robust=True,
+            )
 
         return Response(
             EventSerializer(replay, context={"request": request}).data,
@@ -200,6 +255,7 @@ class EventReplayView(APIView):
 class DeliveryStatsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses=DeliveryStatsSerializer)
     def get(self, request):
         events = Event.objects.filter(endpoint__project=request.auth.project)
         total = events.count()

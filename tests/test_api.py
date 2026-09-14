@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 
 class WebhookAPITests(APITestCase):
@@ -94,6 +94,7 @@ class WebhookAPITests(APITestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(first.data["id"], second.data["id"])
         self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
         delay.assert_called_once_with(first.data["id"])
 
     @patch("apps.webhooks.views.deliver_event.delay")
@@ -130,7 +131,70 @@ class WebhookAPITests(APITestCase):
         self.assertEqual(second.status_code, 409)
         self.assertEqual(second.data["code"], "IDEMPOTENCY_KEY_CONFLICT")
         self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
         delay.assert_called_once()
+
+    @patch("apps.webhooks.views.deliver_event.delay")
+    def test_monthly_quota_blocks_new_event_but_not_idempotent_replay(self, delay):
+        self.project.monthly_event_quota = 1
+        self.project.save(update_fields=["monthly_event_quota"])
+        body = {
+            "endpoint": str(self.endpoint.id),
+            "event_type": "payment.completed",
+            "payload": {"payment_id": "pay_123"},
+        }
+
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.client.post(
+                "/api/v1/events/",
+                body,
+                format="json",
+                HTTP_IDEMPOTENCY_KEY="quota-1",
+                **self.auth,
+            )
+
+        blocked = self.client.post(
+            "/api/v1/events/",
+            {**body, "payload": {"payment_id": "pay_456"}},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="quota-2",
+            **self.auth,
+        )
+        duplicate = self.client.post(
+            "/api/v1/events/",
+            body,
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="quota-1",
+            **self.auth,
+        )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(str(blocked.data["code"]), "EVENT_QUOTA_EXCEEDED")
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.data["id"], first.data["id"])
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
+        delay.assert_called_once()
+
+    def test_usage_endpoint_returns_current_period(self):
+        self.project.monthly_event_quota = 100
+        self.project.save(update_fields=["monthly_event_quota"])
+        UsageMonthly.objects.create(
+            project=self.project,
+            period_start="2026-09-01",
+            events_ingested=25,
+            delivery_attempts=30,
+            events_delivered=20,
+            events_failed=2,
+        )
+
+        response = self.client.get("/api/v1/usage/", **self.auth)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["events_ingested"], 25)
+        self.assertEqual(response.data["event_quota"], 100)
+        self.assertEqual(response.data["events_remaining"], 75)
 
     def test_cannot_send_to_another_projects_endpoint(self):
         response = self.client.post(
@@ -224,6 +288,7 @@ class WebhookAPITests(APITestCase):
         replay = Event.objects.get(id=response.data["id"])
         self.assertEqual(replay.replayed_from, source)
         self.assertEqual(replay.payload, source.payload)
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 1)
         delay.assert_called_once_with(str(replay.id))
 
     def test_pending_event_cannot_be_replayed(self):

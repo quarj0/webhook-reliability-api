@@ -3,7 +3,7 @@ import json
 from django.conf import settings
 from rest_framework import serializers
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .security import validate_public_webhook_url
 
 
@@ -18,7 +18,39 @@ class ProjectSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Project
-        fields = ["id", "name", "slug", "is_active", "account", "created_at"]
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "is_active",
+            "monthly_event_quota",
+            "account",
+            "created_at",
+        ]
+
+
+class UsageMonthlySerializer(serializers.ModelSerializer):
+    event_quota = serializers.IntegerField(source="project.monthly_event_quota", allow_null=True)
+    events_remaining = serializers.SerializerMethodField()
+
+    class Meta:
+        model = UsageMonthly
+        fields = [
+            "period_start",
+            "events_ingested",
+            "delivery_attempts",
+            "events_delivered",
+            "events_failed",
+            "event_quota",
+            "events_remaining",
+            "updated_at",
+        ]
+
+    def get_events_remaining(self, obj: UsageMonthly) -> int | None:
+        quota = obj.project.monthly_event_quota
+        if quota is None:
+            return None
+        return max(quota - obj.events_ingested, 0)
 
 
 class EndpointSerializer(serializers.ModelSerializer):
@@ -45,6 +77,11 @@ class EndpointCreateSerializer(EndpointSerializer):
         read_only_fields = [*EndpointSerializer.Meta.read_only_fields, "signing_secret"]
 
 
+class EndpointSecretRotationSerializer(serializers.Serializer):
+    endpoint = serializers.UUIDField()
+    signing_secret = serializers.CharField()
+
+
 class DeliveryAttemptSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryAttempt
@@ -55,6 +92,24 @@ class DeliveryAttemptSerializer(serializers.ModelSerializer):
             "response_body",
             "error",
             "created_at",
+        ]
+
+
+class EventListSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Event
+        fields = [
+            "id",
+            "endpoint",
+            "replayed_from",
+            "event_type",
+            "idempotency_key",
+            "status",
+            "attempt_count",
+            "last_error",
+            "next_attempt_at",
+            "created_at",
+            "delivered_at",
         ]
 
 
@@ -120,3 +175,16 @@ class EventCreateSerializer(serializers.ModelSerializer):
                 f"Payload exceeds {settings.WEBHOOK_MAX_PAYLOAD_BYTES} bytes."
             )
         return value
+
+
+class DeliveryStatsEventsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    delivered = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    success_rate = serializers.FloatField()
+
+
+class DeliveryStatsSerializer(serializers.Serializer):
+    project = serializers.UUIDField()
+    events = DeliveryStatsEventsSerializer()

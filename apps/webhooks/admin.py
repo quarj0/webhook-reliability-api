@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 
 
 @admin.register(Account)
@@ -13,7 +13,14 @@ class AccountAdmin(admin.ModelAdmin):
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "account", "slug", "is_active", "created_at")
+    list_display = (
+        "name",
+        "account",
+        "slug",
+        "monthly_event_quota",
+        "is_active",
+        "created_at",
+    )
     list_filter = ("is_active", "account")
     search_fields = ("name", "slug", "account__name")
     readonly_fields = ("id", "created_at", "updated_at")
@@ -51,6 +58,9 @@ class APIKeyAdmin(admin.ModelAdmin):
     def has_add_permission(self, request):
         return False
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(Endpoint)
 class EndpointAdmin(admin.ModelAdmin):
@@ -73,6 +83,9 @@ class DeliveryAttemptInline(admin.TabularInline):
         "created_at",
     )
 
+    def has_add_permission(self, request, obj=None):
+        return False
+
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
@@ -87,15 +100,27 @@ class EventAdmin(admin.ModelAdmin):
     search_fields = ("id", "event_type", "idempotency_key", "endpoint__project__name")
     readonly_fields = (
         "id",
+        "endpoint",
         "replayed_from",
+        "event_type",
+        "payload",
+        "idempotency_key",
         "status",
         "attempt_count",
         "last_error",
         "next_attempt_at",
+        "delivery_lease_id",
+        "delivery_lease_until",
         "created_at",
         "delivered_at",
     )
     inlines = [DeliveryAttemptInline]
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(DeliveryAttempt)
@@ -110,3 +135,38 @@ class DeliveryAttemptAdmin(admin.ModelAdmin):
         "error",
         "created_at",
     )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(UsageMonthly)
+class UsageMonthlyAdmin(admin.ModelAdmin):
+    list_display = (
+        "project",
+        "period_start",
+        "events_ingested",
+        "delivery_attempts",
+        "events_delivered",
+        "events_failed",
+    )
+    list_filter = ("period_start", "project__account")
+    search_fields = ("project__name", "project__account__name")
+    readonly_fields = (
+        "project",
+        "period_start",
+        "events_ingested",
+        "delivery_attempts",
+        "events_delivered",
+        "events_failed",
+        "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
