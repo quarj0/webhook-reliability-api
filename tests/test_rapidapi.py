@@ -10,7 +10,6 @@ from apps.controlplane.models import (
 )
 from apps.webhooks.models import Endpoint, Event
 
-
 RAPID_SETTINGS = {
     "RAPIDAPI_ENABLED": True,
     "RAPIDAPI_PROXY_SECRET": "rapidapi-proxy-secret-that-is-long-enough-for-tests",
