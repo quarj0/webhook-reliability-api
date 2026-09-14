@@ -1,0 +1,176 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.utils.text import slugify
+from rest_framework import serializers
+
+from apps.webhooks.models import APIKey, Project
+from apps.webhooks.serializers import UsageMonthlySerializer
+
+from .models import AccountMembership, ControlToken, ProjectSubscription
+
+User = get_user_model()
+
+
+class RegistrationSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    account_name = serializers.CharField(max_length=120)
+    project_name = serializers.CharField(max_length=120, default="Production")
+
+    def validate_email(self, value: str) -> str:
+        email = User.objects.normalize_email(value).lower()
+        if User.objects.filter(username__iexact=email).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return email
+
+    def validate_password(self, value: str) -> str:
+        validate_password(value)
+        return value
+
+    def validate_account_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Account name is required.")
+        return value
+
+    def validate_project_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Project name is required.")
+        return value
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, trim_whitespace=False)
+
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "email", "first_name", "last_name"]
+
+
+class AccountMembershipSerializer(serializers.ModelSerializer):
+    account_id = serializers.UUIDField(source="account.id", read_only=True)
+    account_name = serializers.CharField(source="account.name", read_only=True)
+    account_slug = serializers.CharField(source="account.slug", read_only=True)
+
+    class Meta:
+        model = AccountMembership
+        fields = [
+            "id",
+            "account_id",
+            "account_name",
+            "account_slug",
+            "role",
+            "created_at",
+        ]
+
+
+class ControlTokenSerializer(serializers.ModelSerializer):
+    masked_token = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = ControlToken
+        fields = ["id", "name", "masked_token", "expires_at", "last_used_at", "created_at"]
+
+
+class AuthTokenResponseSerializer(serializers.Serializer):
+    token = serializers.CharField()
+    expires_at = serializers.DateTimeField()
+    user = UserSerializer()
+
+
+class ProjectSubscriptionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProjectSubscription
+        fields = [
+            "provider",
+            "plan_code",
+            "status",
+            "current_period_end",
+            "updated_at",
+        ]
+
+
+class ControlProjectSerializer(serializers.ModelSerializer):
+    account_id = serializers.UUIDField(source="account.id", read_only=True)
+    account_name = serializers.CharField(source="account.name", read_only=True)
+    role = serializers.SerializerMethodField()
+    subscription = ProjectSubscriptionSerializer(read_only=True)
+
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "name",
+            "slug",
+            "is_active",
+            "monthly_event_quota",
+            "account_id",
+            "account_name",
+            "role",
+            "subscription",
+            "created_at",
+        ]
+
+    def get_role(self, obj: Project) -> str | None:
+        role_map = self.context.get("role_map", {})
+        return role_map.get(str(obj.account_id))
+
+
+class ProjectCreateSerializer(serializers.Serializer):
+    account_id = serializers.UUIDField()
+    name = serializers.CharField(max_length=120)
+    slug = serializers.SlugField(max_length=80, required=False, allow_blank=True)
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Project name is required.")
+        return value
+
+    def validate(self, attrs):
+        requested_slug = attrs.get("slug", "").strip()
+        attrs["slug"] = requested_slug or slugify(attrs["name"])[:80] or "project"
+        return attrs
+
+
+class ControlAPIKeySerializer(serializers.ModelSerializer):
+    masked_key = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = APIKey
+        fields = [
+            "id",
+            "name",
+            "masked_key",
+            "is_active",
+            "expires_at",
+            "last_used_at",
+            "revoked_at",
+            "created_at",
+        ]
+
+
+class APIKeyIssueSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+    expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("API key name is required.")
+        return value
+
+
+class APIKeyIssuedResponseSerializer(serializers.Serializer):
+    api_key = ControlAPIKeySerializer()
+    key = serializers.CharField()
+
+
+class ProjectUsageResponseSerializer(serializers.Serializer):
+    current = UsageMonthlySerializer()
+    history = UsageMonthlySerializer(many=True)
+    subscription = ProjectSubscriptionSerializer(allow_null=True)
