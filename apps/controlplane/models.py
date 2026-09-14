@@ -74,7 +74,7 @@ class ControlToken(models.Model):
         ]
 
     @classmethod
-    def issue(cls, *, user, name: str, expires_at) -> tuple["ControlToken", str]:
+    def issue(cls, *, user, name: str, expires_at) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
             user=user,
