@@ -1,4 +1,4 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.test import TestCase
 
@@ -30,19 +30,23 @@ class GeventWorkerDatabaseTests(TestCase):
         close_connection,
         validate_url,
     ):
-        response = type(
-            "Response",
-            (),
-            {
-                "status_code": 200,
-                "headers": {},
-                "iter_bytes": lambda self: iter([b"ok"]),
-            },
-        )()
-        stream.return_value.__enter__.return_value = response
+        order = []
+        response = Mock(status_code=200, headers={})
+        response.iter_bytes.return_value = [b"ok"]
+        context = Mock()
+        context.__enter__ = Mock(return_value=response)
+        context.__exit__ = Mock(return_value=False)
+
+        close_connection.side_effect = lambda: order.append("db-close")
+
+        def open_stream(*args, **kwargs):
+            order.append("http")
+            return context
+
+        stream.side_effect = open_stream
 
         deliver_event.run(str(self.event.id))
 
         close_connection.assert_called_once_with()
-        self.assertLess(close_connection.call_time if hasattr(close_connection, "call_time") else 0, 1)
         stream.assert_called_once()
+        self.assertEqual(order[:2], ["db-close", "http"])
