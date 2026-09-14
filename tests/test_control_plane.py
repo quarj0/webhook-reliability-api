@@ -1,4 +1,7 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError
 from rest_framework.test import APITestCase
 
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
@@ -10,12 +13,12 @@ User = get_user_model()
 class ControlPlaneTests(APITestCase):
     password = "S3cure!LongPassphrase-2048"
 
-    def register(self, email="owner@example.com"):
+    def register(self, email="owner@example.com", password=None):
         return self.client.post(
             "/control/v1/auth/register/",
             {
                 "email": email,
-                "password": self.password,
+                "password": password or self.password,
                 "account_name": "Acme Webhooks",
                 "project_name": "Production",
             },
@@ -152,3 +155,62 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(first.status_code, 201)
         self.assertEqual(second.status_code, 400)
         self.assertIn("email", second.data)
+
+    def test_registration_password_is_validated_against_pending_user(self):
+        email = "similar-password-owner@example.com"
+        response = self.register(email=email, password=email)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("password", response.data)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_registration_email_is_bounded_by_username_column(self):
+        email = f"{'a' * 140}@example.com"
+        response = self.register(email=email)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data)
+        self.assertEqual(User.objects.count(), 0)
+
+    def test_registration_integrity_race_returns_validation_error(self):
+        with patch.object(User.objects, "create_user", side_effect=IntegrityError):
+            response = self.register()
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data)
+
+    def test_project_slug_integrity_race_returns_validation_error(self):
+        registration = self.register()
+        project = Project.objects.get()
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
+
+        with patch.object(Project.objects, "create", side_effect=IntegrityError):
+            response = self.client.post(
+                "/control/v1/projects/",
+                {
+                    "account_id": str(project.account_id),
+                    "name": "Secondary",
+                    "slug": "secondary",
+                },
+                format="json",
+                **auth,
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("slug", response.data)
+
+    def test_inactive_projects_and_accounts_cannot_be_accessed_directly(self):
+        registration = self.register()
+        project = Project.objects.select_related("account").get()
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
+        detail_url = f"/control/v1/projects/{project.id}/"
+
+        project.is_active = False
+        project.save(update_fields=["is_active"])
+        self.assertEqual(self.client.get(detail_url, **auth).status_code, 404)
+
+        project.is_active = True
+        project.save(update_fields=["is_active"])
+        project.account.is_active = False
+        project.account.save(update_fields=["is_active"])
+        self.assertEqual(self.client.get(detail_url, **auth).status_code, 404)
