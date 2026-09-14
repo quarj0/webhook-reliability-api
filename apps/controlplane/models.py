@@ -42,7 +42,7 @@ class AccountMembership(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["account", "user"],
-                name="uniq_control_membership_account_user",
+                name="uniq_ctl_member_account_user",
             )
         ]
 
@@ -195,11 +195,11 @@ class ExternalConsumerIdentity(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["provider", "external_id"],
-                name="uniq_ctl_external_provider_id",
+                name="uniq_ctl_ext_provider_id",
             ),
             models.UniqueConstraint(
                 fields=["provider", "project"],
-                name="uniq_ctl_external_provider_project",
+                name="uniq_ctl_ext_provider_proj",
             ),
         ]
         indexes = [
