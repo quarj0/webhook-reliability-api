@@ -3,7 +3,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.contrib.auth import authenticate, get_user_model
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.text import slugify
@@ -71,11 +71,18 @@ class RegisterView(APIView):
         data = serializer.validated_data
 
         with transaction.atomic():
-            user = User.objects.create_user(
-                username=data["email"],
-                email=data["email"],
-                password=data["password"],
-            )
+            try:
+                with transaction.atomic():
+                    user = User.objects.create_user(
+                        username=data["email"],
+                        email=data["email"],
+                        password=data["password"],
+                    )
+            except IntegrityError as exc:
+                raise ValidationError(
+                    {"email": "An account with this email already exists."}
+                ) from exc
+
             account = Account.objects.create(
                 name=data["account_name"],
                 slug=_account_slug(data["account_name"]),
@@ -196,12 +203,19 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             raise ValidationError({"slug": "A project with this slug already exists."})
 
         with transaction.atomic():
-            project = Project.objects.create(
-                account=membership.account,
-                name=data["name"],
-                slug=data["slug"],
-                monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-            )
+            try:
+                with transaction.atomic():
+                    project = Project.objects.create(
+                        account=membership.account,
+                        name=data["name"],
+                        slug=data["slug"],
+                        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+                    )
+            except IntegrityError as exc:
+                raise ValidationError(
+                    {"slug": "A project with this slug already exists."}
+                ) from exc
+
             ProjectSubscription.objects.create(
                 project=project,
                 provider=ProjectSubscription.Provider.DIRECT,
