@@ -3,7 +3,7 @@ import json
 from django.conf import settings
 from rest_framework import serializers
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .security import validate_public_webhook_url
 
 
@@ -155,10 +155,11 @@ class EventCreateSerializer(serializers.ModelSerializer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         request = self.context.get("request")
-        api_key = getattr(request, "auth", None) if request is not None else None
-        if isinstance(api_key, APIKey):
+        auth = getattr(request, "auth", None) if request is not None else None
+        project = getattr(auth, "project", None)
+        if project is not None:
             self.fields["endpoint"].queryset = Endpoint.objects.filter(
-                project=api_key.project,
+                project=project,
                 is_active=True,
             )
         else:

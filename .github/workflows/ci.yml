@@ -58,6 +58,9 @@ jobs:
           CELERY_RESULT_BACKEND: "redis://localhost:6379/1"
         run: uv run python manage.py check --deploy --fail-level WARNING
 
+      - name: Verify gevent runtime
+        run: uv run python -c "import gevent; print(gevent.__version__)"
+
       - name: Lint
         run: uv run ruff check .
 

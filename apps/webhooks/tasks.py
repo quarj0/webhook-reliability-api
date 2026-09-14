@@ -11,7 +11,7 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -101,6 +101,20 @@ def _signature(secret: str, timestamp: str, body: bytes) -> str:
     return f"v1={digest}"
 
 
+def _release_database_connection_before_network_wait() -> None:
+    """Drop the current task's idle DB connection before external I/O.
+
+    Celery's gevent pool monkey-patches thread-local state so Django's default
+    connection wrapper is greenlet-local. In normal worker execution the lease
+    transaction has completed here, so it is safe to close the connection and
+    reconnect for the result write. The guard keeps Django TestCase's outer
+    transaction intact and protects callers that intentionally wrap the task.
+    """
+
+    if not connection.in_atomic_block:
+        connection.close()
+
+
 def _fail_without_delivery(event: Event, error: str) -> None:
     event.status = Event.Status.FAILED
     event.last_error = error
@@ -130,7 +144,7 @@ def deliver_event(self, event_id: str) -> None:
     headers = None
 
     # Claim a short-lived lease while holding the row lock, then release the
-    # transaction before any network I/O. This avoids holding a DB connection
+    # transaction before any network I/O. This avoids holding a DB transaction
     # and row lock for the full outbound HTTP timeout.
     with transaction.atomic():
         event = (
@@ -169,7 +183,7 @@ def deliver_event(self, event_id: str) -> None:
             timestamp = str(int(time.time()))
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "WebhookReliability/0.2",
+                "User-Agent": "WebhookReliability/0.3",
                 "X-Webhook-Id": str(event.id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
@@ -193,6 +207,11 @@ def deliver_event(self, event_id: str) -> None:
                     "delivery_lease_until",
                 ]
             )
+
+    # A greenlet can now spend seconds waiting on a remote server. Avoid
+    # retaining a Neon connection during that wait. The result-write below
+    # obtains a fresh connection.
+    _release_database_connection_before_network_wait()
 
     if retry_countdown is not None:
         raise self.retry(countdown=retry_countdown)

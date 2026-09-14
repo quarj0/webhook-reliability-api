@@ -21,6 +21,19 @@ def env_bool(name: str, default: bool = False) -> bool:
     raise ImproperlyConfigured(f"{name} must be a boolean value.")
 
 
+def env_optional_int(name: str, default: int | None = None) -> int | None:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} must be an integer or blank.") from exc
+    if parsed < 0:
+        raise ImproperlyConfigured(f"{name} cannot be negative.")
+    return parsed
+
+
 DEBUG = env_bool("DJANGO_DEBUG", True)
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
@@ -54,6 +67,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "apps.webhooks",
+    "apps.controlplane",
 ]
 
 MIDDLEWARE = [
@@ -149,7 +163,12 @@ elif DEBUG:
 else:
     raise ImproperlyConfigured("CACHE_URL is required when DJANGO_DEBUG=0.")
 
-AUTH_PASSWORD_VALIDATORS = []
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+]
 LANGUAGE_CODE = "en-us"
 TIME_ZONE = "UTC"
 USE_I18N = True
@@ -184,9 +203,24 @@ REST_FRAMEWORK = {
 SPECTACULAR_SETTINGS = {
     "TITLE": "Webhook Reliability API",
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
-    "VERSION": "0.2.0",
+    "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
+    "ENUM_NAME_OVERRIDES": {
+        "WebhookEventStatusEnum": [
+            ("pending", "Pending"),
+            ("delivering", "Delivering"),
+            ("delivered", "Delivered"),
+            ("failed", "Failed"),
+        ],
+        "SubscriptionStatusEnum": [
+            ("active", "Active"),
+            ("trialing", "Trialing"),
+            ("past_due", "Past due"),
+            ("cancelled", "Cancelled"),
+            ("inactive", "Inactive"),
+        ],
+    },
 }
 
 broker_url = os.getenv("CELERY_BROKER_URL")
@@ -206,6 +240,7 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
+CELERY_WORKER_PREFETCH_MULTIPLIER = int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
 
 WEBHOOK_MAX_ATTEMPTS = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "6"))
 WEBHOOK_REQUEST_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_REQUEST_TIMEOUT_SECONDS", "10"))
@@ -215,6 +250,23 @@ WEBHOOK_MAX_RESPONSE_BODY_BYTES = int(os.getenv("WEBHOOK_MAX_RESPONSE_BODY_BYTES
 WEBHOOK_EVENT_RETENTION_DAYS = int(os.getenv("WEBHOOK_EVENT_RETENTION_DAYS", "30"))
 WEBHOOK_RECONCILE_INTERVAL_SECONDS = int(os.getenv("WEBHOOK_RECONCILE_INTERVAL_SECONDS", "60"))
 WEBHOOK_RECONCILE_BATCH_SIZE = int(os.getenv("WEBHOOK_RECONCILE_BATCH_SIZE", "500"))
+
+CONTROL_TOKEN_TTL_HOURS = int(os.getenv("CONTROL_TOKEN_TTL_HOURS", "720"))
+CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
+CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = int(
+    os.getenv("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", "90")
+)
+CONTROL_AUTH_RATE = os.getenv("CONTROL_AUTH_RATE", "20/hour")
+
+RAPIDAPI_ENABLED = env_bool("RAPIDAPI_ENABLED", False)
+RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
+RAPIDAPI_PLAN_EVENT_QUOTAS = {
+    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
+    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
+    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
+    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
+    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
+}
 
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
@@ -232,6 +284,16 @@ if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10.")
 if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
+if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
+    raise ImproperlyConfigured("CELERY_WORKER_PREFETCH_MULTIPLIER must be at least 1.")
+if CONTROL_TOKEN_TTL_HOURS < 1:
+    raise ImproperlyConfigured("CONTROL_TOKEN_TTL_HOURS must be at least 1.")
+if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
+    raise ImproperlyConfigured("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative.")
+if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
+    raise ImproperlyConfigured(
+        "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
+    )
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {

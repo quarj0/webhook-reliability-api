@@ -1,0 +1,210 @@
+import hashlib
+import hmac
+import secrets
+import uuid
+
+from django.conf import settings
+from django.db import models
+from django.utils import timezone
+
+from apps.webhooks.models import Account, Project
+
+
+def generate_control_token_material() -> tuple[str, str, str]:
+    prefix = secrets.token_hex(8)
+    secret = secrets.token_urlsafe(32)
+    raw_token = f"whrctl_{prefix}_{secret}"
+    digest = hashlib.sha256(raw_token.encode()).hexdigest()
+    return raw_token, prefix, digest
+
+
+class AccountMembership(models.Model):
+    class Role(models.TextChoices):
+        OWNER = "owner", "Owner"
+        ADMIN = "admin", "Admin"
+        DEVELOPER = "developer", "Developer"
+        VIEWER = "viewer", "Viewer"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="memberships")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="webhook_account_memberships",
+    )
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.VIEWER)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["account__name", "user__username"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "user"],
+                name="uniq_ctl_member_account_user",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.user} @ {self.account} ({self.role})"
+
+
+class ControlToken(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="webhook_control_tokens",
+    )
+    name = models.CharField(max_length=120, default="Dashboard session")
+    prefix = models.CharField(max_length=16, unique=True, editable=False)
+    token_hash = models.CharField(max_length=64, unique=True, editable=False)
+    last_four = models.CharField(max_length=4, editable=False)
+    is_active = models.BooleanField(default=True)
+    expires_at = models.DateTimeField()
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "created_at"], name="ctl_token_user_created_idx"),
+        ]
+
+    @classmethod
+    def issue(cls, *, user, name: str, expires_at) -> tuple[ControlToken, str]:
+        raw_token, prefix, digest = generate_control_token_material()
+        token = cls.objects.create(
+            user=user,
+            name=name,
+            prefix=prefix,
+            token_hash=digest,
+            last_four=raw_token[-4:],
+            expires_at=expires_at,
+        )
+        return token, raw_token
+
+    def matches(self, raw_token: str) -> bool:
+        digest = hashlib.sha256(raw_token.encode()).hexdigest()
+        return hmac.compare_digest(digest, self.token_hash)
+
+    def is_usable(self) -> bool:
+        if not self.is_active or self.revoked_at is not None:
+            return False
+        if self.expires_at <= timezone.now():
+            return False
+        return self.user.is_active
+
+    @property
+    def masked_token(self) -> str:
+        return f"whrctl_{self.prefix}_...{self.last_four}"
+
+    def revoke(self) -> None:
+        self.is_active = False
+        self.revoked_at = timezone.now()
+        self.save(update_fields=["is_active", "revoked_at"])
+
+    def __str__(self) -> str:
+        return f"{self.user} / {self.name} ({self.masked_token})"
+
+
+class ProjectSubscription(models.Model):
+    class Provider(models.TextChoices):
+        DIRECT = "direct", "Direct"
+        RAPIDAPI = "rapidapi", "RapidAPI"
+        MANUAL = "manual", "Manual"
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Active"
+        TRIALING = "trialing", "Trialing"
+        PAST_DUE = "past_due", "Past due"
+        CANCELLED = "cancelled", "Cancelled"
+        INACTIVE = "inactive", "Inactive"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.OneToOneField(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="subscription",
+    )
+    provider = models.CharField(max_length=20, choices=Provider.choices)
+    plan_code = models.CharField(max_length=80)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
+    external_customer_id = models.CharField(max_length=255, blank=True)
+    external_subscription_id = models.CharField(max_length=255, blank=True)
+    current_period_end = models.DateTimeField(null=True, blank=True)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(fields=["provider", "plan_code"], name="ctl_sub_provider_plan_idx"),
+            models.Index(fields=["status", "updated_at"], name="ctl_sub_status_updated_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.project} / {self.provider}:{self.plan_code} [{self.status}]"
+
+
+class SubscriptionEvent(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    subscription = models.ForeignKey(
+        ProjectSubscription,
+        on_delete=models.CASCADE,
+        related_name="events",
+    )
+    event_type = models.CharField(max_length=120)
+    payload = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["subscription", "created_at"],
+                name="ctl_sub_event_created_idx",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.subscription_id} / {self.event_type}"
+
+
+class ExternalConsumerIdentity(models.Model):
+    class Provider(models.TextChoices):
+        RAPIDAPI = "rapidapi", "RapidAPI"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=20, choices=Provider.choices)
+    external_id = models.CharField(max_length=255)
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="external_consumer_identities",
+    )
+    metadata = models.JSONField(default=dict, blank=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["provider", "external_id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "external_id"],
+                name="uniq_ctl_ext_provider_id",
+            ),
+            models.UniqueConstraint(
+                fields=["provider", "project"],
+                name="uniq_ctl_ext_provider_proj",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["provider", "last_seen_at"], name="ctl_ext_provider_seen_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.provider}:{self.external_id} -> {self.project}"
