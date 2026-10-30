@@ -44,12 +44,12 @@ class DocumentationTests(SimpleTestCase):
 
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
-        self.assertEqual(len(catalog["endpoints"]), 35)
+        self.assertEqual(len(catalog["endpoints"]), 39)
         groups = {entry["group"] for entry in catalog["endpoints"]}
         self.assertEqual(groups, {"control", "webhook", "ingress"})
         self.assertEqual(
             len({(entry["method"], entry["path"]) for entry in catalog["endpoints"]}),
-            35,
+            39,
         )
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=False)
@@ -64,6 +64,8 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "One URL. Multiple destinations.")
         self.assertContains(response, "/api/v1/sources/")
         self.assertContains(response, "Trusted reference")
+        self.assertContains(response, "Register an application reference")
+        self.assertContains(response, "REGISTRATION_KEY")
         self.assertNotContains(response, "Swagger UI")
 
     def test_provider_enum_names_match_model_choice_sets(self):
