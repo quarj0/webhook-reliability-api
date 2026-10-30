@@ -156,6 +156,46 @@
               <div class="list-item"><span class="item-icon">↳</span><div class="item-main"><strong>{{ binding.reference }}</strong><span>{{ binding.source.name }} → {{ binding.endpoint.name }}</span></div></div>
             {% empty %}<p class="muted">No reference bindings yet.</p>{% endfor %}</section>
           </div>
+          {% if can_write and ready_endpoints and sources %}
+          <details class="routing-advanced scoped-key-setup">
+            <summary>Connect multiple independent apps securely</summary>
+            <p>Give each app its own limited registration key. It can register
+              references only for the chosen destination; never share your main API key.</p>
+            <form method="post" action="{% url 'console-reg-key-create' %}" class="card-form">
+              {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+              <div class="connection-fields">
+                <label><span>Incoming source</span><select name="source_id" required>
+                  {% for source in sources %}{% if source.routing == "reference" %}
+                    <option value="{{ source.id }}">{{ source.name }}</option>
+                  {% endif %}{% endfor %}
+                </select></label>
+                <label><span>Receiving application</span><select name="endpoint_id" required>
+                  {% for endpoint in ready_endpoints %}
+                    <option value="{{ endpoint.id }}">{{ endpoint.name }}</option>
+                  {% endfor %}
+                </select></label>
+              </div>
+              <label><span>Key name</span><input name="name" maxlength="120"
+                placeholder="VoteEasy production / Marketlift / Idovra" required></label>
+              <button class="action-button" type="submit">Create limited key <span>→</span></button>
+            </form>
+            {% for key in reference_keys %}
+              <div class="list-item"><span class="item-icon">⌘</span>
+                <div class="item-main"><strong>{{ key.name }}</strong>
+                  <span>{{ key.source.name }} → {{ key.endpoint.name }}</span>
+                  <small><code>{{ key.masked_key }}</code> · expires {{ key.expires_at|date:"M j, Y" }}</small>
+                </div>
+                {% if key.is_active %}
+                <form method="post" action="{% url 'console-reg-key-revoke' %}">
+                  {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                  <input type="hidden" name="key_id" value="{{ key.id }}">
+                  <button type="submit" class="copy-btn">Revoke</button>
+                </form>
+                {% else %}<span class="muted">Revoked</span>{% endif %}
+              </div>
+            {% endfor %}
+          </details>
+          {% endif %}
         </section>
         {% endif %}
 
