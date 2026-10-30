@@ -399,6 +399,27 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_recurring_subscription_notifications_reuse_registered_owner(self):
+        source = self.make_source(provider="custom", routing="reference")
+        source.reference_path = "data.subscription_code"
+        source.save(update_fields=["reference_path"])
+        ReferenceBinding.objects.create(
+            source=source, endpoint=self.second_endpoint,
+            reference="SUB-MARKETPLACE-77",
+        )
+        for index, kind in enumerate(("subscription.renewed", "subscription.cancelled")):
+            response = self.ingest(source, {
+                "id": f"evt-sub-{index}",
+                "type": kind,
+                "data": {"subscription_code": "SUB-MARKETPLACE-77"},
+            })
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response.data["routed"], 1)
+        self.assertEqual(
+            list(Event.objects.values_list("endpoint_id", flat=True)),
+            [self.second_endpoint.id, self.second_endpoint.id],
+        )
+
     def test_github_signature_header_verified(self):
         source = self.make_source(provider="github")
         EventRoute.objects.create(
