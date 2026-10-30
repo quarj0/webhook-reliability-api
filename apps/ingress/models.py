@@ -62,7 +62,10 @@ class EventRoute(models.Model):
         ]
 
     def clean(self):
-        if self.source_id and self.endpoint_id and self.source.project_id != self.endpoint.project_id:
+        if (
+            self.source_id and self.endpoint_id
+            and self.source.project_id != self.endpoint.project_id
+        ):
             raise ValidationError("Route source and endpoint must belong to the same project.")
 
 
@@ -71,18 +74,21 @@ class ReferenceBinding(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     source = models.ForeignKey(IncomingSource, related_name="bindings", on_delete=models.CASCADE)
-    endpoint = models.ForeignKey(Endpoint, related_name="reference_bindings", on_delete=models.PROTECT)
+    endpoint = models.ForeignKey(\n        Endpoint, related_name="reference_bindings", on_delete=models.PROTECT\n    )
     reference = models.CharField(max_length=255)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["source", "reference"], name="uniq_ing_source_reference")
+            models.UniqueConstraint(\n                fields=["source", "reference"], name="uniq_ing_source_reference"\n            )
         ]
 
     def clean(self):
-        if self.source_id and self.endpoint_id and self.source.project_id != self.endpoint.project_id:
+        if (
+            self.source_id and self.endpoint_id
+            and self.source.project_id != self.endpoint.project_id
+        ):
             raise ValidationError("Reference source and endpoint must belong to the same project.")
 
 
@@ -110,7 +116,7 @@ class IncomingMessage(models.Model):
 
 
 class IncomingDelivery(models.Model):
-    message = models.ForeignKey(IncomingMessage, related_name="deliveries", on_delete=models.CASCADE)
+    message = models.ForeignKey(\n        IncomingMessage, related_name="deliveries", on_delete=models.CASCADE\n    )
     event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.CASCADE)
 
     class Meta:
