@@ -52,6 +52,13 @@ Rules support a type, a trailing `*` wildcard, and an optional exact match on
 a dotted JSON field. Multiple rules can deliver the same event to multiple
 destinations, subject to `WEBHOOK_MAX_FANOUT`. No code or expressions run.
 
+For a provider-neutral integration, set **Reference field** in advanced source
+settings to the signed JSON path containing the reference, for example
+`data.reference`, `context.transaction_id`, or `order.id`. Leave it blank
+to use the common `data.reference` / `reference` fallback. The gateway
+reads only the configured field when one is explicitly selected, so an
+unrelated field cannot redirect an event.
+
 **By trusted reference** — Select **Advanced routing → Known reference** when
 the sender has one shared account but events belong to different applications.
 For example, your backend registers an order reference **before** creating the
