@@ -104,10 +104,10 @@ Delivery is intentionally **at least once**. Receivers should deduplicate with `
 
 ## Coolify + Supabase deployment
 
-The recommended deployment uses **one Supabase Session pooler PostgreSQL
-`DATABASE_URL`** in Coolify, and Redis is private to the Docker Compose
-stack (Celery broker, results and cache). Legacy split `POSTGRES_*`
-variables remain available as an alternative.
+Coolify requires only three deployment values: `DATABASE_URL` (Supabase
+Session pooler), `DJANGO_SECRET_KEY`, and `DJANGO_ALLOWED_HOSTS`.
+Redis, delivery policy, worker defaults and security configuration live in
+the Docker Compose and Django settings files, **not** in Coolify variables.
 
 The application is deployed from `docker-compose.coolify.yml`. See the
 [Coolify/Supabase deployment guide](docs/deploy-coolify.md) for environment
@@ -121,17 +121,19 @@ Store the actual connection string in Coolify as a secret, never in Git.
 
 ## Local setup
 
-The local Docker services use non-default host ports so they can coexist with other PostgreSQL and Redis installations:
-
-- PostgreSQL: `localhost:5434` -> container `5432`
-- Redis: `localhost:6380` -> container `6379`
+Local development uses SQLite unless you explicitly configure
+`DATABASE_URL`. The local Docker Compose file starts **only Redis** on
+`127.0.0.1:6380`; no local PostgreSQL container or database credentials are
+required.
 
 ```bash
-cp .env.example .env
 uv sync
-docker compose up -d postgres redis
+docker compose up -d redis
 uv run python manage.py migrate
 ```
+
+Optionally, copy `.env.example` to `.env` and set `DATABASE_URL` if you
+want to use a dedicated remote development PostgreSQL database.
 
 Create or reuse a local account/project and issue a project API key:
 
@@ -175,35 +177,16 @@ uv run celery -A config beat -l info
 
 Celery Beat is required for periodic delivery reconciliation. The worker still performs normal retries itself; Beat provides recovery when task publication is interrupted or a worker leaves a stale delivery lease.
 
-## Environment
+## Configuration
 
-Important local values from `.env.example`:
+App policy lives in [Django settings](config/settings.py). The production
+stack requires just `DATABASE_URL`, `DJANGO_SECRET_KEY`, and
+`DJANGO_ALLOWED_HOSTS`. It uses the private Redis Compose service for
+Celery and cache, with default rate limits, quotas, retries and retention
+configured in code. **Do not set split PostgreSQL variables or duplicate
+Redis credentials in Coolify.**
 
-```env
-POSTGRES_PORT=5434
-POSTGRES_HOST_PORT=5434
-POSTGRES_CONN_MAX_AGE=60
-# POSTGRES_SSLMODE=require
-
-REDIS_HOST_PORT=6380
-CELERY_BROKER_URL=redis://localhost:6380/0
-CELERY_RESULT_BACKEND=redis://localhost:6380/1
-CACHE_URL=redis://localhost:6380/2
-
-WEBHOOK_API_RATE=600/min
-WEBHOOK_MAX_ATTEMPTS=6
-WEBHOOK_REQUEST_TIMEOUT_SECONDS=10
-WEBHOOK_DELIVERY_LEASE_SECONDS=60
-WEBHOOK_MAX_PAYLOAD_BYTES=262144
-WEBHOOK_MAX_RESPONSE_BODY_BYTES=4096
-WEBHOOK_EVENT_RETENTION_DAYS=30
-WEBHOOK_RECONCILE_INTERVAL_SECONDS=60
-WEBHOOK_RECONCILE_BATCH_SIZE=500
-```
-
-Development can fall back to an in-memory cache, but production requires `CACHE_URL` so throttling is shared across API processes. When `DJANGO_DEBUG=0`, the service also requires a real Django secret key, allowed hosts, PostgreSQL, and explicit Celery broker/result-backend configuration instead of silently falling back to development defaults.
-
-`POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
+Local development needs no `.env` at all unless opting into a remote database.
 
 ## Authentication
 
@@ -425,7 +408,7 @@ The default retention window is controlled by `WEBHOOK_EVENT_RETENTION_DAYS`. Pr
 
 For high-security production deployment, outbound webhook traffic should additionally pass through a controlled egress layer. DNS validation in application code reduces SSRF risk but cannot by itself eliminate every DNS-rebinding or network-level attack.
 
-## Deploy on Coolify (Contabo) with Neon
+## Deploy on Coolify (Contabo) with Supabase
 
 A Git-based Docker Compose setup is now provided at
 [`docker-compose.coolify.yml`](docker-compose.coolify.yml). It runs the API,
@@ -473,32 +456,18 @@ celery -A config worker -l info
 celery -A config beat -l info
 ```
 
-For a reverse-proxy deployment, configure production settings explicitly, for example:
+When deploying with Coolify, provide three environment values in its Secrets
+UI (the application itself fixes all non-secret defaults):
 
 ```env
-DJANGO_DEBUG=0
-DJANGO_SECRET_KEY=<long-random-production-secret>
-DJANGO_ALLOWED_HOSTS=api.example.com
-DJANGO_TRUST_PROXY_SSL_HEADER=1
-DJANGO_SECURE_SSL_REDIRECT=1
-DJANGO_SESSION_COOKIE_SECURE=1
-DJANGO_CSRF_COOKIE_SECURE=1
-DJANGO_SECURE_HSTS_SECONDS=31536000
-DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=0
-DJANGO_SECURE_HSTS_PRELOAD=0
-
-POSTGRES_HOST=<production-postgres-host>
-POSTGRES_DB=webhooks
-POSTGRES_USER=<production-user>
-POSTGRES_PASSWORD=<production-password>
-# POSTGRES_SSLMODE=require
-
-CACHE_URL=redis://<redis-host>/2
-CELERY_BROKER_URL=redis://<redis-host>/0
-CELERY_RESULT_BACKEND=redis://<redis-host>/1
+DJANGO_SECRET_KEY=<long-random-secret>
+DJANGO_ALLOWED_HOSTS=<generated-hostname-without-scheme>
+DATABASE_URL=postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
 ```
 
-Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
+For a generated HTTP-only `sslip.io` domain, the app automatically disables
+the HTTPS redirect and HSTS for **unauthenticated staging checks only**.
+Never transmit API keys or real webhook events until HTTPS is configured.
 
 ## Tests and CI
 
