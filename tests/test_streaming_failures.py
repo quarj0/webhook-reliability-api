@@ -1,0 +1,68 @@
+from unittest.mock import Mock, patch
+
+import httpx
+from celery.exceptions import Retry
+from django.test import TestCase, override_settings
+
+from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.tasks import deliver_event
+
+
+class StreamingFailureTests(TestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Streaming", slug="streaming")
+        project = Project.objects.create(
+            account=account, name="Production", slug="production"
+        )
+        endpoint = Endpoint.objects.create(
+            project=project,
+            name="Slow receiver",
+            url="https://example.com/webhooks",
+        )
+        self.event = Event.objects.create(
+            endpoint=endpoint, event_type="webhook.test", payload={"ok": True}
+        )
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_status_200_with_body_read_failure_must_retry(self, stream, validate):
+        response = Mock(status_code=200, headers={})
+        response.iter_bytes.side_effect = httpx.ReadTimeout("read timed out")
+        stream.return_value.__enter__.return_value = response
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(self.event.pk))
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.PENDING)
+        self.assertEqual(self.event.attempt_count, 1)
+        self.assertIsNotNone(self.event.next_attempt_at)
+        self.assertIn("read timed out", self.event.last_error)
+        self.assertEqual(self.event.attempts.get().status_code, 200)
+        self.assertEqual(retry.call_args.kwargs["countdown"], 30)
+        self.assertFalse(stream.call_args.kwargs["trust_env"])
+
+    @override_settings(WEBHOOK_REQUEST_TIMEOUT_SECONDS=10)
+    @patch("apps.webhooks.tasks.time.monotonic", side_effect=[100.0, 111.0, 112.0])
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_dripped_response_exceeding_total_budget_is_retried(
+        self, stream, validate, clock
+    ):
+        response = Mock(status_code=200, headers={})
+        response.iter_bytes.return_value = [b"one-byte"]
+        stream.return_value.__enter__.return_value = response
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()),
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(self.event.pk))
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.PENDING)
+        self.assertIn("delivery time budget", self.event.last_error)
+        self.assertEqual(self.event.attempt_count, 1)
