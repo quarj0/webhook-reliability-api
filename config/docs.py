@@ -1,4 +1,4 @@
-"""Human-curated, server-rendered API documentation without Swagger UI."""
+"""Human-curated, server-rendered API documentation."""
 
 import json
 from functools import lru_cache
@@ -6,7 +6,7 @@ from pathlib import Path
 
 from django.shortcuts import render
 from django.utils.text import slugify
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_safe
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
 
@@ -108,7 +108,7 @@ def _examples(endpoint, base_url):
     }
 
 
-@require_GET
+@require_safe
 def documentation(request):
     """Render a public, responsive reference without invoking the database."""
     catalog = get_catalog()
@@ -116,7 +116,8 @@ def documentation(request):
     endpoints = []
     for item in catalog["endpoints"]:
         endpoint = dict(item)
-        endpoint["anchor"] = slugify(f"{item['method']}-{item['path']}")
+        cleaned_path = item["path"].replace("/", "-").replace("_", "-")
+        endpoint["anchor"] = slugify(f"{item['method']}-{cleaned_path}")
         endpoint["snippets"] = _examples(item, base_url)
         endpoint["request_json"] = (
             json.dumps(item["body"], indent=2) if item["body"] is not None else None
