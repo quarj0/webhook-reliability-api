@@ -3,6 +3,8 @@ from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
+from psycopg import ProgrammingError
+from psycopg.conninfo import conninfo_to_dict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -101,29 +103,55 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-if not DEBUG:
-    required_postgres_settings = [
-        "POSTGRES_HOST",
-        "POSTGRES_DB",
-        "POSTGRES_USER",
-        "POSTGRES_PASSWORD",
-    ]
-    missing_postgres_settings = [
-        name for name in required_postgres_settings if not os.getenv(name)
-    ]
-    if missing_postgres_settings:
+# Prefer one complete PostgreSQL URL from Supabase. Keep the existing
+# individual POSTGRES_* settings as a backward-compatible fallback.
+database_url = os.getenv("DATABASE_URL", "").strip()
+postgres_host = os.getenv("POSTGRES_HOST")
+
+if database_url:
+    if not database_url.startswith(("postgres://", "postgresql://")):
         raise ImproperlyConfigured(
-            "Missing required production PostgreSQL settings: "
-            + ", ".join(missing_postgres_settings)
+            "DATABASE_URL must be a PostgreSQL URL (postgresql://...)."
+        )
+    try:
+        conninfo = conninfo_to_dict(database_url)
+    except (ProgrammingError, ValueError, TypeError) as exc:
+        # Do not include the original URL: it contains a password.
+        raise ImproperlyConfigured("DATABASE_URL is not a valid PostgreSQL URL.") from exc
+    if not all(conninfo.get(key) for key in ("dbname", "user", "password", "host")):
+        raise ImproperlyConfigured(
+            "DATABASE_URL must include database name, username, password, and hostname."
         )
 
-postgres_host = os.getenv("POSTGRES_HOST")
-if postgres_host:
+    # Preserve supported libpq query-string options (including sslmode).
+    postgres_options = {
+        key: value
+        for key, value in conninfo.items()
+        if key not in {"dbname", "user", "password", "host", "port"}
+    }
+    postgres_options.setdefault(
+        "sslmode", os.getenv("POSTGRES_SSLMODE") or ("prefer" if DEBUG else "require")
+    )
+    if not DEBUG and postgres_options["sslmode"] not in ("require", "verify-ca", "verify-full"):
+        raise ImproperlyConfigured("Production DATABASE_URL must require PostgreSQL TLS.")
+
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": conninfo["dbname"],
+            "USER": conninfo["user"],
+            "PASSWORD": conninfo["password"],
+            "HOST": conninfo["host"],
+            "PORT": conninfo.get("port", "5432"),
+            "CONN_MAX_AGE": int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
+            "OPTIONS": postgres_options,
+        }
+    }
+elif postgres_host:
     postgres_options = {}
     postgres_sslmode = os.getenv("POSTGRES_SSLMODE")
     if postgres_sslmode:
         postgres_options["sslmode"] = postgres_sslmode
-
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -144,7 +172,23 @@ elif DEBUG:
         }
     }
 else:
-    raise ImproperlyConfigured("POSTGRES_HOST is required when DJANGO_DEBUG=0.")
+    raise ImproperlyConfigured(
+        "Set DATABASE_URL or all POSTGRES_HOST, POSTGRES_DB, "
+        "POSTGRES_USER and POSTGRES_PASSWORD for production."
+    )
+
+if not DEBUG and not database_url:
+    required_postgres_settings = (
+        "POSTGRES_HOST", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"
+    )
+    missing_postgres_settings = [
+        name for name in required_postgres_settings if not os.getenv(name)
+    ]
+    if missing_postgres_settings:
+        raise ImproperlyConfigured(
+            "Missing required production PostgreSQL settings: "
+            + ", ".join(missing_postgres_settings)
+        )
 
 CACHE_URL = os.getenv("CACHE_URL")
 if CACHE_URL:
