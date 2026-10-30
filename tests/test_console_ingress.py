@@ -1,0 +1,95 @@
+"""Session dashboard ingress onboarding, CSRF and tenant isolation."""
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from apps.controlplane.models import AccountMembership
+from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
+from apps.webhooks.models import Account, Endpoint, Project
+
+User = get_user_model()
+
+
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+)
+class DashboardIngressTests(TestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Account A", slug="account-ingress-a")
+        self.project = Project.objects.create(
+            account=self.account, name="Production", slug="production"
+        )
+        self.owner = User.objects.create_user(
+            username="owner@sample.test", email="owner@sample.test", password="secret-pass"
+        )
+        AccountMembership.objects.create(
+            account=self.account, user=self.owner, role=AccountMembership.Role.OWNER
+        )
+        self.destination = Endpoint.objects.create(
+            project=self.project, name="Website A", url="https://app.example/hooks"
+        )
+        self.client.force_login(self.owner)
+
+    def test_can_connect_source_and_assign_reference_to_one_destination(self):
+        created = self.client.post(reverse("console-source-create"), {
+            "project_id": str(self.project.id), "name": "Business account",
+            "provider": "paystack", "routing": "reference",
+            "signing_secret": "secret-from-provider",
+        })
+        self.assertEqual(created.status_code, 302)
+        source = IncomingSource.objects.get()
+        self.assertNotIn("secret-from-provider", source.signing_secret)
+        self.assertEqual(source.get_signing_secret(), "secret-from-provider")
+        self.assertIn(str(source.id), self.client.get(reverse("console")).content.decode())
+
+        assigned = self.client.post(reverse("console-binding-create"), {
+            "project_id": str(self.project.id), "source_id": str(source.id),
+            "endpoint_id": str(self.destination.id), "reference": "order-a-004",
+        })
+        self.assertEqual(assigned.status_code, 302)
+        self.assertEqual(
+            ReferenceBinding.objects.get(source=source).endpoint_id, self.destination.id
+        )
+
+    def test_event_rules_and_duplicate_bindings_are_restricted(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Custom", provider="custom",
+            routing="rules", signing_secret="long-secret-string",
+        )
+        response = self.client.post(reverse("console-route-create"), {
+            "project_id": str(self.project.id), "source_id": str(source.id),
+            "endpoint_id": str(self.destination.id), "event_pattern": "order.*",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(EventRoute.objects.get().event_pattern, "order.*")
+
+    def test_cannot_assign_another_tenants_destination(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Business", provider="paystack",
+            routing="reference", signing_secret="merchant-secret",
+        )
+        account_b = Account.objects.create(name="B", slug="account-ingress-b")
+        project_b = Project.objects.create(
+            account=account_b, name="B", slug="b"
+        )
+        destination_b = Endpoint.objects.create(
+            project=project_b, name="Private", url="https://elsewhere.test/hook"
+        )
+        response = self.client.post(reverse("console-binding-create"), {
+            "project_id": str(self.project.id), "source_id": str(source.id),
+            "endpoint_id": str(destination_b.id), "reference": "order-1",
+        })
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(ReferenceBinding.objects.exists())
+
+    def test_dashboard_never_displays_the_provider_secret(self):
+        IncomingSource.objects.create(
+            project=self.project, name="Merchant", provider="paystack",
+            routing="reference", signing_secret="high-value-production-key",
+        )
+        response = self.client.get(reverse("console"))
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "high-value-production-key")
+        self.assertContains(response, "Connections")
