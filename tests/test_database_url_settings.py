@@ -16,20 +16,17 @@ PROBE = (
 )
 
 
-def run_settings_probe(**overrides):
+def run_settings_probe(*, probe=PROBE, **overrides):
     env = {
         **os.environ,
         "DJANGO_DEBUG": "0",
         "DJANGO_SECRET_KEY": "x" * 80,
         "DJANGO_ALLOWED_HOSTS": "test.example.com",
-        "CACHE_URL": "redis://localhost:6379/2",
-        "CELERY_BROKER_URL": "redis://localhost:6379/0",
-        "CELERY_RESULT_BACKEND": "redis://localhost:6379/1",
         "DATABASE_URL": "",
         **overrides,
     }
     return subprocess.run(
-        [sys.executable, "-c", PROBE],
+        [sys.executable, "-c", probe],
         capture_output=True,
         text=True,
         cwd=ROOT,
@@ -71,7 +68,7 @@ def test_production_without_database_url_is_rejected():
     assert "DATABASE_URL is required" in result.stderr
 
 
-def test_split_legacy_postgres_variables_are_not_required():
+def test_database_url_loads_without_any_split_postgres_settings():
     result = run_settings_probe(
         DATABASE_URL="postgresql://postgres.projectref:pass@example.org/postgres"
     )
@@ -98,3 +95,53 @@ def test_debug_local_without_database_url_uses_sqlite():
     result = run_settings_probe(DJANGO_DEBUG="1", DATABASE_URL="")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["ENGINE"] == "django.db.backends.sqlite3"
+
+def test_production_defaults_use_internal_redis_and_secure_proxy_settings():
+    probe = (
+        "import json; from config import settings; print(json.dumps({"
+        "'cache': settings.CACHES['default']['LOCATION'],"
+        "'broker': settings.CELERY_BROKER_URL,"
+        "'backend': settings.CELERY_RESULT_BACKEND,"
+        "'redirect': settings.SECURE_SSL_REDIRECT,"
+        "'hsts': settings.SECURE_HSTS_SECONDS,"
+        "'conn_age': settings.DATABASES['default']['CONN_MAX_AGE'],"
+        "'fanout': settings.WEBHOOK_MAX_FANOUT,"
+        "'quota': settings.CONTROL_DEFAULT_EVENT_QUOTA"
+        "}))"
+    )
+    result = run_settings_probe(
+        DATABASE_URL="postgresql://user:pass@example.org/postgres",
+        probe=probe,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data == {
+        "cache": "redis://redis:6379/2",
+        "broker": "redis://redis:6379/0",
+        "backend": "redis://redis:6379/1",
+        "redirect": True,
+        "hsts": 3600,
+        "conn_age": 0,
+        "fanout": 25,
+        "quota": 1000,
+    }
+
+
+def test_coolify_generated_http_domain_allows_unauthenticated_health_only():
+    probe = (
+        "import json; from config import settings; print(json.dumps({"
+        "'redirect': settings.SECURE_SSL_REDIRECT,"
+        "'hsts': settings.SECURE_HSTS_SECONDS,"
+        "'cookie_secure': settings.SESSION_COOKIE_SECURE"
+        "}))"
+    )
+    result = run_settings_probe(
+        DATABASE_URL="postgresql://user:pass@example.org/postgres",
+        DJANGO_ALLOWED_HOSTS="test.198.51.100.20.sslip.io",
+        probe=probe,
+    )
+    assert result.returncode == 0, result.stderr
+    data = json.loads(result.stdout)
+    assert data == {
+        "redirect": False, "hsts": 0, "cookie_secure": True
+    }
