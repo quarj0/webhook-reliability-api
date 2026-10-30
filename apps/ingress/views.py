@@ -171,14 +171,27 @@ class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
     def get_queryset(self):
         return ReferenceBinding.objects.filter(source__project=self.request.auth.project)
 
-    def perform_create(self, serializer):
-        try:
-            with transaction.atomic():
-                serializer.save()
-        except IntegrityError as exc:
-            raise ValidationError(
-                {"reference": "This source reference is already registered."}
-            ) from exc
+    def post(self, request, *args, **kwargs):
+        # Calling the same reference-binding request twice is safe: backends
+        # can retry on network errors without failing their order workflow.
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        attrs = serializer.validated_data
+        with transaction.atomic():
+            binding, created = ReferenceBinding.objects.get_or_create(
+                source=attrs["source"],
+                reference=attrs["reference"],
+                defaults={"endpoint": attrs["endpoint"]},
+            )
+            if binding.endpoint_id != attrs["endpoint"].id:
+                return Response(
+                    {"detail": "Reference is assigned to a different destination."},
+                    status=409,
+                )
+        result = ReferenceBindingSerializer(binding)
+        return Response(
+            result.data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK
+        )
 
 
 class BindingDetailView(IngressEnabledMixin, RetrieveAPIView):
