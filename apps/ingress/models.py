@@ -111,7 +111,7 @@ class IncomingMessage(models.Model):
 
 class IncomingDelivery(models.Model):
     message = models.ForeignKey(IncomingMessage, related_name="deliveries", on_delete=models.CASCADE)
-    event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.PROTECT)
+    event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.CASCADE)
 
     class Meta:
         constraints = [
