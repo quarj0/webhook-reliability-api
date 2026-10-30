@@ -105,6 +105,8 @@ class ReferenceBindingSerializer(serializers.ModelSerializer):
         model = ReferenceBinding
         fields = ["id", "source", "endpoint", "reference", "created_at"]
         read_only_fields = ["id", "created_at"]
+        # Retries are idempotent in the view; uniqueness conflicts return 409 there.
+        validators = []
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
