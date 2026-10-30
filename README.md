@@ -456,6 +456,37 @@ CELERY_RESULT_BACKEND=redis://<redis-host>/1
 
 Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
 
+## Coolify production deployment
+
+`.github/workflows/coolify.yml` triggers production deployment **only after**
+the `CI` workflow succeeds for the latest commit on `main`. The `CI`
+workflow must pass tests, Django checks, lint, and a production Docker build.
+Pull requests and stale CI runs do not trigger deployment.
+
+### One-time setup
+
+1. In the Coolify instance, enable API access under **Settings > Advanced**, if disabled.
+2. Open the **production application > Webhooks** and copy its
+   **Deploy Webhook (auth required)**. It should point to
+   `https://<coolify-host>/api/v1/deploy?uuid=<production-app-uuid>&force=false`.
+3. Under **Keys & Tokens > API Tokens**, create an API token with **Deploy**
+   permission only.
+4. In GitHub, open **Settings > Secrets and variables > Actions** and add
+   repository secrets `COOLIFY_WEBHOOK` (the full authenticated webhook URL)
+   and `COOLIFY_TOKEN` (the token value). Do not commit either value.
+5. In Coolify, configure this application to track the repository's `main`
+   branch and disable **Deploy on push (webhooks)** for the production app, so
+   Coolify does not bypass the CI gate. The action triggers deployment directly.
+
+Coolify builds/deploys from its configured source after the authenticated
+request. The workflow confirms that Coolify accepted the request; **check Coolify
+deployment logs and health checks** for the resulting deployment status.
+
+GitHub Actions runners must be available for both workflows. If `CI` fails
+or cannot start, deployment is intentionally skipped. The deploy webhook must be
+reachable over HTTPS from GitHub-hosted runners; a local-only Coolify dashboard
+or SSH tunnel will not work.
+
 ## Tests and CI
 
 ```bash
