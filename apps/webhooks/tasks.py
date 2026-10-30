@@ -352,3 +352,19 @@ def reconcile_delivery_queue() -> int:
         deliver_event.delay(str(event_id))
 
     return len(event_ids)
+
+
+@shared_task(ignore_result=True)
+def record_worker_heartbeat() -> None:
+    """Prove Beat can publish a job and a worker can execute it."""
+    from django.core.cache import cache
+
+    cache.set("webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180)
+
+
+@shared_task(ignore_result=True)
+def prune_expired_terminal_events() -> None:
+    """Daily terminal-event retention; keep pending and in-flight deliveries."""
+    from django.core.management import call_command
+
+    call_command("prune_webhook_data")
