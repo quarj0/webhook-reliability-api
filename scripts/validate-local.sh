@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Local-only validation: force a disposable SQLite test database even when
-# the developer has a Postgres DATABASE_URL/Neon host in their shell/.env.
+# the developer has a Postgres DATABASE_URL/Supabase settings in their shell/.env.
 set -euo pipefail
 
 export DJANGO_DEBUG=1
 export DJANGO_SECRET_KEY="temporary-local-validation-secret-not-for-production"
 export DJANGO_ALLOWED_HOSTS="localhost,127.0.0.1,testserver"
+export DATABASE_URL=""
 export POSTGRES_HOST=""
 export CACHE_URL=""
 export DJANGO_TRUST_PROXY_SSL_HEADER=0
@@ -19,4 +20,4 @@ uv run ruff check .
 uv run pytest
 
 echo "Local checks passed with a disposable test database."
-echo "Use a separate staging deployment to verify broker, Neon, signatures and delivery."
+echo "Use a separate staging deployment to verify broker, Supabase PostgreSQL, signatures and delivery."
