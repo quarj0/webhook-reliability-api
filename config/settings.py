@@ -23,17 +23,6 @@ def env_bool(name: str, default: bool = False) -> bool:
     raise ImproperlyConfigured(f"{name} must be a boolean value.")
 
 
-def env_optional_int(name: str, default: int | None = None) -> int | None:
-    value = os.getenv(name)
-    if value is None or not value.strip():
-        return default
-    try:
-        parsed = int(value)
-    except ValueError as exc:
-        raise ImproperlyConfigured(f"{name} must be an integer or blank.") from exc
-    if parsed < 0:
-        raise ImproperlyConfigured(f"{name} cannot be negative.")
-    return parsed
 
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
@@ -143,7 +132,8 @@ if database_url:
             "PASSWORD": conninfo["password"],
             "HOST": conninfo["host"],
             "PORT": conninfo.get("port", "5432"),
-            "CONN_MAX_AGE": int(os.getenv("DATABASE_CONN_MAX_AGE", "60")),
+            # Avoid idle database sessions across concurrent Celery greenlets.
+            "CONN_MAX_AGE": 0,
             "OPTIONS": postgres_options,
         }
     }
@@ -157,15 +147,8 @@ elif DEBUG:
 else:
     raise ImproperlyConfigured("DATABASE_URL is required when DJANGO_DEBUG=0.")
 
-CACHE_URL = os.getenv("CACHE_URL")
-if CACHE_URL:
-    CACHES = {
-        "default": {
-            "BACKEND": "django.core.cache.backends.redis.RedisCache",
-            "LOCATION": CACHE_URL,
-        }
-    }
-elif DEBUG:
+# Local tests use in-memory cache; deployed services use private Redis.
+if DEBUG:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
@@ -173,7 +156,12 @@ elif DEBUG:
         }
     }
 else:
-    raise ImproperlyConfigured("CACHE_URL is required when DJANGO_DEBUG=0.")
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": "redis://redis:6379/2",
+        }
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -207,8 +195,8 @@ REST_FRAMEWORK = {
         "apps.webhooks.throttling.ProjectRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
-        "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "1000/min"),
+        "project": "600/min",
+        "webhook_ingress": "1000/min",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -252,50 +240,43 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-broker_url = os.getenv("CELERY_BROKER_URL")
-result_backend = os.getenv("CELERY_RESULT_BACKEND")
-if DEBUG:
-    CELERY_BROKER_URL = broker_url or "redis://localhost:6379/0"
-    CELERY_RESULT_BACKEND = result_backend or "redis://localhost:6379/1"
-else:
-    if not broker_url:
-        raise ImproperlyConfigured("CELERY_BROKER_URL is required when DJANGO_DEBUG=0.")
-    if not result_backend:
-        raise ImproperlyConfigured("CELERY_RESULT_BACKEND is required when DJANGO_DEBUG=0.")
-    CELERY_BROKER_URL = broker_url
-    CELERY_RESULT_BACKEND = result_backend
+# Redis is private infrastructure, configured in Compose (not the secret env).
+_redis_base = "redis://localhost:6380" if DEBUG else "redis://redis:6379"
+CELERY_BROKER_URL = f"{_redis_base}/0"
+CELERY_RESULT_BACKEND = f"{_redis_base}/1"
 
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_WORKER_PREFETCH_MULTIPLIER = int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 
-WEBHOOK_MAX_ATTEMPTS = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "6"))
-WEBHOOK_REQUEST_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_REQUEST_TIMEOUT_SECONDS", "10"))
-WEBHOOK_DELIVERY_LEASE_SECONDS = int(os.getenv("WEBHOOK_DELIVERY_LEASE_SECONDS", "60"))
-WEBHOOK_MAX_PAYLOAD_BYTES = int(os.getenv("WEBHOOK_MAX_PAYLOAD_BYTES", str(256 * 1024)))
-WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
-WEBHOOK_MAX_RESPONSE_BODY_BYTES = int(os.getenv("WEBHOOK_MAX_RESPONSE_BODY_BYTES", "4096"))
-WEBHOOK_EVENT_RETENTION_DAYS = int(os.getenv("WEBHOOK_EVENT_RETENTION_DAYS", "30"))
-WEBHOOK_RECONCILE_INTERVAL_SECONDS = int(os.getenv("WEBHOOK_RECONCILE_INTERVAL_SECONDS", "60"))
-WEBHOOK_RECONCILE_BATCH_SIZE = int(os.getenv("WEBHOOK_RECONCILE_BATCH_SIZE", "500"))
+# Reviewed application policy, no environment overrides needed.
+WEBHOOK_MAX_ATTEMPTS = 6
+WEBHOOK_REQUEST_TIMEOUT_SECONDS = 10.0
+WEBHOOK_DELIVERY_LEASE_SECONDS = 60
+WEBHOOK_MAX_PAYLOAD_BYTES = 256 * 1024
+WEBHOOK_MAX_FANOUT = 25
+WEBHOOK_MAX_RESPONSE_BODY_BYTES = 4096
+WEBHOOK_EVENT_RETENTION_DAYS = 30
+WEBHOOK_RECONCILE_INTERVAL_SECONDS = 60
+WEBHOOK_RECONCILE_BATCH_SIZE = 500
 
-CONTROL_TOKEN_TTL_HOURS = int(os.getenv("CONTROL_TOKEN_TTL_HOURS", "720"))
-CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
-CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = int(
-    os.getenv("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", "90")
-)
-CONTROL_AUTH_RATE = os.getenv("CONTROL_AUTH_RATE", "20/hour")
+CONTROL_TOKEN_TTL_HOURS = 720
+CONTROL_DEFAULT_EVENT_QUOTA = 1000
+CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = 90
+CONTROL_AUTH_RATE = "20/hour"
 
-RAPIDAPI_ENABLED = env_bool("RAPIDAPI_ENABLED", False)
+# RapidAPI is disabled until explicitly enabled in a reviewed release.
+# Its proxy secret is used only if that provider integration is enabled.
+RAPIDAPI_ENABLED = False
 RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
 RAPIDAPI_PLAN_EVENT_QUOTAS = {
-    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
-    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
-    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
-    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
-    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
+    "BASIC": 1000,
+    "PRO": 10000,
+    "ULTRA": 100000,
+    "MEGA": 1000000,
+    "CUSTOM": None,
 }
 
 if WEBHOOK_MAX_ATTEMPTS < 1:
@@ -342,16 +323,23 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
+# Production is behind Coolify. Temporary HTTP-only *.sslip.io hostnames
+# are permitted for unauthenticated checks until HTTPS is configured.
+_http_only_staging = (
+    not DEBUG
+    and bool(ALLOWED_HOSTS)
+    and all(host.endswith(".sslip.io") for host in ALLOWED_HOSTS)
+)
+if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT")
-SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
-CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
-SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_SECURE_HSTS_SECONDS", "0"))
-SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
-SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD")
+SECURE_SSL_REDIRECT = not DEBUG and not _http_only_staging
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_HSTS_SECONDS = 3600 if SECURE_SSL_REDIRECT else 0
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False
+SECURE_HSTS_PRELOAD = False
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+LOG_LEVEL = "INFO"
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
