@@ -319,7 +319,15 @@ class UniversalIngressAPITests(APITestCase):
             "/api/v1/reference-bindings/", values, format="json", **self.auth
         )
         self.assertEqual(first.status_code, 201, first.data)
-        self.assertEqual(second.status_code, 400)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.data["id"], first.data["id"])
+        self.assertEqual(ReferenceBinding.objects.count(), 1)
+        conflicting = self.client.post(
+            "/api/v1/reference-bindings/",
+            {**values, "endpoint": str(self.second_endpoint.id)},
+            format="json", **self.auth,
+        )
+        self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(ReferenceBinding.objects.count(), 1)
 
     def test_inbound_event_history_is_tenant_isolated(self):
