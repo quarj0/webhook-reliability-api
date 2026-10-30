@@ -12,6 +12,7 @@ urlpatterns = [
     path("app/register/", dashboard.sign_up, name="console-register"),
     path("app/login/", dashboard.sign_in, name="console-login"),
     path("app/logout/", dashboard.sign_out, name="console-logout"),
+    path("app/projects/create/", dashboard.create_project, name="console-create-project"),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
     path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
