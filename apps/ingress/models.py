@@ -1,0 +1,119 @@
+"""Tenant-owned webhook ingestion, routing and correlation models."""
+
+import secrets
+import uuid
+
+from django.core.exceptions import ValidationError
+from django.db import models
+
+from apps.webhooks.models import Endpoint, Event, Project
+
+
+def new_source_secret():
+    return secrets.token_urlsafe(48)
+
+
+class IncomingSource(models.Model):
+    class Provider(models.TextChoices):
+        CUSTOM = "custom", "Custom HMAC SHA-256"
+        PAYSTACK = "paystack", "Paystack HMAC SHA-512"
+        GITHUB = "github", "GitHub HMAC SHA-256"
+        STRIPE = "stripe", "Stripe signed timestamp"
+
+    class Routing(models.TextChoices):
+        RULES = "rules", "Event subscriptions"
+        REFERENCE = "reference", "Trusted reference bindings"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, related_name="incoming_sources", on_delete=models.PROTECT)
+    name = models.CharField(max_length=120)
+    provider = models.CharField(max_length=20, choices=Provider.choices)
+    routing = models.CharField(max_length=20, choices=Routing.choices, default=Routing.RULES)
+    signing_secret = models.CharField(max_length=255)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
+
+    def __str__(self):
+        return f"{self.project_id} / {self.name} ({self.provider})"
+
+
+class EventRoute(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="routes", on_delete=models.CASCADE)
+    endpoint = models.ForeignKey(Endpoint, related_name="incoming_routes", on_delete=models.PROTECT)
+    event_pattern = models.CharField(max_length=160, default="*")
+    match_path = models.CharField(max_length=160, blank=True)
+    match_value = models.CharField(max_length=255, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "endpoint", "event_pattern", "match_path", "match_value"],
+                name="uniq_ing_route_selector",
+            )
+        ]
+
+    def clean(self):
+        if self.source_id and self.endpoint_id and self.source.project_id != self.endpoint.project_id:
+            raise ValidationError("Route source and endpoint must belong to the same project.")
+
+
+class ReferenceBinding(models.Model):
+    """Trusted, API-key-authenticated ownership mapping for a provider reference."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="bindings", on_delete=models.CASCADE)
+    endpoint = models.ForeignKey(Endpoint, related_name="reference_bindings", on_delete=models.PROTECT)
+    reference = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["source", "reference"], name="uniq_ing_source_reference")
+        ]
+
+    def clean(self):
+        if self.source_id and self.endpoint_id and self.source.project_id != self.endpoint.project_id:
+            raise ValidationError("Reference source and endpoint must belong to the same project.")
+
+
+class IncomingMessage(models.Model):
+    """One accepted upstream event, independent of the number of destinations."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="messages", on_delete=models.PROTECT)
+    external_id = models.CharField(max_length=255)
+    event_type = models.CharField(max_length=160)
+    reference = models.CharField(max_length=255, blank=True)
+    payload = models.JSONField()
+    content_hash = models.CharField(max_length=64)
+    route_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["source", "external_id"], name="uniq_ing_source_event")
+        ]
+        indexes = [
+            models.Index(fields=["source", "created_at"], name="ing_msg_source_created")
+        ]
+
+
+class IncomingDelivery(models.Model):
+    message = models.ForeignKey(IncomingMessage, related_name="deliveries", on_delete=models.CASCADE)
+    event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["message", "event"], name="uniq_ing_msg_delivery")
+        ]
