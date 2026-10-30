@@ -13,6 +13,10 @@ class Migration(migrations.Migration):
             name="signing_secret",
             field=models.CharField(max_length=1024),
         ),
+        migrations.AddIndex(
+            model_name="incomingmessage",
+            index=models.Index(fields=["created_at"], name="ing_msg_created"),
+        ),
         migrations.CreateModel(
             name="IncomingReceipt",
             fields=[
