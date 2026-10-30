@@ -38,7 +38,10 @@ def _examples(endpoint, base_url):
 
     curl = [f"curl -X {method} '{url}'"]
     for name, value in headers.items():
-        curl.append(f"  -H '{name}: {value}'")
+        if name == "Authorization":
+            curl.append(f'  -H "{name}: {value}"')
+        else:
+            curl.append(f"  -H '{name}: {value}'")
     if body is not None:
         # Human-curated snippets contain no shell metacharacters requiring escaping.
         curl.append("  -d '" + json.dumps(body, separators=(",", ":")) + "'")
