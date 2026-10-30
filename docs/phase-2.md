@@ -12,9 +12,9 @@ This phase adds the customer-facing backend required to operate the webhook deli
 - RapidAPI ingress authenticated with `X-RapidAPI-Proxy-Secret`.
 - RapidAPI consumer isolation using `X-RapidAPI-User`.
 - RapidAPI plan-to-quota synchronization from `X-RapidAPI-Subscription`.
-- Production Docker Compose topology using Neon pooled PostgreSQL, Redis, Gunicorn, Celery Beat, and Celery gevent workers.
+- Production Docker Compose topology using Supabase session-pooled PostgreSQL, Redis, Gunicorn, Celery Beat, and Celery gevent workers.
 - Delivery workers configured for 100 greenlets with prefetch multiplier 1.
-- Database connections explicitly released before outbound webhook waits so greenlets do not retain idle Neon connections.
+- Database connections explicitly released before outbound webhook waits so greenlets do not retain idle Supabase connections.
 
 ## Control-plane API
 
@@ -41,7 +41,7 @@ RapidAPI sends the provider headers used by this integration: `X-RapidAPI-Proxy-
 
 The internal commercial models deliberately keep provider identifiers and metadata separate from the webhook delivery models, so a direct billing provider can be added later without rewriting the delivery engine.
 
-## Production worker and Neon behavior
+## Production worker and Supabase behavior
 
 The production worker command is:
 
@@ -49,6 +49,6 @@ The production worker command is:
 celery -A config worker -P gevent -c 100 --prefetch-multiplier 1 -l info
 ```
 
-The production environment should use Neon's pooled hostname and `POSTGRES_SSLMODE=require`. The API can use a modest persistent connection age, but worker and Beat containers override `POSTGRES_CONN_MAX_AGE=0`. In addition, the delivery task closes its database connection immediately after claiming the delivery lease and before waiting on the remote webhook HTTP request.
+The production environment uses a single Supabase Session pooler `DATABASE_URL` with PostgreSQL TLS. Database connection reuse is disabled in Django settings (`CONN_MAX_AGE=0`) across API and workers. The delivery task closes its database connection immediately after claiming the delivery lease and before waiting on the remote webhook HTTP request.
 
 This keeps the concurrency budget focused on network I/O rather than on idle database sessions.
