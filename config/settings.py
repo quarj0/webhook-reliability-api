@@ -201,6 +201,7 @@ REST_FRAMEWORK = {
         "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
         "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "300/min"),
         "webhook_ingress_ip": os.getenv("WEBHOOK_INGEST_IP_RATE", "1200/min"),
+        "webhook_registration": os.getenv("WEBHOOK_REGISTRATION_RATE", "120/min"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
