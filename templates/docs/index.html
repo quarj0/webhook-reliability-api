@@ -1,0 +1,260 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Webhook Reliability API developer documentation. Receive, route and deliver signed webhooks with durable retries, deduplication and event replay.">
+  <meta name="theme-color" content="#f8f7f4">
+  <title>Developer Docs · Webhook Reliability API</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23654be6'/%3E%3Cpath d='M15 34h19l-7 9m7-9-7-9m8 9h14' stroke='white' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{% static 'docs/site.css' %}">
+  <script defer src="{% static 'docs/site.js' %}"></script>
+</head>
+<body>
+<a class="skip-link" href="#main-content">Skip to documentation</a>
+<header class="topbar">
+  <div class="brand-cluster">
+    <button class="icon-button mobile-menu" type="button" id="menu-toggle" aria-label="Open navigation" aria-controls="docs-nav" aria-expanded="false">☰</button>
+    <a class="brand" href="#overview" aria-label="Webhook Reliability documentation home">
+      <span class="brand-glyph" aria-hidden="true"><span>↗</span></span>
+      <span class="brand-word">webhook<span class="brand-thin">/reliability</span></span>
+      <span class="brand-divider"></span><span class="brand-docs">Docs</span>
+    </a>
+  </div>
+  <nav class="header-links" aria-label="Primary">
+    <a href="#overview" class="header-link is-current" data-header-link="overview">Overview</a>
+    <a href="#reference" class="header-link" data-header-link="reference">API reference</a>
+    <a href="/schema/?format=json" class="header-link desktop-link" target="_blank" rel="noopener noreferrer">OpenAPI ↗</a>
+  </nav>
+  <div class="header-actions">
+    <button type="button" id="search-trigger" class="search-trigger" aria-label="Search documentation"><span class="search-icon" aria-hidden="true">⌕</span><span class="search-caption">Search docs...</span><kbd>⌘ K</kbd></button>
+    <a class="header-swagger" href="/docs/swagger/" target="_blank" rel="noopener noreferrer">API console <span>↗</span></a>
+    <button class="icon-button" type="button" id="theme-toggle" aria-label="Toggle dark mode" title="Toggle color theme">◑</button>
+  </div>
+</header>
+<div class="page-shell">
+  <div class="nav-scrim" id="nav-scrim" hidden></div>
+  <aside class="sidebar" id="docs-nav" aria-label="Documentation navigation">
+    <div class="nav-inner">
+      <div class="nav-caption"><span class="nav-signal"></span> DEVELOPER HUB <span class="version-tag">v0.3</span></div>
+      <div class="nav-section">
+        <h2>START HERE</h2>
+        <a class="nav-item" data-route="overview" href="#overview"><span>◇</span> Introduction</a>
+        <a class="nav-item" data-route="quickstart" href="#quickstart"><span>↗</span> Quickstart</a>
+        <a class="nav-item" data-route="authentication" href="#authentication"><span>⌑</span> Authentication</a>
+      </div>
+      <div class="nav-section">
+        <h2>BUILD WITH WEBHOOKS</h2>
+        <a class="nav-item" data-route="outbound" href="#outbound"><span>→</span> Send outbound events</a>
+        <a class="nav-item" data-route="inbound" href="#inbound"><span>←</span> Receive inbound events</a>
+        <a class="nav-item" data-route="routing" href="#routing"><span>⑂</span> Routing & fan-out</a>
+        <a class="nav-item" data-route="references" href="#references"><span>⌗</span> Reference bindings</a>
+        <a class="nav-item" data-route="signatures" href="#signatures"><span>✳</span> Signatures & providers</a>
+      </div>
+      <div class="nav-section">
+        <h2>DELIVERY & OPERATIONS</h2>
+        <a class="nav-item" data-route="lifecycle" href="#lifecycle"><span>⟳</span> Delivery lifecycle</a>
+        <a class="nav-item" data-route="replay" href="#replay"><span>↺</span> Idempotency & replay</a>
+        <a class="nav-item" data-route="errors" href="#errors"><span>!</span> Errors & limits</a>
+      </div>
+      <div class="nav-section">
+        <h2>API REFERENCE</h2>
+        <a class="nav-item" data-route="reference" href="#reference"><span>{ }</span> All endpoints</a>
+        <div class="api-tree" id="api-nav"><span class="nav-hint">Loading live endpoints…</span></div>
+      </div>
+      <div class="nav-section nav-resources">
+        <h2>RESOURCES</h2>
+        <a class="nav-item" href="/schema/?format=json" target="_blank" rel="noopener noreferrer"><span>↗</span> OpenAPI specification</a>
+        <a class="nav-item" href="/docs/swagger/" target="_blank" rel="noopener noreferrer"><span>↗</span> Swagger console</a>
+        <a class="nav-item" href="/status/" target="_blank" rel="noopener noreferrer"><span>↗</span> Service status (JSON)</a>
+      </div>
+      <div class="nav-bottom"><span class="nav-bottom-dot"></span> Signed events. Reliable delivery.</div>
+    </div>
+  </aside>
+
+  <div class="workspace" id="main-content">
+    <main class="content-area" aria-label="Documentation guide">
+      <article class="doc-body">
+        <section class="doc-page" data-page="overview" id="page-overview">
+          <div class="breadcrumbs">GET STARTED <span>/</span> Introduction</div>
+          <div class="hero-label"><span class="hero-label-mark">✳</span> THE WEBHOOK INFRASTRUCTURE API <span class="hero-version">v0.3</span></div>
+          <h1 class="hero-title">Every event,<br><em>right where it belongs.</em></h1>
+          <p class="lead">Receive events from external platforms, route them to the right service, and deliver reliably—even when destinations are temporarily unavailable. One API for signed webhooks, intelligent routing, retries, and replay.</p>
+          <div class="hero-buttons"><a href="#quickstart" class="button-primary">Read the quickstart <span>↗</span></a><a href="#reference" class="button-secondary">Explore the API <span>→</span></a></div>
+          <div class="hero-divider"><span>01 / THE PLATFORM</span><span>WEBHOOKS, WITHOUT THE FRAGILITY</span></div>
+          <div class="feature-grid">
+            <a href="#inbound" class="feature-card"><span class="feature-no">01</span><span class="feature-icon">←</span><h3>Unified inbound</h3><p>Accept and verify webhook notifications from your apps and supported providers.</p><span class="feature-go">↗</span></a>
+            <a href="#routing" class="feature-card"><span class="feature-no">02</span><span class="feature-icon">⑂</span><h3>Flexible routing</h3><p>Match event types, payload values, or trusted references to specific destinations.</p><span class="feature-go">↗</span></a>
+            <a href="#lifecycle" class="feature-card"><span class="feature-no">03</span><span class="feature-icon">⟳</span><h3>Resilient delivery</h3><p>Queue signed outgoing events with backoff, attempt history, and recovery.</p><span class="feature-go">↗</span></a>
+            <a href="#replay" class="feature-card"><span class="feature-no">04</span><span class="feature-icon">↺</span><h3>Replay & observe</h3><p>Inspect event history, prevent duplicate ingestion, and retry terminal events.</p><span class="feature-go">↗</span></a>
+          </div>
+          <div class="note-box"><span class="note-symbol">i</span><div><strong>Public staging note</strong><p>The service is undergoing production security hardening. Use sandbox destinations and signed test events over HTTPS. Provider secrets require additional protection before a broad customer launch.</p></div></div>
+          <a class="next-page" href="#quickstart"><span><small>UP NEXT</small><strong>Your first webhook</strong><span>Register, issue a key, and send an event.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="quickstart" id="page-quickstart" hidden>
+          <div class="breadcrumbs">GET STARTED <span>/</span> Quickstart</div>
+          <h1>Quickstart<span class="heading-accent">.</span></h1>
+          <p class="lead">From zero to your first queued delivery in four steps. You will need an HTTPS destination you control.</p>
+          <div class="step-list">
+            <div class="step"><span class="step-index">01</span><div><h2>Create your developer account</h2><p>Register an account and initial project with <code>POST /control/v1/auth/register/</code>. Supply an email, password, account name and optional project name.</p><span class="endpoint-chip"><b class="http-method post">POST</b> /control/v1/auth/register/</span></div></div>
+            <div class="step"><span class="step-index">02</span><div><h2>Issue a project API key</h2><p>Registration returns a control token. Use it to list your projects, then issue a project-scoped API key. Copy the returned <code>key</code>—it is shown only once.</p><span class="endpoint-chip"><b class="http-method post">POST</b> /control/v1/projects/{project_id}/api-keys/</span></div></div>
+            <div class="step"><span class="step-index">03</span><div><h2>Add a delivery destination</h2><p>Create an endpoint with a public HTTPS URL. Store the one-time outbound signing secret so your receiver can verify events.</p><span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/endpoints/</span></div></div>
+            <div class="step"><span class="step-index">04</span><div><h2>Queue a test event</h2><p>Send an event with your project API key and an idempotency key. Read its delivery history until the destination acknowledges it.</p><span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/events/</span></div></div>
+          </div>
+          <div class="note-box"><span class="note-symbol">✳</span><div><strong>Keep credentials server-side</strong><p>Do not embed developer control tokens, project keys or signing secrets in browser apps or public repositories. Use a trusted backend.</p></div></div>
+          <a class="next-page" href="#authentication"><span><small>UP NEXT</small><strong>Authentication</strong><span>Understand the two credentials.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="authentication" id="page-authentication" hidden>
+          <div class="breadcrumbs">GET STARTED <span>/</span> Authentication</div>
+          <h1>Authentication<span class="heading-accent">.</span></h1>
+          <p class="lead">The control plane and event API intentionally use different bearer credentials.</p>
+          <div class="definition-list">
+            <div><h3>Control token <span class="tag">whrctl_…</span></h3><p>Issued on registration or login. Use it for <code>/control/v1/</code> account, project and API-key management requests. Keep it private; logout revokes it.</p></div>
+            <div><h3>Project API key <span class="tag">whrk_…</span></h3><p>Issued from a project. Use it for authenticated <code>/api/v1/</code> event, source, routing and delivery requests. Keys can be revoked or expire.</p></div>
+          </div>
+          <div class="code-small"><div class="code-small-head">REQUEST HEADER <button class="small-copy" type="button" data-copy-target="auth-code">Copy</button></div><pre><code id="auth-code">Authorization: Bearer &lt;your-project-api-key&gt;</code></pre></div>
+          <p>Incoming provider webhooks use <strong>signature verification</strong> instead of bearer tokens. They arrive at the public <code>/ingest/v1/{source_id}/</code> receiver.</p>
+          <a class="next-page" href="#outbound"><span><small>UP NEXT</small><strong>Outbound events</strong><span>Send an event to any configured endpoint.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="outbound" id="page-outbound" hidden>
+          <div class="breadcrumbs">BUILD WITH WEBHOOKS <span>/</span> Send outbound events</div>
+          <h1>Send outbound events<span class="heading-accent">.</span></h1>
+          <p class="lead">Send once; delivery happens asynchronously. Every event is persisted before it enters the delivery queue.</p>
+          <h2>1. Create a destination</h2><p>Register an endpoint under your project. The destination must be a public URL and should return a successful HTTP 2xx response after it handles an event.</p>
+          <span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/endpoints/</span>
+          <h2>2. Publish an event</h2><p>Specify the endpoint UUID, an event type and JSON payload. Set the <code>Idempotency-Key</code> header to safely retry requests without duplicating events.</p>
+          <span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/events/</span>
+          <h2>3. Inspect delivery</h2><p>Fetch the event to see its status, attempt count and response history. Events progress from <code>pending</code> through <code>delivering</code> to <code>delivered</code> or <code>failed</code>.</p>
+          <span class="endpoint-chip"><b class="http-method get">GET</b> /api/v1/events/{id}/</span>
+          <div class="note-box"><span class="note-symbol">i</span><div><strong>At-least-once delivery</strong><p>Network uncertainty can result in duplicate downstream deliveries. Design receivers to deduplicate using the delivered webhook identifier.</p></div></div>
+          <a class="next-page" href="#inbound"><span><small>UP NEXT</small><strong>Inbound ingestion</strong><span>Bring third-party events into one gateway.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="inbound" id="page-inbound" hidden>
+          <div class="breadcrumbs">BUILD WITH WEBHOOKS <span>/</span> Receive inbound events</div>
+          <h1>Receive inbound events<span class="heading-accent">.</span></h1>
+          <p class="lead">Give external services one verified receiver URL and forward their events to the destinations that need them.</p>
+          <h2>Create a source</h2><p>Choose a provider adapter (<code>custom</code>, <code>paystack</code>, <code>github</code>, or <code>stripe</code>) and a routing strategy (<code>rules</code> or <code>reference</code>).</p>
+          <span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/sources/</span>
+          <p>Creation returns an <code>ingest_url</code>. Custom sources also return a one-time signing secret. For external providers, supply the provider-specific signing secret when registering the source.</p>
+          <h2>Point your sender to the gateway</h2><div class="code-small"><div class="code-small-head">INBOUND RECEIVER</div><pre><code>POST /ingest/v1/{source_uuid}/</code></pre></div>
+          <p>Every request must have a valid signature and a JSON object body. Identical upstream event IDs are deduplicated, and a verified event is acknowledged after database persistence.</p>
+          <a class="next-page" href="#routing"><span><small>UP NEXT</small><strong>Routing & fan-out</strong><span>Send matching events only where they belong.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="routing" id="page-routing" hidden>
+          <div class="breadcrumbs">BUILD WITH WEBHOOKS <span>/</span> Routing & fan-out</div>
+          <h1>Routing & fan-out<span class="heading-accent">.</span></h1>
+          <p class="lead">Fan out a verified event to one or many project-owned destinations without duplicating ingestion charges.</p>
+          <h2>Rule-based delivery</h2><p>For sources with <code>routing: "rules"</code>, match an event type exactly, use a suffix wildcard such as <code>order.*</code>, or match all with <code>*</code>. Optionally filter against a dotted JSON field using <code>match_path</code> and <code>match_value</code>.</p>
+          <span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/routes/</span>
+          <div class="mini-flow"><span>Signed source</span><b>→</b><span>Event rules</span><b>→</b><span>Matching endpoints</span></div>
+          <h2>Fan-out and isolation</h2><p>Every route is scoped to the source's project. Duplicate matching rules for the same destination produce only one delivery. The current limit is <strong>25 destinations</strong> per incoming event.</p>
+          <p>Incoming events without a matching rule are retained as unrouted. Add a rule and then redispatch the event to newly eligible destinations.</p>
+          <a class="next-page" href="#references"><span><small>UP NEXT</small><strong>Reference bindings</strong><span>Safely route shared-provider transactions.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="references" id="page-references" hidden>
+          <div class="breadcrumbs">BUILD WITH WEBHOOKS <span>/</span> Reference bindings</div>
+          <h1>Reference bindings<span class="heading-accent">.</span></h1>
+          <p class="lead">Use a trusted reference to route events when multiple applications share one provider account.</p>
+          <h2>Register before initiating payment</h2><p>With <code>routing: "reference"</code>, an authenticated backend creates a reference binding from the shared source to one destination before it starts the provider transaction.</p>
+          <span class="endpoint-chip"><b class="http-method post">POST</b> /api/v1/reference-bindings/</span>
+          <p>On receiving a signed event, the gateway reads the reference from the provider payload and forwards only to the bound destination.</p>
+          <div class="note-box"><span class="note-symbol">!</span><div><strong>Reference ownership matters</strong><p>Never route payment notifications based only on untrusted metadata such as an app identifier. Bind references server-side and verify amount, currency, and transaction ownership at the destination.</p></div></div>
+          <a class="next-page" href="#signatures"><span><small>UP NEXT</small><strong>Signatures & providers</strong><span>Verify incoming and outgoing authenticity.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="signatures" id="page-signatures" hidden>
+          <div class="breadcrumbs">BUILD WITH WEBHOOKS <span>/</span> Signatures & providers</div>
+          <h1>Signatures & providers<span class="heading-accent">.</span></h1>
+          <p class="lead">Authenticate the raw request before making any routing decision. Each source adapter applies its own signature algorithm.</p>
+          <div class="signature-grid">
+            <div><span class="provider-dot purple"></span><h3>Custom</h3><code>X-Webhook-Signature</code><p>SHA-256 HMAC with a <code>sha256=</code> prefix.</p></div>
+            <div><span class="provider-dot green"></span><h3>Paystack</h3><code>x-paystack-signature</code><p>SHA-512 HMAC of the raw body.</p></div>
+            <div><span class="provider-dot orange"></span><h3>GitHub</h3><code>X-Hub-Signature-256</code><p>SHA-256 HMAC with a <code>sha256=</code> prefix.</p></div>
+            <div><span class="provider-dot blue"></span><h3>Stripe</h3><code>Stripe-Signature</code><p>Timestamped SHA-256 HMAC, five-minute tolerance.</p></div>
+          </div>
+          <h2>Outgoing delivery signatures</h2><p>Outbound events are signed per destination. Store the endpoint signing secret privately and validate the signature on the exact raw body. Never trust only a claimed event type or source header.</p>
+          <p>Source credentials must not appear in client-side code or logs. Credential encryption and restricted network egress remain requirements before a public production launch.</p>
+          <a class="next-page" href="#lifecycle"><span><small>UP NEXT</small><strong>Delivery lifecycle</strong><span>Understand retries and recovery.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="lifecycle" id="page-lifecycle" hidden>
+          <div class="breadcrumbs">DELIVERY & OPERATIONS <span>/</span> Lifecycle</div>
+          <h1>Delivery lifecycle<span class="heading-accent">.</span></h1>
+          <p class="lead">Your application can acknowledge an event quickly while the gateway works through transient destination failures.</p>
+          <div class="timeline"><div><b>01</b><strong>Persist</strong><span>Save the event and its idempotency key.</span></div><div><b>02</b><strong>Queue</strong><span>Schedule the first delivery attempt.</span></div><div><b>03</b><strong>Deliver</strong><span>POST a signed request to the destination.</span></div><div><b>04</b><strong>Retry</strong><span>Back off on transient failures, up to six attempts.</span></div><div><b>05</b><strong>Observe</strong><span>Inspect attempts, HTTP codes and final status.</span></div></div>
+          <h2>What gets retried?</h2><p>Transient HTTP errors, timeouts and other retriable network failures are retried with backoff. The scheduler also reconciles pending deliveries after interruptions.</p>
+          <p>Delivery is <strong>at least once</strong>, not exactly once. Consumers must tolerate duplicates.</p>
+          <a class="next-page" href="#replay"><span><small>UP NEXT</small><strong>Idempotency & replay</strong><span>Recover safely from failure.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="replay" id="page-replay" hidden>
+          <div class="breadcrumbs">DELIVERY & OPERATIONS <span>/</span> Idempotency & replay</div>
+          <h1>Idempotency & replay<span class="heading-accent">.</span></h1>
+          <p class="lead">Retry a request without duplicate creation, and deliberately replay a failed delivery when required.</p>
+          <h2>Idempotent ingestion</h2><p>For direct outgoing requests, provide an <code>Idempotency-Key</code> header. Sending the same key with the same event returns the original event; reusing it with different payload data returns a conflict.</p>
+          <div class="code-small"><div class="code-small-head">REQUEST HEADER</div><pre><code>Idempotency-Key: order-849-payment-confirmed</code></pre></div>
+          <h2>Replay terminal events</h2><p>After fixing a receiver, use <code>POST /api/v1/events/{id}/replay/</code> to replay a terminal event. For an inbound event that was previously unrouted, use <code>POST /api/v1/inbound-events/{id}/redispatch/</code> after updating its routes.</p>
+          <div class="note-box"><span class="note-symbol">i</span><div><strong>Two distinct actions</strong><p><strong>Replay</strong> retries a terminal outbound delivery. <strong>Redispatch</strong> creates deliveries only for newly matching inbound destinations.</p></div></div>
+          <a class="next-page" href="#errors"><span><small>UP NEXT</small><strong>Errors & limits</strong><span>Handle API responses predictably.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="errors" id="page-errors" hidden>
+          <div class="breadcrumbs">DELIVERY & OPERATIONS <span>/</span> Errors & limits</div>
+          <h1>Errors & limits<span class="heading-accent">.</span></h1>
+          <p class="lead">Handle failures explicitly. Do not assume every non-2xx response is safe to retry unchanged.</p>
+          <div class="error-table"><div><b>400</b><strong>Bad request</strong><span>Invalid payload or parameters.</span></div><div><b>401</b><strong>Unauthorized</strong><span>Missing or invalid credentials/signature.</span></div><div><b>404</b><strong>Not found</strong><span>Resource absent or not accessible in this project.</span></div><div><b>409</b><strong>Conflict</strong><span>Idempotency conflict or duplicate event ID with changed body.</span></div><div><b>413</b><strong>Payload too large</strong><span>Webhook body exceeds its configured limit.</span></div><div><b>429</b><strong>Rate / quota exceeded</strong><span>Reduce the request rate or review usage quota.</span></div></div>
+          <h2>Current limits</h2><div class="metric-grid"><div><strong>256 KiB</strong><span>Max event payload</span></div><div><strong>25</strong><span>Max inbound fan-out</span></div><div><strong>6</strong><span>Delivery attempts</span></div><div><strong>30 days</strong><span>Terminal-event retention</span></div></div>
+          <p>Inspect the <a href="#reference">live API reference</a> for request fields, response codes and current endpoint schemas.</p>
+          <a class="next-page" href="#reference"><span><small>UP NEXT</small><strong>API reference</strong><span>Explore every published endpoint.</span></span><b>→</b></a>
+        </section>
+
+        <section class="doc-page" data-page="reference" id="page-reference" hidden>
+          <div class="breadcrumbs">REFERENCE <span>/</span> All endpoints</div>
+          <h1>API reference<span class="heading-accent">.</span></h1>
+          <p class="lead">A searchable directory generated directly from the service's OpenAPI contract—kept in sync with deployed API routes.</p>
+          <div class="reference-actions"><span class="reference-count" id="reference-count">Loading operations…</span><a href="/schema/?format=json" target="_blank" rel="noopener noreferrer">View raw schema ↗</a></div>
+          <div id="reference-index" aria-live="polite"><div class="reference-loading">Retrieving live API operations…</div></div>
+          <p class="subtle">Use the <a href="/docs/swagger/" target="_blank" rel="noopener noreferrer">Swagger console</a> for interactive schema exploration. Never enter live credentials into an HTTP-only staging environment.</p>
+        </section>
+        <section class="doc-page" data-page="endpoint-detail" id="page-endpoint-detail" hidden>
+          <div id="endpoint-details"></div>
+        </section>
+        <footer class="content-footer"><span>Webhook Reliability API · Developer docs</span><a href="#overview">Back to top ↑</a></footer>
+      </article>
+    </main>
+
+    <aside class="code-rail" aria-label="Example requests and responses">
+      <div class="code-rail-inner">
+        <div class="code-eyebrow"><span class="code-pulse"></span> DEVELOPER EXAMPLE <span class="code-no">/ LIVE FORMAT</span></div>
+        <h2 id="example-title">Inspect API health</h2>
+        <div class="code-tabs" role="tablist" aria-label="Example language">
+          <button type="button" data-language="curl" role="tab" aria-selected="true">cURL</button>
+          <button type="button" data-language="javascript" role="tab" aria-selected="false">JavaScript</button>
+          <button type="button" data-language="python" role="tab" aria-selected="false">Python</button>
+        </div>
+        <div class="code-panel"><div class="code-panel-top"><span>REQUEST</span><button type="button" id="copy-example" class="copy-example">Copy ⧉</button></div><pre><code id="example-code"></code></pre></div>
+        <div class="response-panel"><div class="response-panel-top"><span>EXAMPLE RESPONSE</span><span class="response-status"><i></i><span id="response-status">200 OK</span></span></div><pre><code id="example-response"></code></pre></div>
+        <div class="rail-foot"><span class="rail-bubble">✧</span><div><strong>Built for the edge cases.</strong><p>Signed payloads, tracked attempts and safe recovery—without reinventing delivery.</p></div></div>
+      </div>
+    </aside>
+  </div>
+</div>
+<div class="search-overlay" id="search-overlay" hidden>
+  <div class="search-backdrop" id="search-backdrop"></div>
+  <div class="search-dialog" role="dialog" aria-modal="true" aria-labelledby="search-title">
+    <h2 id="search-title" class="sr-only">Search documentation</h2>
+    <div class="search-field"><span aria-hidden="true">⌕</span><input id="search-input" type="search" autocomplete="off" placeholder="Search guides, paths, endpoints…" aria-label="Search documentation"><button type="button" id="search-close" aria-label="Close search">ESC</button></div>
+    <div class="search-results" id="search-results" aria-live="polite"></div>
+    <div class="search-footer"><span>↑ ↓ Move</span><span>↵ Open</span><span>ESC Close</span></div>
+  </div>
+</div>
+</body>
+</html>
