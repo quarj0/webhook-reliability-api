@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
 
   const timestamp = request.headers.get("x-webhook-timestamp") ?? "";
   const supplied = request.headers.get("x-webhook-signature") ?? "";
-  if (!/^\\d{1,12}$/.test(timestamp) ||
+  if (!/^\d{1,12}$/.test(timestamp) ||
       Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
