@@ -71,6 +71,7 @@ class ReferenceTokenThrottle(SimpleRateThrottle):
 class RegistrationKeyListCreateView(IngressEnabledMixin, APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         keys = ReferenceRegistrationKey.objects.filter(
             source__project=request.auth.project
