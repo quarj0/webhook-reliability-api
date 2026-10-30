@@ -100,6 +100,15 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertFalse(ReferenceBinding.objects.exists())
 
+    def test_invalid_destination_id_fails_safely(self):
+        reply = self.client.post(reverse("console-source-create"), {
+            "project_id": str(self.project.id), "name": "Example",
+            "provider": "custom", "routing": "rules",
+            "default_destination": "not-a-uuid",
+        })
+        self.assertEqual(reply.status_code, 404)
+        self.assertFalse(IncomingSource.objects.exists())
+
     def test_dashboard_never_displays_the_provider_secret(self):
         IncomingSource.objects.create(
             project=self.project, name="Merchant", provider="paystack",
