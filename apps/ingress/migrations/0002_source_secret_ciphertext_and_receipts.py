@@ -8,6 +8,11 @@ class Migration(migrations.Migration):
     dependencies = [("ingress", "0001_initial")]
 
     operations = [
+        migrations.AddField(
+            model_name="incomingsource",
+            name="reference_path",
+            field=models.CharField(max_length=160, blank=True, default=""),
+        ),
         migrations.AlterField(
             model_name="incomingsource",
             name="signing_secret",
