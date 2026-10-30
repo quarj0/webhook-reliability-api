@@ -1,7 +1,7 @@
 """Public Webhook Reliability developer documentation contract."""
 
 from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 
@@ -13,7 +13,7 @@ from django.urls import reverse
         "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
     }
 )
-class PublicDocsTests(SimpleTestCase):
+class PublicDocsTests(TestCase):
     def test_documentation_home_is_public_and_branded(self):
         response = self.client.get("/docs/")
 
