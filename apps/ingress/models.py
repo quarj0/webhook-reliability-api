@@ -126,7 +126,8 @@ class IncomingMessage(models.Model):
             models.UniqueConstraint(fields=["source", "external_id"], name="uniq_ing_source_event")
         ]
         indexes = [
-            models.Index(fields=["source", "created_at"], name="ing_msg_source_created")
+            models.Index(fields=["source", "created_at"], name="ing_msg_source_created"),
+            models.Index(fields=["created_at"], name="ing_msg_created")
         ]
 
 
