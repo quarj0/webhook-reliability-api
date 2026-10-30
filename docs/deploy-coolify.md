@@ -186,20 +186,27 @@ and verify the attempt history/backoff. Test terminal replay separately.
 
 ## 6. Local release gate
 
-On a test database, never a production database:
+Run local test checks with a disposable SQLite test database (the script
+explicitly disables any production PostgreSQL environment values):
 
 ```bash
-uv sync --frozen --all-groups
-uv run python manage.py check
-uv run python manage.py makemigrations --check --dry-run
-uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
-uv run ruff check .
-uv run pytest
-docker compose -f docker-compose.coolify.yml config --quiet
+bash scripts/validate-local.sh
+```
+
+Validate Compose with **dummy values** and build the production Docker image
+(where Docker is installed):
+
+```bash
+DJANGO_SECRET_KEY=dummy-long-secret-string-only-for-compose-validation-123456789 \
+DJANGO_ALLOWED_HOSTS=test.example.com \
+POSTGRES_HOST=example.invalid \
+POSTGRES_DB=test \
+POSTGRES_USER=test \
+POSTGRES_PASSWORD=dummy \
+  docker compose -f docker-compose.coolify.yml config --quiet
+
 docker build -t webhook-reliability-api:release .
 ```
 
-Compose config expansion requires placeholder environment values for the
-required secrets and Neon variables; set non-production dummy strings while
-validating `docker compose config`, without starting the stack. Test
-deliveries against real sandbox receivers before enabling customer traffic.
+These checks do not create production resources. Test deliveries against
+real sandbox receivers before enabling customer traffic.
