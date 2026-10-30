@@ -13,8 +13,13 @@ def validate_public_webhook_url(value: str) -> str:
         raise ValidationError("Webhook URL must include a hostname.")
     if parsed.username or parsed.password:
         raise ValidationError("Webhook URL must not include credentials.")
+    if parsed.fragment:
+        raise ValidationError("Webhook URL must not include a fragment.")
 
-    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise ValidationError("Webhook URL has an invalid port.") from exc
     try:
         addresses = socket.getaddrinfo(parsed.hostname, port)
     except socket.gaierror as exc:
