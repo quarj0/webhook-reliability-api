@@ -51,6 +51,9 @@ class RouteSerializer(serializers.ModelSerializer):
             "match_value", "is_active", "created_at",
         ]
         read_only_fields = ["id", "created_at"]
+        # The DB unique constraint includes optional fields. DRF's automatic
+        # UniqueTogetherValidator otherwise treats optional selectors as required.
+        validators = []
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
