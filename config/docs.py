@@ -11,6 +11,12 @@ from django.views.decorators.http import require_safe
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
 
+AUTH_VARIABLES = {
+    "control": "CONTROL_TOKEN",
+    "project": "API_KEY",
+    "registration": "REGISTRATION_KEY",
+}
+
 
 @lru_cache(maxsize=1)
 def get_catalog():
@@ -28,6 +34,7 @@ def _examples(endpoint, base_url):
         "none": None,
         "control": "Bearer $CONTROL_TOKEN",
         "project": "Bearer $API_KEY",
+        "registration": "Bearer $REGISTRATION_KEY",
     }[auth]
     headers = {"Accept": "application/json"}
     if auth_header:
@@ -47,19 +54,21 @@ def _examples(endpoint, base_url):
     curl_code = " \\\n".join(curl)
 
     js_headers = {
-        name: (value.replace("$CONTROL_TOKEN", "${CONTROL_TOKEN}").replace(
-            "$API_KEY", "${API_KEY}"
-        ))
+        name: (
+            value.replace("$CONTROL_TOKEN", "${CONTROL_TOKEN}")
+            .replace("$API_KEY", "${API_KEY}")
+            .replace("$REGISTRATION_KEY", "${REGISTRATION_KEY}")
+        )
         for name, value in headers.items()
     }
     js_lines = []
     if auth != "none":
-        variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+        variable = AUTH_VARIABLES[auth]
         js_lines.append(f"const {variable} = 'YOUR_TOKEN';")
     js_header_lines = []
     for name, value in js_headers.items():
         if name == "Authorization":
-            variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+            variable = AUTH_VARIABLES[auth]
             js_header_lines.append(f"    Authorization: `Bearer ${{{variable}}}`,")
         else:
             js_header_lines.append(f"    {json.dumps(name)}: {json.dumps(value)},")
@@ -80,7 +89,7 @@ def _examples(endpoint, base_url):
 
     py_lines = ["import requests", ""]
     if auth != "none":
-        variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+        variable = AUTH_VARIABLES[auth]
         py_lines.extend([f"{variable} = 'YOUR_TOKEN'", ""])
     py_lines.extend([
         "response = requests.request(",
@@ -90,7 +99,7 @@ def _examples(endpoint, base_url):
     ])
     for name, value in headers.items():
         if name == "Authorization":
-            variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+            variable = AUTH_VARIABLES[auth]
             py_lines.append(f"        'Authorization': f'Bearer {{{variable}}}',")
         else:
             py_lines.append(f"        {json.dumps(name)}: {json.dumps(value)},")
