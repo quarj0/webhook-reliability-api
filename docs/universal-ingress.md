@@ -64,17 +64,27 @@ the sender has one shared account but events belong to different applications.
 For example, your backend registers an order reference **before** creating the
 order/transaction at the provider:
 
+First, open **Connections → Connect multiple independent apps securely**
+in the dashboard. Select the shared source and Website B's destination,
+then generate a **limited registration key**, shown once. Store it on Website
+B's **backend**, not in the browser. It can register only Website B's
+references and cannot view secrets or edit routes.
+
 ```http
-POST /api/v1/reference-bindings/
-Authorization: Bearer YOUR_PROJECT_KEY
+POST /ingest/v1/register-reference/
+Authorization: Bearer YOUR_WEBSITE_B_REGISTRATION_KEY
 Content-Type: application/json
 
 {
-  "source": "SOURCE_UUID",
-  "endpoint": "WEBSITE_B_DESTINATION_UUID",
   "reference": "ORDER-B-5031"
 }
 ```
+
+The binding automatically uses the source and destination locked to this
+registration key. There are no IDs to send and no main project key to share.
+Registering the same reference again returns 200; trying to assign that
+reference to another destination returns 409. Registration keys expire in
+90 days and can be revoked independently.
 
 A later signed inbound event with that reference is sent **only** to Website B.
 Unknown references are stored as unmatched and are not broadcast. A field
@@ -154,9 +164,9 @@ Each destination has an independent URL and outgoing signing secret. The
 shared provider credential belongs only to the gateway. Project API keys are
 administrative and **must not be copied into all your apps** just to register
 event references: a project-level key could otherwise change another app's
-routing. Use limited-scoped registration credentials per application when
-available; until those are configured, restrict registration to a central
-trusted backend. Never embed project keys in client-side apps.
+routing. Use one **limited registration key per receiving application**,
+scoped to a single source and destination; provision and revoke them in the
+dashboard. Never embed any secret key in client-side apps.
 
 ## API endpoints
 
@@ -175,6 +185,9 @@ GET                       /api/v1/inbound-events/
 GET                       /api/v1/inbound-events/{id}/
 POST                      /api/v1/inbound-events/{id}/redispatch/
 GET                       /api/v1/ingress-stats/
+GET, POST                 /api/v1/reference-registration-keys/
+POST                      /api/v1/reference-registration-keys/{id}/revoke/
+POST                      /ingest/v1/register-reference/  (limited key)
 ```
 
 New and exact duplicate events receive HTTP 200. An external ID reused with
