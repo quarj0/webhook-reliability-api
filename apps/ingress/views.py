@@ -4,6 +4,8 @@ import uuid
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.core.exceptions import RequestDataTooBig
+from django.http import Http404
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -31,6 +33,7 @@ from .models import (
     IncomingDelivery,
     IncomingMessage,
     IncomingSource,
+    IncomingReceipt,
     ReferenceBinding,
     new_source_secret,
 )
@@ -48,10 +51,25 @@ from .serializers import (
 from .verification import InvalidPayload, InvalidSignature, parse_message, verify_signature
 
 
+class IngressEnabledMixin:
+    def initial(self, request, *args, **kwargs):
+        if not settings.WEBHOOK_INGRESS_ENABLED:
+            raise Http404("Not found.")
+        return super().initial(request, *args, **kwargs)
+
+
 class FanoutLimitExceeded(APIException):
     status_code = 422
     default_detail = "Too many matching destinations for this source."
     default_code = "FANOUT_LIMIT_EXCEEDED"
+
+
+class IngressIPThrottle(SimpleRateThrottle):
+    scope = "webhook_ingress_ip"
+
+    def get_cache_key(self, request, view):
+        addr = request.META.get("REMOTE_ADDR") or "unknown"
+        return self.cache_format % {"scope": self.scope, "ident": addr}
 
 
 class IngressThrottle(SimpleRateThrottle):
@@ -61,11 +79,11 @@ class IngressThrottle(SimpleRateThrottle):
         # Source and address combined prevent one IP from exhausting global capacity.
         return self.cache_format % {
             "scope": self.scope,
-            "ident": f"{view.kwargs['source_id']}:{self.get_ident(request)}",
+            "ident": f"{view.kwargs['source_id']}:{request.META.get('REMOTE_ADDR', 'unknown')}",
         }
 
 
-class SourceListCreateView(ListCreateAPIView):
+class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
@@ -84,11 +102,11 @@ class SourceListCreateView(ListCreateAPIView):
         data = IncomingSourceSerializer(source).data
         data["ingest_url"] = request.build_absolute_uri(f"/ingest/v1/{source.id}/")
         if source.provider == IncomingSource.Provider.CUSTOM:
-            data["signing_secret"] = source.signing_secret
+            data["signing_secret"] = source.get_signing_secret()
         return Response(data, status=status.HTTP_201_CREATED)
 
 
-class SourceDetailView(RetrieveUpdateAPIView):
+class SourceDetailView(IngressEnabledMixin, RetrieveUpdateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = IncomingSourceSerializer
     lookup_field = "id"
@@ -98,7 +116,7 @@ class SourceDetailView(RetrieveUpdateAPIView):
         return IncomingSource.objects.filter(project=self.request.auth.project)
 
 
-class SourceRotateSecretView(APIView):
+class SourceRotateSecretView(IngressEnabledMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(request=RotateSigningSecretSerializer, responses={200: OpenApiTypes.OBJECT})
@@ -119,7 +137,7 @@ class SourceRotateSecretView(APIView):
         return Response(data)
 
 
-class RouteListCreateView(ListCreateAPIView):
+class RouteListCreateView(IngressEnabledMixin, ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = RouteSerializer
 
@@ -136,7 +154,7 @@ class RouteListCreateView(ListCreateAPIView):
             raise ValidationError({"detail": "This route already exists."}) from exc
 
 
-class RouteDetailView(RetrieveUpdateDestroyAPIView):
+class RouteDetailView(IngressEnabledMixin, RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = RouteSerializer
     lookup_field = "id"
@@ -146,7 +164,7 @@ class RouteDetailView(RetrieveUpdateDestroyAPIView):
         return EventRoute.objects.filter(source__project=self.request.auth.project)
 
 
-class BindingListCreateView(ListCreateAPIView):
+class BindingListCreateView(IngressEnabledMixin, ListCreateAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ReferenceBindingSerializer
 
@@ -163,7 +181,7 @@ class BindingListCreateView(ListCreateAPIView):
             ) from exc
 
 
-class BindingDetailView(RetrieveAPIView):
+class BindingDetailView(IngressEnabledMixin, RetrieveAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = ReferenceBindingSerializer
     lookup_field = "id"
@@ -178,7 +196,7 @@ class BindingDetailView(RetrieveAPIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class MessageListView(ListAPIView):
+class MessageListView(IngressEnabledMixin, ListAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = IncomingMessageSerializer
 
@@ -194,7 +212,7 @@ class MessageListView(ListAPIView):
         return query.prefetch_related("deliveries__event")
 
 
-class MessageDetailView(RetrieveAPIView):
+class MessageDetailView(IngressEnabledMixin, RetrieveAPIView):
     permission_classes = [IsAuthenticated]
     serializer_class = IncomingMessageSerializer
     lookup_field = "id"
@@ -205,7 +223,7 @@ class MessageDetailView(RetrieveAPIView):
         ).prefetch_related("deliveries__event")
 
 
-class IngressStatsView(APIView):
+class IngressStatsView(IngressEnabledMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @extend_schema(responses=IngressStatsSerializer)
@@ -234,7 +252,7 @@ class IngressStatsView(APIView):
         })
 
 
-class MessageRedispatchView(APIView):
+class MessageRedispatchView(IngressEnabledMixin, APIView):
     """Safely dispatch a previously ingested message after bindings/rules change."""
 
     permission_classes = [IsAuthenticated]
@@ -275,16 +293,19 @@ class MessageRedispatchView(APIView):
                 )
             message.route_count += len(new_ids)
             message.save(update_fields=["route_count"])
+            IncomingReceipt.objects.filter(
+                source=source, external_id=message.external_id
+            ).update(route_count=message.route_count)
         return Response({
             "id": str(message.id), "event_type": message.event_type,
             "routed": message.route_count, "duplicate": len(new_ids) == 0,
         })
 
 
-class IncomingWebhookView(APIView):
+class IncomingWebhookView(IngressEnabledMixin, APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
-    throttle_classes = [IngressThrottle]
+    throttle_classes = [IngressThrottle, IngressIPThrottle]
 
     @extend_schema(
         request=OpenApiTypes.OBJECT,
@@ -299,7 +320,18 @@ class IncomingWebhookView(APIView):
             project__is_active=True,
             project__account__is_active=True,
         )
-        body = request.body
+        if request.content_type != "application/json":
+            return Response({"detail": "JSON content type required."}, status=415)
+        try:
+            declared_size = int(request.META.get("CONTENT_LENGTH") or "0")
+        except ValueError:
+            return Response({"detail": "Invalid content length."}, status=400)
+        if declared_size > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
+            return Response({"detail": "Payload too large."}, status=413)
+        try:
+            body = request.body
+        except RequestDataTooBig:
+            return Response({"detail": "Payload too large."}, status=413)
         if len(body) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
             return Response({"detail": "Payload too large."}, status=413)
         try:
@@ -315,29 +347,37 @@ class IncomingWebhookView(APIView):
         with transaction.atomic():
             # Unique (source, provider event id) guarantees that duplicates
             # cannot create another fan-out, even with concurrent requests.
-            message, created = IncomingMessage.objects.get_or_create(
+            # Payload-free tombstones prevent duplicate fan-out after old
+            # IncomingMessage payloads have been removed by retention cleanup.
+            receipt, first = IncomingReceipt.objects.get_or_create(
                 source=source,
                 external_id=incoming["external_id"],
                 defaults={
-                    "payload": incoming["payload"],
-                    "event_type": incoming["event_type"],
-                    "reference": incoming["reference"],
                     "content_hash": incoming["content_hash"],
+                    "original_message_id": uuid.uuid4(),
                 },
             )
-            if not created:
-                if (
-                    message.content_hash != incoming["content_hash"]
-                    or message.event_type != incoming["event_type"]
-                ):
+            if not first:
+                if receipt.content_hash != incoming["content_hash"]:
                     return Response(
                         {"detail": "The upstream event ID was reused with different content."},
                         status=409,
                     )
                 return Response({
-                    "id": str(message.id), "event_type": message.event_type,
-                    "routed": message.route_count, "duplicate": True,
+                    "id": str(receipt.original_message_id),
+                    "event_type": incoming["event_type"],
+                    "routed": receipt.route_count,
+                    "duplicate": True,
                 })
+            message = IncomingMessage.objects.create(
+                id=receipt.original_message_id,
+                source=source,
+                external_id=incoming["external_id"],
+                payload=incoming["payload"],
+                event_type=incoming["event_type"],
+                reference=incoming["reference"],
+                content_hash=incoming["content_hash"],
+            )
 
             # Meter each distinct upstream event exactly once, regardless of
             # how many destinations receive it (and also when none match).
@@ -364,6 +404,8 @@ class IncomingWebhookView(APIView):
                 )
             message.route_count = len(endpoint_ids)
             message.save(update_fields=["route_count"])
+            receipt.route_count = len(endpoint_ids)
+            receipt.save(update_fields=["route_count"])
 
         return Response({
             "id": str(message.id), "event_type": message.event_type,
