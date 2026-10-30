@@ -23,7 +23,18 @@
       <main id="main" class="console-main">
         <section id="overview" class="console-hero">
           <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Set up once, then send webhooks from your application with one API request.</p></div>
-          <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}</div>
+          <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}
+          {% if can_manage_projects %}
+          <details class="project-create"><summary>+ New project</summary>
+            <form method="post" action="{% url 'console-create-project' %}">{% csrf_token %}
+              <input type="hidden" name="project_id" value="{{ project.id }}">
+              <label for="new-project-name">Project name</label>
+              <input id="new-project-name" name="name" maxlength="120" placeholder="Staging" required>
+              <button type="submit">Create project →</button>
+            </form>
+          </details>
+          {% endif %}
+          </div>
         </section>
         {% if messages %}{% for message in messages %}<div class="toast" role="status">{{ message }}</div>{% endfor %}{% endif %}
         {% if error %}<div class="inline-error" role="alert">{{ error }}</div>{% endif %}
