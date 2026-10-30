@@ -4,6 +4,17 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def encrypt_legacy_source_credentials(apps, schema_editor):
+    """Never leave provider secrets in plaintext after migration from v1 staging."""
+    Source = apps.get_model("ingress", "IncomingSource")
+    from apps.ingress.secrets import PREFIX, encrypt_secret
+
+    for source in Source.objects.all().iterator(chunk_size=500):
+        if source.signing_secret and not source.signing_secret.startswith(PREFIX):
+            ciphertext = encrypt_secret(source.signing_secret, source.pk)
+            Source.objects.filter(pk=source.pk).update(signing_secret=ciphertext)
+
+
 def backfill_existing_delivery_receipts(apps, schema_editor):
     """Preserve recipient history if initial ingress migration was used in staging."""
     Delivery = apps.get_model("ingress", "IncomingDelivery")
@@ -29,6 +40,7 @@ class Migration(migrations.Migration):
             name="signing_secret",
             field=models.CharField(max_length=1024),
         ),
+        migrations.RunPython(encrypt_legacy_source_credentials, migrations.RunPython.noop),
         migrations.AddIndex(
             model_name="incomingmessage",
             index=models.Index(fields=["created_at"], name="ing_msg_created"),
