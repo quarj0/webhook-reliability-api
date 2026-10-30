@@ -2,12 +2,14 @@
 
 This document covers the API, delivery worker, Celery Beat scheduler, one-shot
 database migration and durable internal Redis using a **single Git-based
-Docker Compose application** in Coolify, with external **Neon PostgreSQL**.
+Docker Compose application** in Coolify, with managed **Supabase PostgreSQL**.
 
 ## Before deployment
 
-Use a separate Neon database/project for this service. Choose the Neon
-region nearest to the Contabo host, and use its **pooled** connection hostname.
+Use a dedicated **Supabase project** for this service, preferably in a region
+close to the Contabo VPS. Don't mix it with the data of other applications.
+The Django backend connects using PostgreSQL credentials, not Supabase API
+keys. On an IPv4 VPS, use the **Supavisor Session pooler (port 5432)**.
 The repository ships with Python 3.14.6, Django 6.1 and a Dockerfile.
 
 The application has no frontend build. Domain selection is separate;
@@ -22,8 +24,9 @@ Do not change a generated `http://...sslip.io` URL to `https://`;
 Let's Encrypt issuance for the shared domain is rate-limited. Configure a
 trusted HTTPS hostname before testing authenticated or provider integrations.
 
-No production Stripe/Paystack secrets are required: this is a provider-neutral
-**outbound webhook delivery** service, not a payment gateway.
+No Stripe/Paystack credentials are needed to bring up the service itself.
+For inbound provider connectors, register source-specific signing secrets
+only after HTTPS and credential protection have been configured.
 
 ## 1. Create the Git-based application in Coolify
 
@@ -55,10 +58,46 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 | `DJANGO_SECRET_KEY` | Unique, random value of at least 50 characters |
 | `DJANGO_ALLOWED_HOSTS` | Exact hostname serving this app, without scheme/port |
 
-| `POSTGRES_HOST` | Neon pooled hostname, e.g. `ep-...-pooler....neon.tech` |
-| `POSTGRES_DB` | Neon database name |
-| `POSTGRES_USER` | Neon database user |
-| `POSTGRES_PASSWORD` | Neon database password |
+| `POSTGRES_HOST` | Supabase **Session pooler** hostname from the Connect panel (not `db.*.supabase.co` on IPv4-only hosts) |
+| `POSTGRES_DB` | Supabase database name (usually `postgres`) |
+| `POSTGRES_USER` | Supabase session pooler username, often `postgres.PROJECT_REF` |
+| `POSTGRES_PASSWORD` | Supabase database password (never the anon or service-role API key) |
+
+**Important — use the Supabase database connection screen, NOT Settings →
+Integrations → GitHub.** You do **not** need Supabase's GitHub integration for
+this Django application: Django migrations already run in the one-off Coolify
+`migrate` service. Disable the Supabase GitHub integration or at least its
+`Deploy to production` toggle if you connected the repository accidentally.
+
+From **Supabase Dashboard → Connect → Session pooler**, copy the connection
+string and split it into these environment variables in Coolify:
+
+```env
+# EXAMPLES ONLY: replace everything between <angle-brackets>
+POSTGRES_HOST=<exact-session-pooler-host-from-supabase>
+POSTGRES_PORT=5432
+POSTGRES_DB=postgres
+POSTGRES_USER=postgres.<project-ref>
+POSTGRES_PASSWORD=<database-password>
+POSTGRES_SSLMODE=require
+```
+
+The hostname varies by Supabase project/region; **copy it**, don't invent it.
+Session mode usually uses the username `postgres.PROJECT_REF`, which is **not**
+the same as the direct-connection username. If the supplied connection string
+has a different role or database name, use the actual values. For staging,
+prefer its own dedicated Supabase project rather than a shared production DB.
+
+**Do not use the transaction pooler (port 6543)** unless the application is
+explicitly configured for its limitations, including prepared-statement and
+session-state behavior. This deployment uses long-lived Gunicorn and Celery
+processes, so the session pooler is the safer default. The app uses
+`POSTGRES_CONN_MAX_AGE=60` for the API and `0` for background processes.
+
+**Redis remains inside the existing Docker Compose stack**, with private
+service hostname `redis`, append-only persistence at `redis_data`, and no
+published host port. No external Redis service or Supabase Redis integration
+is required.
 
 Generate the application secret **locally**, not in chat or Git:
 
@@ -119,11 +158,11 @@ run the unauthenticated health smoke check until HTTPS is in place.
   `DJANGO_TRUST_PROXY_SSL_HEADER=1` is set.
 - HSTS is initially only one hour and does not include subdomains/preload.
   Increase HSTS only when the final domain has been verified.
-- Neon credentials remain in Coolify; never commit `.env.production`.
+- Supabase credentials remain in Coolify; never commit `.env.production`.
 - For production security, restrict outbound egress with a firewall/egress
   proxy (especially link-local/metadata and private network ranges). The
   application's DNS/URL checks **do not eliminate DNS-rebinding SSRF**.
-- Set backups and monitoring for Neon and the persistent Redis volume.
+- Set backups and monitoring for Supabase and the persistent Redis volume.
   Webhook event state lives in PostgreSQL; Redis availability is still
   required for timely job publication and delivery.
 
@@ -217,9 +256,10 @@ and verify the attempt history/backoff. Test terminal replay separately.
   instances** for the same deployment.
 - Scheduled pruning only deletes old **delivered/failed** events, never pending
   or in-flight events. Tune `WEBHOOK_EVENT_RETENTION_DAYS` if required.
-- Keep a single authoritative deployment and separate secrets for staging.
+- Keep a single authoritative deployment and separate Supabase databases
+  and secrets for staging versus production.
 - Watch queue depth, stale `delivering` events, failed delivery counts and
-  Neon DB utilization. `/status/` is a health signal, not a proof of actual
+  Supabase DB utilization. `/status/` is a health signal, not a proof of actual
   delivery success.
 
 ## 6. Local release gate
