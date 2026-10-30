@@ -71,7 +71,9 @@ class SourceListCreateView(ListCreateAPIView):
         return IncomingSource.objects.filter(project=self.request.auth.project)
 
     def get_serializer_class(self):
-        return IncomingSourceCreateSerializer if self.request.method == "POST" else IncomingSourceSerializer
+        if self.request.method == "POST":
+            return IncomingSourceCreateSerializer
+        return IncomingSourceSerializer
 
     @extend_schema(request=IncomingSourceCreateSerializer, responses={201: OpenApiTypes.OBJECT})
     def post(self, request, *args, **kwargs):
@@ -287,7 +289,10 @@ class IncomingWebhookView(APIView):
                 },
             )
             if not created:
-                if message.content_hash != incoming["content_hash"] or message.event_type != incoming["event_type"]:
+                if (
+                    message.content_hash != incoming["content_hash"]
+                    or message.event_type != incoming["event_type"]
+                ):
                     return Response(
                         {"detail": "The upstream event ID was reused with different content."},
                         status=409,
