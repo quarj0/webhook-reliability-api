@@ -26,11 +26,6 @@ def run_settings_probe(**overrides):
         "CELERY_BROKER_URL": "redis://localhost:6379/0",
         "CELERY_RESULT_BACKEND": "redis://localhost:6379/1",
         "DATABASE_URL": "",
-        "POSTGRES_HOST": "",
-        "POSTGRES_DB": "",
-        "POSTGRES_USER": "",
-        "POSTGRES_PASSWORD": "",
-        "POSTGRES_SSLMODE": "",
         **overrides,
     }
     return subprocess.run(
@@ -43,17 +38,12 @@ def run_settings_probe(**overrides):
     )
 
 
-def test_full_url_parses_percent_encoded_credentials_and_overrides_legacy_vars():
+def test_full_url_parses_percent_encoded_credentials():
     result = run_settings_probe(
         DATABASE_URL=(
             "postgresql://postgres.projectref:p%40ss%3Aword"
             "@example.pooler.supabase.com:5432/postgres?sslmode=require"
         ),
-        POSTGRES_HOST="ignored.example.com",
-        POSTGRES_DB="ignored",
-        POSTGRES_USER="ignored",
-        POSTGRES_PASSWORD="ignored",
-        POSTGRES_CONN_MAX_AGE="60",
     )
     assert result.returncode == 0, result.stderr
     db = json.loads(result.stdout)
@@ -64,7 +54,7 @@ def test_full_url_parses_percent_encoded_credentials_and_overrides_legacy_vars()
     assert db["USER"] == "postgres.projectref"
     assert db["PASSWORD"] == "p@ss:word"
     assert db["OPTIONS"]["sslmode"] == "require"
-    assert db["CONN_MAX_AGE"] == 60
+    assert db["CONN_MAX_AGE"] == 0
 
 
 def test_production_url_defaults_to_tls_required():
@@ -75,20 +65,18 @@ def test_production_url_defaults_to_tls_required():
     assert json.loads(result.stdout)["OPTIONS"]["sslmode"] == "require"
 
 
-def test_existing_split_variables_still_work():
+def test_production_without_database_url_is_rejected():
+    result = run_settings_probe(DATABASE_URL="")
+    assert result.returncode != 0
+    assert "DATABASE_URL is required" in result.stderr
+
+
+def test_split_legacy_postgres_variables_are_not_required():
     result = run_settings_probe(
-        POSTGRES_HOST="pooler.example.com",
-        POSTGRES_DB="postgres",
-        POSTGRES_USER="postgres.project",
-        POSTGRES_PASSWORD="fake-secret",
-        POSTGRES_SSLMODE="require",
+        DATABASE_URL="postgresql://postgres.projectref:pass@example.org/postgres"
     )
     assert result.returncode == 0, result.stderr
-    db = json.loads(result.stdout)
-    assert db["HOST"] == "pooler.example.com"
-    assert db["NAME"] == "postgres"
-    assert db["USER"] == "postgres.project"
-    assert db["OPTIONS"]["sslmode"] == "require"
+    assert json.loads(result.stdout)["HOST"] == "example.org"
 
 
 @pytest.mark.parametrize(
@@ -107,8 +95,6 @@ def test_invalid_urls_fail_without_leaking_credentials(bad_url):
 
 
 def test_debug_local_without_database_url_uses_sqlite():
-    result = run_settings_probe(
-        DJANGO_DEBUG="1", DATABASE_URL="", POSTGRES_HOST=""
-    )
+    result = run_settings_probe(DJANGO_DEBUG="1", DATABASE_URL="")
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["ENGINE"] == "django.db.backends.sqlite3"
