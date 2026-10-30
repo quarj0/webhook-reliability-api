@@ -99,7 +99,12 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="IncomingDelivery",
             fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("id", models.BigAutoField(
+                    auto_created=True,
+                    primary_key=True,
+                    serialize=False,
+                    verbose_name="ID",
+                )),
                 ("event", models.OneToOneField(
                     to="webhooks.event", related_name="inbound_delivery",
                     on_delete=django.db.models.deletion.CASCADE,
