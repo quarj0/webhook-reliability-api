@@ -6,6 +6,7 @@ from .views import (
     MessageDetailView,
     MessageListView,
     MessageRedispatchView,
+    IngressStatsView,
     RouteDetailView,
     RouteListCreateView,
     SourceDetailView,
@@ -14,6 +15,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("ingress-stats/", IngressStatsView.as_view(), name="ingress-stats"),
     path("sources/", SourceListCreateView.as_view(), name="ingress-sources"),
     path("sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"),
     path(
