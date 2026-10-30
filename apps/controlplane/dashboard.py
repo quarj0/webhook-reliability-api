@@ -432,6 +432,13 @@ def event_details(request, event_id):
     )
 
 
+def _incoming_uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise Http404("Invalid resource ID.") from exc
+
+
 @never_cache
 @login_required(login_url="console-login")
 @require_POST
@@ -458,7 +465,7 @@ def create_incoming_source(request):
         destination = None
         if destination_id:
             destination = get_object_or_404(
-                Endpoint, id=destination_id, project=project, is_active=True
+                Endpoint, id=_incoming_uuid(destination_id), project=project, is_active=True
             )
         with transaction.atomic():
             source = IncomingSource.objects.create(
@@ -489,11 +496,13 @@ def create_incoming_route(request):
         raise Http404
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource, project=project, pk=request.POST.get("source_id"),
+            IncomingSource, project=project,
+            pk=_incoming_uuid(request.POST.get("source_id")),
             routing=IncomingSource.Routing.RULES,
         )
         endpoint = get_object_or_404(
-            Endpoint, project=project, pk=request.POST.get("endpoint_id"),
+            Endpoint, project=project,
+            pk=_incoming_uuid(request.POST.get("endpoint_id")),
             is_active=True,
         )
         pattern = request.POST.get("event_pattern", "*").strip() or "*"
