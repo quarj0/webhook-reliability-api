@@ -115,9 +115,10 @@ if database_url:
         )
     try:
         conninfo = conninfo_to_dict(database_url)
-    except (ProgrammingError, ValueError, TypeError) as exc:
-        # Do not include the original URL: it contains a password.
-        raise ImproperlyConfigured("DATABASE_URL is not a valid PostgreSQL URL.") from exc
+    except (ProgrammingError, ValueError, TypeError):
+        # Suppress the underlying parsing exception because it could contain
+        # the original URL and therefore database credentials.
+        raise ImproperlyConfigured("DATABASE_URL is not a valid PostgreSQL URL.") from None
     if not all(conninfo.get(key) for key in ("dbname", "user", "password", "host")):
         raise ImproperlyConfigured(
             "DATABASE_URL must include database name, username, password, and hostname."
