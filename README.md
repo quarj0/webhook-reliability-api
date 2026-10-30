@@ -26,7 +26,8 @@ The service accepts an event, persists it before delivery, meters usage, queues 
 - Payload-size limits and bounded response-body capture
 - Per-project API throttling
 - Pagination and event filtering
-- OpenAPI schema and Swagger UI
+- Custom, searchable API documentation with cURL, JavaScript, and Python examples
+- Machine-readable OpenAPI schema for external tooling
 - Liveness and readiness endpoints
 - Event-retention pruning command
 - Production Gunicorn + WhiteNoise support
@@ -181,6 +182,7 @@ API keys are scoped to exactly one project. A key from one project cannot list, 
 ## API
 
 ```http
+GET  /
 GET  /health/
 GET  /ready/
 GET  /schema/
@@ -205,7 +207,7 @@ GET  /api/v1/stats/
 
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
 
-Interactive API documentation is available at `/docs/`; the OpenAPI document is exposed at `/schema/`.
+The custom, responsive developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, request/response examples, copyable cURL/JavaScript/Python snippets, and dark mode. The independent OpenAPI schema remains available at `/schema/` for integrations and CI.
 
 List endpoints and events are paginated. Events can currently be filtered with:
 
