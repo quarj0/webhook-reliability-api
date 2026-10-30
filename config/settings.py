@@ -302,6 +302,13 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
 WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
 WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
+WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
+if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
+    raise ImproperlyConfigured(
+        "WEBHOOK_EGRESS_PROXY is required for production inbound gateway; "
+        "configure an outbound filtering proxy that blocks private/metadata destinations."
+    )
+
 if WEBHOOK_INGRESS_ENABLED and not WEBHOOK_INGRESS_ENCRYPTION_KEY:
     raise ImproperlyConfigured(
         "WEBHOOK_INGRESS_ENCRYPTION_KEY is required when inbound gateway is enabled."
