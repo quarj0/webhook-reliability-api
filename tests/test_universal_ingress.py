@@ -448,3 +448,16 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(a.status_code, 200)
         self.assertTrue(b.data["duplicate"])
         self.assertEqual(IncomingMessage.objects.count(), 1)
+
+    def test_stats_are_scoped_to_project_and_count_unrouted(self):
+        source = self.make_source()
+        self.ingest(source, {"id": "abc", "type": "ignored"})
+        own = self.client.get("/api/v1/ingress-stats/", **self.auth)
+        other = self.client.get("/api/v1/ingress-stats/", **self.other_auth)
+        self.assertEqual(own.status_code, 200)
+        self.assertEqual(own.data["sources"], 1)
+        self.assertEqual(own.data["received"], 1)
+        self.assertEqual(own.data["unrouted"], 1)
+        self.assertEqual(own.data["outbound_deliveries"], 0)
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(other.data["received"], 0)
