@@ -238,6 +238,7 @@ def deliver_event(self, event_id: str) -> None:
             timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
             follow_redirects=False,
             trust_env=False,
+            proxy=settings.WEBHOOK_EGRESS_PROXY or None,
         ) as response:
             status_code = response.status_code
             response_body = _response_preview(
