@@ -68,6 +68,7 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.webhooks",
     "apps.controlplane",
+    "apps.ingress",
 ]
 
 MIDDLEWARE = [
@@ -196,6 +197,8 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
+        "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "300/min"),
+        "webhook_ingress_ip": os.getenv("WEBHOOK_INGEST_IP_RATE", "1200/min"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -294,6 +297,18 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     raise ImproperlyConfigured(
         "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
     )
+
+# Inbound gateway is opt-in until its credential encryption and egress controls are configured.
+WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
+WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
+if WEBHOOK_INGRESS_ENABLED and not WEBHOOK_INGRESS_ENCRYPTION_KEY:
+    raise ImproperlyConfigured(
+        "WEBHOOK_INGRESS_ENCRYPTION_KEY is required when inbound gateway is enabled."
+    )
+if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
+    raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
+DATA_UPLOAD_MAX_MEMORY_SIZE = WEBHOOK_MAX_PAYLOAD_BYTES
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
