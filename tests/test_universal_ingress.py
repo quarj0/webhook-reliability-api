@@ -17,6 +17,7 @@ from apps.ingress.models import (
     IncomingMessage,
     IncomingSource,
     IncomingReceipt,
+    IncomingRouteReceipt,
     ReferenceBinding,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
@@ -477,6 +478,46 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(reply.data["event_type"], "github.event")
+
+    def test_redispatch_does_not_repeat_destinations_after_event_pruning(self):
+        source = self.make_source()
+        EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="*"
+        )
+        EventRoute.objects.create(
+            source=source, endpoint=self.second_endpoint, event_pattern="*"
+        )
+        received = self.ingest(source, {"id": "retained-1", "type": "order.created"})
+        self.assertEqual(received.status_code, 200)
+        self.assertEqual(received.data["routed"], 2)
+        message = IncomingMessage.objects.get(pk=received.data["id"])
+        old = timezone.now() - timedelta(days=65)
+        previously_delivered = Event.objects.get(endpoint=self.endpoint)
+        still_pending = Event.objects.get(endpoint=self.second_endpoint)
+        Event.objects.filter(id=previously_delivered.id).update(
+            status=Event.Status.DELIVERED, created_at=old
+        )
+        Event.objects.filter(id=still_pending.id).update(created_at=old)
+        IncomingMessage.objects.filter(pk=message.id).update(created_at=old)
+
+        call_command("prune_webhook_data", days=30)
+        call_command("prune_inbound_messages", days=30, receipt_days=365)
+        self.assertFalse(Event.objects.filter(pk=previously_delivered.id).exists())
+        self.assertTrue(Event.objects.filter(pk=still_pending.id).exists())
+        self.assertTrue(IncomingMessage.objects.filter(pk=message.id).exists())
+        self.assertEqual(
+            IncomingRouteReceipt.objects.filter(message=message).count(), 2
+        )
+
+        retried = self.client.post(
+            f"/api/v1/inbound-events/{message.id}/redispatch/",
+            {}, format="json", **self.auth
+        )
+        self.assertEqual(retried.status_code, 200)
+        self.assertTrue(retried.data["duplicate"])
+        self.assertEqual(retried.data["routed"], 2)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(IncomingRouteReceipt.objects.count(), 2)
 
     def test_source_secret_rotation_rejects_previous_sender_signature(self):
         source = self.make_source()
