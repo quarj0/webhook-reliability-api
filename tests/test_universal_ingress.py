@@ -519,6 +519,56 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(Event.objects.count(), 1)
         self.assertEqual(IncomingRouteReceipt.objects.count(), 2)
 
+    def test_plaintext_with_ciphertext_prefix_is_always_encrypted(self):
+        """A credential's text must never bypass encryption by spoofing its prefix."""
+        supplied = "enc:v1:this-is-a-raw-provider-key"
+        source = self.make_source(secret=supplied)
+        self.assertNotEqual(source.signing_secret, supplied)
+        self.assertEqual(source.get_signing_secret(), supplied)
+
+        source.refresh_from_db()
+        source.reference_path = "context.id"
+        source.save(update_fields=["reference_path"])
+        source.refresh_from_db()
+        self.assertEqual(source.get_signing_secret(), supplied)
+
+        new_secret = "enc:v1:rotated-raw-key"
+        source.signing_secret = new_secret
+        source.save(update_fields=["signing_secret"])
+        source.refresh_from_db()
+        self.assertNotEqual(source.signing_secret, new_secret)
+        self.assertEqual(source.get_signing_secret(), new_secret)
+
+    def test_migration_restores_receipts_from_legacy_messages(self):
+        """A pre-0002 message stays idempotent after the receipt backfill."""
+        from importlib import import_module
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        source = self.make_source()
+        first = self.ingest(source, {"id": "pre-migration", "type": "test.event"})
+        self.assertEqual(first.status_code, 200)
+        message = IncomingMessage.objects.get(pk=first.data["id"])
+        IncomingReceipt.objects.filter(source=source).delete()
+
+        migration = import_module(
+            "apps.ingress.migrations.0002_source_secret_ciphertext_and_receipts"
+        )
+        migration.backfill_incoming_replay_receipts(
+            apps, SimpleNamespace(connection=connection)
+        )
+        receipt = IncomingReceipt.objects.get(source=source)
+        self.assertEqual(receipt.original_message_id, message.id)
+        self.assertEqual(receipt.content_hash, message.content_hash)
+        self.assertEqual(receipt.route_count, message.route_count)
+
+        repeated = self.ingest(source, {"id": "pre-migration", "type": "test.event"})
+        self.assertEqual(repeated.status_code, 200)
+        self.assertTrue(repeated.data["duplicate"])
+        self.assertEqual(IncomingMessage.objects.filter(source=source).count(), 1)
+
     def test_source_secret_rotation_rejects_previous_sender_signature(self):
         source = self.make_source()
         previous = source.get_signing_secret()
