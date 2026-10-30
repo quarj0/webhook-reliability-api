@@ -299,7 +299,15 @@ CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
         "schedule": WEBHOOK_RECONCILE_INTERVAL_SECONDS,
-    }
+    },
+    "verify-delivery-worker-heartbeat": {
+        "task": "apps.webhooks.tasks.record_worker_heartbeat",
+        "schedule": 60.0,
+    },
+    "prune-expired-terminal-events": {
+        "task": "apps.webhooks.tasks.prune_expired_terminal_events",
+        "schedule": 24 * 60 * 60,
+    },
 }
 
 if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
