@@ -15,7 +15,7 @@
       <a class="console-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span><strong>WEBHOOK <small>RELIABILITY</small></strong></a>
       <span class="side-label">WORKSPACE</span>
       <div class="sidebar-workspace"><span class="workspace-avatar">{{ project.account.name|slice:":1"|upper }}</span><span>{{ project.account.name }}<small>{{ project.name }}</small></span></div>
-      <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a><a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a></nav>
+      <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a>{% if ingress_enabled %}<a href="#connections">⇄ <span>Connections</span></a>{% endif %}<a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a></nav>
       <div class="console-sidebar-bottom"><span class="account-email">{{ request.user.email }}</span><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out ↗</button></form></div>
     </aside>
     <div class="console-content">
@@ -78,6 +78,72 @@
             {% empty %}<div class="empty-state">Generate a key to authorize your app's requests.</div>{% endfor %}</div>
           </section>
         </section>
+
+        {% if ingress_enabled %}
+        <section class="connections-section" id="connections">
+          <div class="section-line"><div><span class="kicker">INBOUND GATEWAY</span><h2>Connect a source. Route to your apps.</h2></div></div>
+          <p class="connection-intro">Use one incoming webhook URL and decide which of your destinations receives each event.</p>
+          <div class="connections-grid">
+            <section class="content-card">
+              <div class="card-head"><div><span class="kicker">01 / SOURCE</span><h2>Incoming sources</h2><p>Connect an external service or your own backend.</p></div></div>
+              {% if can_write %}
+              <form method="post" action="{% url 'console-source-create' %}" class="card-form">
+                {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                <label><span>Source name</span><input name="name" maxlength="120" placeholder="Bookings, GitHub, payments..." required></label>
+                <div class="connection-fields">
+                  <label><span>Sender</span><select name="provider"><option value="custom">Custom HMAC</option><option value="github">GitHub</option><option value="stripe">Stripe</option><option value="paystack">Paystack</option></select></label>
+                  <label><span>Routing method</span><select name="routing"><option value="rules">Event rules</option><option value="reference">Known reference</option></select></label>
+                </div>
+                <label><span>Provider signing secret (leave empty for custom)</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Webhook signing secret"></label>
+                <button class="action-button" type="submit">Connect source <span>→</span></button>
+              </form>{% endif %}
+              <div class="item-list">{% for source in sources %}
+                <div class="list-item connection-item">
+                  <span class="item-icon">⇄</span>
+                  <div class="item-main"><strong>{{ source.name }}</strong><span>{{ source.provider }} · {{ source.routing }}</span>
+                    <code id="source-url-{{ source.id }}">{{ base_url }}/ingest/v1/{{ source.id }}/</code>
+                  </div>
+                  <button class="copy-btn" data-copy="source-url-{{ source.id }}" type="button">Copy URL</button>
+                </div>
+              {% empty %}<div class="empty-state">No connected sources yet.</div>{% endfor %}</div>
+            </section>
+            <section class="content-card">
+              <div class="card-head"><div><span class="kicker">02 / ROUTING</span><h2>Where should events go?</h2><p>Route by event type, field match or pre-registered reference.</p></div></div>
+              {% if can_write and sources and endpoints %}
+              <div class="routing-forms">
+                <form method="post" action="{% url 'console-route-create' %}" class="card-form">
+                  {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                  <h3>Event rule</h3>
+                  <label><span>Source</span><select name="source_id" required>
+                    {% for source in sources %}{% if source.routing == "rules" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}
+                  </select></label>
+                  <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
+                  <label><span>Event type</span><input name="event_pattern" maxlength="160" value="*" placeholder="order.*"></label>
+                  <div class="connection-fields"><label><span>JSON field (optional)</span><input name="match_path" maxlength="160" placeholder="data.status"></label><label><span>Exact value</span><input name="match_value" maxlength="255" placeholder="completed"></label></div>
+                  <button type="submit" class="action-button">Add event rule <span>→</span></button>
+                </form>
+                <form method="post" action="{% url 'console-binding-create' %}" class="card-form">
+                  {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                  <h3>Trusted reference</h3><p>Register a reference before its external event is created.</p>
+                  <label><span>Source</span><select name="source_id" required>{% for source in sources %}{% if source.routing == "reference" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}</select></label>
+                  <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
+                  <label><span>Unique reference</span><input name="reference" maxlength="255" placeholder="ORDER-2026-001" required></label>
+                  <button type="submit" class="action-button">Assign reference <span>→</span></button>
+                </form>
+              </div>
+              {% else %}<div class="empty-state">Create a source and an active destination to configure routing.</div>{% endif %}
+            </section>
+          </div>
+          <div class="connections-grid compact-list">
+            <section class="content-card"><h3>Event rules</h3>{% for rule in rules %}
+              <div class="list-item"><span class="item-icon">→</span><div class="item-main"><strong>{{ rule.source.name }} → {{ rule.endpoint.name }}</strong><span>{{ rule.event_pattern }}{% if rule.match_path %} · {{ rule.match_path }} = {{ rule.match_value }}{% endif %}</span></div></div>
+            {% empty %}<p class="muted">No event rules yet.</p>{% endfor %}</section>
+            <section class="content-card"><h3>Reference bindings</h3>{% for binding in bindings %}
+              <div class="list-item"><span class="item-icon">↳</span><div class="item-main"><strong>{{ binding.reference }}</strong><span>{{ binding.source.name }} → {{ binding.endpoint.name }}</span></div></div>
+            {% empty %}<p class="muted">No reference bindings yet.</p>{% endfor %}</section>
+          </div>
+        </section>
+        {% endif %}
 
         <section class="integration-card" id="integration">
           <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_write and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
