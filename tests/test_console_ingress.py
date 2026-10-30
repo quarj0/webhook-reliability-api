@@ -109,6 +109,38 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(reply.status_code, 404)
         self.assertFalse(IncomingSource.objects.exists())
 
+    def test_console_issues_one_time_app_registration_key(self):
+        source = IncomingSource.objects.create(
+            project=self.project,
+            name="Shared sender",
+            provider="custom",
+            routing="reference",
+            signing_secret="source-secret",
+        )
+        response = self.client.post(reverse("console-reg-key-create"), {
+            "project_id": str(self.project.id),
+            "source_id": str(source.id),
+            "endpoint_id": str(self.destination.id),
+            "name": "Voting application",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Destination registration key")
+        from apps.ingress.models import ReferenceRegistrationKey
+        key = ReferenceRegistrationKey.objects.get()
+        self.assertContains(response, key.prefix)
+        follow_up = self.client.get(reverse("console"))
+        self.assertContains(follow_up, key.masked_key)
+        self.assertNotContains(follow_up, key.key_hash)
+        self.assertNotContains(follow_up, "whrr_" + key.prefix + "_", html=False)
+
+        revoked = self.client.post(reverse("console-reg-key-revoke"), {
+            "project_id": str(self.project.id),
+            "key_id": str(key.id),
+        })
+        self.assertEqual(revoked.status_code, 302)
+        key.refresh_from_db()
+        self.assertFalse(key.is_active)
+
     def test_dashboard_never_displays_the_provider_secret(self):
         IncomingSource.objects.create(
             project=self.project, name="Merchant", provider="paystack",
