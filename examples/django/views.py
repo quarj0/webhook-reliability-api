@@ -52,14 +52,14 @@ def receive_webhook(request):
         data = event["data"]
         if not isinstance(event_type, str) or not isinstance(data, dict):
             return HttpResponse(status=400)
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    except (KeyError, TypeError, ValueError):
         return HttpResponse(status=400)
 
     # Durable receipt and business transaction are committed together.
     # If business processing fails, the transaction rolls back and the
     # gateway retries without losing the event.
     with transaction.atomic():
-        receipt, created = ReceivedWebhook.objects.get_or_create(
+        _, created = ReceivedWebhook.objects.get_or_create(
             event_id=event_id, defaults={"event_type": event_type}
         )
         if created:
