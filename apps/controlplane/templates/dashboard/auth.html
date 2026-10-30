@@ -1,0 +1,39 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172532">
+  <title>{% if signup %}Create account{% else %}Sign in{% endif %} — Webhook Reliability</title>
+  <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+</head>
+<body class="auth-page">
+  <a class="auth-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+  <main class="auth-layout">
+    <section class="auth-intro">
+      <div class="eyebrow">THE WEBHOOK PLATFORM FOR BUILDERS</div>
+      <h1>Ship the event.<br><em>We'll deliver it.</em></h1>
+      <p>Send webhooks, track delivery, and replay failures without running the infrastructure yourself.</p>
+      <div class="auth-points"><span>✓ Signed deliveries</span><span>✓ Automatic retries</span><span>✓ Event history</span></div>
+    </section>
+    <section class="auth-card">
+      <div class="small-kicker">{% if signup %}CREATE YOUR WORKSPACE{% else %}WELCOME BACK{% endif %}</div>
+      <h2>{% if signup %}Start sending webhooks{% else %}Sign in to your dashboard{% endif %}</h2>
+      <p class="subtext">{% if signup %}Your project is ready as soon as you create an account.{% else %}Manage your destinations, keys, and deliveries.{% endif %}</p>
+      {% if error %}<div role="alert" class="form-error">{{ error }}</div>{% endif %}
+      {% if form.non_field_errors %}<div class="form-error" role="alert">{{ form.non_field_errors }}</div>{% endif %}
+      <form method="post" novalidate>
+        {% csrf_token %}
+        {% for field in form %}
+          {% if field.is_hidden %}{{ field }}{% else %}
+          <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.errors %}<span class="field-error">{{ field.errors|striptags }}</span>{% endif %}</div>
+          {% endif %}
+        {% endfor %}
+        <button type="submit" class="primary-action">{% if signup %}Create workspace{% else %}Sign in{% endif %} <span aria-hidden="true">→</span></button>
+      </form>
+      <p class="auth-switch">{% if signup %}Already have an account? <a href="{% url 'console-login' %}">Sign in</a>{% else %}New to Webhook Reliability? <a href="{% url 'console-register' %}">Create an account</a>{% endif %}</p>
+      <a href="{% url 'docs' %}" class="back-link">← View documentation</a>
+    </section>
+  </main>
+</body>
+</html>

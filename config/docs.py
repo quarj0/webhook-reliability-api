@@ -33,12 +33,13 @@ def _examples(endpoint, base_url):
         headers["Authorization"] = auth_header
     if body is not None:
         headers["Content-Type"] = "application/json"
-    if path == "/api/v1/events/" and method == "POST":
-        headers["Idempotency-Key"] = "order-123-payment-completed"
 
     curl = [f"curl -X {method} '{url}'"]
     for name, value in headers.items():
-        curl.append(f"  -H '{name}: {value}'")
+        if name == "Authorization":
+            curl.append(f'  -H "{name}: {value}"')
+        else:
+            curl.append(f"  -H '{name}: {value}'")
     if body is not None:
         # Human-curated snippets contain no shell metacharacters requiring escaping.
         curl.append("  -d '" + json.dumps(body, separators=(",", ":")) + "'")

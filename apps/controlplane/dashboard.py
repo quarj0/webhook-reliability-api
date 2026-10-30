@@ -1,0 +1,410 @@
+"""A small, session-based developer console for first-time setup."""
+
+import hashlib
+import json
+import uuid
+from datetime import timedelta
+
+from django import forms
+from django.conf import settings
+from django.contrib import messages
+from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.db.models import Q
+from django.http import Http404, HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.http import require_http_methods, require_POST
+from rest_framework.exceptions import ValidationError
+
+from apps.webhooks.models import APIKey, Endpoint, Event, Project
+from apps.webhooks.serializers import EndpointCreateSerializer
+from apps.webhooks.tasks import deliver_event
+from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
+
+from .access import ROLE_LEVEL
+from .models import AccountMembership, ProjectSubscription
+from .serializers import ProjectCreateSerializer, RegistrationSerializer
+from .services import register_account
+
+
+class SignUpForm(forms.Form):
+    email = forms.EmailField(max_length=150)
+    password = forms.CharField(widget=forms.PasswordInput, strip=False)
+    account_name = forms.CharField(max_length=120, label="Workspace name")
+    project_name = forms.CharField(
+        max_length=120, initial="Production", widget=forms.HiddenInput
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+        serializer = RegistrationSerializer(data=cleaned)
+        if not serializer.is_valid():
+            for field, errors in serializer.errors.items():
+                for error in errors if isinstance(errors, list) else [errors]:
+                    self.add_error(field if field in self.fields else None, str(error))
+            return cleaned
+        return serializer.validated_data
+
+
+class SignInForm(forms.Form):
+    email = forms.EmailField(max_length=150)
+    password = forms.CharField(widget=forms.PasswordInput, strip=False)
+
+
+def _auth_limited(request, category: str, email: str, limit: int) -> bool:
+    # Use REMOTE_ADDR rather than trusting user-controlled forwarded headers.
+    identity = f"{request.META.get('REMOTE_ADDR', '')}:{email.lower()}"
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    key = f"console-auth:{category}:{digest}"
+    if cache.get(key, 0) >= limit:
+        return True
+    if not cache.add(key, 1, timeout=900):
+        try:
+            cache.incr(key)
+        except (ValueError, NotImplementedError):
+            cache.set(key, cache.get(key, 0) + 1, timeout=900)
+    return False
+
+
+def _login_page(request, *, signup: bool, form=None, error=""):
+    template = "dashboard/auth.html"
+    form = form or (SignUpForm() if signup else SignInForm())
+    return render(request, template, {"signup": signup, "form": form, "error": error})
+
+
+@never_cache
+@sensitive_post_parameters("password")
+@require_http_methods(["GET", "POST"])
+def sign_up(request):
+    if request.user.is_authenticated:
+        return redirect("console")
+    if request.method == "GET":
+        return _login_page(request, signup=True)
+    form = SignUpForm(request.POST)
+    if _auth_limited(request, "register", request.POST.get("email", ""), 5):
+        return _login_page(request, signup=True, form=form, error="Please try again later.")
+    if not form.is_valid():
+        return _login_page(request, signup=True, form=form)
+    try:
+        user = register_account(form.cleaned_data)
+    except ValidationError as exc:
+        detail = exc.detail
+        if isinstance(detail, dict):
+            for field, errors in detail.items():
+                for err in errors if isinstance(errors, list) else [errors]:
+                    form.add_error(field if field in form.fields else None, str(err))
+            return _login_page(request, signup=True, form=form)
+        return _login_page(request, signup=True, form=form, error="Could not create account.")
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    return redirect("console")
+
+
+@never_cache
+@sensitive_post_parameters("password")
+@require_http_methods(["GET", "POST"])
+def sign_in(request):
+    if request.user.is_authenticated:
+        return redirect("console")
+    if request.method == "GET":
+        return _login_page(request, signup=False)
+    form = SignInForm(request.POST)
+    if _auth_limited(request, "login", request.POST.get("email", ""), 12):
+        return _login_page(request, signup=False, form=form, error="Please try again later.")
+    if not form.is_valid():
+        return _login_page(request, signup=False, form=form)
+    user = authenticate(
+        request,
+        username=form.cleaned_data["email"].lower(),
+        password=form.cleaned_data["password"],
+    )
+    if user is None or not user.is_active:
+        return _login_page(
+            request, signup=False, form=form, error="Incorrect email or password."
+        )
+    login(request, user)
+    return redirect("console")
+
+
+@require_POST
+def sign_out(request):
+    logout(request)
+    return redirect("docs")
+
+
+def _projects(user):
+    return (
+        Project.objects.select_related("account")
+        .filter(
+            is_active=True,
+            account__is_active=True,
+            account__memberships__user=user,
+            account__memberships__is_active=True,
+        )
+        .distinct()
+        .order_by("account__name", "name")
+    )
+
+
+def _select_project(request):
+    projects = _projects(request.user)
+    project_id = request.POST.get("project_id") or request.GET.get("project")
+    if project_id:
+        try:
+            project_id = uuid.UUID(project_id)
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise Http404("Project not found.") from exc
+        project = projects.filter(pk=project_id).first()
+    else:
+        project = projects.first()
+    if project is None:
+        raise Http404("Project not found.")
+    membership = get_object_or_404(
+        AccountMembership, account=project.account, user=request.user, is_active=True
+    )
+    return project, membership, projects
+
+
+def _may_write(membership):
+    return ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.DEVELOPER]
+
+
+def _render_console(request, project, membership, projects, *, secret=None, error=""):
+    endpoints = list(Endpoint.objects.filter(project=project).order_by("-created_at")[:40])
+    keys = list(APIKey.objects.filter(project=project).order_by("-created_at")[:20])
+    events = list(
+        Event.objects.select_related("endpoint")
+        .filter(endpoint__project=project)
+        .order_by("-created_at")[:15]
+    )
+    active_keys = APIKey.objects.filter(
+        project=project, is_active=True, revoked_at__isnull=True
+    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).count()
+    ready_endpoints = [endpoint for endpoint in endpoints if endpoint.is_active]
+    usage = get_current_usage(project)
+    base_url = request.build_absolute_uri("/").rstrip("/")
+    sample_endpoint = ready_endpoints[0] if ready_endpoints else None
+    command = ""
+    if sample_endpoint:
+        payload = json.dumps(
+            {
+                "endpoint": str(sample_endpoint.id),
+                "event_type": "order.created",
+                "payload": {"order_id": "ord_123", "total": 250},
+            },
+            separators=(",", ":"),
+        )
+        command = (
+            f"curl -X POST '{base_url}/api/v1/events/' \\\n"
+            '  -H "Authorization: Bearer $API_KEY" \\\n'
+            "  -H 'Content-Type: application/json' \\\n"
+            f"  -d '{payload}'"
+        )
+    return render(
+        request,
+        "dashboard/index.html",
+        {
+            "project": project,
+            "projects": projects,
+            "membership": membership,
+            "can_write": _may_write(membership),
+            "can_manage_projects": (
+                ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
+            ),
+            "endpoints": endpoints,
+            "ready_endpoints": ready_endpoints,
+            "keys": keys,
+            "events": events,
+            "active_keys": active_keys,
+            "usage": usage,
+            "secret": secret,
+            "error": error,
+            "command": command,
+            "sample_endpoint": sample_endpoint,
+            "base_url": base_url,
+        },
+    )
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_http_methods(["GET"])
+def console(request):
+    project, membership, projects = _select_project(request)
+    return _render_console(request, project, membership, projects)
+
+
+def _console_action(request, *, action):
+    project, membership, projects = _select_project(request)
+    if not _may_write(membership):
+        return HttpResponseForbidden("Insufficient permissions.")
+    return action(project, membership, projects)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_project(request):
+    project, membership, projects = _select_project(request)
+    if ROLE_LEVEL[membership.role] < ROLE_LEVEL[AccountMembership.Role.ADMIN]:
+        return HttpResponseForbidden("Insufficient permissions.")
+    serializer = ProjectCreateSerializer(
+        data={
+            "account_id": str(project.account_id),
+            "name": request.POST.get("name", "").strip(),
+        }
+    )
+    if not serializer.is_valid():
+        return _render_console(
+            request, project, membership, projects, error="Enter a valid project name."
+        )
+    data = serializer.validated_data
+    if Project.objects.filter(account=project.account, slug=data["slug"]).exists():
+        return _render_console(
+            request, project, membership, projects, error="This project already exists."
+        )
+    try:
+        with transaction.atomic():
+            created = Project.objects.create(
+                account=project.account,
+                name=data["name"],
+                slug=data["slug"],
+                monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+            )
+            ProjectSubscription.objects.create(
+                project=created,
+                provider=ProjectSubscription.Provider.DIRECT,
+                plan_code="free",
+                status=ProjectSubscription.Status.ACTIVE,
+            )
+    except IntegrityError:
+        return _render_console(
+            request, project, membership, projects, error="This project already exists."
+        )
+    messages.success(request, "Project created.")
+    return redirect(f"/app/?project={created.id}")
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_key(request):
+    def action(project, membership, projects):
+        name = request.POST.get("name", "Production API key").strip()
+        if not name or len(name) > 120:
+            return _render_console(
+                request, project, membership, projects, error="Enter a name up to 120 characters."
+            )
+        key, raw_key = APIKey.issue(project=project, name=name)
+        days = settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS
+        if days > 0:
+            key.expires_at = timezone.now() + timedelta(days=days)
+            key.save(update_fields=["expires_at"])
+        return _render_console(
+            request, project, membership, projects,
+            secret={"title": "Your API key", "value": raw_key},
+        )
+
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_endpoint(request):
+    def action(project, membership, projects):
+        serializer = EndpointCreateSerializer(
+            data={
+                "name": request.POST.get("name", "").strip(),
+                "url": request.POST.get("url", "").strip(),
+            }
+        )
+        if not serializer.is_valid():
+            errors = []
+            for key, details in serializer.errors.items():
+                errors.extend(f"{key}: {detail}" for detail in details)
+            return _render_console(
+                request, project, membership, projects, error=" ".join(errors)
+            )
+        endpoint = serializer.save(project=project)
+        return _render_console(
+            request, project, membership, projects,
+            secret={
+                "title": "Webhook signing secret",
+                "value": endpoint.signing_secret,
+                "note": "Save this secret if you want to verify incoming webhook signatures.",
+            },
+        )
+
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def send_test_event(request):
+    def action(project, membership, projects):
+        endpoint = get_object_or_404(
+            Endpoint, id=request.POST.get("endpoint_id"), project=project, is_active=True
+        )
+        try:
+            with transaction.atomic():
+                consume_event_quota(project)
+                event = Event.objects.create(
+                    endpoint=endpoint,
+                    event_type="webhook.test",
+                    payload={"message": "Hello from Webhook Reliability!"},
+                )
+                transaction.on_commit(
+                    lambda: deliver_event.delay(str(event.id)), robust=True
+                )
+        except EventQuotaExceeded:
+            return _render_console(
+                request, project, membership, projects, error="Monthly event limit reached."
+            )
+        messages.success(request, "Test event queued. Check its delivery status below.")
+        return redirect(f"/app/?project={project.id}#activity")
+
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def revoke_key(request):
+    def action(project, membership, projects):
+        key = get_object_or_404(APIKey, id=request.POST.get("key_id"), project=project)
+        if key.is_active:
+            key.revoke()
+        messages.success(request, "API key revoked.")
+        return redirect(f"/app/?project={project.id}#keys")
+
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_http_methods(["GET"])
+def event_details(request, event_id):
+    project, membership, projects = _select_project(request)
+    event = get_object_or_404(
+        Event.objects.select_related("endpoint").prefetch_related("attempts"),
+        id=event_id,
+        endpoint__project=project,
+    )
+    return render(
+        request,
+        "dashboard/event.html",
+        {
+            "event": event,
+            "project": project,
+            "projects": projects,
+            "payload_json": json.dumps(event.payload, indent=2),
+        },
+    )
