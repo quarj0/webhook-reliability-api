@@ -2,6 +2,8 @@ x-app: &app
   build: .
   env_file:
     - .env.production
+  environment:
+    DJANGO_DEBUG: "0"
   restart: unless-stopped
 
 services:
@@ -21,8 +23,6 @@ services:
     <<: *app
     command: ["python", "manage.py", "migrate", "--noinput"]
     restart: "no"
-    environment:
-      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
       redis:
         condition: service_healthy
@@ -81,8 +81,6 @@ services:
         "-l",
         "info",
       ]
-    environment:
-      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -92,8 +90,6 @@ services:
   beat:
     <<: *app
     command: ["celery", "-A", "config", "beat", "-l", "info"]
-    environment:
-      POSTGRES_CONN_MAX_AGE: "0"
     depends_on:
       migrate:
         condition: service_completed_successfully
