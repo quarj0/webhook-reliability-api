@@ -454,11 +454,22 @@ def create_incoming_source(request):
                 request, project, membership, projects,
                 error="Enter the signing secret from the provider."
             )
-        source = IncomingSource.objects.create(
-            project=project, name=name, provider=provider, routing=routing,
-            signing_secret=secret or new_source_secret(),
-        )
-        message = "Source connected. Copy its gateway URL into the provider."
+        destination_id = request.POST.get("default_destination", "").strip()
+        destination = None
+        if destination_id:
+            destination = get_object_or_404(
+                Endpoint, id=destination_id, project=project, is_active=True
+            )
+        with transaction.atomic():
+            source = IncomingSource.objects.create(
+                project=project, name=name, provider=provider, routing=routing,
+                signing_secret=secret or new_source_secret(),
+            )
+            if destination and routing == IncomingSource.Routing.RULES:
+                EventRoute.objects.create(
+                    source=source, endpoint=destination, event_pattern="*"
+                )
+        message = "Connected. Your sender can now use its gateway URL."
         if provider == IncomingSource.Provider.CUSTOM:
             return _render_console(
                 request, project, membership, projects,
