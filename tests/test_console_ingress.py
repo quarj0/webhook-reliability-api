@@ -131,7 +131,14 @@ class DashboardIngressTests(TestCase):
         follow_up = self.client.get(reverse("console"))
         self.assertContains(follow_up, key.masked_key)
         self.assertNotContains(follow_up, key.key_hash)
-        self.assertNotContains(follow_up, "whrr_" + key.prefix + "_", html=False)
+        import re
+
+        match = re.search(
+            r"whrr_[0-9a-f]{16}_[A-Za-z0-9_-]{35,}",
+            response.content.decode(),
+        )
+        self.assertIsNotNone(match)
+        self.assertNotContains(follow_up, match.group(0))
 
         revoked = self.client.post(reverse("console-reg-key-revoke"), {
             "project_id": str(self.project.id),
