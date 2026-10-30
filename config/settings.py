@@ -67,6 +67,7 @@ INSTALLED_APPS = [
     "rest_framework",
     "drf_spectacular",
     "apps.webhooks",
+    "apps.ingress",
     "apps.controlplane",
 ]
 
@@ -196,6 +197,7 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
+        "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "1000/min"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
