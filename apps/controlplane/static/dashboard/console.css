@@ -7,3 +7,12 @@
 @media(max-width:790px){.auth-layout{grid-template-columns:1fr;padding-top:25px}.auth-intro h1{font-size:48px}.auth-intro p{font-size:15px}.auth-card{max-width:540px}.console-shell{grid-template-columns:1fr}.console-sidebar{position:static;height:auto;display:block;padding:0}.console-brand{padding:14px 22px;border:0}.console-sidebar .side-label,.sidebar-workspace,.console-nav,.console-sidebar-bottom{display:none}.console-topbar{height:65px;top:0}.setup-grid{grid-template-columns:1fr}.setup-step h3{margin:12px 0 5px}.console-hero{padding:24px;align-items:flex-start}.stats-row{grid-template-columns:1fr 1fr}.event-facts{grid-template-columns:1fr}}
 @media(max-width:520px){.auth-page>.auth-brand{margin:22px}.auth-layout{padding:18px 19px 65px}.auth-card{padding:25px}.auth-intro h1{font-size:40px}.console-main{padding:20px 15px 50px}.console-topbar{padding:0 15px}.console-hero{display:block}.hero-side{align-items:flex-start;margin-top:20px}.section-line .muted{display:none}.section-line h2{font-size:22px}.integration-head{display:block}.test-button{margin-top:17px}.activity-date{display:none}.stats-row>div{padding:15px}.stats-row strong{font-size:23px}.secret-row{min-width:0;flex-direction:column}.secret-panel{padding:20px}.event-page{padding:20px 12px}.event-detail-card{padding:20px}.auth-points{gap:10px}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+.project-create{width:100%;max-width:240px;font-size:11px;color:#526d77}
+.project-create summary{cursor:pointer;font-weight:700;color:#267b6d;list-style:none;text-align:right}
+.project-create summary::-webkit-details-marker{display:none}
+.project-create[open]{background:#fff;border:1px solid #d7e6df;border-radius:9px;padding:12px}
+.project-create[open] summary{margin-bottom:12px;text-align:left}
+.project-create form{display:flex;flex-direction:column;gap:7px}
+.project-create input{border:1px solid #dae6e2;border-radius:7px;padding:9px 10px;max-width:100%;color:#172532}
+.project-create button{border:0;background:#172532;color:#fff;border-radius:7px;padding:9px 11px;font-size:11px;font-weight:700}
