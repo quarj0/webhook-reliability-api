@@ -16,7 +16,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Integrate in three steps")
         self.assertContains(response, "One API key for your app")
         self.assertContains(response, "/app/register/")
-        self.assertContains(response, "Control plane")
+        self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
         self.assertContains(response, 'id="post-api-v1-events"')
         self.assertContains(response, "Idempotency-Key")
