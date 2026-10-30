@@ -13,7 +13,9 @@ class DocumentationTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Every event.")
-        self.assertContains(response, "Get up and running")
+        self.assertContains(response, "Integrate in three steps")
+        self.assertContains(response, "One API key for your app")
+        self.assertContains(response, "/app/register/")
         self.assertContains(response, "Control plane")
         self.assertContains(response, "Webhook API")
         self.assertContains(response, 'id="post-api-v1-events"')
@@ -22,6 +24,8 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Python")
         self.assertNotContains(response, "swagger-ui")
         self.assertNotContains(response, "Swagger UI")
+        self.assertNotContains(response, "Keep credentials server-side")
+        self.assertNotContains(response, "RapidAPI integration")
 
     def test_home_shows_the_same_documentation(self):
         response = self.client.get("/")
