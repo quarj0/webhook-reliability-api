@@ -32,3 +32,31 @@ def readiness(request):
         {"status": "ready" if ready else "not_ready", "checks": checks},
         status=200 if ready else 503,
     )
+
+
+def operational_status(request):
+    """Sanitized monitoring view: ready dependencies plus delivery pipeline."""
+    from django.utils.dateparse import parse_datetime
+    from django.utils import timezone
+    from datetime import timedelta
+
+    upstream = readiness(request)
+    try:
+        heartbeat = cache.get("webhook_delivery_worker_heartbeat")
+        parsed = parse_datetime(heartbeat) if isinstance(heartbeat, str) else None
+        working = bool(
+            parsed
+            and timezone.is_aware(parsed)
+            and timedelta(0) <= timezone.now() - parsed < timedelta(seconds=180)
+        )
+    except Exception:
+        working = False
+
+    import json
+    checks = json.loads(upstream.content)["checks"]
+    checks["delivery_pipeline"] = working
+    operational = all(checks.values())
+    return JsonResponse(
+        {"status": "operational" if operational else "degraded", "checks": checks},
+        status=200 if operational else 503,
+    )
