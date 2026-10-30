@@ -4,7 +4,7 @@ from django.urls import include, path
 from apps.controlplane import dashboard
 
 from .docs import documentation
-from .health import health, readiness
+from .health import health, operational_status, readiness
 
 urlpatterns = [
     path("", documentation, name="home"),
@@ -21,6 +21,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
+    path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),

@@ -401,6 +401,24 @@ The default retention window is controlled by `WEBHOOK_EVENT_RETENTION_DAYS`. Pr
 
 For high-security production deployment, outbound webhook traffic should additionally pass through a controlled egress layer. DNS validation in application code reduces SSRF risk but cannot by itself eliminate every DNS-rebinding or network-level attack.
 
+## Coolify readiness and maintenance
+
+The additional `docker-compose.coolify.yml` is an alternative **Git-based
+Docker Compose** configuration using Coolify environment variables directly
+instead of a checked-in `.env.production` file. It runs the API, one-shot
+migrations, a gevent worker, a single Beat scheduler and private persistent
+Redis. It does **not** publish port 8000 on the host.
+
+**Existing Coolify applications can continue using
+`/docker-compose.production.yml`**. Do not switch the Compose location
+during a running release unless you intend to reconfigure the stack and its
+secrets/volumes. Follow `docs/deploy-coolify.md` to use the alternative.
+
+The service also exposes `GET /status/` to report DB/cache readiness plus
+the Beat-to-worker heartbeat (60-second task interval, 180-second freshness
+window). Beat schedules daily cleanup of expired **terminal** events, while
+retaining pending/in-flight deliveries.
+
 ## Production container
 
 Build the API image:
