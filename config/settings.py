@@ -209,6 +209,22 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # Different 'provider' fields intentionally have different value sets.
+        # Explicit names prevent drf-spectacular's ambiguous Provider*Enum warning.
+        "IncomingSourceProviderEnum": [
+            ("custom", "Custom HMAC SHA-256"),
+            ("paystack", "Paystack HMAC SHA-512"),
+            ("github", "GitHub HMAC SHA-256"),
+            ("stripe", "Stripe signed timestamp"),
+        ],
+        "SubscriptionProviderEnum": [
+            ("direct", "Direct"),
+            ("rapidapi", "RapidAPI"),
+            ("manual", "Manual"),
+        ],
+        "ExternalConsumerProviderEnum": [
+            ("rapidapi", "RapidAPI"),
+        ],
         "WebhookEventStatusEnum": [
             ("pending", "Pending"),
             ("delivering", "Delivering"),
