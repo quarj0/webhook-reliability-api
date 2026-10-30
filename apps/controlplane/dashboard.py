@@ -450,9 +450,12 @@ def create_incoming_source(request):
         routing = request.POST.get("routing", "rules")
         name = request.POST.get("name", "").strip()
         secret = request.POST.get("signing_secret", "")
+        reference_path = request.POST.get("reference_path", "").strip()
         if (provider not in IncomingSource.Provider.values
                 or routing not in IncomingSource.Routing.values
-                or not 1 <= len(name) <= 120 or len(secret) > 255):
+                or not 1 <= len(name) <= 120 or len(secret) > 255
+                or len(reference_path) > 160
+                or (reference_path and not valid_match_path(reference_path))):
             return _render_console(
                 request, project, membership, projects, error="Invalid source settings."
             )
@@ -471,6 +474,7 @@ def create_incoming_source(request):
             source = IncomingSource.objects.create(
                 project=project, name=name, provider=provider, routing=routing,
                 signing_secret=secret or new_source_secret(),
+                reference_path=reference_path,
             )
             if destination and routing == IncomingSource.Routing.RULES:
                 EventRoute.objects.create(
