@@ -25,8 +25,8 @@
   ];
   const samples = {
     overview: {title: "Inspect API health", method: "GET", path: "/health/", output: {status:"ok"}, status:"200 OK"},
-    quickstart: {title: "Register your account", method: "POST", path: "/control/v1/auth/register/", body: {email:"you@example.com",password:"<strong-password>",account_name:"Example Company",project_name:"Production"}, output:{token:"whrctl_<your-control-token>",projects:[{id:"<project-uuid>"}]},status:"201 Created"},
-    authentication: {title: "Get your control profile", method:"GET", path:"/control/v1/me/",auth:"control",output:{id:"<user-id>",email:"you@example.com"},status:"200 OK"},
+    quickstart: {title: "Register your account", method: "POST", path: "/control/v1/auth/register/", body: {email:"you@example.com",password:"<strong-password>",account_name:"Example Company",project_name:"Production"}, output:{token:"whrctl_<your-control-token>",expires_at:"2026-11-01T12:00:00Z",user:{id:"<user-id>",email:"you@example.com"}},status:"201 Created"},
+    authentication: {title: "Get your control profile", method:"GET", path:"/control/v1/me/",auth:"control",output:{user:{id:"<user-id>",email:"you@example.com"},memberships:[{account_name:"Example Company",role:"owner"}]},status:"200 OK"},
     outbound: {title: "Queue a webhook delivery", method:"POST",path:"/api/v1/events/",auth:"project",idempotency:true,body:{endpoint:"<destination-uuid>",event_type:"order.confirmed",payload:{order_id:"order_849",status:"confirmed"}},output:{id:"<event-uuid>",status:"pending"},status:"201 Created"},
     inbound: {title:"Register an inbound source",method:"POST",path:"/api/v1/sources/",auth:"project",body:{name:"Orders service",provider:"custom",routing:"rules"},output:{id:"<source-uuid>",ingest_url:"https://<your-api-host>/ingest/v1/<source-uuid>/",signing_secret:"<shown-once>"},status:"201 Created"},
     routing: {title:"Add an event route",method:"POST",path:"/api/v1/routes/",auth:"project",body:{source:"<source-uuid>",endpoint:"<destination-uuid>",event_pattern:"order.*",match_path:"data.status",match_value:"confirmed"},output:{id:"<route-uuid>",event_pattern:"order.*"},status:"201 Created"},
