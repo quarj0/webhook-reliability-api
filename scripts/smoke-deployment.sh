@@ -7,7 +7,18 @@ base="${WEBHOOK_API_BASE_URL%/}"
 
 case "$base" in
   https://*) ;;
-  *) echo "Error: WEBHOOK_API_BASE_URL must use HTTPS." >&2; exit 2 ;;
+  http://*)
+    if [[ "${WEBHOOK_ALLOW_INSECURE_SMOKE:-0}" != "1" ]]; then
+      echo "Error: HTTP is only allowed with WEBHOOK_ALLOW_INSECURE_SMOKE=1." >&2
+      exit 2
+    fi
+    if [[ -n "${WEBHOOK_API_KEY:-}" ]]; then
+      echo "Error: refuse to transmit a project API key over HTTP." >&2
+      exit 2
+    fi
+    echo "WARNING: temporary HTTP smoke test only; never send keys or real webhooks."
+    ;;
+  *) echo "Error: WEBHOOK_API_BASE_URL must start with http:// or https://." >&2; exit 2 ;;
 esac
 
 check() {
