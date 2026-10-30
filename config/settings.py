@@ -327,13 +327,15 @@ if WEBHOOK_INGRESS_ENABLED:
         raise ImproperlyConfigured(
             "WEBHOOK_INGRESS_ENCRYPTION_KEY must decode to exactly 32 bytes."
         )
-if WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS:
+if (
+    WEBHOOK_INGRESS_ENABLED
+    and WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS
+):
     raise ImproperlyConfigured(
         "Receipt retention must exceed outbound event/payload retention."
     )
 if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
     raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
-DATA_UPLOAD_MAX_MEMORY_SIZE = WEBHOOK_MAX_PAYLOAD_BYTES
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
