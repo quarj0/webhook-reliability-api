@@ -6,6 +6,26 @@ The service accepts an event, persists it before delivery, meters usage, queues 
 
 ## Current capabilities
 
+### Universal inbound gateway (new)
+
+- Signed incoming webhook ingestion for **custom apps, Paystack, GitHub and Stripe**
+- Separate source registration, project-owned event subscriptions and JSON-field filters
+- Trusted transaction-reference routing for shared external service accounts
+- Durable inbound event deduplication and atomic fan-out to multiple endpoints
+- Inbound event history, safe redispatch after routing updates, and retention cleanup
+- One ingress event counted once, irrespective of destination count
+- Complete [universal inbound webhook guide](docs/universal-ingress.md)
+
+**Universal inbound management endpoints** under `/api/v1/`: `sources/`,
+`routes/`, `reference-bindings/`, `inbound-events/`. **Public
+signed receiver**: `POST /ingest/v1/<source_uuid>/`.
+
+**Status:** universal ingestion is implemented on the feature branch but
+requires CI, deployment validation, KMS-based secret encryption and enforced
+network egress controls before being marketed as fully production-ready
+infrastructure for third-party customers.
+
+
 - Multi-tenant `Account -> Project -> API key` isolation
 - Project API keys stored only as SHA-256 digests
 - API key revocation, expiry support, and last-used tracking
