@@ -1,7 +1,7 @@
 """Regression coverage for the native documentation, without Swagger UI."""
 
 from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.urls import resolve
 
 from config.docs import get_catalog
@@ -44,13 +44,27 @@ class DocumentationTests(SimpleTestCase):
 
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
-        self.assertEqual(len(catalog["endpoints"]), 24)
+        self.assertEqual(len(catalog["endpoints"]), 35)
         groups = {entry["group"] for entry in catalog["endpoints"]}
-        self.assertEqual(groups, {"control", "webhook"})
+        self.assertEqual(groups, {"control", "webhook", "ingress"})
         self.assertEqual(
             len({(entry["method"], entry["path"]) for entry in catalog["endpoints"]}),
-            24,
+            35,
         )
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=False)
+    def test_inbound_reference_is_hidden_by_default(self):
+        response = self.client.get("/docs/")
+        self.assertNotContains(response, "One URL. Multiple destinations.")
+        self.assertNotContains(response, "/api/v1/sources/")
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_inbound_reference_is_visible_when_enabled(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, "One URL. Multiple destinations.")
+        self.assertContains(response, "/api/v1/sources/")
+        self.assertContains(response, "Trusted reference")
+        self.assertNotContains(response, "Swagger UI")
 
     def test_static_assets_are_discoverable(self):
         self.assertIsNotNone(finders.find("docs/docs.css"))
