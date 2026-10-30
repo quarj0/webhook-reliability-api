@@ -55,44 +55,47 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 
 | Variable | Meaning |
 | --- | --- |
-| `DJANGO_SECRET_KEY` | Unique, random value of at least 50 characters |
-| `DJANGO_ALLOWED_HOSTS` | Exact hostname serving this app, without scheme/port |
+| `DJANGO_SECRET_KEY` | Unique, random secret of at least 50 characters |
+| `DJANGO_ALLOWED_HOSTS` | Exact Coolify hostname, without the scheme/port |
+| `DATABASE_URL` | Full Supabase **Session pooler** PostgreSQL connection URI |
 
-| `POSTGRES_HOST` | Supabase **Session pooler** hostname from the Connect panel (not `db.*.supabase.co` on IPv4-only hosts) |
-| `POSTGRES_DB` | Supabase database name (usually `postgres`) |
-| `POSTGRES_USER` | Supabase session pooler username, often `postgres.PROJECT_REF` |
-| `POSTGRES_PASSWORD` | Supabase database password (never the anon or service-role API key) |
+**Use the Supabase database connection screen, NOT Settings → Integrations →
+GitHub.** This Django service manages its own schema with Django migrations.
 
-**Important — use the Supabase database connection screen, NOT Settings →
-Integrations → GitHub.** You do **not** need Supabase's GitHub integration for
-this Django application: Django migrations already run in the one-off Coolify
-`migrate` service. Disable the Supabase GitHub integration or at least its
-`Deploy to production` toggle if you connected the repository accidentally.
-
-From **Supabase Dashboard → Connect → Session pooler**, copy the connection
-string and split it into these environment variables in Coolify:
+In **Supabase Dashboard → Connect → Session pooler**, copy the **complete
+connection string** and paste it into the **single** Coolify environment
+variable `DATABASE_URL`. Replace the placeholder password with the actual
+database password. Use the **Session pooler on port 5432** for the IPv4
+Contabo VPS.
 
 ```env
-# EXAMPLES ONLY: replace everything between <angle-brackets>
-POSTGRES_HOST=<exact-session-pooler-host-from-supabase>
-POSTGRES_PORT=5432
-POSTGRES_DB=postgres
-POSTGRES_USER=postgres.<project-ref>
-POSTGRES_PASSWORD=<database-password>
-POSTGRES_SSLMODE=require
+# Example format only; copy the exact URI from Supabase Connect.
+DATABASE_URL=postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
 ```
 
-The hostname varies by Supabase project/region; **copy it**, don't invent it.
-Session mode usually uses the username `postgres.PROJECT_REF`, which is **not**
-the same as the direct-connection username. If the supplied connection string
-has a different role or database name, use the actual values. For staging,
-prefer its own dedicated Supabase project rather than a shared production DB.
+A few safeguards:
 
-**Do not use the transaction pooler (port 6543)** unless the application is
-explicitly configured for its limitations, including prepared-statement and
-session-state behavior. This deployment uses long-lived Gunicorn and Celery
-processes, so the session pooler is the safer default. The app uses
-`POSTGRES_CONN_MAX_AGE=60` for the API and `0` for background processes.
+- Supabase passwords containing reserved URL characters (e.g. `@`, `#`,
+  `?`, `/`) must use **percent-encoding** in the URI. The Supabase Connect
+  panel provides the URI template; if necessary encode the password yourself.
+- **Never commit the live URL** or paste it into chat, screenshots or logs.
+  Enter it in Coolify's encrypted/sensitive Environment Variables UI.
+- `DATABASE_URL` takes precedence over the legacy `POSTGRES_*` settings.
+  **No separate host, user, password or port variables are required** when
+  the URL is supplied.
+- The Django configuration accepts `postgres://` and `postgresql://`,
+  requires a hostname, database name, username and password, and enforces
+  TLS in production. If `sslmode` is absent, it defaults to `require`.
+- If you previously populated split `POSTGRES_*` variables, they remain
+  supported as a fallback when `DATABASE_URL` is blank.
+- Use a **dedicated Supabase project for staging**. Do not run staging
+  migrations against another application's live production database.
+- Django retains `POSTGRES_CONN_MAX_AGE=60` for the API service and `0`
+  for worker/migration processes to avoid too many persistent pooled sessions.
+
+**Why Session pooler:** it accepts IPv4 connections and supports long-running
+application processes. Transaction pooler on port 6543 is better suited to
+short-lived serverless clients and can conflict with session-scoped features.
 
 **Redis remains inside the existing Docker Compose stack**, with private
 service hostname `redis`, append-only persistence at `redis_data`, and no
@@ -108,8 +111,7 @@ python -c 'import secrets;print(secrets.token_urlsafe(64))'
 Optional variables are already defaulted in the Compose file:
 
 ```env
-POSTGRES_PORT=5432
-POSTGRES_SSLMODE=require
+# URL mode does not require any POSTGRES_* variables.
 WEBHOOK_API_RATE=600/min
 WEBHOOK_MAX_ATTEMPTS=6
 WEBHOOK_MAX_FANOUT=25
@@ -277,10 +279,7 @@ Validate Compose with **dummy values** and build the production Docker image
 ```bash
 DJANGO_SECRET_KEY=dummy-long-secret-string-only-for-compose-validation-123456789 \
 DJANGO_ALLOWED_HOSTS=test.example.com \
-POSTGRES_HOST=example.invalid \
-POSTGRES_DB=test \
-POSTGRES_USER=test \
-POSTGRES_PASSWORD=dummy \
+DATABASE_URL='postgresql://test:dummy@example.invalid:5432/test?sslmode=require' \
   docker compose -f docker-compose.coolify.yml config --quiet
 
 docker build -t webhook-reliability-api:release .
