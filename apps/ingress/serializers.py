@@ -12,9 +12,18 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
     class Meta:
         model = IncomingSource
         fields = [
-            "id", "name", "provider", "routing", "is_active", "created_at", "updated_at"
+            "id", "name", "provider", "routing", "reference_path",
+            "is_active", "created_at", "updated_at"
         ]
         read_only_fields = ["id", "provider", "created_at", "updated_at"]
+
+
+    def validate_reference_path(self, value):
+        if value and not valid_match_path(value):
+            raise serializers.ValidationError(
+                "Use a simple dotted JSON field path, such as order.id."
+            )
+        return value
 
 
 class IncomingSourceCreateSerializer(IncomingSourceSerializer):
