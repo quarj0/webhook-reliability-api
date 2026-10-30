@@ -26,7 +26,8 @@ The service accepts an event, persists it before delivery, meters usage, queues 
 - Payload-size limits and bounded response-body capture
 - Per-project API throttling
 - Pagination and event filtering
-- OpenAPI schema and Swagger UI
+- Custom, searchable API documentation with cURL, JavaScript, and Python examples
+- Versioned endpoint reference and request/response examples
 - Liveness and readiness endpoints
 - Event-retention pruning command
 - Production Gunicorn + WhiteNoise support
@@ -168,6 +169,18 @@ Development can fall back to an in-memory cache, but production requires `CACHE_
 
 `POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
+## Five-minute setup
+
+1. Open `/app/register/` to create a workspace and an initial project.
+2. Sign in to `/app/` and add your public webhook destination URL.
+3. Generate a project API key and copy it when it appears.
+4. Send an example event with the copyable request shown in the dashboard, or use **Send test event** to verify delivery.
+5. Review statuses and attempts under **Recent activity**.
+
+The dashboard handles account management, project selection, endpoint setup, and credentials. Applications only need their project API key to send events to `POST /api/v1/events/`.
+
+The `/control/v1/` routes remain available for users who want to automate setup.
+
 ## Authentication
 
 Every `/api/v1/` request requires a project API key:
@@ -181,9 +194,9 @@ API keys are scoped to exactly one project. A key from one project cannot list, 
 ## API
 
 ```http
+GET  /
 GET  /health/
 GET  /ready/
-GET  /schema/
 GET  /docs/
 
 GET  /api/v1/project/
@@ -205,7 +218,7 @@ GET  /api/v1/stats/
 
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
 
-Interactive API documentation is available at `/docs/`; the OpenAPI document is exposed at `/schema/`.
+The developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, copyable cURL/JavaScript/Python examples, and dark mode. 
 
 List endpoints and events are paginated. Events can currently be filtered with:
 
@@ -388,25 +401,23 @@ The default retention window is controlled by `WEBHOOK_EVENT_RETENTION_DAYS`. Pr
 
 For high-security production deployment, outbound webhook traffic should additionally pass through a controlled egress layer. DNS validation in application code reduces SSRF risk but cannot by itself eliminate every DNS-rebinding or network-level attack.
 
-## Deploy on Coolify (Contabo) with Neon
+## Coolify readiness and maintenance
 
-A Git-based Docker Compose setup is now provided at
-[`docker-compose.coolify.yml`](docker-compose.coolify.yml). It runs the API,
-gevent worker, Celery Beat, one-shot migrations, and private persistent Redis
-as a managed stack, using Coolify environment variables rather than a
-repository `.env.production` file.
+The additional `docker-compose.coolify.yml` is an alternative **Git-based
+Docker Compose** configuration using Coolify environment variables directly
+instead of a checked-in `.env.production` file. It runs the API, one-shot
+migrations, a gevent worker, a single Beat scheduler and private persistent
+Redis. It does **not** publish port 8000 on the host.
 
-See [the Coolify deployment runbook](docs/deploy-coolify.md) for setup,
-required variables, domain routing, deployment checks, and an end-to-end
-webhook smoke test. Do not expose Redis or port 8000 directly to the internet.
+**Existing Coolify applications can continue using
+`/docker-compose.production.yml`**. Do not switch the Compose location
+during a running release unless you intend to reconfigure the stack and its
+secrets/volumes. Follow `docs/deploy-coolify.md` to use the alternative.
 
-- `/health/`: lightweight API liveness
-- `/ready/`: database and cache readiness (for container health checks)
-- `/status/`: operational status of database, cache, **and** a live Beat-to-worker
-  heartbeat; reports HTTP 503 if the pipeline has not run recently
-
-The worker heartbeat runs every 60 seconds (180-second freshness window).
-Celery Beat also schedules safe pruning of terminal events once daily.
+The service also exposes `GET /status/` to report DB/cache readiness plus
+the Beat-to-worker heartbeat (60-second task interval, 180-second freshness
+window). Beat schedules daily cleanup of expired **terminal** events, while
+retaining pending/in-flight deliveries.
 
 ## Production container
 
@@ -462,6 +473,56 @@ CELERY_RESULT_BACKEND=redis://<redis-host>/1
 ```
 
 Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
+
+### Coolify Docker Compose networking
+
+For manual deployment, use `/docker-compose.production.yml` and choose
+**Docker Compose** for the build pack. Add your application's public domain
+under **Domains** for the `api` service, with **internal port 8000**.
+Coolify's proxy handles external HTTPS traffic and forwards it to the API's
+container. The Compose file intentionally uses `expose: ["8000"]`
+rather than `ports:` to avoid conflicts with other services already using
+port 8000 on the host. Redis, Celery worker, and Beat have no public ports.
+
+For example, a domain with an internal-port hint looks like
+`https://webhook.example.com:8000` in Coolify's domain configuration;
+visitors still browse `https://webhook.example.com` without a port suffix.
+
+After changing the Compose file in Git, reload/refresh its source
+configuration in Coolify, save the domain association to the `api` service,
+and click **Deploy**. An existing deployment that rendered the old Compose
+configuration must be refreshed before it will use the updated port settings.
+
+## Coolify production deployment
+
+`.github/workflows/coolify.yml` triggers production deployment **only after**
+the `CI` workflow succeeds for the latest commit on `main`. The `CI`
+workflow must pass tests, Django checks, lint, and a production Docker build.
+Pull requests and stale CI runs do not trigger deployment.
+
+### One-time setup
+
+1. In the Coolify instance, enable API access under **Settings > Advanced**, if disabled.
+2. Open the **production application > Webhooks** and copy its
+   **Deploy Webhook (auth required)**. It should point to
+   `https://<coolify-host>/api/v1/deploy?uuid=<production-app-uuid>&force=false`.
+3. Under **Keys & Tokens > API Tokens**, create an API token with **Deploy**
+   permission only.
+4. In GitHub, open **Settings > Secrets and variables > Actions** and add
+   repository secrets `COOLIFY_WEBHOOK` (the full authenticated webhook URL)
+   and `COOLIFY_TOKEN` (the token value). Do not commit either value.
+5. In Coolify, configure this application to track the repository's `main`
+   branch and disable **Deploy on push (webhooks)** for the production app, so
+   Coolify does not bypass the CI gate. The action triggers deployment directly.
+
+Coolify builds/deploys from its configured source after the authenticated
+request. The workflow confirms that Coolify accepted the request; **check Coolify
+deployment logs and health checks** for the resulting deployment status.
+
+GitHub Actions runners must be available for both workflows. If `CI` fails
+or cannot start, deployment is intentionally skipped. The deploy webhook must be
+reachable over HTTPS from GitHub-hosted runners; a local-only Coolify dashboard
+or SSH tunnel will not work.
 
 ## Tests and CI
 
