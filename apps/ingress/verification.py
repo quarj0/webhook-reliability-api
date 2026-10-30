@@ -78,9 +78,12 @@ def _path(data, dotted_path: str):
 
 
 def parse_message(source: IncomingSource, headers, body: bytes):
+    def reject_non_json_constant(value):
+        raise ValueError(f"Invalid JSON constant: {value}")
+
     try:
-        data = json.loads(body)
-    except (ValueError, UnicodeDecodeError) as exc:
+        data = json.loads(body, parse_constant=reject_non_json_constant)
+    except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise InvalidPayload("Webhook payload must be valid UTF-8 JSON.") from exc
     if not isinstance(data, dict):
         raise InvalidPayload("Webhook payload must be a JSON object.")
