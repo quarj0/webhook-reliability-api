@@ -8,6 +8,8 @@ from django.db import models
 
 from apps.webhooks.models import Endpoint, Event, Project
 
+from .secrets import PREFIX, decrypt_secret, encrypt_secret
+
 
 def new_source_secret():
     return secrets.token_urlsafe(48)
@@ -29,7 +31,7 @@ class IncomingSource(models.Model):
     name = models.CharField(max_length=120)
     provider = models.CharField(max_length=20, choices=Provider.choices)
     routing = models.CharField(max_length=20, choices=Routing.choices, default=Routing.RULES)
-    signing_secret = models.CharField(max_length=255)
+    signing_secret = models.CharField(max_length=1024)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -37,6 +39,15 @@ class IncomingSource(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
+
+    def save(self, *args, **kwargs):
+        # Never persist a raw provider credential, including on model.create().
+        if not self.signing_secret.startswith(PREFIX):
+            self.signing_secret = encrypt_secret(self.signing_secret, self.pk)
+        super().save(*args, **kwargs)
+
+    def get_signing_secret(self):
+        return decrypt_secret(self.signing_secret, self.pk)
 
     def __str__(self):
         return f"{self.project_id} / {self.name} ({self.provider})"
@@ -128,4 +139,28 @@ class IncomingDelivery(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["message", "event"], name="uniq_ing_msg_delivery")
+        ]
+
+
+class IncomingReceipt(models.Model):
+    """Long-lived, payload-free replay tombstone independent of message retention."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(
+        IncomingSource, related_name="receipts", on_delete=models.PROTECT
+    )
+    external_id = models.CharField(max_length=255)
+    content_hash = models.CharField(max_length=64)
+    original_message_id = models.UUIDField()
+    route_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "external_id"], name="uniq_ing_receipt_event"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created")
         ]
