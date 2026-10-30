@@ -37,7 +37,7 @@
         {% endfor %}
         <div class="nav-caption space-above">Resources</div>
         <a href="#errors" class="nav-link">Errors &amp; limits</a>
-        <a href="#rapidapi" class="nav-link">RapidAPI integration</a>
+        <a href="/app/" class="nav-link">Dashboard ↗</a>
       </nav>
       <div class="sidebar-footer"><span class="footer-icon">↗</span><span>Built for reliable delivery.<br><strong>Durable by design.</strong></span></div>
     </aside>
@@ -49,7 +49,7 @@
         </button>
         <div class="breadcrumbs">Documentation <span>/</span> <strong>API Reference</strong></div>
         <div class="topbar-actions">
-          <a class="topbar-link" href="#quickstart">Get started <span aria-hidden="true">↗</span></a>
+          <a class="topbar-link" href="/app/">Dashboard <span aria-hidden="true">↗</span></a>
           <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode"><span aria-hidden="true">◐</span></button>
         </div>
       </header>
@@ -59,10 +59,10 @@
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span> BUILD WITHOUT THE DELIVERY HEADACHE</div>
             <h1>Every event.<br><em>Accounted for.</em></h1>
-            <p>Durable webhook infrastructure for teams that need delivery to <strong>just work.</strong> Queue events, sign requests, retry failures, and replay with confidence.</p>
+            <p>Send events with one request. We handle signing, retries, delivery history, and recovery in the background.</p>
             <div class="hero-actions">
-              <a class="btn-primary" href="#quickstart">Start integrating <span aria-hidden="true">→</span></a>
-              <a class="btn-outline" href="#control">Explore endpoints <span aria-hidden="true">↗</span></a>
+              <a class="btn-primary" href="/app/register/">Create free account <span aria-hidden="true">→</span></a>
+              <a class="btn-outline" href="#quickstart">How it works <span aria-hidden="true">↗</span></a>
             </div>
             <div class="hero-features"><span><b>✓</b> HMAC signing</span><span><b>✓</b> Automatic retries</span><span><b>✓</b> Event replay</span></div>
           </div>
@@ -78,30 +78,25 @@
         <div class="main-inner">
           <section class="intro-strip" aria-label="Service details">
             <div><span class="strip-label">BASE URL</span><code id="base-url">{{ base_url }}</code><button type="button" class="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button></div>
-            <div><span class="strip-label">API VERSION</span><strong>{{ api_version }} / Stable</strong></div>
-            <div><span class="strip-label">FORMAT</span><strong>REST · JSON</strong></div>
+            
           </section>
 
           <section class="doc-section" id="quickstart">
-            <div class="section-heading"><div><span class="section-overline">01 / THE BASICS</span><h2>Get up and running</h2><p>Three steps from a new account to your first signed delivery.</p></div><span class="section-index">01 — 04</span></div>
+            <div class="section-heading"><div><span class="section-overline">GET STARTED</span><h2>Integrate in three steps</h2><p>Everything you need to send your first webhook.</p></div></div>
             <div class="steps">
-              <article class="step"><span class="step-number">01</span><div class="step-icon">◎</div><h3>Create your account</h3><p>Register to receive a control token and an initial project.</p><a href="#post-control-v1-auth-register">POST /control/v1/auth/register/ <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">02</span><div class="step-icon">⌘</div><h3>Issue a project key</h3><p>Create an API key using the control token. Save it securely when shown.</p><a href="#post-control-v1-projects-project-id-api-keys">POST /control/v1/projects/{project_id}/api-keys/ <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">03</span><div class="step-icon">↗</div><h3>Send an event</h3><p>Create a destination, then publish an event. We handle the delivery lifecycle.</p><a href="#post-api-v1-events">POST /api/v1/events/ <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">01</span><div class="step-icon">◎</div><h3>Create an account</h3><p>We create your project automatically.</p><a href="/app/register/">Create your workspace <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">02</span><div class="step-icon">↗</div><h3>Add a destination</h3><p>Enter the URL where your app receives webhooks.</p><a href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">03</span><div class="step-icon">⌘</div><h3>Copy your API key</h3><p>Send events from your backend using one HTTP request.</p><a href="/app/#keys">Get your key <span aria-hidden="true">→</span></a></article>
             </div>
           </section>
 
           <section class="doc-section" id="authentication">
-            <div class="section-heading"><div><span class="section-overline">02 / ACCESS CONTROL</span><h2>Authentication</h2><p>Two distinct token types, each with its own purpose.</p></div></div>
-            <div class="auth-grid">
-              <article class="info-card"><div class="info-card-head"><span class="info-icon">↳</span><span class="tag">Control plane</span></div><h3>Control token</h3><p>Use tokens prefixed with <code>whrctl_</code> to manage accounts, projects, and API keys on <code>/control/v1/</code>.</p><div class="inline-code">Authorization: Bearer $CONTROL_TOKEN</div></article>
-              <article class="info-card"><div class="info-card-head"><span class="info-icon">◇</span><span class="tag">Data plane</span></div><h3>Project API key</h3><p>Use keys prefixed with <code>whrk_</code> to create endpoints and events or inspect usage on <code>/api/v1/</code>.</p><div class="inline-code">Authorization: Bearer $API_KEY</div></article>
-            </div>
-            <div class="callout"><span class="callout-icon">!</span><p><strong>Keep credentials server-side.</strong> Never embed project API keys, control tokens, or signing secrets in client-side JavaScript or public repositories. The examples below use placeholders.</p></div>
+            <div class="section-heading"><div><span class="section-overline">AUTHENTICATION</span><h2>One API key for your app</h2><p>Generate a project key in your dashboard and pass it with each request.</p></div></div>
+            <div class="info-card"><h3>Authorization header</h3><div class="inline-code">Authorization: Bearer $API_KEY</div><p class="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend only needs this key to send events.</p></div>
           </section>
 
           <section class="doc-section" id="webhook-security">
-            <div class="section-heading"><div><span class="section-overline">03 / RELIABILITY</span><h2>Delivery &amp; security</h2><p>Every event is persisted before async delivery, with a signed request and audit trail.</p></div></div>
+            <div class="section-heading"><div><span class="section-overline">RELIABILITY</span><h2>Delivery &amp; security</h2><p>Every event is persisted before async delivery, with a signed request and audit trail.</p></div></div>
             <div class="security-grid">
               <div class="info-card"><span class="kicker">AUTHENTICITY</span><h3>Verify every payload</h3><p>Outbound requests include <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>.</p><div class="inline-code multi-line">v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)</div><p class="muted-caption">Use the exact raw request body and compare signatures in constant time. Check timestamp tolerance and deduplicate by webhook ID.</p></div>
               <div class="info-card"><span class="kicker">RECOVERY</span><h3>Automatic backoff</h3><p>Network failures and transient HTTP responses are retried. The default retry schedule follows increasing delays:</p><div class="retry-pills"><span>30s</span><span>2m</span><span>10m</span><span>1h</span><span>6h</span><span>Failed</span></div><p class="muted-caption">Events are delivered at least once. Your receiver should be idempotent.</p></div>
@@ -109,7 +104,7 @@
           </section>
 
           <section class="doc-section reference" id="reference">
-            <div class="section-heading"><div><span class="section-overline">04 / ENDPOINT EXPLORER</span><h2>The API reference</h2><p>Everything you need to integrate, manage, and troubleshoot.</p></div></div>
+            <div class="section-heading"><div><span class="section-overline">API REFERENCE</span><h2>The API reference</h2><p>Everything you need to integrate, manage, and troubleshoot.</p></div></div>
             <div class="reference-toolbar">
               <label class="search-box"><span aria-hidden="true">⌕</span><input id="endpoint-search" type="search" placeholder="Find an endpoint..." autocomplete="off" aria-label="Search API endpoints"><kbd>/</kbd></label>
               <span class="endpoint-count" id="endpoint-count" aria-live="polite">{{ endpoints|length }} endpoints</span>
@@ -147,7 +142,7 @@
           </section>
 
           <section class="doc-section" id="errors">
-            <div class="section-heading"><div><span class="section-overline">05 / TROUBLESHOOTING</span><h2>Errors &amp; limits</h2><p>Predictable HTTP responses let your integration recover gracefully.</p></div></div>
+            <div class="section-heading"><div><span class="section-overline">ERRORS</span><h2>Errors &amp; limits</h2><p>Predictable HTTP responses let your integration recover gracefully.</p></div></div>
             <div class="error-table-wrap"><table class="error-table"><thead><tr><th>Status</th><th>Meaning</th><th>Action</th></tr></thead><tbody>
               <tr><td><span class="status status-400">400</span></td><td>Invalid request or parameters</td><td>Correct the body, filter, or URL.</td></tr>
               <tr><td><span class="status status-401">401</span></td><td>Invalid or expired credentials</td><td>Check your bearer token or API key.</td></tr>
@@ -157,11 +152,6 @@
               <tr><td><span class="status status-429">429</span></td><td>Quota or rate limit exceeded</td><td>Wait for the limit to reset or review plan usage.</td></tr>
             </tbody></table></div>
             <p class="muted-caption">Event listings support <code>?status=delivered</code>, <code>?event_type=payment.completed</code>, and <code>?endpoint=UUID</code>. Endpoint and event lists are paginated.</p>
-          </section>
-
-          <section class="doc-section" id="rapidapi">
-            <div class="section-heading"><div><span class="section-overline">06 / INTEGRATIONS</span><h2>RapidAPI</h2><p>An additional, optional ingress for marketplace subscribers.</p></div></div>
-            <div class="info-card"><h3>Use the managed gateway</h3><p>When enabled, <code>/rapidapi/v1/</code> exposes the same webhook operations through a RapidAPI-managed identity. Gateway authentication and plan headers are validated server-side; ordinary direct integrations should use <code>/api/v1/</code> with their project API key.</p><p class="muted-caption">Do not set <code>X-RapidAPI-Proxy-Secret</code> from a public client. It is a trusted gateway credential, not an API key.</p></div>
           </section>
 
           <footer class="page-footer"><span><strong>W.</strong> Webhook Reliability API</span><span>Built for dependable systems · {{ api_version }}</span><a href="#overview">Back to top ↑</a></footer>
