@@ -15,9 +15,9 @@ from apps.ingress.models import (
     EventRoute,
     IncomingDelivery,
     IncomingMessage,
-    IncomingSource,
     IncomingReceipt,
     IncomingRouteReceipt,
+    IncomingSource,
     ReferenceBinding,
     ReferenceRegistrationKey,
 )
