@@ -214,7 +214,7 @@ def deliver_event(self, event_id: str) -> None:
             )
 
     # A greenlet can now spend seconds waiting on a remote server. Avoid
-    # retaining a Neon connection during that wait. The result-write below
+    # retaining a Supabase connection during that wait. The result-write below
     # obtains a fresh connection.
     _release_database_connection_before_network_wait()
 
