@@ -1,6 +1,7 @@
 from unittest.mock import patch
 
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
@@ -182,7 +183,7 @@ class WebhookAPITests(APITestCase):
         self.project.save(update_fields=["monthly_event_quota"])
         UsageMonthly.objects.create(
             project=self.project,
-            period_start="2026-09-01",
+            period_start=timezone.localdate().replace(day=1),
             events_ingested=25,
             delivery_attempts=30,
             events_delivered=20,
@@ -192,6 +193,9 @@ class WebhookAPITests(APITestCase):
         response = self.client.get("/api/v1/usage/", **self.auth)
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["period_start"], timezone.localdate().replace(day=1).isoformat()
+        )
         self.assertEqual(response.data["events_ingested"], 25)
         self.assertEqual(response.data["event_quota"], 100)
         self.assertEqual(response.data["events_remaining"], 75)
