@@ -133,7 +133,7 @@ class SourceRotateSecretView(IngressEnabledMixin, APIView):
         source.save(update_fields=["signing_secret", "updated_at"])
         data = {"id": str(source.id), "rotated": True}
         if source.provider == IncomingSource.Provider.CUSTOM:
-            data["signing_secret"] = source.signing_secret
+            data["signing_secret"] = source.get_signing_secret()
         return Response(data)
 
 
