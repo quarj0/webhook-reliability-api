@@ -63,13 +63,18 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
-def _response_preview(response: httpx.Response) -> str:
+def _response_preview(response: httpx.Response, *, deadline: float | None = None) -> str:
     limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
     if limit <= 0:
         return ""
 
     captured = bytearray()
     for chunk in response.iter_bytes():
+        # httpx read timeouts are per-read, not an end-to-end time limit.
+        # A receiver that drips bytes can otherwise hold a delivery lease
+        # far longer than its expected timeout and cause duplicate sends.
+        if deadline is not None and time.monotonic() >= deadline:
+            raise httpx.ReadTimeout("Receiver response exceeded delivery time budget.")
         remaining = limit - len(captured)
         if remaining <= 0:
             break
@@ -232,9 +237,13 @@ def deliver_event(self, event_id: str) -> None:
             headers=headers,
             timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
             follow_redirects=False,
+            trust_env=False,
         ) as response:
             status_code = response.status_code
-            response_body = _response_preview(response)
+            response_body = _response_preview(
+                response,
+                deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+            )
             if not 200 <= response.status_code < 300:
                 error = f"Destination returned HTTP {response.status_code}."
                 retryable = _is_retryable_status(response.status_code)
@@ -248,7 +257,7 @@ def deliver_event(self, event_id: str) -> None:
         retryable = True
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
-    succeeded = status_code is not None and 200 <= status_code < 300
+    succeeded = status_code is not None and 200 <= status_code < 300 and not error
     countdown = None
 
     with transaction.atomic():
