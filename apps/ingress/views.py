@@ -34,6 +34,7 @@ from .models import (
     IncomingMessage,
     IncomingSource,
     IncomingReceipt,
+    IncomingRouteReceipt,
     ReferenceBinding,
     new_source_secret,
 )
@@ -287,12 +288,15 @@ class MessageRedispatchView(IngressEnabledMixin, APIView):
             if len(candidates) > settings.WEBHOOK_MAX_FANOUT:
                 raise FanoutLimitExceeded()
             already = set(
-                IncomingDelivery.objects.filter(message=message).values_list(
-                    "event__endpoint_id", flat=True
+                IncomingRouteReceipt.objects.filter(message=message).values_list(
+                    "endpoint_id", flat=True
                 )
             )
             new_ids = candidates - already
             for endpoint_id in sorted(new_ids):
+                IncomingRouteReceipt.objects.create(
+                    message=message, endpoint_id=endpoint_id
+                )
                 event = Event.objects.create(
                     endpoint_id=endpoint_id,
                     event_type=message.event_type,
@@ -404,6 +408,9 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             # Delivery state, retries, signing, attempts, and replay remain
             # implemented by the pre-existing project-isolated delivery engine.
             for endpoint_id in sorted(endpoint_ids):
+                IncomingRouteReceipt.objects.create(
+                    message=message, endpoint_id=endpoint_id
+                )
                 event = Event.objects.create(
                     endpoint_id=endpoint_id,
                     event_type=incoming["event_type"],
