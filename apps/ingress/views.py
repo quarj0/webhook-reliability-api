@@ -126,6 +126,13 @@ class RouteListCreateView(ListCreateAPIView):
             source__project=self.request.auth.project
         ).select_related("source", "endpoint")
 
+    def perform_create(self, serializer):
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError as exc:
+            raise ValidationError({"detail": "This route already exists."}) from exc
+
 
 class RouteDetailView(RetrieveUpdateDestroyAPIView):
     permission_classes = [IsAuthenticated]
