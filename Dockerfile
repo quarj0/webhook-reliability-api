@@ -1,4 +1,5 @@
-FROM python:3.14.6-slim
+# Compile native dependencies only in the builder; keep compilers out of production.
+FROM python:3.14.6-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,6 +8,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 
+# Fallback when a pinned dependency has no compatible wheel.
+# CFFI requires a C compiler and libffi headers for source installations.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libffi-dev \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY pyproject.toml uv.lock README.md ./
@@ -14,9 +21,22 @@ RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
 RUN uv sync --frozen --no-dev \
-    && uv run python manage.py collectstatic --noinput \
-    && useradd --create-home --uid 10001 appuser \
-    && chown -R appuser:appuser /app
+    && uv run python manage.py collectstatic --noinput
+
+# Runtime contains only application artifacts and libffi runtime, not gcc or headers.
+FROM python:3.14.6-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/app/.venv/bin:$PATH"
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libffi8 \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --create-home --uid 10001 appuser
+
+WORKDIR /app
+COPY --from=builder --chown=appuser:appuser /app /app
 
 USER appuser
 
