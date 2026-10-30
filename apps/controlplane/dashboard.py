@@ -204,7 +204,6 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             f"curl -X POST '{base_url}/api/v1/events/' \\\n"
             '  -H "Authorization: Bearer $API_KEY" \\\n'
             "  -H 'Content-Type: application/json' \\\n"
-            "  -H 'Idempotency-Key: order-123' \\\n"
             f"  -d '{payload}'"
         )
     return render(
