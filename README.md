@@ -388,6 +388,26 @@ The default retention window is controlled by `WEBHOOK_EVENT_RETENTION_DAYS`. Pr
 
 For high-security production deployment, outbound webhook traffic should additionally pass through a controlled egress layer. DNS validation in application code reduces SSRF risk but cannot by itself eliminate every DNS-rebinding or network-level attack.
 
+## Deploy on Coolify (Contabo) with Neon
+
+A Git-based Docker Compose setup is now provided at
+[`docker-compose.coolify.yml`](docker-compose.coolify.yml). It runs the API,
+gevent worker, Celery Beat, one-shot migrations, and private persistent Redis
+as a managed stack, using Coolify environment variables rather than a
+repository `.env.production` file.
+
+See [the Coolify deployment runbook](docs/deploy-coolify.md) for setup,
+required variables, domain routing, deployment checks, and an end-to-end
+webhook smoke test. Do not expose Redis or port 8000 directly to the internet.
+
+- `/health/`: lightweight API liveness
+- `/ready/`: database and cache readiness (for container health checks)
+- `/status/`: operational status of database, cache, **and** a live Beat-to-worker
+  heartbeat; reports HTTP 503 if the pipeline has not run recently
+
+The worker heartbeat runs every 60 seconds (180-second freshness window).
+Celery Beat also schedules safe pruning of terminal events once daily.
+
 ## Production container
 
 Build the API image:
