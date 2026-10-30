@@ -94,7 +94,7 @@ class Migration(migrations.Migration):
                 ("id", models.BigAutoField(primary_key=True, serialize=False)),
                 ("event", models.OneToOneField(
                     to="webhooks.event", related_name="inbound_delivery",
-                    on_delete=django.db.models.deletion.PROTECT,
+                    on_delete=django.db.models.deletion.CASCADE,
                 )),
                 ("message", models.ForeignKey(
                     to="ingress.incomingmessage", related_name="deliveries",
