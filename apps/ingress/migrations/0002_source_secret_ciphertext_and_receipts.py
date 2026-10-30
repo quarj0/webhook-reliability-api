@@ -41,4 +41,8 @@ class Migration(migrations.Migration):
             model_name="incomingreceipt",
             index=models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
         ),
+        migrations.AddIndex(
+            model_name="incomingreceipt",
+            index=models.Index(fields=["created_at"], name="ing_rcpt_created"),
+        ),
     ]
