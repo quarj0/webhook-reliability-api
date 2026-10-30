@@ -3,6 +3,7 @@ from django.urls import include, path
 
 from apps.controlplane import dashboard
 from apps.ingress.views import IncomingWebhookView
+from apps.ingress.registration import RegisterReferenceView
 
 from .docs import documentation
 from .health import health, operational_status, readiness
@@ -28,6 +29,7 @@ urlpatterns = [
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
     path("ingest/v1/<uuid:source_id>/", IncomingWebhookView.as_view(), name="webhook-ingest"),
+    path("ingest/v1/register-reference/", RegisterReferenceView.as_view(), name="reference-register"),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
