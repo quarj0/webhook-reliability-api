@@ -29,7 +29,9 @@ class Command(BaseCommand):
         batch_size = options["batch_size"]
         receipt_days = options["receipt_days"]
         if days < 1 or batch_size < 1 or receipt_days <= days:
-            raise CommandError("Receipt retention must exceed payload retention; batch-size positive.")
+            raise CommandError(
+                "Receipt retention must exceed payload retention; batch-size positive."
+            )
 
         cutoff = timezone.now() - timedelta(days=days)
         eligible = IncomingMessage.objects.filter(
