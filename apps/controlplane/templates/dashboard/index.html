@@ -1,0 +1,88 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#172532">
+  <title>Dashboard — Webhook Reliability</title>
+  <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+  <script src="{% static 'dashboard/console.js' %}" defer></script>
+</head>
+<body class="console-page">
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="console-shell">
+    <aside class="console-sidebar">
+      <a class="console-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span><strong>WEBHOOK <small>RELIABILITY</small></strong></a>
+      <span class="side-label">WORKSPACE</span>
+      <div class="sidebar-workspace"><span class="workspace-avatar">{{ project.account.name|slice:":1"|upper }}</span><span>{{ project.account.name }}<small>{{ project.name }}</small></span></div>
+      <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a><a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a></nav>
+      <div class="console-sidebar-bottom"><span class="account-email">{{ request.user.email }}</span><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out ↗</button></form></div>
+    </aside>
+    <div class="console-content">
+      <header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{{ project.name }}</strong></div><div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
+      <main id="main" class="console-main">
+        <section id="overview" class="console-hero">
+          <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Set up once, then send webhooks from your application with one API request.</p></div>
+          <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}</div>
+        </section>
+        {% if messages %}{% for message in messages %}<div class="toast" role="status">{{ message }}</div>{% endfor %}{% endif %}
+        {% if error %}<div class="inline-error" role="alert">{{ error }}</div>{% endif %}
+        {% if secret %}<section class="secret-panel" aria-label="{{ secret.title }}"><div><span class="chip">CREATED</span><h2>{{ secret.title }}</h2><p>{% if secret.note %}{{ secret.note }} {% endif %}This value is shown once. Copy it now.</p></div><div class="secret-row"><code id="one-time-secret">{{ secret.value }}</code><button type="button" class="copy-btn" data-copy="one-time-secret">Copy</button></div><a href="{% url 'console' %}?project={{ project.id }}" class="dismiss-link">Done →</a></section>{% endif %}
+
+        <section class="setup-section">
+          <div class="section-line"><div><span class="kicker">GET STARTED</span><h2>Three steps to your first webhook</h2></div><span class="muted">No extra setup required</span></div>
+          <div class="setup-grid">
+            <a href="#destinations" class="setup-step"><span class="step-index">01</span><div class="step-state">{% if ready_endpoints %}<span class="done-icon">✓</span> Added{% else %}<span class="todo-icon">→</span> Start here{% endif %}</div><h3>Add a destination</h3><p>Where should we deliver your events?</p><span class="step-link">{% if ready_endpoints %}Manage destinations{% else %}Add your URL{% endif %} ↗</span></a>
+            <a href="#keys" class="setup-step"><span class="step-index">02</span><div class="step-state">{% if active_keys %}<span class="done-icon">✓</span> Ready{% else %}<span class="todo-icon">→</span> Next step{% endif %}</div><h3>Get your API key</h3><p>Your app uses this key to send events.</p><span class="step-link">{% if active_keys %}Manage keys{% else %}Generate a key{% endif %} ↗</span></a>
+            <a href="#integration" class="setup-step"><span class="step-index">03</span><div class="step-state"><span class="todo-icon">→</span> Try it</div><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span class="step-link">See example ↗</span></a>
+          </div>
+        </section>
+
+        <section class="dashboard-two-col">
+          <section class="content-card" id="destinations">
+            <div class="card-head"><div><span class="kicker">STEP 01</span><h2>Webhook destinations</h2><p>Your application's receiving URLs.</p></div><span class="count">{{ endpoints|length }}</span></div>
+            {% if can_write %}
+            <form method="post" action="{% url 'console-create-endpoint' %}" class="card-form">
+              {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+              <div class="form-grid"><label><span>Destination name</span><input name="name" maxlength="120" placeholder="Production app" required></label><label><span>Webhook URL</span><input name="url" type="url" maxlength="500" placeholder="https://yourapp.com/webhooks" required></label></div>
+              <button type="submit" class="action-button">Add destination <span>→</span></button>
+            </form>
+            {% endif %}
+            <div class="item-list">{% for endpoint in endpoints %}
+              <div class="list-item"><div class="item-icon">↗</div><div class="item-main"><strong>{{ endpoint.name }}</strong><span title="{{ endpoint.url }}">{{ endpoint.url }}</span><small>ID: <code>{{ endpoint.id }}</code></small></div><span class="state {% if endpoint.is_active %}state-active{% else %}state-muted{% endif %}">{% if endpoint.is_active %}Active{% else %}Paused{% endif %}</span></div>
+            {% empty %}<div class="empty-state">Your destinations will appear here.</div>{% endfor %}</div>
+          </section>
+
+          <section class="content-card" id="keys">
+            <div class="card-head"><div><span class="kicker">STEP 02</span><h2>API keys</h2><p>Connect your application securely.</p></div><span class="count">{{ active_keys }} active</span></div>
+            {% if can_write %}
+            <form method="post" action="{% url 'console-create-key' %}" class="card-form">
+              {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+              <label><span>Key name</span><input type="text" name="name" maxlength="120" value="Production API key" required></label>
+              <button type="submit" class="action-button">Generate API key <span>→</span></button>
+            </form>
+            {% endif %}
+            <div class="item-list">{% for key in keys %}
+              <div class="list-item"><div class="item-icon key-icon">⌘</div><div class="item-main"><strong>{{ key.name }}</strong><span class="mono">{{ key.masked_key }}</span>{% if key.expires_at %}<small>Expires {{ key.expires_at|date:"M j, Y" }}</small>{% endif %}</div>{% if can_write and key.is_active %}<form method="post" action="{% url 'console-revoke-key' %}" class="revoke-form">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="key_id" value="{{ key.id }}"><button type="submit" aria-label="Revoke {{ key.name }}" onclick="return confirm('Revoke this API key?')">Revoke</button></form>{% else %}<span class="state state-muted">{% if key.is_active %}Read only{% else %}Revoked{% endif %}</span>{% endif %}</div>
+            {% empty %}<div class="empty-state">Generate a key to authorize your app's requests.</div>{% endfor %}</div>
+          </section>
+        </section>
+
+        <section class="integration-card" id="integration">
+          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_write and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
+          {% if command %}
+          <div class="example-window"><div class="code-topline"><span><i></i><i></i><i></i> TERMINAL / CURL</span><button type="button" class="copy-code" data-copy="integration-code">Copy code</button></div><pre id="integration-code"><code>{{ command }}</code></pre></div>
+          <p class="code-caption">Set <code>API_KEY</code> to the key you created in step two. The endpoint ID is already included.</p>
+          {% else %}<div class="empty-code">Add an active destination and your example request will appear here.</div>{% endif %}
+        </section>
+
+        <section class="stats-row" aria-label="Delivery usage"><div><span>EVENTS THIS MONTH</span><strong>{{ usage.events_ingested }}</strong></div><div><span>DELIVERED</span><strong>{{ usage.events_delivered }}</strong></div><div><span>FAILED</span><strong>{{ usage.events_failed }}</strong></div><div><span>MONTHLY ALLOWANCE</span><strong>{% if usage.project.monthly_event_quota == None %}Unlimited{% else %}{{ usage.project.monthly_event_quota }}{% endif %}</strong></div></section>
+        <section id="activity" class="content-card activity-card"><div class="card-head"><div><span class="kicker">DELIVERY LOG</span><h2>Recent activity</h2><p>See what happened to each event.</p></div><span class="count">{{ events|length }} recent</span></div>
+          <div class="activity-list">{% for event in events %}<a class="activity-row" href="{% url 'console-event' event.id %}?project={{ project.id }}"><span class="activity-status status-{{ event.status }}">{{ event.status }}</span><div class="activity-title"><strong>{{ event.event_type }}</strong><small>{{ event.endpoint.name }}</small></div><span class="activity-date">{{ event.created_at|date:"M j, H:i" }}</span><span class="activity-arrow">↗</span></a>{% empty %}<div class="empty-state">Your first event will appear here.</div>{% endfor %}</div>
+        </section>
+        <footer class="console-footer"><span>Webhook Reliability</span><span>Need help? <a href="{% url 'docs' %}">Browse the docs ↗</a></span></footer>
+      </main>
+    </div>
+  </div>
+</body>
+</html>
