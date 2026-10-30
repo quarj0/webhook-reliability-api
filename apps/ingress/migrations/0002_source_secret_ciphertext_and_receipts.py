@@ -4,6 +4,17 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def backfill_existing_delivery_receipts(apps, schema_editor):
+    """Preserve recipient history if initial ingress migration was used in staging."""
+    Delivery = apps.get_model("ingress", "IncomingDelivery")
+    RouteReceipt = apps.get_model("ingress", "IncomingRouteReceipt")
+    for delivery in Delivery.objects.select_related("event").iterator(chunk_size=500):
+        RouteReceipt.objects.get_or_create(
+            message_id=delivery.message_id,
+            endpoint_id=delivery.event.endpoint_id,
+        )
+
+
 class Migration(migrations.Migration):
     dependencies = [("ingress", "0001_initial")]
 
@@ -54,4 +65,29 @@ class Migration(migrations.Migration):
             model_name="incomingreceipt",
             index=models.Index(fields=["created_at"], name="ing_rcpt_created"),
         ),
+        migrations.CreateModel(
+            name="IncomingRouteReceipt",
+            fields=[
+                ("id", models.BigAutoField(
+                    auto_created=True, primary_key=True, serialize=False,
+                    verbose_name="ID",
+                )),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("message", models.ForeignKey(
+                    to="ingress.incomingmessage", related_name="route_receipts",
+                    on_delete=django.db.models.deletion.CASCADE,
+                )),
+                ("endpoint", models.ForeignKey(
+                    to="webhooks.endpoint", related_name="incoming_route_receipts",
+                    on_delete=django.db.models.deletion.PROTECT,
+                )),
+            ],
+        ),
+        migrations.AddConstraint(
+            model_name="incomingroutereceipt",
+            constraint=models.UniqueConstraint(
+                fields=("message", "endpoint"), name="uniq_ing_msg_endpoint"
+            ),
+        ),
+        migrations.RunPython(backfill_existing_delivery_receipts, migrations.RunPython.noop),
     ]
