@@ -27,7 +27,7 @@ The service accepts an event, persists it before delivery, meters usage, queues 
 - Per-project API throttling
 - Pagination and event filtering
 - Custom, searchable API documentation with cURL, JavaScript, and Python examples
-- Machine-readable OpenAPI schema for external tooling
+- Versioned endpoint reference and request/response examples
 - Liveness and readiness endpoints
 - Event-retention pruning command
 - Production Gunicorn + WhiteNoise support
@@ -169,6 +169,18 @@ Development can fall back to an in-memory cache, but production requires `CACHE_
 
 `POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
+## Five-minute setup
+
+1. Open `/app/register/` to create a workspace and an initial project.
+2. Sign in to `/app/` and add your public webhook destination URL.
+3. Generate a project API key and copy it when it appears.
+4. Send an example event with the copyable request shown in the dashboard, or use **Send test event** to verify delivery.
+5. Review statuses and attempts under **Recent activity**.
+
+The dashboard handles account management, project selection, endpoint setup, and credentials. Applications only need their project API key to send events to `POST /api/v1/events/`.
+
+The `/control/v1/` routes remain available for users who want to automate setup.
+
 ## Authentication
 
 Every `/api/v1/` request requires a project API key:
@@ -185,7 +197,6 @@ API keys are scoped to exactly one project. A key from one project cannot list, 
 GET  /
 GET  /health/
 GET  /ready/
-GET  /schema/
 GET  /docs/
 
 GET  /api/v1/project/
@@ -207,7 +218,7 @@ GET  /api/v1/stats/
 
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
 
-The custom, responsive developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, request/response examples, copyable cURL/JavaScript/Python snippets, and dark mode. The independent OpenAPI schema remains available at `/schema/` for integrations and CI.
+The developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, copyable cURL/JavaScript/Python examples, and dark mode. 
 
 List endpoints and events are paginated. Events can currently be filtered with:
 
