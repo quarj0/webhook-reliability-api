@@ -4,6 +4,7 @@ import uuid
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -35,6 +36,7 @@ from .models import (
 )
 from .serializers import (
     IngressAcceptedSerializer,
+    IngressStatsSerializer,
     IncomingMessageSerializer,
     IncomingSourceCreateSerializer,
     IncomingSourceSerializer,
@@ -201,6 +203,35 @@ class MessageDetailView(RetrieveAPIView):
         return IncomingMessage.objects.filter(
             source__project=self.request.auth.project
         ).prefetch_related("deliveries__event")
+
+
+class IngressStatsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=IngressStatsSerializer)
+    def get(self, request):
+        messages = IncomingMessage.objects.filter(source__project=request.auth.project)
+        totals = messages.aggregate(
+            received=Count("id"),
+            unrouted=Count("id", filter=Q(route_count=0)),
+        )
+        deliveries = IncomingDelivery.objects.filter(
+            message__source__project=request.auth.project
+        )
+        grouped = {
+            item["event__status"]: item["total"]
+            for item in deliveries.values("event__status").annotate(total=Count("pk"))
+        }
+        return Response({
+            "sources": IncomingSource.objects.filter(project=request.auth.project).count(),
+            "received": totals["received"],
+            "unrouted": totals["unrouted"],
+            "outbound_deliveries": sum(grouped.values()),
+            "delivery_statuses": {
+                state: grouped.get(state, 0)
+                for state in ("delivered", "pending", "delivering", "failed")
+            },
+        })
 
 
 class MessageRedispatchView(APIView):
