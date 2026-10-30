@@ -53,6 +53,22 @@ class DashboardIngressTests(TestCase):
             ReferenceBinding.objects.get(source=source).endpoint_id, self.destination.id
         )
 
+    def test_basic_setup_creates_catchall_route_in_one_submit(self):
+        response = self.client.post(reverse("console-source-create"), {
+            "project_id": str(self.project.id),
+            "name": "Orders source",
+            "provider": "custom",
+            "routing": "rules",
+            "default_destination": str(self.destination.id),
+        })
+        self.assertEqual(response.status_code, 200)
+        source = IncomingSource.objects.get()
+        self.assertTrue(source.signing_secret.startswith("enc:v1:"))
+        self.assertContains(response, "Custom source signing secret")
+        route = EventRoute.objects.get(source=source)
+        self.assertEqual(route.endpoint_id, self.destination.id)
+        self.assertEqual(route.event_pattern, "*")
+
     def test_event_rules_and_duplicate_bindings_are_restricted(self):
         source = IncomingSource.objects.create(
             project=self.project, name="Custom", provider="custom",
