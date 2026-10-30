@@ -25,7 +25,10 @@ class ReferenceBindingAdmin(admin.ModelAdmin):
 @admin.register(IncomingMessage)
 class IncomingMessageAdmin(admin.ModelAdmin):
     list_display = ("source", "event_type", "external_id", "route_count", "created_at")
-    readonly_fields = (\n        "source", "external_id", "event_type", "reference",\n        "content_hash", "route_count", "created_at",\n    )
+    readonly_fields = (
+        "source", "external_id", "event_type", "reference",
+        "content_hash", "route_count", "created_at",
+    )
     exclude = ("payload",)
 
 
