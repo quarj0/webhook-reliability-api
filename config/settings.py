@@ -1,6 +1,6 @@
-import os
 import base64
 import binascii
+import os
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
