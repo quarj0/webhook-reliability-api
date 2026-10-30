@@ -68,6 +68,18 @@ def test_production_without_database_url_is_rejected():
     assert "DATABASE_URL is required" in result.stderr
 
 
+def test_legacy_split_postgres_variables_cannot_bypass_required_url():
+    result = run_settings_probe(
+        DATABASE_URL="",
+        POSTGRES_HOST="fake.example.org",
+        POSTGRES_DB="webhooks",
+        POSTGRES_USER="legacy",
+        POSTGRES_PASSWORD="legacy-password",
+    )
+    assert result.returncode != 0
+    assert "DATABASE_URL is required" in result.stderr
+
+
 def test_database_url_loads_without_any_split_postgres_settings():
     result = run_settings_probe(
         DATABASE_URL="postgresql://postgres.projectref:pass@example.org/postgres"
