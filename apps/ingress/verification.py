@@ -37,8 +37,8 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
         # Timestamp-bound authentication prevents indefinite reuse of captured bodies.
         stamp = headers.get("x-webhook-timestamp", "")
         try:
-            ts = int(stamp)
-        except (ValueError, TypeError):
+            ts = int(stamp) if stamp.isascii() and stamp.isdecimal() and len(stamp) <= 12 else 0
+        except (ValueError, AttributeError, TypeError):
             ts = 0
         supplied = headers.get("x-webhook-signature", "")
         expected = "sha256=" + _digest(
@@ -51,8 +51,12 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
         timestamp = next((value for key, value in parts if key == "t"), "")
         signatures = [value for key, value in parts if key == "v1"]
         try:
-            integer_timestamp = int(timestamp)
-        except ValueError:
+            integer_timestamp = (
+                int(timestamp)
+                if timestamp.isascii() and timestamp.isdecimal() and len(timestamp) <= 12
+                else 0
+            )
+        except (ValueError, AttributeError, TypeError):
             integer_timestamp = 0
         # The Stripe signing scheme binds the body to a recent timestamp.
         within_window = abs(time.time() - integer_timestamp) <= 300
