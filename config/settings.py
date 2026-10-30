@@ -301,6 +301,9 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
 WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
 WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
+WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = int(
+    os.getenv("WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", "365")
+)
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
 if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
@@ -312,6 +315,10 @@ if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
 if WEBHOOK_INGRESS_ENABLED and not WEBHOOK_INGRESS_ENCRYPTION_KEY:
     raise ImproperlyConfigured(
         "WEBHOOK_INGRESS_ENCRYPTION_KEY is required when inbound gateway is enabled."
+    )
+if WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS:
+    raise ImproperlyConfigured(
+        "Receipt retention must exceed outbound event/payload retention."
     )
 if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
     raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
