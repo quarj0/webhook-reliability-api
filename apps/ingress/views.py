@@ -9,7 +9,7 @@ from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.generics import (
     ListCreateAPIView,
     ListAPIView,
@@ -45,6 +45,12 @@ from .serializers import (
 )
 from .routing import resolve_destinations
 from .verification import InvalidPayload, InvalidSignature, parse_message, verify_signature
+
+
+class FanoutLimitExceeded(APIException):
+    status_code = 422
+    default_detail = "Too many matching destinations for this source."
+    default_code = "FANOUT_LIMIT_EXCEEDED"
 
 
 class IngressThrottle(SimpleRateThrottle):
@@ -251,10 +257,7 @@ class IncomingWebhookView(APIView):
                 source, incoming["event_type"], incoming["payload"], incoming["reference"]
             )
             if len(endpoint_ids) > settings.WEBHOOK_MAX_FANOUT:
-                return Response(
-                    {"detail": "Too many matching destinations for this source."},
-                    status=422,
-                )
+                raise FanoutLimitExceeded()
 
             # Delivery state, retries, signing, attempts, and replay remain
             # implemented by the pre-existing project-isolated delivery engine.
