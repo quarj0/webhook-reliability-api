@@ -267,6 +267,36 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(Event.objects.count(), 1)
         self.assertEqual(Event.objects.first().endpoint_id, self.endpoint.id)
 
+    def test_custom_reference_field_routes_without_provider_specific_code(self):
+        source = self.make_source(provider="custom", routing="reference")
+        source.reference_path = "context.transaction_id"
+        source.save(update_fields=["reference_path"])
+        ReferenceBinding.objects.create(
+            source=source, endpoint=self.second_endpoint, reference="BOOK-2001"
+        )
+        delivered = self.ingest(source, {
+            "type": "booking.paid", "context": {"transaction_id": "BOOK-2001"},
+        })
+        self.assertEqual(delivered.status_code, 200, delivered.data)
+        self.assertEqual(delivered.data["routed"], 1)
+        self.assertEqual(Event.objects.get().endpoint_id, self.second_endpoint.id)
+        unknown = self.ingest(source, {
+            "type": "booking.paid", "context": {"transaction_id": "UNKNOWN"},
+            "data": {"reference": "BOOK-2001"},
+        })
+        self.assertEqual(unknown.data["routed"], 0)
+
+    def test_bad_reference_field_selector_rejected(self):
+        created = self.client.post(
+            "/api/v1/sources/",
+            {
+                "name": "Custom", "provider": "custom", "routing": "reference",
+                "reference_path": "__class__.unsafe[0]",
+            }, format="json", **self.auth,
+        )
+        self.assertEqual(created.status_code, 400)
+        self.assertEqual(IncomingSource.objects.count(), 0)
+
     def test_github_signature_header_verified(self):
         source = self.make_source(provider="github")
         EventRoute.objects.create(
