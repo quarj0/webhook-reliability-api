@@ -34,17 +34,17 @@ from .models import (
     ReferenceBinding,
     new_source_secret,
 )
+from .routing import resolve_destinations
 from .serializers import (
-    IngressAcceptedSerializer,
-    IngressStatsSerializer,
     IncomingMessageSerializer,
     IncomingSourceCreateSerializer,
     IncomingSourceSerializer,
+    IngressAcceptedSerializer,
+    IngressStatsSerializer,
     ReferenceBindingSerializer,
     RotateSigningSecretSerializer,
     RouteSerializer,
 )
-from .routing import resolve_destinations
 from .verification import InvalidPayload, InvalidSignature, parse_message, verify_signature
 
 
