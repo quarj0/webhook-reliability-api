@@ -119,11 +119,14 @@ def parse_message(source: IncomingSource, headers, body: bytes):
     ):
         raise InvalidPayload("Event ID must be a string of 1–255 characters.")
 
-    reference = (
-        _path(data, "data.reference")
-        or _path(data, "data.object.metadata.reference")
-        or _path(data, "reference")
-    )
+    if source.reference_path:
+        reference = _path(data, source.reference_path)
+    else:
+        reference = (
+            _path(data, "data.reference")
+            or _path(data, "data.object.metadata.reference")
+            or _path(data, "reference")
+        )
     if not isinstance(reference, str) or len(reference) > 255:
         reference = ""
 
