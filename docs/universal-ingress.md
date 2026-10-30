@@ -86,6 +86,78 @@ You can call `POST /api/v1/reference-bindings/` from any language or HTTP
 client. `examples/python/register_reference.py` is a ready-to-use example.
 The binding's source and destination must belong to the same project.
 
+## Different apps, different frameworks, one delivery contract
+
+The gateway is a secure **transport and routing layer**. It never grants
+votes, changes seller plans, activates subscriptions or approves identities.
+Each application owns those operations in its own transaction.
+
+For example, one external account can send `charge.success` events for a
+voting app, a marketplace and an identity platform. The gateway verifies the
+sender, selects the registered destination using the trusted event reference,
+and delivers the **same standard envelope** with each destination's own
+signature:
+
+```json
+{
+  "id": "GATEWAY_DELIVERY_UUID",
+  "type": "charge.success",
+  "created_at": "2026-10-30T20:00:00+00:00",
+  "data": {
+    "event": "charge.success",
+    "data": {"reference": "SITE-ORDER-123", "amount": 5000}
+  }
+}
+```
+
+The envelope's `data` contains the **verified upstream JSON payload**.
+Do not expect a native upstream provider signature on the forwarded request.
+The destination validates the **gateway** signature
+(`X-Webhook-Timestamp` and `X-Webhook-Signature: v1=...`) with its own
+destination secret.
+
+| Destination | Example route | Business code it executes |
+| --- | --- | --- |
+| Voting application | `/api/webhooks/reliability/` | Verify payment, credit votes or issue tickets |
+| Marketplace | `/api/webhooks/reliability/` | Verify payment, activate a seller plan or promotion |
+| Identity platform | `/api/webhooks/reliability/` | Verify payment, grant usage credits or subscription access |
+
+Endpoints can be Django, FastAPI, Next.js, Java, Go or any HTTPS server.
+Only the receiving handler is framework-specific. We provide a
+[ready-to-adapt Django receiver](../examples/django/views.py) and
+[Next.js App Router receiver](../examples/nextjs/app/api/webhooks/route.ts).
+They both validate the same signature and envelope, require durable
+idempotency and deliberately require the developer to implement business logic.
+
+### Recurring subscriptions, renewals and cancellations
+
+For recurring events, register both any initial transaction reference and a
+stable subscription/customer reference if the provider supplies one. A source
+can select the signed field that identifies the owning app (for example,
+`data.subscription.subscription_code`). Events without a matching trusted
+binding are retained as **unrouted**, not broadcast to every site.
+
+A single source currently has one configured `reference_path`. If a
+provider delivers unrelated event shapes that use different reference fields,
+configure explicit event rules or separate sources where the provider
+supports multiple webhook URLs. **Do not rely on an untrusted app name or
+user-editable metadata for high-value routing.**
+
+The receiving app must also independently verify state transitions such as
+payment settled → entitlement active, renewal → extended expiry, cancelled →
+revoked/ending, and failures → grace period. The gateway does not implement
+those business transitions.
+
+### Isolation when apps share an upstream account
+
+Each destination has an independent URL and outgoing signing secret. The
+shared provider credential belongs only to the gateway. Project API keys are
+administrative and **must not be copied into all your apps** just to register
+event references: a project-level key could otherwise change another app's
+routing. Use limited-scoped registration credentials per application when
+available; until those are configured, restrict registration to a central
+trusted backend. Never embed project keys in client-side apps.
+
 ## API endpoints
 
 The dashboard handles the normal setup. Applications wanting automation can
