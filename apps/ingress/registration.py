@@ -4,7 +4,6 @@ Project admin credentials are never shared with independent websites.
 """
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
