@@ -1,291 +1,175 @@
-# Universal inbound webhook gateway (v1)
+# Receive once. Deliver to the right applications.
 
-The Webhook Reliability API is **provider-agnostic infrastructure**. A developer
-can receive external notifications on one URL, verify them, and safely forward
-them to one or many of their endpoints. Each forwarded event uses the existing
-Celery/Redis delivery engine, signed outbound requests, durable retries,
-attempt history, idempotency, replay, usage metering and project isolation.
+A single Webhook Reliability project can receive signed events from a service
+you use and forward them to one or many HTTPS destinations. The sender might
+be your own backend, a code-hosting provider, a payment provider, or another
+system. The platform is **not** specific to payments.
 
-**No hardcoded VoteEasy, Lodvex, Idovra or marketplace business logic.** These
-applications are merely examples of destination endpoints, not privileged users.
+## The easiest setup (dashboard)
 
-## Architecture
+1. Create your workspace at `/app/register/`.
+2. In **Destinations**, add the HTTPS endpoint on your application that receives
+   webhook POST requests, e.g. `https://myapp.example/webhooks/`.
+3. In **Connections**, add a source, select the sender and your destination,
+   and enter its signing secret if it has one. Click **Connect source**.
+4. Copy the source's generated **gateway URL** and paste it into the sender's
+   webhook configuration. The built-in event route forwards all verified
+   incoming events to your chosen destination.
+
+Each source gets its own public ingress URL:
 
 ```text
-Paystack / Stripe / GitHub / custom source
-                 |
-                 | POST /ingest/v1/<source_uuid>/
-                 v
-     Provider-specific raw HMAC signature verification
-                 |
-                 v
-     Deduplicated IncomingMessage in PostgreSQL
-                 |
-                 +--- rules: event type + optional dotted JSON field match
-                 |
-                 +--- reference: authenticated pre-registered reference -> endpoint
-                 |
-                 v
-     Distinct project-owned destination endpoints
-                 |
-                 v
-     Existing Event + IncomingDelivery records (atomic)
-                 |
-                 v
-     Celery delivery engine (HMAC, retries, logs, replay)
+https://YOUR_GATEWAY_DOMAIN/ingest/v1/SOURCE_UUID/
 ```
 
-An upstream webhook is acknowledged only after database commit. Initial broker
-publish failures are recovered by the existing Celery Beat reconciler.
-One verified incoming event is metered **once**, even if it fans out to more
-than one endpoint. Every outbound attempt is still metered separately.
+The receiver sees the existing Webhook Reliability **outbound envelope**, signed
+with the destination's own secret. Automatic retries, attempt history and
+replay work as they do for events sent directly through the API.
 
-## Getting started (Postman-friendly)
+Custom application senders must send the raw UTF-8 JSON body with
+`X-Webhook-Timestamp: <current Unix seconds>` and
+`X-Webhook-Signature: sha256=<HMAC-SHA256(secret, timestamp + "." + raw_body)>`.
+The timestamp must be within five minutes. See
+`examples/python/send_inbound.py` and `examples/javascript/send-inbound.mjs`
+for complete working examples.
 
-Authenticate to `/control/v1/auth/register/` or `/control/v1/auth/login/`,
-then issue a **project** key using
-`/control/v1/projects/<project_uuid>/api-keys/`. The following endpoints
-use the key, not the control-plane token:
+## One sender, multiple websites
 
-```http
-Authorization: Bearer whrk_...
-```
+Create a project for the shared sender, with one destination for each
+website. You can register multiple sources and destinations in the same
+project. Destinations do not automatically receive every event unless you add
+matching routes.
 
-### 1. Create destination endpoints
+**By event type** — Add a routing rule for each destination:
 
-```http
-POST /api/v1/endpoints/
-Content-Type: application/json
-
-{"name":"Booking service","url":"https://example.com/hooks/bookings"}
-```
-
-Create as many as necessary for the project. The create response returns the
-outgoing `signing_secret` once; store it securely at the destination.
-
-### 2. Register a source
-
-Generic custom application:
-
-```http
-POST /api/v1/sources/
-Authorization: Bearer whrk_...
-Content-Type: application/json
-
-{"name":"Custom application","provider":"custom","routing":"rules"}
-```
-
-Response has an `id`, an `ingest_url` and a generated one-time
-`signing_secret` for **custom** sources. This is the HMAC shared secret the
-sender must use. Normal GET responses do not expose secrets.
-
-Configured external provider, for example one Paystack account:
-
-```http
-POST /api/v1/sources/
-Authorization: Bearer whrk_...
-Content-Type: application/json
-
-{
-  "name":"Shared Paystack account",
-  "provider":"paystack",
-  "routing":"reference",
-  "signing_secret":"YOUR_PAYSTACK_SECRET_KEY"
-}
-```
-
-Provider-specific secrets are **never returned** in the API response. The
-secret is currently stored in the service database and must be protected with
-strict database access controls and encrypted backups. **Application-level
-secret encryption/KMS integration is a production security requirement before
-offering third-party customers credential storage at scale.** Never commit
-provider secrets to Git or paste them into support chats.
-
-Supported initial verifier adapters:
-
-| Provider | Incoming signature |
+| Sender event | Destination |
 | --- | --- |
-| `custom` | `X-Webhook-Signature: sha256=<hex HMAC-SHA256(raw body)>` |
-| `paystack` | `x-paystack-signature: <hex HMAC-SHA512(raw body)>` using merchant secret |
-| `github` | `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(raw body)>` |
-| `stripe` | `Stripe-Signature: t=...,v1=...` HMAC-SHA256 over timestamp and raw body with a five-minute tolerance |
+| `order.created` | `https://orders.example/webhooks/` |
+| `customer.updated` | `https://crm.example/webhooks/` |
+| `booking.*` | `https://booking.example/webhooks/` |
 
-All inputs must be JSON objects and are limited by
-`WEBHOOK_MAX_PAYLOAD_BYTES` (default 256 KiB).
-Ingress throughput is throttled by `WEBHOOK_INGEST_RATE` (default
-`1000/min`) using a shared Redis cache in production.
+Rules support a type, a trailing `*` wildcard, and an optional exact match on
+a dotted JSON field. Multiple rules can deliver the same event to multiple
+destinations, subject to `WEBHOOK_MAX_FANOUT`. No code or expressions run.
 
-### 3a. Register event subscriptions
-
-For a source created with `routing: "rules"`:
-
-```http
-POST /api/v1/routes/
-Authorization: Bearer whrk_...
-Content-Type: application/json
-
-{
-  "source":"SOURCE_UUID",
-  "endpoint":"ENDPOINT_UUID",
-  "event_pattern":"booking.*",
-  "match_path":"data.status",
-  "match_value":"confirmed"
-}
-```
-
-- `event_pattern` can be an exact event type, `booking.*`, or `*`.
-- `match_path` and `match_value` can be omitted for event-type-only routing.
-- Routes are always scoped to their source's project; duplicate matching rules
-  are deduplicated to one delivery per endpoint.
-- The JSON match is an **exact string match**. Only dotted object keys are
-  supported; no arbitrary expressions or executable filters.
-
-### 3b. Register trusted reference bindings (shared Paystack account)
-
-For `routing: "reference"`, an authenticated application registers the
-transaction reference **before** it initiates a provider transaction:
+**By trusted reference** — Select **Advanced routing → Known reference** when
+the sender has one shared account but events belong to different applications.
+For example, your backend registers an order reference **before** creating the
+order/transaction at the provider:
 
 ```http
 POST /api/v1/reference-bindings/
-Authorization: Bearer whrk_...
+Authorization: Bearer YOUR_PROJECT_KEY
 Content-Type: application/json
 
 {
-  "source":"SHARED_PAYSTACK_SOURCE_UUID",
-  "endpoint":"VOTEEASY_DESTINATION_UUID",
-  "reference":"VE-ORDER-1024"
+  "source": "SOURCE_UUID",
+  "endpoint": "WEBSITE_B_DESTINATION_UUID",
+  "reference": "ORDER-B-5031"
 }
 ```
 
-A second application could register `LDV-BOOKING-2045` with its own
-destination. A given reference can belong to exactly one endpoint per source.
+A later signed inbound event with that reference is sent **only** to Website B.
+Unknown references are stored as unmatched and are not broadcast. A field
+such as `metadata.app_id` is not enough to establish ownership, even when the
+provider signed the event, because callers may control that metadata. The
+registration must come from your trusted backend with an API key.
 
-Configure the provider dashboard to send to the source's unique URL:
+You can call `POST /api/v1/reference-bindings/` from any language or HTTP
+client. `examples/python/register_reference.py` is a ready-to-use example.
+The binding's source and destination must belong to the same project.
 
-```text
-https://your-webhooks-domain.example/ingest/v1/SOURCE_UUID/
-```
+## API endpoints
 
-The gateway checks the provider HMAC first, reads `data.reference`, finds the
-previously registered binding, and only then forwards the verified event.
-A provider-supplied `metadata.app_id` **does not override** the binding.
-Unknown references are persisted as **unrouted** (zero deliveries); they are
-not guessed and not broadcast to other applications.
-
-For shared-payment-account integrations, ensure that only trusted backend
-services can register references, and prevent unauthorized applications from
-accessing each other's project keys. Use a dedicated central tenant/project
-for the shared source. Verify amounts, currencies, transaction ownership and
-business state in the receiving application; the gateway validates webhook
-origin and routing, **not the business correctness of a payment**.
-
-### 4. Send a custom event
-
-Let `BODY` be the **exact raw JSON request body bytes**. Sign with
-HMAC-SHA256 using the shared secret. Example Python:
-
-```python
-import hashlib
-import hmac
-import json
-import urllib.request
-
-secret = "CUSTOM_SOURCE_SIGNING_SECRET"
-source_id = "SOURCE_UUID"
-body = json.dumps(
-    {"id": "evt-0001", "type": "booking.confirmed", "data": {"status": "confirmed"}},
-    separators=(",", ":"),
-).encode("utf-8")
-signature = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-
-request = urllib.request.Request(
-    f"https://your-webhooks-domain.example/ingest/v1/{source_id}/",
-    data=body,
-    headers={
-        "Content-Type": "application/json",
-        "X-Webhook-Signature": f"sha256={signature}",
-        "X-Webhook-Id": "evt-0001",
-    },
-    method="POST",
-)
-with urllib.request.urlopen(request, timeout=20) as response:
-    print(response.status, response.read())
-```
-
-New and duplicate deliveries both return HTTP **200** (compatible with
-Paystack webhook acknowledgment expectations). The JSON response includes
-`id`, `event_type`, `routed`, and `duplicate`. A repeated event ID with
-different signed body returns HTTP 409. Unauthenticated or tampered requests
-return HTTP 401, over-quota requests 429, and oversized bodies 413.
-
-### 5. Inspect, replay and manage
+The dashboard handles the normal setup. Applications wanting automation can
+use the project API key on these paths:
 
 ```http
-GET    /api/v1/sources/
-GET    /api/v1/sources/<uuid>/
-PATCH  /api/v1/sources/<uuid>/
-POST   /api/v1/sources/<uuid>/rotate-secret/
-
-GET    /api/v1/routes/
-POST   /api/v1/routes/
-PATCH  /api/v1/routes/<uuid>/
-DELETE /api/v1/routes/<uuid>/
-
-GET    /api/v1/reference-bindings/
-POST   /api/v1/reference-bindings/
-DELETE /api/v1/reference-bindings/<uuid>/
-
-GET    /api/v1/ingress-stats/
-GET    /api/v1/inbound-events/
-GET    /api/v1/inbound-events/<uuid>/
-POST   /api/v1/inbound-events/<uuid>/redispatch/
-
-GET    /api/v1/events/
-GET    /api/v1/events/<uuid>/
-POST   /api/v1/events/<uuid>/replay/
+GET, POST                 /api/v1/sources/
+GET, PATCH               /api/v1/sources/{id}/
+POST                     /api/v1/sources/{id}/rotate-secret/
+GET, POST                 /api/v1/routes/
+GET, PATCH, DELETE       /api/v1/routes/{id}/
+GET, POST                 /api/v1/reference-bindings/
+GET, DELETE              /api/v1/reference-bindings/{id}/
+GET                       /api/v1/inbound-events/
+GET                       /api/v1/inbound-events/{id}/
+POST                      /api/v1/inbound-events/{id}/redispatch/
+GET                       /api/v1/ingress-stats/
 ```
 
-`redispatch` is useful after adding a missing rule/binding: it delivers
-only to newly matching endpoints, so repeated redrives do not create extra
-deliveries for an existing destination. Terminal delivery replay remains
-available through the original outgoing `events/{uuid}/replay/` endpoint.
+New and exact duplicate events receive HTTP 200. An external ID reused with
+a **different** signed body receives HTTP 409. Unverified requests receive
+HTTP 401; oversized bodies receive 413. Distinct upstream events count once
+against a project's event quota regardless of number of destinations; their
+outbound deliveries are tracked individually.
 
-The `ingress-stats/` endpoint provides project-level source totals, received
-and unrouted counts, and downstream delivery status counts.
+## Provider signatures
 
-An event with no matching route is accepted and persisted, counted as one
-ingested upstream event, but forwarded nowhere. You can inspect and
-redispatch it after fixing the routing configuration.
+| Sender | Signature verification |
+| --- | --- |
+| Custom | HMAC-SHA256 of timestamp + "." + raw body (5-minute window) |
+| GitHub | `X-Hub-Signature-256`, HMAC-SHA256 of raw body |
+| Stripe | `Stripe-Signature`, timestamp-bound HMAC-SHA256 (5-minute window) |
+| Paystack | `x-paystack-signature`, HMAC-SHA512 of raw body |
 
-## Retention and safety
+For other senders, add an explicit verifier for their documented authentication
+scheme. The current source options deliberately **do not** provide an insecure
+"accept unsigned requests" mode. Unsupported providers are not silently
+treated as trusted custom senders.
 
-- The existing daily terminal-event pruning removes delivery history older
-  than `WEBHOOK_EVENT_RETENTION_DAYS` (default 30 days). This now also runs
-  `prune_inbound_messages` to erase expired upstream payload records after
-  their linked delivery records have been pruned. Pending and in-flight
-  deliveries are not removed.
-- Provider IDs are deduplicated for as long as the underlying incoming record
-  is retained. Long-lived replay/tombstone suppression past the payload
-  retention period is a future hardening requirement.
-- The current implementation verifies signatures, not the logical veracity of
-  events. Downstream services must still validate business rules.
-- Provider secrets are currently stored in the database (not exposed by API
-  reads), and the existing outbound SSRF check remains DNS-level. A KMS-backed
-  credential vault and enforced network-level egress restrictions are required
-  before a broad public production rollout.
-- Do not route high-risk identity or medical data to arbitrary destinations.
-  Prefer event identifiers, status changes and authenticated resource fetching.
-- `WEBHOOK_MAX_FANOUT` defaults to 25 destinations per upstream event.
-- The inbound feature includes API-first management, not a hosted billing
-  checkout or completed customer dashboard. Those remain separate deliverables.
+GitHub's unsigned event-type header cannot control delivery rules. GitHub
+events receive the stable type `github.event` so routes can use signed
+body fields such as `action`. Paystack events use the signed `event` field.
+Custom and Stripe event types are parsed from the signed JSON body.
 
-## Verification
+## Security and production prerequisites
+
+Inbound is disabled by default. Do not set `WEBHOOK_INGRESS_ENABLED=1` until
+the migration, tests, outbound egress filtering and review have passed.
+
+- `WEBHOOK_INGRESS_ENCRYPTION_KEY` must be a **URL-safe base64 encoding of
+  exactly 32 random bytes**, stored only in Coolify secrets. Generate locally:
+  `python -c "import base64,secrets;print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"`
+  AES-256-GCM encrypts provider credentials and binds ciphertext to the
+  specific source ID. Losing this key makes stored credentials unrecoverable;
+  protect and back it up separately, and plan rotation/KMS for scale.
+- In production a **real, network-enforced egress filtering proxy** is
+  required as `WEBHOOK_EGRESS_PROXY`. It must deny private/loopback/link-local
+  IPs, cloud metadata hosts and all non-HTTPS destinations, including after
+  DNS resolution, across IPv4 and IPv6. The application refuses production
+  activation without a configured proxy, but **the proxy's policy must still
+  be tested**. Do not enter an unfiltered proxy URL.
+- Ingress requires signing; custom senders include a fresh timestamp.
+  Signatures are checked against raw bytes using constant-time comparison.
+- Every distinct source/event ID gets a durable replay receipt, separate from
+  full payloads. Payloads are pruned after `WEBHOOK_EVENT_RETENTION_DAYS`
+  (default 30). Receipts are kept longer
+  (`WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS`, default 365).
+  Events arriving after the receipt retention window may be accepted again.
+- Default `WEBHOOK_MAX_FANOUT=25`, per-source+IP throttles, a global IP rate
+  limit and a 256 KiB body limit protect the first release. Deploy ingress
+  behind an edge provider offering WAF and DDoS protection.
+- Incoming webhook signature verification establishes **sender authenticity**,
+  not payment validity, user ownership or any other business rule. Receiving
+  applications must independently verify relevant business facts.
+- The gateway is at-least-once delivery, not guaranteed exactly-once; handlers
+  must be idempotent. For high-risk data, prefer event IDs and authenticated
+  retrieval over sending full sensitive records.
+
+## Validation
+
+Run locally with Python 3.14.6 and `uv`:
 
 ```bash
-bash scripts/validate-local.sh
+uv lock --check
+uv sync --frozen --all-groups
+uv run python manage.py check
+uv run python manage.py makemigrations --check --dry-run
+uv run ruff check .
+uv run pytest
 ```
 
-Then verify via a staging deployment and signed end-to-end deliveries, including
-concurrent retries, duplicate IDs, timeout behavior, and cross-project isolation.
-Do not merge or launch publicly before the test suite, Docker build, migration
-check, and staging security review have passed.
+Then run staging signed-webhook tests for duplicate, timeout, replay,
+cross-tenant routing and external receiver failures. Use an independent security
+review before enabling the gateway for external customers.
