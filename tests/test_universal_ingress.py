@@ -16,11 +16,16 @@ from apps.ingress.models import (
     IncomingDelivery,
     IncomingMessage,
     IncomingSource,
+    IncomingReceipt,
     ReferenceBinding,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+)
 class UniversalIngressAPITests(APITestCase):
     def setUp(self):
         self.account = Account.objects.create(name="Alpha", slug="alpha-ingress")
@@ -56,25 +61,28 @@ class UniversalIngressAPITests(APITestCase):
         if source.provider == "paystack":
             key = "HTTP_X_PAYSTACK_SIGNATURE"
             val = hmac.new(
-                source.signing_secret.encode(), raw, hashlib.sha512
+                source.get_signing_secret().encode(), raw, hashlib.sha512
             ).hexdigest()
         elif source.provider == "github":
             key = "HTTP_X_HUB_SIGNATURE_256"
             val = "sha256=" + hmac.new(
-                source.signing_secret.encode(), raw, hashlib.sha256
+                source.get_signing_secret().encode(), raw, hashlib.sha256
             ).hexdigest()
         elif source.provider == "stripe":
             key = "HTTP_STRIPE_SIGNATURE"
             timestamp = int(time.time())
             val = f"t={timestamp},v1=" + hmac.new(
-                source.signing_secret.encode(), f"{timestamp}.".encode() + raw,
+                source.get_signing_secret().encode(), f"{timestamp}.".encode() + raw,
                 hashlib.sha256,
             ).hexdigest()
         else:
             key = "HTTP_X_WEBHOOK_SIGNATURE"
+            timestamp = str(int(time.time()))
             val = "sha256=" + hmac.new(
-                source.signing_secret.encode(), raw, hashlib.sha256
+                source.get_signing_secret().encode(), timestamp.encode() + b"." + raw,
+                hashlib.sha256,
             ).hexdigest()
+            extra["HTTP_X_WEBHOOK_TIMESTAMP"] = timestamp
         return {key: val, **extra}
 
     def ingest(self, source, payload, **headers):
@@ -262,7 +270,7 @@ class UniversalIngressAPITests(APITestCase):
     def test_github_signature_header_verified(self):
         source = self.make_source(provider="github")
         EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="push"
+            source=source, endpoint=self.endpoint, event_pattern="github.event"
         )
         reply = self.ingest(
             source, {"ref": "refs/heads/main"},
@@ -278,7 +286,7 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"id":"evt_1","type":"charge.succeeded"}'
         stamp = 1000000 - 3600
         signature = hmac.new(
-            source.signing_secret.encode(), f"{stamp}.".encode() + raw, hashlib.sha256
+            source.get_signing_secret().encode(), f"{stamp}.".encode() + raw, hashlib.sha256
         ).hexdigest()
         reply = self.client.post(
             f"/ingest/v1/{source.id}/", raw, content_type="application/json",
@@ -379,10 +387,62 @@ class UniversalIngressAPITests(APITestCase):
         call_command("prune_inbound_messages", days=30)
         self.assertFalse(Event.objects.filter(pk=event.pk).exists())
         self.assertFalse(IncomingMessage.objects.filter(pk=message.pk).exists())
+        self.assertEqual(IncomingReceipt.objects.count(), 1)
+        repeated = self.ingest(source, {"type": "old.event", "id": "evt-old"})
+        self.assertEqual(repeated.status_code, 200)
+        self.assertTrue(repeated.data["duplicate"])
+        self.assertEqual(Event.objects.count(), 0)
+
+
+    def test_signing_secret_is_encrypted_and_bound_to_source_id(self):
+        source = self.make_source(secret="provider-secret-only-in-runtime")
+        self.assertTrue(source.signing_secret.startswith("enc:v1:"))
+        self.assertNotIn("provider-secret", source.signing_secret)
+        self.assertEqual(source.get_signing_secret(), "provider-secret-only-in-runtime")
+        other = self.make_source(secret="another-provider-secret")
+        from apps.ingress.secrets import decrypt_secret
+        with self.assertRaises(ValueError):
+            decrypt_secret(source.signing_secret, other.id)
+
+    def test_custom_timestamp_is_required_and_old_signature_expires(self):
+        source = self.make_source()
+        raw = b'{"type":"updated"}'
+        signature = hmac.new(
+            source.get_signing_secret().encode(), raw, hashlib.sha256
+        ).hexdigest()
+        absent = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
+        )
+        self.assertEqual(absent.status_code, 401)
+        ts = str(int(time.time()) - 3600)
+        sig = hmac.new(
+            source.get_signing_secret().encode(), ts.encode() + b"." + raw, hashlib.sha256
+        ).hexdigest()
+        stale = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_WEBHOOK_TIMESTAMP=ts,
+            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={sig}",
+        )
+        self.assertEqual(stale.status_code, 401)
+
+    def test_unsigned_github_event_header_cannot_change_route(self):
+        source = self.make_source(provider="github")
+        EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="github.event"
+        )
+        raw = b'{"action":"opened","repository":{"id":123}}'
+        signed = self.sign(source, raw)
+        reply = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_GITHUB_EVENT="push", **signed,
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.data["event_type"], "github.event")
 
     def test_source_secret_rotation_rejects_previous_sender_signature(self):
         source = self.make_source()
-        previous = source.signing_secret
+        previous = source.get_signing_secret()
         reply = self.client.post(
             f"/api/v1/sources/{source.id}/rotate-secret/", {}, format="json",
             **self.auth,
@@ -460,3 +520,17 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(own.data["outbound_deliveries"], 0)
         self.assertEqual(other.status_code, 200)
         self.assertEqual(other.data["received"], 0)
+
+
+@override_settings(WEBHOOK_INGRESS_ENABLED=False)
+class DisabledInboundGatewayTests(APITestCase):
+    def test_disabled_gateway_returns_not_found(self):
+        self.assertEqual(
+            self.client.get("/api/v1/sources/").status_code, 404
+        )
+        self.assertEqual(
+            self.client.post(
+                "/ingest/v1/00000000-0000-0000-0000-000000000001/",
+                b"{}", content_type="application/json"
+            ).status_code, 404
+        )
