@@ -4,6 +4,7 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from django.conf import settings
 from django.shortcuts import render
 from django.utils.text import slugify
 from django.views.decorators.http import require_safe
@@ -116,6 +117,8 @@ def documentation(request):
     base_url = request.build_absolute_uri("/").rstrip("/")
     endpoints = []
     for item in catalog["endpoints"]:
+        if item["group"] == "ingress" and not settings.WEBHOOK_INGRESS_ENABLED:
+            continue
         endpoint = dict(item)
         cleaned_path = item["path"].replace("/", "-").replace("_", "-")
         endpoint["anchor"] = slugify(f"{item['method']}-{cleaned_path}")
@@ -135,7 +138,11 @@ def documentation(request):
         "docs/index.html",
         {
             "endpoints": endpoints,
-            "groups": catalog["groups"],
+            "groups": [
+                group for group in catalog["groups"]
+                if group["id"] != "ingress" or settings.WEBHOOK_INGRESS_ENABLED
+            ],
+            "ingress_enabled": settings.WEBHOOK_INGRESS_ENABLED,
             "base_url": base_url,
             "api_version": catalog["version"],
         },
