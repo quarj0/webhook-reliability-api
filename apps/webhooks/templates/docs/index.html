@@ -122,7 +122,7 @@
                     <details class="endpoint-card" id="{{ endpoint.anchor }}" data-endpoint-card data-search="{{ endpoint.method }} {{ endpoint.path }} {{ endpoint.title }} {{ endpoint.description }}">
                       <summary><span class="method method-{{ endpoint.method|lower }}">{{ endpoint.method }}</span><span class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
                       <div class="endpoint-detail">
-                        <div class="endpoint-overview"><div><span class="tag">{{ endpoint.status }} {{ endpoint.status|yesno:"Response," }}</span><h4>{{ endpoint.title }}</h4><p>{{ endpoint.description }}</p></div><div class="auth-badge">{% if endpoint.auth == "none" %}Public{% elif endpoint.auth == "control" %}Control token{% else %}Project key{% endif %}</div></div>
+                        <div class="endpoint-overview"><div><span class="tag">{{ endpoint.status }} response</span><h4>{{ endpoint.title }}</h4><p>{{ endpoint.description }}</p></div><div class="auth-badge">{% if endpoint.auth == "none" %}Public{% elif endpoint.auth == "control" %}Control token{% else %}Project key{% endif %}</div></div>
                         <div class="endpoint-columns">
                           <div>
                             {% if endpoint.request_json %}<div class="code-header"><span>Request body</span></div><pre class="json-preview"><code>{{ endpoint.request_json }}</code></pre>{% else %}<div class="no-body">No JSON request body required.</div>{% endif %}
