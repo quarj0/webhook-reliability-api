@@ -21,7 +21,13 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
-from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding, new_source_secret
+from apps.ingress.models import (
+    EventRoute,
+    IncomingSource,
+    ReferenceBinding,
+    ReferenceRegistrationKey,
+    new_source_secret,
+)
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer
@@ -224,6 +230,12 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         ).order_by("-created_at")[:40])
         if settings.WEBHOOK_INGRESS_ENABLED else []
     )
+    reference_keys = (
+        list(ReferenceRegistrationKey.objects.select_related("source", "endpoint").filter(
+            source__project=project
+        ).order_by("-created_at")[:30])
+        if settings.WEBHOOK_INGRESS_ENABLED else []
+    )
     return render(
         request,
         "dashboard/index.html",
@@ -248,6 +260,7 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "sources": sources,
             "rules": rules,
             "bindings": bindings,
+            "reference_keys": reference_keys,
             "sample_endpoint": sample_endpoint,
             "base_url": base_url,
         },
@@ -566,5 +579,65 @@ def create_incoming_binding(request):
                     error="This reference is assigned to a different destination."
                 )
         messages.success(request, "Reference assigned.")
+        return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_registration_key(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        source = get_object_or_404(
+            IncomingSource, pk=_incoming_uuid(request.POST.get("source_id")),
+            project=project, is_active=True, routing=IncomingSource.Routing.REFERENCE,
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            project=project, is_active=True,
+        )
+        label = request.POST.get("name", "").strip()
+        if not 1 <= len(label) <= 120:
+            return _render_console(
+                request, project, membership, projects,
+                error="Name this integration key."
+            )
+        _, raw = ReferenceRegistrationKey.issue(
+            source=source, endpoint=endpoint, name=label,
+            expires_at=timezone.now() + timedelta(days=90),
+        )
+        return _render_console(
+            request, project, membership, projects,
+            secret={
+                "title": "Destination registration key",
+                "value": raw,
+                "note": (
+                    "Store this key only on the selected application's backend. "
+                    "It can register references for this destination only."
+                ),
+            },
+        )
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def revoke_registration_key(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        key = get_object_or_404(
+            ReferenceRegistrationKey,
+            pk=_incoming_uuid(request.POST.get("key_id")),
+            source__project=project,
+        )
+        key.is_active = False
+        key.save(update_fields=["is_active"])
+        messages.success(request, "Application registration key revoked.")
         return redirect(f"/app/?project={project.id}#connections")
     return _console_action(request, action=action)
