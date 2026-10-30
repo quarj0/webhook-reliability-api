@@ -32,6 +32,7 @@ class IncomingSource(models.Model):
     provider = models.CharField(max_length=20, choices=Provider.choices)
     routing = models.CharField(max_length=20, choices=Routing.choices, default=Routing.RULES)
     signing_secret = models.CharField(max_length=1024)
+    reference_path = models.CharField(max_length=160, blank=True, default="")
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
