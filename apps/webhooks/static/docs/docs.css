@@ -221,3 +221,7 @@ code {overflow-wrap:anywhere;}
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after {scroll-behavior:auto !important;animation-duration:.01ms !important;transition-duration:.01ms !important;}
 }
+
+/* Keep the quickstart focused: only the base URL appears in the service strip. */
+.intro-strip {grid-template-columns:minmax(0,1fr)}
+.intro-strip>div:first-child{width:100%}
