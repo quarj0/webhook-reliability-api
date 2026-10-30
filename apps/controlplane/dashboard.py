@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import uuid
 from datetime import timedelta
 
 from django import forms
@@ -10,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -155,6 +156,10 @@ def _select_project(request):
     projects = _projects(request.user)
     project_id = request.POST.get("project_id") or request.GET.get("project")
     if project_id:
+        try:
+            project_id = uuid.UUID(project_id)
+        except (ValueError, AttributeError, TypeError) as exc:
+            raise Http404("Project not found.") from exc
         project = projects.filter(pk=project_id).first()
     else:
         project = projects.first()
@@ -348,6 +353,12 @@ def event_details(request, event_id):
         endpoint__project=project,
     )
     return render(
-        request, "dashboard/event.html",
-        {"event": event, "project": project, "projects": projects},
+        request,
+        "dashboard/event.html",
+        {
+            "event": event,
+            "project": project,
+            "projects": projects,
+            "payload_json": json.dumps(event.payload, indent=2),
+        },
     )
