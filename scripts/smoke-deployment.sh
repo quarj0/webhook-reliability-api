@@ -23,7 +23,7 @@ check() {
 
 check "/health/" "API liveness"
 check "/ready/" "PostgreSQL + Redis readiness"
-check "/schema/" "OpenAPI"
+check "/docs/" "Developer documentation"
 check "/status/" "Delivery scheduler/worker heartbeat"
 
 if [[ -n "${WEBHOOK_API_KEY:-}" ]]; then
