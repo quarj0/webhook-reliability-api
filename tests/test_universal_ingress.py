@@ -401,3 +401,50 @@ class UniversalIngressAPITests(APITestCase):
             HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
         )
         self.assertEqual(stale.status_code, 401)
+
+    def test_route_registration_accepts_default_wildcard(self):
+        source = self.make_source()
+        created = self.client.post(
+            "/api/v1/routes/",
+            {"source": str(source.id), "endpoint": str(self.endpoint.id)},
+            format="json", **self.auth,
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.data["event_pattern"], "*")
+
+    def test_unsigned_delivery_id_header_cannot_bypass_custom_dedup(self):
+        source = self.make_source()
+        raw = b'{"type":"no.id"}'
+        signed = self.sign(source, raw)
+        first = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_WEBHOOK_ID="header-1", **signed,
+        )
+        replay = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_WEBHOOK_ID="header-2", **signed,
+        )
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(replay.status_code, 200)
+        self.assertTrue(replay.data["duplicate"])
+        self.assertEqual(IncomingMessage.objects.count(), 1)
+
+    def test_unsigned_github_delivery_header_cannot_bypass_dedup(self):
+        source = self.make_source(provider="github")
+        raw = b'{"ref":"refs/heads/main"}'
+        signed = self.sign(source, raw)
+        a = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_GITHUB_EVENT="push",
+            HTTP_X_GITHUB_DELIVERY="one",
+            **signed,
+        )
+        b = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_GITHUB_EVENT="push",
+            HTTP_X_GITHUB_DELIVERY="two",
+            **signed,
+        )
+        self.assertEqual(a.status_code, 200)
+        self.assertTrue(b.data["duplicate"])
+        self.assertEqual(IncomingMessage.objects.count(), 1)
