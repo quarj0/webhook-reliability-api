@@ -2,14 +2,14 @@
   "version": "v1",
   "groups": [
     {
-      "id": "control",
-      "title": "Control plane",
-      "subtitle": "Accounts, projects & API keys"
-    },
-    {
       "id": "webhook",
       "title": "Webhook API",
-      "subtitle": "Endpoints, events & delivery"
+      "subtitle": "Send events and inspect deliveries"
+    },
+    {
+      "id": "control",
+      "title": "Account API (advanced)",
+      "subtitle": "Automate workspace setup if needed"
     }
   ],
   "endpoints": [
