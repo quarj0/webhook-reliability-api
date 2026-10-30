@@ -5,6 +5,7 @@ from .views import (
     BindingListCreateView,
     MessageDetailView,
     MessageListView,
+    MessageRedispatchView,
     RouteDetailView,
     RouteListCreateView,
     SourceDetailView,
@@ -33,5 +34,10 @@ urlpatterns = [
         "inbound-events/<uuid:id>/",
         MessageDetailView.as_view(),
         name="ingress-message-detail",
+    ),
+    path(
+        "inbound-events/<uuid:id>/redispatch/",
+        MessageRedispatchView.as_view(),
+        name="ingress-message-redispatch",
     ),
 ]
