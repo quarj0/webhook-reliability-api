@@ -4,49 +4,13 @@
 #
 # All secrets are supplied via Coolify Environment Variables. No local
 # .env.production file or public host port is needed.
+# Only deployment credentials and domain reach the application.
+# Redis connectivity, limits and security defaults live in Django settings.
 x-app-env: &app-env
   DJANGO_DEBUG: "0"
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
-  DJANGO_TRUST_PROXY_SSL_HEADER: "1"
-  DJANGO_SECURE_SSL_REDIRECT: "${DJANGO_SECURE_SSL_REDIRECT:-1}"
-  DJANGO_SESSION_COOKIE_SECURE: "1"
-  DJANGO_CSRF_COOKIE_SECURE: "1"
-  DJANGO_SECURE_HSTS_SECONDS: "${DJANGO_SECURE_HSTS_SECONDS:-3600}"
-  DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "0"
-  DJANGO_SECURE_HSTS_PRELOAD: "0"
-  LOG_LEVEL: ${LOG_LEVEL:-INFO}
-  # Prefer DATABASE_URL (Supabase Session pooler). Legacy split settings
-  # remain optional, so existing installations do not break.
-  DATABASE_URL: "${DATABASE_URL:-}"
-  POSTGRES_HOST: "${POSTGRES_HOST:-}"
-  POSTGRES_DB: "${POSTGRES_DB:-}"
-  POSTGRES_USER: "${POSTGRES_USER:-}"
-  POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-}"
-  POSTGRES_PORT: "${POSTGRES_PORT:-5432}"
-  POSTGRES_SSLMODE: "${POSTGRES_SSLMODE:-require}"
-  POSTGRES_CONN_MAX_AGE: "0"
-  CACHE_URL: redis://redis:6379/2
-  CELERY_BROKER_URL: redis://redis:6379/0
-  CELERY_RESULT_BACKEND: redis://redis:6379/1
-  CELERY_WORKER_PREFETCH_MULTIPLIER: "1"
-  WEBHOOK_API_RATE: "${WEBHOOK_API_RATE:-600/min}"
-  WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
-  WEBHOOK_REQUEST_TIMEOUT_SECONDS: "${WEBHOOK_REQUEST_TIMEOUT_SECONDS:-10}"
-  WEBHOOK_DELIVERY_LEASE_SECONDS: "${WEBHOOK_DELIVERY_LEASE_SECONDS:-60}"
-  WEBHOOK_MAX_PAYLOAD_BYTES: "${WEBHOOK_MAX_PAYLOAD_BYTES:-262144}"
-  WEBHOOK_MAX_FANOUT: "${WEBHOOK_MAX_FANOUT:-25}"
-  WEBHOOK_INGEST_RATE: "${WEBHOOK_INGEST_RATE:-1000/min}"
-  WEBHOOK_MAX_RESPONSE_BODY_BYTES: "${WEBHOOK_MAX_RESPONSE_BODY_BYTES:-4096}"
-  WEBHOOK_EVENT_RETENTION_DAYS: "${WEBHOOK_EVENT_RETENTION_DAYS:-30}"
-  WEBHOOK_RECONCILE_INTERVAL_SECONDS: "${WEBHOOK_RECONCILE_INTERVAL_SECONDS:-60}"
-  WEBHOOK_RECONCILE_BATCH_SIZE: "${WEBHOOK_RECONCILE_BATCH_SIZE:-500}"
-  CONTROL_TOKEN_TTL_HOURS: "${CONTROL_TOKEN_TTL_HOURS:-720}"
-  CONTROL_DEFAULT_EVENT_QUOTA: "${CONTROL_DEFAULT_EVENT_QUOTA:-1000}"
-  CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS: "${CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS:-90}"
-  CONTROL_AUTH_RATE: "${CONTROL_AUTH_RATE:-20/hour}"
-  RAPIDAPI_ENABLED: "${RAPIDAPI_ENABLED:-0}"
-  RAPIDAPI_PROXY_SECRET: "${RAPIDAPI_PROXY_SECRET:-}"
+  DATABASE_URL: ${DATABASE_URL:?}
 
 x-app: &app
   build:
@@ -78,9 +42,6 @@ services:
 
   api:
     <<: *app
-    environment:
-      <<: *app-env
-      POSTGRES_CONN_MAX_AGE: "60"
     command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
     expose:
       - "8000"
@@ -102,7 +63,7 @@ services:
 
   worker:
     <<: *app
-    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "${CELERY_WORKER_CONCURRENCY:-100}", "--prefetch-multiplier", "1", "-l", "info"]
+    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
     depends_on:
       redis:
         condition: service_healthy
