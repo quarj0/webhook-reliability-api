@@ -1,0 +1,322 @@
+import hashlib
+import hmac
+import json
+import time
+import uuid
+from unittest.mock import patch
+
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from apps.ingress.models import (
+    EventRoute,
+    IncomingDelivery,
+    IncomingMessage,
+    IncomingSource,
+    ReferenceBinding,
+)
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+
+
+class UniversalIngressAPITests(APITestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Alpha", slug="alpha-ingress")
+        self.project = Project.objects.create(
+            account=self.account, name="Alpha", slug="alpha", monthly_event_quota=100
+        )
+        _, self.raw_key = APIKey.issue(project=self.project, name="Alpha key")
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {self.raw_key}"}
+        self.endpoint = Endpoint.objects.create(
+            project=self.project, name="VoteEasy", url="https://example.com/voteeasy"
+        )
+        self.second_endpoint = Endpoint.objects.create(
+            project=self.project, name="Lodvex", url="https://example.com/lodvex"
+        )
+        self.outside = Project.objects.create(
+            account=Account.objects.create(name="Other", slug="other-ingress"),
+            name="Outside",
+            slug="outside",
+        )
+        _, self.other_key = APIKey.issue(project=self.outside, name="Outside key")
+        self.other_auth = {"HTTP_AUTHORIZATION": f"Bearer {self.other_key}"}
+        self.other_endpoint = Endpoint.objects.create(
+            project=self.outside, name="External", url="https://example.org/webhook"
+        )
+
+    def make_source(self, provider="custom", routing="rules", secret="test-source-secret"):
+        return IncomingSource.objects.create(
+            project=self.project, name=provider, provider=provider, routing=routing,
+            signing_secret=secret,
+        )
+
+    def sign(self, source, raw, **extra):
+        if source.provider == "paystack":
+            key = "HTTP_X_PAYSTACK_SIGNATURE"
+            val = hmac.new(
+                source.signing_secret.encode(), raw, hashlib.sha512
+            ).hexdigest()
+        elif source.provider == "github":
+            key = "HTTP_X_HUB_SIGNATURE_256"
+            val = "sha256=" + hmac.new(
+                source.signing_secret.encode(), raw, hashlib.sha256
+            ).hexdigest()
+        elif source.provider == "stripe":
+            key = "HTTP_STRIPE_SIGNATURE"
+            timestamp = int(time.time())
+            val = f"t={timestamp},v1=" + hmac.new(
+                source.signing_secret.encode(), f"{timestamp}.".encode() + raw,
+                hashlib.sha256,
+            ).hexdigest()
+        else:
+            key = "HTTP_X_WEBHOOK_SIGNATURE"
+            val = "sha256=" + hmac.new(
+                source.signing_secret.encode(), raw, hashlib.sha256
+            ).hexdigest()
+        return {key: val, **extra}
+
+    def ingest(self, source, payload, **headers):
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        return self.client.post(
+            f"/ingest/v1/{source.id}/",
+            raw, content_type="application/json", **self.sign(source, raw, **headers)
+        )
+
+    def test_project_key_can_register_source_but_never_reveal_secrets_on_read(self):
+        created = self.client.post(
+            "/api/v1/sources/",
+            {"name": "Custom", "provider": "custom", "routing": "rules"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(created.data["signing_secret"])
+        self.assertIn("/ingest/v1/", created.data["ingest_url"])
+        source_id = created.data["id"]
+
+        read = self.client.get(f"/api/v1/sources/{source_id}/", **self.auth)
+        self.assertEqual(read.status_code, 200)
+        self.assertNotIn("signing_secret", read.data)
+        listed = self.client.get("/api/v1/sources/", **self.auth)
+        self.assertNotIn("signing_secret", listed.data["results"][0])
+        self.assertEqual(
+            self.client.get(f"/api/v1/sources/{source_id}/", **self.other_auth).status_code,
+            404,
+        )
+        self.assertEqual(self.client.get("/api/v1/sources/").status_code, 401)
+
+    def test_provider_source_requires_secret_and_never_echoes_it(self):
+        missing = self.client.post(
+            "/api/v1/sources/",
+            {"name": "Paystack", "provider": "paystack"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(missing.status_code, 400)
+        added = self.client.post(
+            "/api/v1/sources/",
+            {
+                "name": "Paystack", "provider": "paystack",
+                "signing_secret": "private-merchant-key",
+                "routing": "reference",
+            },
+            format="json", **self.auth,
+        )
+        self.assertEqual(added.status_code, 201)
+        self.assertNotIn("signing_secret", added.data)
+
+    def test_cross_tenant_routes_and_bindings_rejected(self):
+        source = self.make_source()
+        route = self.client.post(
+            "/api/v1/routes/",
+            {"source": str(source.id), "endpoint": str(self.other_endpoint.id)},
+            format="json", **self.auth,
+        )
+        self.assertEqual(route.status_code, 400)
+        self.assertEqual(EventRoute.objects.count(), 0)
+        src_ref = self.make_source(routing="reference")
+        binding = self.client.post(
+            "/api/v1/reference-bindings/",
+            {
+                "source": str(src_ref.id),
+                "endpoint": str(self.other_endpoint.id),
+                "reference": "order-1",
+            },
+            format="json", **self.auth,
+        )
+        self.assertEqual(binding.status_code, 400)
+        self.assertEqual(ReferenceBinding.objects.count(), 0)
+
+    @patch("apps.ingress.views.deliver_event.delay")
+    def test_signed_fanout_deduplicates_and_bills_one_ingress(self, delay):
+        self.project.monthly_event_quota = 1
+        self.project.save(update_fields=["monthly_event_quota"])
+        source = self.make_source()
+        for endpoint in (self.endpoint, self.second_endpoint):
+            EventRoute.objects.create(source=source, endpoint=endpoint, event_pattern="booking.*")
+        payload = {"id": "evt-1", "type": "booking.confirmed", "data": {"room": "B-5"}}
+
+        with self.captureOnCommitCallbacks(execute=True):
+            first = self.ingest(source, payload)
+        again = self.ingest(source, payload)
+
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(again.status_code, 200)
+        self.assertFalse(first.data["duplicate"])
+        self.assertTrue(again.data["duplicate"])
+        self.assertEqual(first.data["id"], again.data["id"])
+        self.assertEqual(first.data["routed"], 2)
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertEqual(IncomingMessage.objects.count(), 1)
+        self.assertEqual(IncomingDelivery.objects.count(), 2)
+        self.assertEqual(UsageMonthly.objects.get(project=self.project).events_ingested, 1)
+        self.assertEqual(delay.call_count, 2)
+        self.assertEqual(
+            len(set(Event.objects.values_list("idempotency_key", flat=True))), 1
+        )
+
+    def test_signature_required_and_payload_tampering_rejected(self):
+        source = self.make_source()
+        raw = b'{"id":"evt-1","type":"secure.action"}'
+        no_signature = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json"
+        )
+        self.assertEqual(no_signature.status_code, 401)
+        auth_headers = self.sign(source, raw)
+        tampered = self.client.post(
+            f"/ingest/v1/{source.id}/",
+            b'{"id":"evt-1","type":"secure.evil"}',
+            content_type="application/json",
+            **auth_headers,
+        )
+        self.assertEqual(tampered.status_code, 401)
+        self.assertEqual(IncomingMessage.objects.count(), 0)
+
+    def test_reusing_custom_id_with_different_payload_conflicts(self):
+        source = self.make_source()
+        a = self.ingest(source, {"id": "repeat", "type": "event.a"})
+        b = self.ingest(source, {"id": "repeat", "type": "event.b"})
+        self.assertEqual(a.status_code, 200)
+        self.assertEqual(b.status_code, 409)
+        self.assertEqual(IncomingMessage.objects.count(), 1)
+
+    def test_quota_failure_rolls_back_entire_message(self):
+        self.project.monthly_event_quota = 0
+        self.project.save(update_fields=["monthly_event_quota"])
+        source = self.make_source()
+        reply = self.ingest(source, {"id": "evt-1", "type": "something"})
+        self.assertEqual(reply.status_code, 429)
+        self.assertEqual(IncomingMessage.objects.count(), 0)
+
+    def test_inactive_sources_cannot_ingest(self):
+        source = self.make_source()
+        source.is_active = False
+        source.save(update_fields=["is_active"])
+        self.assertEqual(self.ingest(source, {"type": "event"}).status_code, 404)
+
+    def test_json_field_filter_and_wildcard_only_route_expected_receiver(self):
+        source = self.make_source()
+        EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="verification.*",
+            match_path="data.result", match_value="approved",
+        )
+        EventRoute.objects.create(
+            source=source, endpoint=self.second_endpoint, event_pattern="booking.*",
+        )
+        accepted = self.ingest(source, {
+            "id": "approve-1", "type": "verification.completed",
+            "data": {"result": "approved"},
+        })
+        ignored = self.ingest(source, {
+            "id": "decline-1", "type": "verification.completed",
+            "data": {"result": "declined"},
+        })
+        self.assertEqual(accepted.data["routed"], 1)
+        self.assertEqual(ignored.data["routed"], 0)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(Event.objects.first().endpoint_id, self.endpoint.id)
+
+    def test_paystack_reference_binding_ignores_untrusted_app_metadata(self):
+        source = self.make_source(provider="paystack", routing="reference")
+        ReferenceBinding.objects.create(
+            source=source, endpoint=self.endpoint, reference="VE-101"
+        )
+        paystack_payload = {
+            "event": "charge.success",
+            "data": {
+                "reference": "VE-101", "metadata": {"app_id": "lodvex"},
+            },
+        }
+        received = self.ingest(source, paystack_payload)
+        unknown = self.ingest(source, {
+            "event": "charge.success", "data": {
+                "reference": "UNKNOWN", "metadata": {"app_id": "voteeasy"},
+            }
+        })
+        self.assertEqual(received.status_code, 200, received.data)
+        self.assertEqual(received.data["routed"], 1)
+        self.assertEqual(unknown.data["routed"], 0)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(Event.objects.first().endpoint_id, self.endpoint.id)
+
+    def test_github_signature_header_verified(self):
+        source = self.make_source(provider="github")
+        EventRoute.objects.create(
+            source=source, endpoint=self.endpoint, event_pattern="push"
+        )
+        reply = self.ingest(
+            source, {"ref": "refs/heads/main"},
+            HTTP_X_GITHUB_EVENT="push",
+            HTTP_X_GITHUB_DELIVERY=str(uuid.uuid4()),
+        )
+        self.assertEqual(reply.status_code, 200, reply.data)
+        self.assertEqual(reply.data["routed"], 1)
+
+    @patch("apps.ingress.verification.time.time", return_value=1000000)
+    def test_stripe_timestamp_too_old_is_rejected(self, current_time):
+        source = self.make_source(provider="stripe")
+        raw = b'{"id":"evt_1","type":"charge.succeeded"}'
+        stamp = 1000000 - 3600
+        signature = hmac.new(
+            source.signing_secret.encode(), f"{stamp}.".encode() + raw, hashlib.sha256
+        ).hexdigest()
+        reply = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_STRIPE_SIGNATURE=f"t={stamp},v1={signature}",
+        )
+        self.assertEqual(reply.status_code, 401)
+
+    def test_malformed_routing_rules_rejected(self):
+        source = self.make_source()
+        for invalid in ["booking.[abc]", "payment.*.created"]:
+            response = self.client.post(
+                "/api/v1/routes/",
+                {"source": str(source.id), "endpoint": str(self.endpoint.id),
+                 "event_pattern": invalid},
+                format="json", **self.auth,
+            )
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(EventRoute.objects.count(), 0)
+
+    def test_reference_is_unique_per_source(self):
+        source = self.make_source(routing="reference")
+        values = {
+            "source": str(source.id), "endpoint": str(self.endpoint.id),
+            "reference": "ORDER-123",
+        }
+        first = self.client.post(
+            "/api/v1/reference-bindings/", values, format="json", **self.auth
+        )
+        second = self.client.post(
+            "/api/v1/reference-bindings/", values, format="json", **self.auth
+        )
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(second.status_code, 400)
+        self.assertEqual(ReferenceBinding.objects.count(), 1)
+
+    def test_inbound_event_history_is_tenant_isolated(self):
+        source = self.make_source()
+        self.ingest(source, {"type": "test.event", "id": "evt-1"})
+        first = IncomingMessage.objects.get()
+        own = self.client.get(f"/api/v1/inbound-events/{first.id}/", **self.auth)
+        outside = self.client.get(f"/api/v1/inbound-events/{first.id}/", **self.other_auth)
+        self.assertEqual(own.status_code, 200)
+        self.assertEqual(outside.status_code, 404)
+        self.assertNotIn("payload", own.data)
