@@ -8,7 +8,7 @@ from django.db import models
 
 from apps.webhooks.models import Endpoint, Event, Project
 
-from .secrets import PREFIX, decrypt_secret, encrypt_secret
+from .secrets import decrypt_secret, encrypt_secret
 
 
 def new_source_secret():
@@ -41,11 +41,27 @@ class IncomingSource(models.Model):
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
 
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        # Track ciphertext loaded from the database, not its prefix: callers
+        # may legitimately supply plaintext beginning with "enc:v1:".
+        instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
+        return instance
+
     def save(self, *args, **kwargs):
-        # Never persist a raw provider credential, including on model.create().
-        if not self.signing_secret.startswith(PREFIX):
+        # Always encrypt a new/changed credential, regardless of its prefix.
+        # Saving unrelated fields must not encrypt persisted ciphertext again.
+        fields = kwargs.get("update_fields")
+        writes_secret = fields is None or "signing_secret" in fields
+        if writes_secret and (
+            self._state.adding
+            or self.signing_secret != getattr(self, "_loaded_signing_secret", None)
+        ):
             self.signing_secret = encrypt_secret(self.signing_secret, self.pk)
         super().save(*args, **kwargs)
+        if writes_secret:
+            self._loaded_signing_secret = self.signing_secret
 
     def get_signing_secret(self):
         return decrypt_secret(self.signing_secret, self.pk)
