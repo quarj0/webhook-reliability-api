@@ -5,6 +5,12 @@ import time
 import uuid
 from unittest.mock import patch
 
+from datetime import timedelta
+
+from django.core.management import call_command
+from django.test import override_settings
+from django.utils import timezone
+
 from rest_framework.test import APITestCase
 
 from apps.ingress.models import (
@@ -319,3 +325,80 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(own.status_code, 200)
         self.assertEqual(outside.status_code, 404)
         self.assertNotIn("payload", own.data)
+
+    def test_redispatch_after_registering_reference_does_not_duplicate(self):
+        source = self.make_source(provider="paystack", routing="reference")
+        paystack_payload = {
+            "event": "charge.success", "data": {"reference": "VE-NEW-99"}
+        }
+        before = self.ingest(source, paystack_payload)
+        self.assertEqual(before.status_code, 200)
+        self.assertEqual(before.data["routed"], 0)
+
+        bound = self.client.post(
+            "/api/v1/reference-bindings/",
+            {
+                "source": str(source.id),
+                "endpoint": str(self.endpoint.id),
+                "reference": "VE-NEW-99",
+            },
+            format="json", **self.auth,
+        )
+        self.assertEqual(bound.status_code, 201, bound.data)
+        url = f"/api/v1/inbound-events/{before.data['id']}/redispatch/"
+        first = self.client.post(url, {}, format="json", **self.auth)
+        repeat = self.client.post(url, {}, format="json", **self.auth)
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(first.data["routed"], 1)
+        self.assertTrue(repeat.data["duplicate"])
+        self.assertEqual(Event.objects.count(), 1)
+
+    @override_settings(WEBHOOK_MAX_FANOUT=1)
+    def test_fanout_limit_failure_does_not_charge_or_store_event(self):
+        source = self.make_source()
+        for endpoint in (self.endpoint, self.second_endpoint):
+            EventRoute.objects.create(source=source, endpoint=endpoint)
+        reply = self.ingest(source, {"type": "any.event", "id": "evt-limit"})
+        self.assertEqual(reply.status_code, 422)
+        self.assertEqual(IncomingMessage.objects.count(), 0)
+        self.assertEqual(Event.objects.count(), 0)
+        self.assertEqual(UsageMonthly.objects.count(), 0)
+
+    def test_expired_inbound_payload_is_removed_after_delivery_retention(self):
+        source = self.make_source()
+        EventRoute.objects.create(source=source, endpoint=self.endpoint)
+        response = self.ingest(source, {"type": "old.event", "id": "evt-old"})
+        message = IncomingMessage.objects.get(pk=response.data["id"])
+        event = IncomingDelivery.objects.get(message=message).event
+        Event.objects.filter(pk=event.pk).update(
+            status=Event.Status.DELIVERED,
+            created_at=timezone.now() - timedelta(days=61),
+        )
+        IncomingMessage.objects.filter(pk=message.pk).update(
+            created_at=timezone.now() - timedelta(days=61)
+        )
+        call_command("prune_webhook_data", days=30)
+        call_command("prune_inbound_messages", days=30)
+        self.assertFalse(Event.objects.filter(pk=event.pk).exists())
+        self.assertFalse(IncomingMessage.objects.filter(pk=message.pk).exists())
+
+    def test_source_secret_rotation_rejects_previous_sender_signature(self):
+        source = self.make_source()
+        previous = source.signing_secret
+        reply = self.client.post(
+            f"/api/v1/sources/{source.id}/rotate-secret/", {}, format="json",
+            **self.auth,
+        )
+        self.assertEqual(reply.status_code, 200)
+        self.assertNotEqual(reply.data["signing_secret"], previous)
+        source.refresh_from_db()
+        self.assertEqual(
+            self.ingest(source, {"id": "fresh", "type": "example"}).status_code, 200
+        )
+        raw = b'{"id":"old","type":"example"}'
+        signature = hmac.new(previous.encode(), raw, hashlib.sha256).hexdigest()
+        stale = self.client.post(
+            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
+        )
+        self.assertEqual(stale.status_code, 401)
