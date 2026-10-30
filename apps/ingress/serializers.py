@@ -152,3 +152,18 @@ class IngressAcceptedSerializer(serializers.Serializer):
     event_type = serializers.CharField()
     routed = serializers.IntegerField()
     duplicate = serializers.BooleanField()
+
+
+class IngressStatusCountsSerializer(serializers.Serializer):
+    delivered = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    delivering = serializers.IntegerField()
+    failed = serializers.IntegerField()
+
+
+class IngressStatsSerializer(serializers.Serializer):
+    sources = serializers.IntegerField()
+    received = serializers.IntegerField()
+    unrouted = serializers.IntegerField()
+    outbound_deliveries = serializers.IntegerField()
+    delivery_statuses = IngressStatusCountsSerializer()
