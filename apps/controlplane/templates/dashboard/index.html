@@ -90,11 +90,22 @@
               <form method="post" action="{% url 'console-source-create' %}" class="card-form">
                 {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
                 <label><span>Source name</span><input name="name" maxlength="120" placeholder="Bookings, GitHub, payments..." required></label>
-                <div class="connection-fields">
-                  <label><span>Sender</span><select name="provider"><option value="custom">Custom HMAC</option><option value="github">GitHub</option><option value="stripe">Stripe</option><option value="paystack">Paystack</option></select></label>
-                  <label><span>Routing method</span><select name="routing"><option value="rules">Event rules</option><option value="reference">Known reference</option></select></label>
-                </div>
-                <label><span>Provider signing secret (leave empty for custom)</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Webhook signing secret"></label>
+                <label><span>Sender</span><select name="provider"><option value="custom">My application / custom</option><option value="github">GitHub</option><option value="stripe">Stripe</option><option value="paystack">Paystack</option></select></label>
+                <label><span>Send incoming events to</span>
+                  <select name="default_destination">
+                    <option value="">Choose a destination later</option>
+                    {% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}
+                  </select></label>
+                <label><span>Signing secret (provided by the sender; blank for custom)</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Signing secret"></label>
+                <details class="routing-advanced"><summary>Advanced routing</summary>
+                  <label><span>How should events be routed?</span>
+                    <select name="routing">
+                      <option value="rules">Send by event type or rule</option>
+                      <option value="reference">Send by registered reference (multiple apps)</option>
+                    </select>
+                  </label>
+                  <p>Reference routing is useful when one provider account serves several applications. Your backend registers each event's reference before sending it to the provider.</p>
+                </details>
                 <button class="action-button" type="submit">Connect source <span>→</span></button>
               </form>{% endif %}
               <div class="item-list">{% for source in sources %}
