@@ -1,4 +1,6 @@
 import os
+import base64
+import binascii
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -312,10 +314,19 @@ if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
         "configure an outbound filtering proxy that blocks private/metadata destinations."
     )
 
-if WEBHOOK_INGRESS_ENABLED and not WEBHOOK_INGRESS_ENCRYPTION_KEY:
-    raise ImproperlyConfigured(
-        "WEBHOOK_INGRESS_ENCRYPTION_KEY is required when inbound gateway is enabled."
-    )
+if WEBHOOK_INGRESS_ENABLED:
+    try:
+        _source_key_bytes = base64.urlsafe_b64decode(
+            WEBHOOK_INGRESS_ENCRYPTION_KEY.encode("ascii")
+        )
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise ImproperlyConfigured(
+            "WEBHOOK_INGRESS_ENCRYPTION_KEY must be URL-safe base64."
+        ) from exc
+    if len(_source_key_bytes) != 32:
+        raise ImproperlyConfigured(
+            "WEBHOOK_INGRESS_ENCRYPTION_KEY must decode to exactly 32 bytes."
+        )
 if WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS:
     raise ImproperlyConfigured(
         "Receipt retention must exceed outbound event/payload retention."
