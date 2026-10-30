@@ -456,6 +456,25 @@ CELERY_RESULT_BACKEND=redis://<redis-host>/1
 
 Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
 
+### Coolify Docker Compose networking
+
+For manual deployment, use `/docker-compose.production.yml` and choose
+**Docker Compose** for the build pack. Add your application's public domain
+under **Domains** for the `api` service, with **internal port 8000**.
+Coolify's proxy handles external HTTPS traffic and forwards it to the API's
+container. The Compose file intentionally uses `expose: ["8000"]`
+rather than `ports:` to avoid conflicts with other services already using
+port 8000 on the host. Redis, Celery worker, and Beat have no public ports.
+
+For example, a domain with an internal-port hint looks like
+`https://webhook.example.com:8000` in Coolify's domain configuration;
+visitors still browse `https://webhook.example.com` without a port suffix.
+
+After changing the Compose file in Git, reload/refresh its source
+configuration in Coolify, save the domain association to the `api` service,
+and click **Deploy**. An existing deployment that rendered the old Compose
+configuration must be refreshed before it will use the updated port settings.
+
 ## Coolify production deployment
 
 `.github/workflows/coolify.yml` triggers production deployment **only after**
