@@ -656,6 +656,75 @@
         "outbound_deliveries": 118
       },
       "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "Create a limited registration key",
+      "description": "Issue a one-time key for exactly one external source and one destination. Store it only on that app's backend.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "name": "Voting app"
+      },
+      "response": {
+        "id": "KEY_UUID",
+        "masked_key": "whrr_...abcd",
+        "token": "ONE_TIME_RESTRICTED_KEY",
+        "expires_at": "2027-01-28T00:00:00Z"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "List limited registration keys",
+      "description": "View masked, expiring credentials for each app without exposing token values.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "KEY_UUID",
+            "name": "Voting app",
+            "masked_key": "whrr_...abcd"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/{id}/revoke/",
+      "title": "Revoke a limited registration key",
+      "description": "Immediately disable one app's registration access without affecting other destinations.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "KEY_UUID",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/ingest/v1/register-reference/",
+      "title": "Register an application reference",
+      "description": "Use the app's limited token to claim its own order, transaction or subscription reference before the provider emits an event. No source or destination ID needed.",
+      "auth": "registration",
+      "body": {
+        "reference": "ORDER-APP-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-APP-123"
+      },
+      "status": 201
     }
   ]
 }
