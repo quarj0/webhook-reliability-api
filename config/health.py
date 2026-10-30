@@ -1,8 +1,12 @@
+import json
 import secrets
+from datetime import timedelta
 
 from django.core.cache import cache
 from django.db import connection
 from django.http import JsonResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 
 def health(request):
@@ -36,10 +40,6 @@ def readiness(request):
 
 def operational_status(request):
     """Sanitized monitoring view: ready dependencies plus delivery pipeline."""
-    from django.utils.dateparse import parse_datetime
-    from django.utils import timezone
-    from datetime import timedelta
-
     upstream = readiness(request)
     try:
         heartbeat = cache.get("webhook_delivery_worker_heartbeat")
@@ -52,7 +52,6 @@ def operational_status(request):
     except Exception:
         working = False
 
-    import json
     checks = json.loads(upstream.content)["checks"]
     checks["delivery_pipeline"] = working
     operational = all(checks.values())
