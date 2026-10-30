@@ -16,3 +16,23 @@
 .project-create form{display:flex;flex-direction:column;gap:7px}
 .project-create input{border:1px solid #dae6e2;border-radius:7px;padding:9px 10px;max-width:100%;color:#172532}
 .project-create button{border:0;background:#172532;color:#fff;border-radius:7px;padding:9px 11px;font-size:11px;font-weight:700}
+
+/* Provider-neutral inbound gateway, shown only when explicitly enabled. */
+.connections-section{margin-top:34px;scroll-margin-top:105px}
+.connection-intro{font-size:13px;color:var(--muted);margin:10px 0 19px}
+.connections-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.connections-grid .content-card{min-width:0}
+.connection-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.connection-fields label{min-width:0}
+.card-form select{height:42px;max-width:100%;width:100%;border:1px solid #d7e1e5;border-radius:8px;padding:0 10px;background:#fff;color:var(--ink);font-size:12px}
+.connection-item{flex-wrap:wrap}
+.connection-item .item-main code{display:block;overflow-wrap:anywhere;max-width:100%;font-size:10px;margin-top:5px;color:#396c74}
+.connection-item .copy-btn{flex:none}
+.routing-forms{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.routing-forms .card-form{margin:0}
+.routing-forms h3,.compact-list h3{font-size:17px;margin:0 0 12px}
+.routing-forms p{font-size:11px;color:var(--muted)}
+.compact-list{margin-top:16px}
+@media(max-width:1350px){.routing-forms{grid-template-columns:1fr}}
+@media(max-width:900px){.connections-grid{grid-template-columns:1fr}}
+@media(max-width:520px){.connection-fields{grid-template-columns:1fr}}
