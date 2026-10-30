@@ -19,6 +19,7 @@ from apps.ingress.models import (
     IncomingReceipt,
     IncomingRouteReceipt,
     ReferenceBinding,
+    ReferenceRegistrationKey,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
@@ -297,6 +298,106 @@ class UniversalIngressAPITests(APITestCase):
         )
         self.assertEqual(created.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 0)
+
+    def test_destination_scoped_reference_key_never_grants_project_access(self):
+        source = self.make_source(routing="reference")
+        created = self.client.post(
+            "/api/v1/reference-registration-keys/",
+            {
+                "source": str(source.id),
+                "endpoint": str(self.endpoint.id),
+                "name": "Voting app",
+            },
+            format="json", **self.auth,
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        token = created.data["token"]
+        self.assertTrue(token.startswith("whrr_"))
+        self.assertNotIn(token, ReferenceRegistrationKey.objects.get().masked_key)
+        listed = self.client.get(
+            "/api/v1/reference-registration-keys/", **self.auth
+        )
+        self.assertNotIn(token, str(listed.data))
+        own_only = self.client.get(
+            "/api/v1/reference-registration-keys/", **self.other_auth
+        )
+        self.assertEqual(own_only.data["results"], [])
+
+        limited = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        registered = self.client.post(
+            "/ingest/v1/register-reference/",
+            {"reference": "PAYMENT-A-101"}, format="json", **limited,
+        )
+        self.assertEqual(registered.status_code, 201, registered.data)
+        self.assertEqual(
+            ReferenceBinding.objects.get(reference="PAYMENT-A-101").endpoint_id,
+            self.endpoint.id,
+        )
+        retry = self.client.post(
+            "/ingest/v1/register-reference/",
+            {"reference": "PAYMENT-A-101"}, format="json", **limited,
+        )
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(retry.data["id"], registered.data["id"])
+
+        rejected = self.client.post(
+            "/api/v1/routes/",
+            {"source": str(source.id), "endpoint": str(self.endpoint.id)},
+            format="json", **limited,
+        )
+        self.assertEqual(rejected.status_code, 401)
+
+        other_key = self.client.post(
+            "/api/v1/reference-registration-keys/",
+            {
+                "source": str(source.id), "endpoint": str(self.second_endpoint.id),
+                "name": "Marketplace app",
+            }, format="json", **self.auth,
+        )
+        self.assertEqual(other_key.status_code, 201)
+        conflict = self.client.post(
+            "/ingest/v1/register-reference/",
+            {"reference": "PAYMENT-A-101"}, format="json",
+            HTTP_AUTHORIZATION=f"Bearer {other_key.data['token']}",
+        )
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(ReferenceBinding.objects.count(), 1)
+
+        revoked = self.client.post(
+            f"/api/v1/reference-registration-keys/{created.data['id']}/revoke/",
+            {}, format="json", **self.auth,
+        )
+        self.assertEqual(revoked.status_code, 200)
+        denied = self.client.post(
+            "/ingest/v1/register-reference/",
+            {"reference": "PAYMENT-A-102"}, format="json", **limited,
+        )
+        self.assertEqual(denied.status_code, 401)
+        self.assertFalse(ReferenceBinding.objects.filter(reference="PAYMENT-A-102").exists())
+
+    def test_registration_keys_respect_tenant_and_expiry(self):
+        source = self.make_source(routing="reference")
+        other_denied = self.client.post(
+            "/api/v1/reference-registration-keys/",
+            {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "X"},
+            format="json", **self.other_auth,
+        )
+        self.assertEqual(other_denied.status_code, 404)
+        created = self.client.post(
+            "/api/v1/reference-registration-keys/",
+            {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "A"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(created.status_code, 201)
+        registration = ReferenceRegistrationKey.objects.get()
+        registration.expires_at = timezone.now() - timedelta(seconds=1)
+        registration.save(update_fields=["expires_at"])
+        response = self.client.post(
+            "/ingest/v1/register-reference/",
+            {"reference": "EXPIRED-1"}, format="json",
+            HTTP_AUTHORIZATION=f"Bearer {created.data['token']}",
+        )
+        self.assertEqual(response.status_code, 401)
 
     def test_github_signature_header_verified(self):
         source = self.make_source(provider="github")
