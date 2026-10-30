@@ -75,6 +75,20 @@ class ConsoleOnboardingTests(TestCase):
         self.assertRedirects(response, reverse("docs"))
         self.assertEqual(self.client.get(reverse("console")).status_code, 302)
 
+    def test_owner_can_create_second_project_without_manual_api_calls(self):
+        self.register()
+        project = Project.objects.get()
+        response = self.client.post(
+            reverse("console-create-project"),
+            {"project_id": str(project.id), "name": "Staging"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Project.objects.count(), 2)
+        created = Project.objects.get(slug="staging")
+        self.assertEqual(created.account_id, project.account_id)
+        self.assertEqual(created.subscription.plan_code, "free")
+        self.assertIn(str(created.id), response["Location"])
+
     def test_create_key_shows_secret_once_and_stores_hash(self):
         self.register()
         project = Project.objects.get()
@@ -189,6 +203,13 @@ class ConsoleOnboardingTests(TestCase):
         )
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(Endpoint.objects.count(), 0)
+        self.assertEqual(
+            self.client.post(
+                reverse("console-create-project"),
+                {"project_id": str(project.id), "name": "Unauthorized"},
+            ).status_code,
+            403,
+        )
 
     def test_cross_project_endpoint_cannot_be_used_for_test_delivery(self):
         self.register()
