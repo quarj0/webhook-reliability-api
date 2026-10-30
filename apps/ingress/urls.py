@@ -1,0 +1,37 @@
+from django.urls import path
+
+from .views import (
+    BindingDetailView,
+    BindingListCreateView,
+    MessageDetailView,
+    MessageListView,
+    RouteDetailView,
+    RouteListCreateView,
+    SourceDetailView,
+    SourceListCreateView,
+    SourceRotateSecretView,
+)
+
+urlpatterns = [
+    path("sources/", SourceListCreateView.as_view(), name="ingress-sources"),
+    path("sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"),
+    path(
+        "sources/<uuid:id>/rotate-secret/",
+        SourceRotateSecretView.as_view(),
+        name="ingress-source-rotate",
+    ),
+    path("routes/", RouteListCreateView.as_view(), name="ingress-routes"),
+    path("routes/<uuid:id>/", RouteDetailView.as_view(), name="ingress-route-detail"),
+    path("reference-bindings/", BindingListCreateView.as_view(), name="ingress-bindings"),
+    path(
+        "reference-bindings/<uuid:id>/",
+        BindingDetailView.as_view(),
+        name="ingress-binding-detail",
+    ),
+    path("inbound-events/", MessageListView.as_view(), name="ingress-messages"),
+    path(
+        "inbound-events/<uuid:id>/",
+        MessageDetailView.as_view(),
+        name="ingress-message-detail",
+    ),
+]
