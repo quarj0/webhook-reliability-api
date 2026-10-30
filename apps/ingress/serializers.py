@@ -17,7 +17,6 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["id", "provider", "created_at", "updated_at"]
 
-
     def validate_reference_path(self, value):
         if value and not valid_match_path(value):
             raise serializers.ValidationError(
