@@ -1,4 +1,3 @@
-import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -15,7 +14,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.webhooks.models import Account, APIKey, Project, UsageMonthly
+from apps.webhooks.models import APIKey, Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
 from apps.webhooks.usage import get_current_usage
 
@@ -36,6 +35,7 @@ from .serializers import (
     RegistrationSerializer,
     UserSerializer,
 )
+from .services import register_account
 from .throttling import ControlAuthRateThrottle
 
 User = get_user_model()
@@ -44,11 +44,6 @@ User = get_user_model()
 def _issue_control_token(user, *, name: str = "Dashboard session") -> tuple[ControlToken, str]:
     expires_at = timezone.now() + timedelta(hours=settings.CONTROL_TOKEN_TTL_HOURS)
     return ControlToken.issue(user=user, name=name, expires_at=expires_at)
-
-
-def _account_slug(name: str) -> str:
-    base = slugify(name)[:60] or "account"
-    return f"{base}-{uuid.uuid4().hex[:8]}"
 
 
 def _auth_payload(user, token: ControlToken, raw_token: str) -> dict:
@@ -71,40 +66,7 @@ class RegisterView(APIView):
         data = serializer.validated_data
 
         with transaction.atomic():
-            try:
-                with transaction.atomic():
-                    user = User.objects.create_user(
-                        username=data["email"],
-                        email=data["email"],
-                        password=data["password"],
-                    )
-            except IntegrityError as exc:
-                raise ValidationError(
-                    {"email": "An account with this email already exists."}
-                ) from exc
-
-            account = Account.objects.create(
-                name=data["account_name"],
-                slug=_account_slug(data["account_name"]),
-            )
-            AccountMembership.objects.create(
-                account=account,
-                user=user,
-                role=AccountMembership.Role.OWNER,
-            )
-            project_slug = slugify(data["project_name"])[:80] or "production"
-            project = Project.objects.create(
-                account=account,
-                name=data["project_name"],
-                slug=project_slug,
-                monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-            )
-            ProjectSubscription.objects.create(
-                project=project,
-                provider=ProjectSubscription.Provider.DIRECT,
-                plan_code="free",
-                status=ProjectSubscription.Status.ACTIVE,
-            )
+            user = register_account(data)
             token, raw_token = _issue_control_token(user)
 
         return Response(
