@@ -40,7 +40,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(self.client.get("/swagger/").status_code, 404)
         self.assertEqual(self.client.get("/swagger-ui/").status_code, 404)
         self.assertEqual(resolve("/docs/").url_name, "docs")
-        self.assertEqual(resolve("/schema/").url_name, "schema")
+        self.assertEqual(self.client.get("/schema/").status_code, 404)
 
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
