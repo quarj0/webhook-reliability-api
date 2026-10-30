@@ -235,6 +235,7 @@ GET    /api/v1/reference-bindings/
 POST   /api/v1/reference-bindings/
 DELETE /api/v1/reference-bindings/<uuid>/
 
+GET    /api/v1/ingress-stats/
 GET    /api/v1/inbound-events/
 GET    /api/v1/inbound-events/<uuid>/
 POST   /api/v1/inbound-events/<uuid>/redispatch/
@@ -248,6 +249,9 @@ POST   /api/v1/events/<uuid>/replay/
 only to newly matching endpoints, so repeated redrives do not create extra
 deliveries for an existing destination. Terminal delivery replay remains
 available through the original outgoing `events/{uuid}/replay/` endpoint.
+
+The `ingress-stats/` endpoint provides project-level source totals, received
+and unrouted counts, and downstream delivery status counts.
 
 An event with no matching route is accepted and persisted, counted as one
 ingested upstream event, but forwarded nowhere. You can inspect and
