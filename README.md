@@ -102,6 +102,21 @@ Celery Beat
 
 Delivery is intentionally **at least once**. Receivers should deduplicate with `X-Webhook-Id`.
 
+## Developer documentation
+
+The first-party documentation is available at **`/docs/`** with a responsive
+guide, live OpenAPI endpoint browser, search, cURL/JavaScript/Python examples,
+copy controls and dark mode. It follows Lodvex's guide/reference workflow but
+has a distinct violet-and-ivory visual identity and independent typography.
+
+- **`/docs/`** — branded developer guides and API reference.
+- **`/docs/swagger/`** — interactive Swagger UI (preserved separately).
+- **`/schema/?format=json`** — the live machine-readable OpenAPI schema.
+- **`/status/`** — operational health JSON.
+
+Documentation is public; do not enter secrets into the HTTP-only generated
+Coolify staging domain. Use HTTPS for authenticated integration tests.
+
 ## Coolify + Supabase deployment
 
 Coolify requires only three deployment values: `DATABASE_URL` (Supabase
