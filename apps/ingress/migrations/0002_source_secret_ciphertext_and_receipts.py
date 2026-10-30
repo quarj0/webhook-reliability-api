@@ -15,6 +15,23 @@ def encrypt_legacy_source_credentials(apps, schema_editor):
             Source.objects.filter(pk=source.pk).update(signing_secret=ciphertext)
 
 
+def backfill_incoming_replay_receipts(apps, schema_editor):
+    """Preserve idempotency for every message accepted before receipt migration."""
+    Message = apps.get_model("ingress", "IncomingMessage")
+    Receipt = apps.get_model("ingress", "IncomingReceipt")
+    db = schema_editor.connection.alias
+    for message in Message.objects.using(db).all().iterator(chunk_size=500):
+        Receipt.objects.using(db).get_or_create(
+            source_id=message.source_id,
+            external_id=message.external_id,
+            defaults={
+                "original_message_id": message.pk,
+                "content_hash": message.content_hash,
+                "route_count": message.route_count,
+            },
+        )
+
+
 def backfill_existing_delivery_receipts(apps, schema_editor):
     """Preserve recipient history if initial ingress migration was used in staging."""
     Delivery = apps.get_model("ingress", "IncomingDelivery")
@@ -76,6 +93,9 @@ class Migration(migrations.Migration):
         migrations.AddIndex(
             model_name="incomingreceipt",
             index=models.Index(fields=["created_at"], name="ing_rcpt_created"),
+        ),
+        migrations.RunPython(
+            backfill_incoming_replay_receipts, migrations.RunPython.noop
         ),
         migrations.CreateModel(
             name="IncomingRouteReceipt",
