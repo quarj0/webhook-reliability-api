@@ -212,6 +212,20 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # Explicit enum names avoid collisions between unrelated "provider" fields.
+        # Keep these labels aligned with the corresponding model TextChoices.
+        "IncomingSourceProviderEnum": [
+            ("custom", "Custom HMAC SHA-256"),
+            ("paystack", "Paystack HMAC SHA-512"),
+            ("github", "GitHub HMAC SHA-256"),
+            ("stripe", "Stripe signed timestamp"),
+        ],
+        "SubscriptionProviderEnum": [
+            ("direct", "Direct"),
+            ("rapidapi", "RapidAPI"),
+            ("manual", "Manual"),
+        ],
+        "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
         "WebhookEventStatusEnum": [
             ("pending", "Pending"),
             ("delivering", "Delivering"),
