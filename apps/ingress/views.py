@@ -320,7 +320,7 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             project__is_active=True,
             project__account__is_active=True,
         )
-        if request.content_type != "application/json":
+        if (request.content_type or "").split(";", 1)[0].strip().lower() != "application/json":
             return Response({"detail": "JSON content type required."}, status=415)
         try:
             declared_size = int(request.META.get("CONTENT_LENGTH") or "0")
