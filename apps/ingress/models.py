@@ -1,10 +1,13 @@
 """Tenant-owned webhook ingestion, routing and correlation models."""
 
+import hashlib
+import hmac
 import secrets
 import uuid
 
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from apps.webhooks.models import Endpoint, Event, Project
 
@@ -207,3 +210,66 @@ class IncomingRouteReceipt(models.Model):
                 fields=["message", "endpoint"], name="uniq_ing_msg_endpoint"
             )
         ]
+
+
+class ReferenceRegistrationKey(models.Model):
+    """One narrow write-only credential for one source and one application."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(
+        IncomingSource, on_delete=models.PROTECT, related_name="registration_keys"
+    )
+    endpoint = models.ForeignKey(
+        Endpoint, on_delete=models.PROTECT, related_name="reference_registration_keys"
+    )
+    name = models.CharField(max_length=120)
+    prefix = models.CharField(max_length=16, unique=True, editable=False)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    last_four = models.CharField(max_length=4, editable=False)
+    expires_at = models.DateTimeField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["source", "endpoint"], name="ing_reg_src_endpoint")
+        ]
+
+    @classmethod
+    def issue(cls, *, source, endpoint, name, expires_at):
+        if source.project_id != endpoint.project_id:
+            raise ValidationError("Registration key must target the source project.")
+        if source.routing != IncomingSource.Routing.REFERENCE:
+            raise ValidationError("Registration key requires reference routing.")
+        prefix = secrets.token_hex(8)
+        raw = f"whrr_{prefix}_{secrets.token_urlsafe(32)}"
+        key = cls.objects.create(
+            source=source,
+            endpoint=endpoint,
+            name=name,
+            prefix=prefix,
+            key_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            last_four=raw[-4:],
+            expires_at=expires_at,
+        )
+        return key, raw
+
+    def matches(self, raw):
+        return hmac.compare_digest(
+            hashlib.sha256(raw.encode("utf-8")).hexdigest(), self.key_hash
+        )
+
+    def is_usable(self):
+        return (
+            self.is_active
+            and self.expires_at > timezone.now()
+            and self.source.is_active
+            and self.source.project.is_active
+            and self.source.project.account.is_active
+            and self.endpoint.is_active
+            and self.source.project_id == self.endpoint.project_id
+        )
+
+    @property
+    def masked_key(self):
+        return f"whrr_{self.prefix}_...{self.last_four}"
