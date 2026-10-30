@@ -36,3 +36,8 @@
 @media(max-width:1350px){.routing-forms{grid-template-columns:1fr}}
 @media(max-width:900px){.connections-grid{grid-template-columns:1fr}}
 @media(max-width:520px){.connection-fields{grid-template-columns:1fr}}
+
+.routing-advanced{font-size:11px;border-top:1px solid var(--line);margin:11px 0 14px;padding-top:10px}
+.routing-advanced summary{cursor:pointer;font-weight:700;color:var(--teal)}
+.routing-advanced[open] summary{margin-bottom:13px}
+.routing-advanced p{color:var(--muted);margin:0 0 10px}
