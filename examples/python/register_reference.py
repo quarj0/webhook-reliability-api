@@ -1,12 +1,12 @@
-"""Associate a source event reference with one of your destinations.
+"""Register a trusted event reference for your app, with one restricted key.
 
-Call this from a trusted backend *before* creating a shared-provider transaction.
-Environment:
+One-time dashboard setup:
+  Connections → Connect multiple independent apps securely → Create limited key
+
+Server environment (never put these values in browser/mobile bundles):
   WEBHOOK_API_BASE_URL=https://your-gateway.example
-  WEBHOOK_API_KEY=project-key
-  WEBHOOK_SOURCE_ID=source-uuid
-  WEBHOOK_ENDPOINT_ID=destination-uuid
-  WEBHOOK_EVENT_REFERENCE=your-unique-order-or-transaction-reference
+  WEBHOOK_REGISTRATION_KEY=whrr_...   # Scoped to ONE source and ONE destination
+  WEBHOOK_EVENT_REFERENCE=your-unique-order-or-subscription-reference
 """
 
 import json
@@ -15,15 +15,13 @@ import urllib.request
 
 base = os.environ["WEBHOOK_API_BASE_URL"].rstrip("/")
 payload = json.dumps({
-    "source": os.environ["WEBHOOK_SOURCE_ID"],
-    "endpoint": os.environ["WEBHOOK_ENDPOINT_ID"],
     "reference": os.environ["WEBHOOK_EVENT_REFERENCE"],
 }).encode()
 request = urllib.request.Request(
-    base + "/api/v1/reference-bindings/",
+    base + "/ingest/v1/register-reference/",
     data=payload,
     headers={
-        "Authorization": "Bearer " + os.environ["WEBHOOK_API_KEY"],
+        "Authorization": "Bearer " + os.environ["WEBHOOK_REGISTRATION_KEY"],
         "Content-Type": "application/json",
     },
     method="POST",
