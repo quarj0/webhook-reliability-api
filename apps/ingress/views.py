@@ -1,6 +1,5 @@
 """Tenant-isolated management endpoints and public signed webhook receiver."""
 
-import hashlib
 import uuid
 
 from django.conf import settings
@@ -11,8 +10,8 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.generics import (
-    ListCreateAPIView,
     ListAPIView,
+    ListCreateAPIView,
     RetrieveAPIView,
     RetrieveUpdateAPIView,
     RetrieveUpdateDestroyAPIView,
@@ -22,7 +21,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from apps.webhooks.models import Endpoint, Event
+from apps.webhooks.models import Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
 
