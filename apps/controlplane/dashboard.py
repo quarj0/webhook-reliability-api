@@ -542,16 +542,16 @@ def create_incoming_binding(request):
                 request, project, membership, projects,
                 error="Enter an event reference up to 255 characters."
             )
-        try:
-            with transaction.atomic():
-                ReferenceBinding.objects.create(
-                    source=source, endpoint=endpoint, reference=reference,
-                )
-        except IntegrityError:
-            return _render_console(
-                request, project, membership, projects,
-                error="This reference is already assigned."
+        with transaction.atomic():
+            binding, created = ReferenceBinding.objects.get_or_create(
+                source=source, reference=reference,
+                defaults={"endpoint": endpoint},
             )
+            if binding.endpoint_id != endpoint.id:
+                return _render_console(
+                    request, project, membership, projects,
+                    error="This reference is assigned to a different destination."
+                )
         messages.success(request, "Reference assigned.")
         return redirect(f"/app/?project={project.id}#connections")
     return _console_action(request, action=action)
