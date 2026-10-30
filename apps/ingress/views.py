@@ -43,7 +43,8 @@ from .serializers import (
     RotateSigningSecretSerializer,
     RouteSerializer,
 )
-from .verification import InvalidPayload, InvalidSignature, matches_route, parse_message, verify_signature
+from .routing import resolve_destinations
+from .verification import InvalidPayload, InvalidSignature, parse_message, verify_signature
 
 
 class IngressThrottle(SimpleRateThrottle):
@@ -246,26 +247,14 @@ class IncomingWebhookView(APIView):
             # Meter each distinct upstream event exactly once, regardless of
             # how many destinations receive it (and also when none match).
             consume_event_quota(source.project)
-            endpoint_ids = set()
-            if source.routing == IncomingSource.Routing.REFERENCE:
-                if incoming["reference"]:
-                    endpoint_ids.update(
-                        ReferenceBinding.objects.filter(
-                            source=source,
-                            reference=incoming["reference"],
-                            endpoint__is_active=True,
-                            endpoint__project=source.project,
-                        ).values_list("endpoint_id", flat=True)
-                    )
-            else:
-                for route in EventRoute.objects.select_related("endpoint").filter(
-                    source=source,
-                    is_active=True,
-                    endpoint__is_active=True,
-                    endpoint__project=source.project,
-                ):
-                    if matches_route(route, incoming["payload"], incoming["event_type"]):
-                        endpoint_ids.add(route.endpoint_id)
+            endpoint_ids = resolve_destinations(
+                source, incoming["event_type"], incoming["payload"], incoming["reference"]
+            )
+            if len(endpoint_ids) > settings.WEBHOOK_MAX_FANOUT:
+                return Response(
+                    {"detail": "Too many matching destinations for this source."},
+                    status=422,
+                )
 
             # Delivery state, retries, signing, attempts, and replay remain
             # implemented by the pre-existing project-isolated delivery engine.
