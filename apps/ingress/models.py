@@ -167,3 +167,27 @@ class IncomingReceipt(models.Model):
             models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
             models.Index(fields=["created_at"], name="ing_rcpt_created")
         ]
+
+
+class IncomingRouteReceipt(models.Model):
+    """Permanent per-message destination claim while an inbound payload exists.
+
+    This record survives pruning of its associated outbound Event. Without it,
+    redispatch could resend a completed event to the same destination after
+    its original delivery history has been pruned.
+    """
+
+    message = models.ForeignKey(
+        IncomingMessage, related_name="route_receipts", on_delete=models.CASCADE
+    )
+    endpoint = models.ForeignKey(
+        Endpoint, related_name="incoming_route_receipts", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "endpoint"], name="uniq_ing_msg_endpoint"
+            )
+        ]
