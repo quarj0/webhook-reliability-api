@@ -7,6 +7,11 @@
       "subtitle": "Send events and inspect deliveries"
     },
     {
+      "id": "ingress",
+      "title": "Inbound gateway",
+      "subtitle": "Receive once and route to one or many apps"
+    },
+    {
       "id": "control",
       "title": "Account API (advanced)",
       "subtitle": "Automate workspace setup if needed"
@@ -464,6 +469,191 @@
           "pending": 5,
           "success_rate": 92
         }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/sources/",
+      "title": "List connected sources",
+      "description": "Retrieve your project's external and custom webhook sources.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Shared provider",
+            "provider": "custom",
+            "routing": "rules"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/",
+      "title": "Connect a webhook source",
+      "description": "Register a signed sender. Copy the returned ingress URL into its webhook settings.",
+      "auth": "project",
+      "body": {
+        "name": "Shared sender",
+        "provider": "custom",
+        "routing": "rules"
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "ingest_url": "https://example.com/ingest/v1/SOURCE_UUID/",
+        "signing_secret": "ONE_TIME_SECRET"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/api/v1/sources/{id}/",
+      "title": "Update source",
+      "description": "Pause or rename an existing incoming source.",
+      "auth": "project",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/{id}/rotate-secret/",
+      "title": "Rotate source secret",
+      "description": "Replace the stored source signing secret; sender updates must be coordinated.",
+      "auth": "project",
+      "body": {},
+      "response": {
+        "id": "SOURCE_UUID",
+        "rotated": true,
+        "signing_secret": "ONE_TIME_SECRET_FOR_CUSTOM"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/routes/",
+      "title": "Create event routing rule",
+      "description": "Forward signed events to a project-owned destination matching an event type and optional field.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "event_pattern": "order.*"
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/",
+      "title": "List event routing rules",
+      "description": "Review subscriptions controlling inbound fan-out.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-bindings/",
+      "title": "Register trusted reference",
+      "description": "Bind an external reference to one destination before the external event is created.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "reference": "ORDER-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-123"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/",
+      "title": "List trusted references",
+      "description": "View pre-registered event ownership bindings.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/",
+      "title": "Incoming event history",
+      "description": "Inspect accepted upstream events without exposing their payload by default.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "MESSAGE_UUID",
+            "event_type": "order.created",
+            "route_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/inbound-events/{id}/redispatch/",
+      "title": "Redispatch an incoming event",
+      "description": "Send a stored upstream event to newly matching destinations without duplicating prior deliveries.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "routed": 1,
+        "duplicate": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/ingress-stats/",
+      "title": "Incoming event statistics",
+      "description": "Monitor received, unmatched and delivered events in your project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "sources": 1,
+        "received": 120,
+        "unrouted": 2,
+        "outbound_deliveries": 118
       },
       "status": 200
     }
