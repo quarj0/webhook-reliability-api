@@ -125,12 +125,14 @@ class ConsoleOnboardingTests(TestCase):
         validate_url.assert_called_once()
         self.assertNotContains(self.client.get(reverse("console")), endpoint.signing_secret)
 
-        with patch("apps.controlplane.dashboard.deliver_event.delay") as deliver:
-            with self.captureOnCommitCallbacks(execute=True):
-                response = self.client.post(
-                    reverse("console-send-test"),
-                    {"project_id": str(project.id), "endpoint_id": str(endpoint.id)},
-                )
+        with (
+            patch("apps.controlplane.dashboard.deliver_event.delay") as deliver,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(
+                reverse("console-send-test"),
+                {"project_id": str(project.id), "endpoint_id": str(endpoint.id)},
+            )
         self.assertEqual(response.status_code, 302)
         event = Event.objects.get()
         self.assertEqual(event.event_type, "webhook.test")
