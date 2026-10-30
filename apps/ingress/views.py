@@ -195,6 +195,53 @@ class MessageDetailView(RetrieveAPIView):
         ).prefetch_related("deliveries__event")
 
 
+class MessageRedispatchView(APIView):
+    """Safely dispatch a previously ingested message after bindings/rules change."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(request=None, responses={200: IngressAcceptedSerializer})
+    def post(self, request, id):
+        with transaction.atomic():
+            message = get_object_or_404(
+                IncomingMessage.objects.select_for_update().select_related("source"),
+                id=id,
+                source__project=request.auth.project,
+            )
+            source = message.source
+            if not source.is_active:
+                return Response({"detail": "Source is disabled."}, status=409)
+            candidates = resolve_destinations(
+                source, message.event_type, message.payload, message.reference
+            )
+            if len(candidates) > settings.WEBHOOK_MAX_FANOUT:
+                raise FanoutLimitExceeded()
+            already = set(
+                IncomingDelivery.objects.filter(message=message).values_list(
+                    "event__endpoint_id", flat=True
+                )
+            )
+            new_ids = candidates - already
+            for endpoint_id in sorted(new_ids):
+                event = Event.objects.create(
+                    endpoint_id=endpoint_id,
+                    event_type=message.event_type,
+                    payload=message.payload,
+                    idempotency_key=f"inbound:{message.id}",
+                )
+                IncomingDelivery.objects.create(message=message, event=event)
+                transaction.on_commit(
+                    lambda event_id=str(event.id): deliver_event.delay(event_id),
+                    robust=True,
+                )
+            message.route_count += len(new_ids)
+            message.save(update_fields=["route_count"])
+        return Response({
+            "id": str(message.id), "event_type": message.event_type,
+            "routed": message.route_count, "duplicate": len(new_ids) == 0,
+        })
+
+
 class IncomingWebhookView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
