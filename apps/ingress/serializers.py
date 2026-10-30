@@ -57,7 +57,9 @@ class RouteSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         project = getattr(getattr(request, "auth", None), "project", None)
         self.fields["source"].queryset = (
-            IncomingSource.objects.filter(project=project) if project else IncomingSource.objects.none()
+            IncomingSource.objects.filter(project=project)
+            if project
+            else IncomingSource.objects.none()
         )
         self.fields["endpoint"].queryset = (
             Endpoint.objects.filter(project=project) if project else Endpoint.objects.none()
@@ -67,7 +69,9 @@ class RouteSerializer(serializers.ModelSerializer):
         source = attrs.get("source") or getattr(self.instance, "source", None)
         endpoint = attrs.get("endpoint") or getattr(self.instance, "endpoint", None)
         if source and endpoint and source.project_id != endpoint.project_id:
-            raise serializers.ValidationError("Source and endpoint must belong to the same project.")
+            raise serializers.ValidationError(
+                "Source and endpoint must belong to the same project."
+            )
         if source and source.routing != IncomingSource.Routing.RULES:
             raise serializers.ValidationError("Source uses reference routing, not rules.")
         pattern = attrs.get("event_pattern", getattr(self.instance, "event_pattern", "*"))
@@ -95,7 +99,9 @@ class ReferenceBindingSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         project = getattr(getattr(request, "auth", None), "project", None)
         self.fields["source"].queryset = (
-            IncomingSource.objects.filter(project=project) if project else IncomingSource.objects.none()
+            IncomingSource.objects.filter(project=project)
+            if project
+            else IncomingSource.objects.none()
         )
         self.fields["endpoint"].queryset = (
             Endpoint.objects.filter(project=project) if project else Endpoint.objects.none()
@@ -103,7 +109,9 @@ class ReferenceBindingSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if attrs["source"].project_id != attrs["endpoint"].project_id:
-            raise serializers.ValidationError("Source and endpoint must belong to the same project.")
+            raise serializers.ValidationError(
+                "Source and endpoint must belong to the same project."
+            )
         if attrs["source"].routing != IncomingSource.Routing.REFERENCE:
             raise serializers.ValidationError("Source does not use reference bindings.")
         return attrs
