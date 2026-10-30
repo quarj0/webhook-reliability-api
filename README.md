@@ -102,6 +102,23 @@ Celery Beat
 
 Delivery is intentionally **at least once**. Receivers should deduplicate with `X-Webhook-Id`.
 
+## Coolify + Supabase deployment
+
+The recommended deployment uses **one Supabase Session pooler PostgreSQL
+`DATABASE_URL`** in Coolify, and Redis is private to the Docker Compose
+stack (Celery broker, results and cache). Legacy split `POSTGRES_*`
+variables remain available as an alternative.
+
+The application is deployed from `docker-compose.coolify.yml`. See the
+[Coolify/Supabase deployment guide](docs/deploy-coolify.md) for environment
+variables, domain and migration instructions.
+
+```env
+DATABASE_URL=postgresql://postgres.PROJECT_REF:ENCODED_PASSWORD@POOLER_HOST:5432/postgres?sslmode=require
+```
+
+Store the actual connection string in Coolify as a secret, never in Git.
+
 ## Local setup
 
 The local Docker services use non-default host ports so they can coexist with other PostgreSQL and Redis installations:
