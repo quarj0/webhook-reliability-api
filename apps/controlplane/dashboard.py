@@ -11,7 +11,7 @@ from django.contrib import messages
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -27,8 +27,8 @@ from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
 from .access import ROLE_LEVEL
-from .models import AccountMembership
-from .serializers import RegistrationSerializer
+from .models import AccountMembership, ProjectSubscription
+from .serializers import ProjectCreateSerializer, RegistrationSerializer
 from .services import register_account
 
 
@@ -214,6 +214,9 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "projects": projects,
             "membership": membership,
             "can_write": _may_write(membership),
+            "can_manage_projects": (
+                ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
+            ),
             "endpoints": endpoints,
             "ready_endpoints": ready_endpoints,
             "keys": keys,
@@ -242,6 +245,50 @@ def _console_action(request, *, action):
     if not _may_write(membership):
         return HttpResponseForbidden("Insufficient permissions.")
     return action(project, membership, projects)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_project(request):
+    project, membership, projects = _select_project(request)
+    if ROLE_LEVEL[membership.role] < ROLE_LEVEL[AccountMembership.Role.ADMIN]:
+        return HttpResponseForbidden("Insufficient permissions.")
+    serializer = ProjectCreateSerializer(
+        data={
+            "account_id": str(project.account_id),
+            "name": request.POST.get("name", "").strip(),
+        }
+    )
+    if not serializer.is_valid():
+        return _render_console(
+            request, project, membership, projects, error="Enter a valid project name."
+        )
+    data = serializer.validated_data
+    if Project.objects.filter(account=project.account, slug=data["slug"]).exists():
+        return _render_console(
+            request, project, membership, projects, error="This project already exists."
+        )
+    try:
+        with transaction.atomic():
+            created = Project.objects.create(
+                account=project.account,
+                name=data["name"],
+                slug=data["slug"],
+                monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+            )
+            ProjectSubscription.objects.create(
+                project=created,
+                provider=ProjectSubscription.Provider.DIRECT,
+                plan_code="free",
+                status=ProjectSubscription.Status.ACTIVE,
+            )
+    except IntegrityError:
+        return _render_console(
+            request, project, membership, projects, error="This project already exists."
+        )
+    messages.success(request, "Project created.")
+    return redirect(f"/app/?project={created.id}")
 
 
 @never_cache
