@@ -1,5 +1,7 @@
 from django.urls import path
 
+from .registration import RegistrationKeyListCreateView, RegistrationKeyRevokeView
+
 from .views import (
     BindingDetailView,
     BindingListCreateView,
@@ -15,6 +17,16 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "reference-registration-keys/",
+        RegistrationKeyListCreateView.as_view(),
+        name="ingress-reference-registration-keys",
+    ),
+    path(
+        "reference-registration-keys/<uuid:id>/revoke/",
+        RegistrationKeyRevokeView.as_view(),
+        name="ingress-reference-registration-key-revoke",
+    ),
     path("ingress-stats/", IngressStatsView.as_view(), name="ingress-stats"),
     path("sources/", SourceListCreateView.as_view(), name="ingress-sources"),
     path("sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"),
