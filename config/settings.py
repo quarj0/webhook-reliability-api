@@ -103,10 +103,9 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# Prefer one complete PostgreSQL URL from Supabase. Keep the existing
-# individual POSTGRES_* settings as a backward-compatible fallback.
+# One database configuration for staging/production: a complete PostgreSQL URI.
+# Local development may use SQLite if DATABASE_URL is not configured.
 database_url = os.getenv("DATABASE_URL", "").strip()
-postgres_host = os.getenv("POSTGRES_HOST")
 
 if database_url:
     if not database_url.startswith(("postgres://", "postgresql://")):
@@ -116,24 +115,24 @@ if database_url:
     try:
         conninfo = conninfo_to_dict(database_url)
     except (ProgrammingError, ValueError, TypeError):
-        # Suppress the underlying parsing exception because it could contain
-        # the original URL and therefore database credentials.
+        # Never include raw URLs in exceptions: they may contain credentials.
         raise ImproperlyConfigured("DATABASE_URL is not a valid PostgreSQL URL.") from None
     if not all(conninfo.get(key) for key in ("dbname", "user", "password", "host")):
         raise ImproperlyConfigured(
             "DATABASE_URL must include database name, username, password, and hostname."
         )
 
-    # Preserve supported libpq query-string options (including sslmode).
     postgres_options = {
         key: value
         for key, value in conninfo.items()
         if key not in {"dbname", "user", "password", "host", "port"}
     }
-    postgres_options.setdefault(
-        "sslmode", os.getenv("POSTGRES_SSLMODE") or ("prefer" if DEBUG else "require")
-    )
-    if not DEBUG and postgres_options["sslmode"] not in ("require", "verify-ca", "verify-full"):
+    postgres_options.setdefault("sslmode", "prefer" if DEBUG else "require")
+    if not DEBUG and postgres_options["sslmode"] not in (
+        "require",
+        "verify-ca",
+        "verify-full",
+    ):
         raise ImproperlyConfigured("Production DATABASE_URL must require PostgreSQL TLS.")
 
     DATABASES = {
@@ -144,24 +143,7 @@ if database_url:
             "PASSWORD": conninfo["password"],
             "HOST": conninfo["host"],
             "PORT": conninfo.get("port", "5432"),
-            "CONN_MAX_AGE": int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
-            "OPTIONS": postgres_options,
-        }
-    }
-elif postgres_host:
-    postgres_options = {}
-    postgres_sslmode = os.getenv("POSTGRES_SSLMODE")
-    if postgres_sslmode:
-        postgres_options["sslmode"] = postgres_sslmode
-    DATABASES = {
-        "default": {
-            "ENGINE": "django.db.backends.postgresql",
-            "NAME": os.getenv("POSTGRES_DB", "webhooks"),
-            "USER": os.getenv("POSTGRES_USER", "webhooks"),
-            "PASSWORD": os.getenv("POSTGRES_PASSWORD", "webhooks"),
-            "HOST": postgres_host,
-            "PORT": os.getenv("POSTGRES_PORT", "5432"),
-            "CONN_MAX_AGE": int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
+            "CONN_MAX_AGE": int(os.getenv("DATABASE_CONN_MAX_AGE", "60")),
             "OPTIONS": postgres_options,
         }
     }
@@ -173,23 +155,7 @@ elif DEBUG:
         }
     }
 else:
-    raise ImproperlyConfigured(
-        "Set DATABASE_URL or all POSTGRES_HOST, POSTGRES_DB, "
-        "POSTGRES_USER and POSTGRES_PASSWORD for production."
-    )
-
-if not DEBUG and not database_url:
-    required_postgres_settings = (
-        "POSTGRES_HOST", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"
-    )
-    missing_postgres_settings = [
-        name for name in required_postgres_settings if not os.getenv(name)
-    ]
-    if missing_postgres_settings:
-        raise ImproperlyConfigured(
-            "Missing required production PostgreSQL settings: "
-            + ", ".join(missing_postgres_settings)
-        )
+    raise ImproperlyConfigured("DATABASE_URL is required when DJANGO_DEBUG=0.")
 
 CACHE_URL = os.getenv("CACHE_URL")
 if CACHE_URL:
