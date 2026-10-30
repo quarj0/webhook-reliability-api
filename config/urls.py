@@ -22,6 +22,8 @@ urlpatterns = [
     path("app/sources/create/", dashboard.create_incoming_source, name="console-source-create"),
     path("app/routes/create/", dashboard.create_incoming_route, name="console-route-create"),
     path("app/bindings/create/", dashboard.create_incoming_binding, name="console-binding-create"),
+    path("app/registration-keys/create/", dashboard.create_registration_key, name="console-reg-key-create"),
+    path("app/registration-keys/revoke/", dashboard.revoke_registration_key, name="console-reg-key-revoke"),
     path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
