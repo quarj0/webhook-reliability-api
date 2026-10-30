@@ -162,5 +162,6 @@ class IncomingReceipt(models.Model):
             )
         ]
         indexes = [
-            models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created")
+            models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
+            models.Index(fields=["created_at"], name="ing_rcpt_created")
         ]
