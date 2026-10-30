@@ -22,11 +22,12 @@ No production Stripe/Paystack secrets are required: this is a provider-neutral
 1. Open the Contabo server in Coolify and select a project/environment.
 2. Add application from private GitHub repository
    `quarj0/webhook-reliability-api`.
-3. Select **Docker Compose** build pack and **main** after the changes are
-   reviewed/merged (or use `feat/coolify-production-readiness` for isolated
-   staging before merge).
-4. Set Docker Compose location to `/docker-compose.coolify.yml`, base directory
-   to `/`, and normal/managed Compose deployment (NOT Raw).
+3. Select **Docker Compose** build pack and the `main` branch.
+4. For a **new** Coolify stack, set Docker Compose location to
+   `/docker-compose.coolify.yml`, base directory to `/`, and normal/managed
+   Compose deployment (NOT Raw). Existing applications using
+   `/docker-compose.production.yml` can keep that configuration to avoid
+   accidental service/volume changes.
 5. In the Domains setting select **api** service, internal port **8000**.
    Set its own HTTPS host; Coolify format may show
    `https://your-webhooks-domain.example:8000`, where `:8000` selects
@@ -110,7 +111,7 @@ export WEBHOOK_API_BASE_URL="https://your-webhooks-domain.example"
 bash scripts/smoke-deployment.sh
 ```
 
-The smoke test checks `/health/`, `/ready/`, `/schema/`, and `/status/`.
+The smoke test checks `/health/`, `/ready/`, `/docs/`, and `/status/`.
 The operational heartbeat needs a scheduled task and worker execution; on a
 fresh deployment, allow a short initial startup window before assessing it.
 **A healthy `/ready/` does not prove the worker is delivering events.**
