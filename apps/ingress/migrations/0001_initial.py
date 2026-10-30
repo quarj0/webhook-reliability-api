@@ -13,7 +13,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="IncomingSource",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
+                )),
                 ("name", models.CharField(max_length=120)),
                 ("provider", models.CharField(max_length=20, choices=[
                     ("custom", "Custom HMAC SHA-256"), ("paystack", "Paystack HMAC SHA-512"),
@@ -36,7 +38,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="EventRoute",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
+                )),
                 ("event_pattern", models.CharField(max_length=160, default="*")),
                 ("match_path", models.CharField(max_length=160, blank=True)),
                 ("match_value", models.CharField(max_length=255, blank=True)),
@@ -56,7 +60,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="ReferenceBinding",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
+                )),
                 ("reference", models.CharField(max_length=255)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("endpoint", models.ForeignKey(
@@ -73,7 +79,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="IncomingMessage",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
+                )),
                 ("external_id", models.CharField(max_length=255)),
                 ("event_type", models.CharField(max_length=160)),
                 ("reference", models.CharField(max_length=255, blank=True)),
@@ -119,14 +127,20 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name="referencebinding",
-            constraint=models.UniqueConstraint(fields=("source", "reference"), name="uniq_ing_source_reference"),
+            constraint=models.UniqueConstraint(
+                fields=("source", "reference"), name="uniq_ing_source_reference"
+            ),
         ),
         migrations.AddConstraint(
             model_name="incomingmessage",
-            constraint=models.UniqueConstraint(fields=("source", "external_id"), name="uniq_ing_source_event"),
+            constraint=models.UniqueConstraint(
+                fields=("source", "external_id"), name="uniq_ing_source_event"
+            ),
         ),
         migrations.AddConstraint(
             model_name="incomingdelivery",
-            constraint=models.UniqueConstraint(fields=("message", "event"), name="uniq_ing_msg_delivery"),
+            constraint=models.UniqueConstraint(
+                fields=("message", "event"), name="uniq_ing_msg_delivery"
+            ),
         ),
     ]
