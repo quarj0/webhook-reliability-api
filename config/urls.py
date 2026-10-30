@@ -2,11 +2,22 @@ from django.contrib import admin
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView
 
+from apps.controlplane import dashboard
+
 from .docs import documentation
 from .health import health, readiness
 
 urlpatterns = [
     path("", documentation, name="home"),
+    path("app/", dashboard.console, name="console"),
+    path("app/register/", dashboard.sign_up, name="console-register"),
+    path("app/login/", dashboard.sign_in, name="console-login"),
+    path("app/logout/", dashboard.sign_out, name="console-logout"),
+    path("app/keys/create/", dashboard.create_key, name="console-create-key"),
+    path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
+    path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
+    path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
+    path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
