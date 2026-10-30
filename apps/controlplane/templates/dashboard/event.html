@@ -1,0 +1,18 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Event details — Webhook Reliability</title><link rel="stylesheet" href="{% static 'dashboard/console.css' %}"></head>
+<body class="console-page"><main class="event-page">
+  <a class="auth-brand" href="{% url 'console' %}?project={{ project.id }}"><span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+  <div class="event-back"><a href="{% url 'console' %}?project={{ project.id }}#activity">← Back to activity</a></div>
+  <section class="event-detail-card">
+    <span class="kicker">EVENT DETAILS</span><div class="event-title-row"><h1>{{ event.event_type }}</h1><span class="activity-status status-{{ event.status }}">{{ event.status }}</span></div>
+    <p class="muted">Destination: {{ event.endpoint.name }} · {{ event.created_at|date:"M j, Y, H:i:s" }} UTC</p>
+    <dl class="event-facts"><div><dt>Event ID</dt><dd>{{ event.id }}</dd></div><div><dt>Attempts</dt><dd>{{ event.attempt_count }}</dd></div>{% if event.delivered_at %}<div><dt>Delivered</dt><dd>{{ event.delivered_at|date:"M j, Y, H:i:s" }} UTC</dd></div>{% endif %}</dl>
+    {% if event.last_error %}<div class="event-info"><h2>Last delivery error</h2><p>{{ event.last_error }}</p></div>{% endif %}
+    <h2>Payload</h2><pre class="event-json">{{ payload_json }}</pre>
+    <h2>Delivery attempts</h2>
+    {% for attempt in event.attempts.all %}<div class="attempt"><div><strong>Attempt {{ attempt.attempt_number }}</strong><span>{% if attempt.status_code %}HTTP {{ attempt.status_code }}{% else %}Connection error{% endif %}</span></div><small>{{ attempt.created_at|date:"M j, H:i:s" }}{% if attempt.duration_ms %} · {{ attempt.duration_ms }}ms{% endif %}</small>{% if attempt.error %}<p>{{ attempt.error }}</p>{% endif %}</div>
+    {% empty %}<p class="muted">No delivery attempts yet.</p>{% endfor %}
+  </section>
+</main></body></html>

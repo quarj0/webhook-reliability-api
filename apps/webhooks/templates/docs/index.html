@@ -1,0 +1,163 @@
+{% load static %}
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172532">
+  <meta name="description" content="Webhook Reliability API developer documentation: ship signed, durable webhook events with retries, replay and observability.">
+  <title>Developer Docs — Webhook Reliability</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23172532'/%3E%3Cpath d='M13 33l10 12 9-27 9 27 10-12' fill='none' stroke='%23ff8b65' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{% static 'docs/docs.css' %}">
+  <script src="{% static 'docs/docs.js' %}" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
+      <a class="brand" href="#overview" aria-label="Webhook Reliability documentation home">
+        <span class="brand-mark" aria-hidden="true">W<span>.</span></span>
+        <span><strong>WEBHOOK</strong><small>RELIABILITY / API</small></span>
+      </a>
+      <div class="sidebar-meta"><span class="live-dot" aria-hidden="true"></span> Developer documentation <span class="version-pill">{{ api_version }}</span></div>
+      <nav class="side-nav" aria-label="On this page">
+        <div class="nav-caption">Start here</div>
+        <a href="#overview" class="nav-link">Overview</a>
+        <a href="#quickstart" class="nav-link">Quickstart</a>
+        <a href="#authentication" class="nav-link">Authentication</a>
+        <a href="#webhook-security" class="nav-link">Signing &amp; retries</a>
+        <div class="nav-caption space-above">API reference</div>
+        {% for group in groups %}
+          <a class="nav-link nav-heading" href="#{{ group.id }}">{{ group.title }}</a>
+          {% for endpoint in endpoints %}
+            {% if endpoint.group == group.id %}
+              <a href="#{{ endpoint.anchor }}" class="nav-endpoint"><span class="nav-method {{ endpoint.method|lower }}">{{ endpoint.method }}</span><span>{{ endpoint.title }}</span></a>
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+        <div class="nav-caption space-above">Resources</div>
+        <a href="#errors" class="nav-link">Errors &amp; limits</a>
+        <a href="/app/" class="nav-link">Dashboard ↗</a>
+      </nav>
+      <div class="sidebar-footer"><span class="footer-icon">↗</span><span>Built for reliable delivery.<br><strong>Durable by design.</strong></span></div>
+    </aside>
+
+    <div class="content-shell">
+      <header class="topbar">
+        <button class="icon-btn mobile-menu" id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation">
+          <span aria-hidden="true">☰</span>
+        </button>
+        <div class="breadcrumbs">Documentation <span>/</span> <strong>API Reference</strong></div>
+        <div class="topbar-actions">
+          <a class="topbar-link" href="/app/">Dashboard <span aria-hidden="true">↗</span></a>
+          <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode"><span aria-hidden="true">◐</span></button>
+        </div>
+      </header>
+
+      <main id="main">
+        <section class="hero" id="overview">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="eyebrow-line"></span> BUILD WITHOUT THE DELIVERY HEADACHE</div>
+            <h1>Every event.<br><em>Accounted for.</em></h1>
+            <p>Send events with one request. We handle signing, retries, delivery history, and recovery in the background.</p>
+            <div class="hero-actions">
+              <a class="btn-primary" href="/app/register/">Create free account <span aria-hidden="true">→</span></a>
+              <a class="btn-outline" href="#quickstart">How it works <span aria-hidden="true">↗</span></a>
+            </div>
+            <div class="hero-features"><span><b>✓</b> HMAC signing</span><span><b>✓</b> Automatic retries</span><span><b>✓</b> Event replay</span></div>
+          </div>
+          <div class="hero-art" aria-hidden="true">
+            <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
+            <div class="art-card art-event"><span class="art-kicker">01 / EVENT ACCEPTED</span><span class="art-event-name">payment.completed</span><span class="art-mini">POST /api/v1/events/</span></div>
+            <div class="art-connector"><i></i><i></i><i></i></div>
+            <div class="art-card art-delivered"><span class="art-success">● 200 OK</span><span>Webhook delivered</span><small>Signed · Attempt 1 · 110 ms</small></div>
+            <span class="art-plus plus-one">+</span><span class="art-plus plus-two">+</span>
+          </div>
+        </section>
+
+        <div class="main-inner">
+          <section class="intro-strip" aria-label="Service details">
+            <div><span class="strip-label">BASE URL</span><code id="base-url">{{ base_url }}</code><button type="button" class="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button></div>
+            
+          </section>
+
+          <section class="doc-section" id="quickstart">
+            <div class="section-heading"><div><span class="section-overline">GET STARTED</span><h2>Integrate in three steps</h2><p>Everything you need to send your first webhook.</p></div></div>
+            <div class="steps">
+              <article class="step"><span class="step-number">01</span><div class="step-icon">◎</div><h3>Create an account</h3><p>We create your project automatically.</p><a href="/app/register/">Create your workspace <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">02</span><div class="step-icon">↗</div><h3>Add a destination</h3><p>Enter the URL where your app receives webhooks.</p><a href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">03</span><div class="step-icon">⌘</div><h3>Generate a key &amp; send</h3><p>Copy your API key, then send your first event with one request.</p><a href="/app/#keys">Get your key <span aria-hidden="true">→</span></a></article>
+            </div>
+          </section>
+
+          <section class="doc-section" id="authentication">
+            <div class="section-heading"><div><span class="section-overline">AUTHENTICATION</span><h2>One API key for your app</h2><p>Generate a project key in your dashboard and pass it with each request.</p></div></div>
+            <div class="info-card"><h3>Authorization header</h3><div class="inline-code">Authorization: Bearer $API_KEY</div><p class="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend only needs this key to send events.</p></div>
+          </section>
+
+          <section class="doc-section" id="webhook-security">
+            <div class="section-heading"><div><span class="section-overline">RELIABILITY</span><h2>Delivery &amp; security</h2><p>Every event is persisted before async delivery, with a signed request and audit trail.</p></div></div>
+            <div class="security-grid">
+              <div class="info-card"><span class="kicker">AUTHENTICITY</span><h3>Verify every payload</h3><p>Outbound requests include <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>.</p><div class="inline-code multi-line">v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)</div><p class="muted-caption">Use the exact raw request body and compare signatures in constant time. Check timestamp tolerance and deduplicate by webhook ID.</p></div>
+              <div class="info-card"><span class="kicker">RECOVERY</span><h3>Automatic backoff</h3><p>Network failures and transient HTTP responses are retried. The default retry schedule follows increasing delays:</p><div class="retry-pills"><span>30s</span><span>2m</span><span>10m</span><span>1h</span><span>6h</span><span>Failed</span></div><p class="muted-caption">Events are delivered at least once. Your receiver should be idempotent.</p></div>
+            </div>
+          </section>
+
+          <section class="doc-section reference" id="reference">
+            <div class="section-heading"><div><span class="section-overline">API REFERENCE</span><h2>The API reference</h2><p>Everything you need to integrate, manage, and troubleshoot.</p></div></div>
+            <div class="reference-toolbar">
+              <label class="search-box"><span aria-hidden="true">⌕</span><input id="endpoint-search" type="search" placeholder="Find an endpoint..." autocomplete="off" aria-label="Search API endpoints"><kbd>/</kbd></label>
+              <span class="endpoint-count" id="endpoint-count" aria-live="polite">{{ endpoints|length }} endpoints</span>
+            </div>
+            {% for group in groups %}
+              <div class="endpoint-group" id="{{ group.id }}" data-endpoint-group>
+                <div class="group-header"><div><h3>{{ group.title }}</h3><p>{{ group.subtitle }}</p></div><span class="group-rule"></span></div>
+                {% for endpoint in endpoints %}
+                  {% if endpoint.group == group.id %}
+                    <details class="endpoint-card" id="{{ endpoint.anchor }}" data-endpoint-card data-search="{{ endpoint.method }} {{ endpoint.path }} {{ endpoint.title }} {{ endpoint.description }}">
+                      <summary><span class="method method-{{ endpoint.method|lower }}">{{ endpoint.method }}</span><span class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
+                      <div class="endpoint-detail">
+                        <div class="endpoint-overview"><div><span class="tag">{{ endpoint.status }} response</span><h4>{{ endpoint.title }}</h4><p>{{ endpoint.description }}</p></div><div class="auth-badge">{% if endpoint.auth == "none" %}Public{% elif endpoint.auth == "control" %}Control token{% else %}Project key{% endif %}</div></div>
+                        <div class="endpoint-columns">
+                          <div>
+                            {% if endpoint.request_json %}<div class="code-header"><span>Request body</span></div><pre class="json-preview"><code>{{ endpoint.request_json }}</code></pre>{% else %}<div class="no-body">No JSON request body required.</div>{% endif %}
+                            <div class="code-header response-head"><span>Example response <b>{{ endpoint.status }}</b></span></div>
+                            <pre class="json-preview"><code>{{ endpoint.response_json }}</code></pre>
+                          </div>
+                          <div>
+                            <div class="snippet-head"><div class="snippet-tabs" role="group" aria-label="Code language"><button type="button" class="snippet-tab active" data-snippet-tab="curl" aria-pressed="true">cURL</button><button type="button" class="snippet-tab" data-snippet-tab="javascript" aria-pressed="false">JavaScript</button><button type="button" class="snippet-tab" data-snippet-tab="python" aria-pressed="false">Python</button></div><button type="button" class="mini-copy copy-snippet" data-copy-snippet>Copy</button></div>
+                            <pre class="snippet-preview" data-snippet="curl"><code>{{ endpoint.snippets.curl }}</code></pre>
+                            <pre class="snippet-preview" data-snippet="javascript" hidden><code>{{ endpoint.snippets.javascript }}</code></pre>
+                            <pre class="snippet-preview" data-snippet="python" hidden><code>{{ endpoint.snippets.python }}</code></pre>
+                            {% if endpoint.path == "/api/v1/events/" and endpoint.method == "POST" %}<p class="snippet-tip">Tip: identical idempotency keys and payloads return the original event with HTTP 200; conflicting data returns HTTP 409.</p>{% endif %}
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  {% endif %}
+                {% endfor %}
+              </div>
+            {% endfor %}
+            <p class="no-results" id="no-results" hidden>No matching endpoints. Try a different method, path, or keyword.</p>
+          </section>
+
+          <section class="doc-section" id="errors">
+            <div class="section-heading"><div><span class="section-overline">ERRORS</span><h2>Errors &amp; limits</h2><p>Predictable HTTP responses let your integration recover gracefully.</p></div></div>
+            <div class="error-table-wrap"><table class="error-table"><thead><tr><th>Status</th><th>Meaning</th><th>Action</th></tr></thead><tbody>
+              <tr><td><span class="status status-400">400</span></td><td>Invalid request or parameters</td><td>Correct the body, filter, or URL.</td></tr>
+              <tr><td><span class="status status-401">401</span></td><td>Invalid or expired credentials</td><td>Check your bearer token or API key.</td></tr>
+              <tr><td><span class="status status-403">403</span></td><td>Insufficient account permissions</td><td>Use an appropriately authorized role.</td></tr>
+              <tr><td><span class="status status-404">404</span></td><td>Unknown or inaccessible resource</td><td>Check the resource ID and project scope.</td></tr>
+              <tr><td><span class="status status-409">409</span></td><td>Idempotency conflict / non-replayable event</td><td>Use new idempotency data, or replay a terminal event.</td></tr>
+              <tr><td><span class="status status-429">429</span></td><td>Quota or rate limit exceeded</td><td>Wait for the limit to reset or review plan usage.</td></tr>
+            </tbody></table></div>
+            <p class="muted-caption">Event listings support <code>?status=delivered</code>, <code>?event_type=payment.completed</code>, and <code>?endpoint=UUID</code>. Endpoint and event lists are paginated.</p>
+          </section>
+
+          <footer class="page-footer"><span><strong>W.</strong> Webhook Reliability API</span><span>Built for dependable systems · {{ api_version }}</span><a href="#overview">Back to top ↑</a></footer>
+        </div>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

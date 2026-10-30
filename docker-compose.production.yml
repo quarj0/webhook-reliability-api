@@ -44,8 +44,10 @@ services:
         "--error-logfile",
         "-",
       ]
-    ports:
-      - "8000:8000"
+    # Coolify routes the domain to this container port over its Docker network.
+    # Do not publish a host port: other applications can use :8000 internally.
+    expose:
+      - "8000"
     depends_on:
       migrate:
         condition: service_completed_successfully

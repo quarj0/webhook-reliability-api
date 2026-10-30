@@ -1,0 +1,91 @@
+name: Deploy to Coolify
+
+# Deploy only after the entire CI workflow (tests and Docker build) passes.
+# A push alone never starts a production deployment from this workflow.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Prevent overlapping production deployment requests.
+concurrency:
+  group: coolify-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy verified main commit
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Confirm CI passed for the latest main commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          latest_sha="$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')"
+
+          if [[ "$latest_sha" != "$VERIFIED_SHA" ]]; then
+            echo "::notice::Skipping stale CI run; newer commits exist on main."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            echo "CI passed for the current main commit."
+          fi
+
+      - name: Validate Coolify deployment configuration
+        if: steps.verify.outputs.deploy == 'true'
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$COOLIFY_WEBHOOK" || -z "$COOLIFY_TOKEN" ]]; then
+            echo "::error::Set the COOLIFY_WEBHOOK and COOLIFY_TOKEN Actions secrets."
+            exit 1
+          fi
+
+          if [[ "$COOLIFY_WEBHOOK" != https://* ]]; then
+            echo "::error::COOLIFY_WEBHOOK must use a reachable HTTPS URL."
+            exit 1
+          fi
+
+          if [[ "$COOLIFY_WEBHOOK" != *"/api/v1/deploy?"* || "$COOLIFY_WEBHOOK" != *"uuid="* ]]; then
+            echo "::error::Use the application's authenticated deploy webhook (with uuid=)."
+            exit 1
+          fi
+
+      - name: Trigger Coolify production deployment
+        if: steps.verify.outputs.deploy == 'true'
+        env:
+          COOLIFY_WEBHOOK: ${{ secrets.COOLIFY_WEBHOOK }}
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          response="$(curl --fail --silent --show-error --request POST \
+            --connect-timeout 10 --max-time 90 --retry 2 --retry-delay 3 \
+            --header "Authorization: Bearer $COOLIFY_TOKEN" \
+            --header "Accept: application/json" \
+            "$COOLIFY_WEBHOOK")"
+
+          # A successful HTTP response must also confirm a deployment was queued.
+          if ! jq -e '.deployments | type == "array" and length > 0' <<< "$response" >/dev/null; then
+            echo "::error::Coolify did not confirm a queued deployment."
+            exit 1
+          fi
+
+          echo "Coolify accepted the deployment request. Check its deployment logs for health."

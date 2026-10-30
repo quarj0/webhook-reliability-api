@@ -1,0 +1,471 @@
+{
+  "version": "v1",
+  "groups": [
+    {
+      "id": "webhook",
+      "title": "Webhook API",
+      "subtitle": "Send events and inspect deliveries"
+    },
+    {
+      "id": "control",
+      "title": "Account API (advanced)",
+      "subtitle": "Automate workspace setup if needed"
+    }
+  ],
+  "endpoints": [
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/register/",
+      "title": "Register an account",
+      "description": "Create an account and initial project. Returns a control token for managing projects and keys.",
+      "auth": "none",
+      "body": {
+        "email": "dev@example.com",
+        "password": "choose-a-strong-password",
+        "account_name": "Acme",
+        "project_name": "Production"
+      },
+      "response": {
+        "token": "whrctl_••••",
+        "expires_at": "2026-11-29T00:00:00Z",
+        "user": {
+          "id": 1,
+          "email": "dev@example.com"
+        }
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/login/",
+      "title": "Sign in",
+      "description": "Exchange your account credentials for a new control token.",
+      "auth": "none",
+      "body": {
+        "email": "dev@example.com",
+        "password": "your-password"
+      },
+      "response": {
+        "token": "whrctl_••••",
+        "expires_at": "2026-11-29T00:00:00Z",
+        "user": {
+          "id": 1,
+          "email": "dev@example.com"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/logout/",
+      "title": "Sign out",
+      "description": "Revoke the current control token. Returns no response body.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/me/",
+      "title": "Your profile",
+      "description": "Retrieve the authenticated user and their account memberships.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "user": {
+          "id": 1,
+          "email": "dev@example.com"
+        },
+        "memberships": [
+          {
+            "account_name": "Acme",
+            "role": "owner"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/",
+      "title": "List projects",
+      "description": "List projects accessible to your account.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "PROJECT_UUID",
+          "name": "Production",
+          "role": "owner",
+          "monthly_event_quota": 1000
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/",
+      "title": "Create project",
+      "description": "Create an additional project within an account where you have admin access.",
+      "auth": "control",
+      "body": {
+        "account_id": "ACCOUNT_UUID",
+        "name": "Staging",
+        "slug": "staging"
+      },
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Staging",
+        "slug": "staging",
+        "role": "owner"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/",
+      "title": "Project details",
+      "description": "Read the project configuration and subscription summary.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "monthly_event_quota": 1000,
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/usage/",
+      "title": "Project usage history",
+      "description": "Get current usage, up to 12 months of history, and subscription details.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "current": {
+          "events_ingested": 125,
+          "event_quota": 1000
+        },
+        "history": [],
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/subscription/",
+      "title": "Subscription details",
+      "description": "Read the project's current subscription status.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "provider": "direct",
+        "plan_code": "free",
+        "status": "active"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "title": "List API keys",
+      "description": "List masked keys for a project. The raw secret is never returned again.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "KEY_UUID",
+          "name": "Production server",
+          "masked_key": "whrk_••••",
+          "is_active": true
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "title": "Issue API key",
+      "description": "Create a project-scoped key. Store the raw key securely: it is shown only at issuance.",
+      "auth": "control",
+      "body": {
+        "name": "Production server",
+        "expires_days": 90
+      },
+      "response": {
+        "api_key": {
+          "id": "KEY_UUID",
+          "name": "Production server"
+        },
+        "key": "whrk_••••"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v1/projects/{project_id}/api-keys/{key_id}/",
+      "title": "Revoke API key",
+      "description": "Immediately revoke a key. Revoked credentials cannot access the data API.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/project/",
+      "title": "Project",
+      "description": "Get the project associated with your project API key.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "slug": "production",
+        "monthly_event_quota": 1000
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/usage/",
+      "title": "Usage",
+      "description": "Return this month's event quota and delivery counters.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "period_start": "2026-10-01",
+        "events_ingested": 125,
+        "delivery_attempts": 142,
+        "events_delivered": 120,
+        "events_failed": 3,
+        "event_quota": 1000,
+        "events_remaining": 875
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/",
+      "title": "List endpoints",
+      "description": "List paginated delivery destinations for the current project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "ENDPOINT_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/",
+      "title": "Create endpoint",
+      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response.",
+      "auth": "project",
+      "body": {
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks"
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true,
+        "signing_secret": "SECRET_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Endpoint details",
+      "description": "Inspect one destination belonging to the authenticated project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "PATCH",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Update endpoint",
+      "description": "Change a destination's name, URL, or active status.",
+      "auth": "project",
+      "body": {
+        "name": "Updated receiver",
+        "is_active": true
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Updated receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/{id}/rotate-secret/",
+      "title": "Rotate signing secret",
+      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "ENDPOINT_UUID",
+        "signing_secret": "NEW_SECRET_SAVE_ONCE"
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/",
+      "title": "List events",
+      "description": "List paginated events. Filter by status, event_type, or endpoint UUID.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "EVENT_UUID",
+            "event_type": "payment.completed",
+            "status": "delivered",
+            "attempt_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/",
+      "title": "Send an event",
+      "description": "Persist and enqueue a signed webhook. Send an optional Idempotency-Key header to prevent duplicates.",
+      "auth": "project",
+      "body": {
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "payload": {
+          "payment_id": "pay_123",
+          "amount": 250,
+          "currency": "GHS"
+        }
+      },
+      "response": {
+        "id": "EVENT_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "status": "pending",
+        "attempt_count": 0,
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/{id}/",
+      "title": "Event details",
+      "description": "Retrieve an event with delivery attempts, errors, and timing information.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "EVENT_UUID",
+        "event_type": "payment.completed",
+        "status": "delivered",
+        "attempt_count": 1,
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "status_code": 200,
+            "duration_ms": 110
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/{id}/replay/",
+      "title": "Replay event",
+      "description": "Requeue a delivered or permanently failed event as a new event linked to its original.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "NEW_EVENT_UUID",
+        "replayed_from": "EVENT_UUID",
+        "status": "pending",
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/stats/",
+      "title": "Delivery statistics",
+      "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 100,
+          "delivered": 92,
+          "failed": 3,
+          "pending": 5,
+          "success_rate": 92
+        }
+      },
+      "status": 200
+    }
+  ]
+}
