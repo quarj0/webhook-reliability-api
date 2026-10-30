@@ -104,7 +104,10 @@
                       <option value="reference">Send by registered reference (multiple apps)</option>
                     </select>
                   </label>
-                  <p>Reference routing is useful when one provider account serves several applications. Your backend registers each event's reference before sending it to the provider.</p>
+                  <label><span>Reference field in sender's JSON (optional)</span>
+                    <input name="reference_path" maxlength="160" placeholder="data.reference or context.order_id">
+                  </label>
+                  <p>For a sender shared by several apps, register each reference from your backend before the sender creates the event. Choose the field where that sender puts its reference.</p>
                 </details>
                 <button class="action-button" type="submit">Connect source <span>→</span></button>
               </form>{% endif %}
