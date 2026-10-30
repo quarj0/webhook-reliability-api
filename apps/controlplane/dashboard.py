@@ -19,12 +19,12 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
-from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.exceptions import ValidationError
 
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer
 from apps.webhooks.tasks import deliver_event
-from apps.webhooks.usage import consume_event_quota, get_current_usage
+from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
 from .access import ROLE_LEVEL
 from .models import AccountMembership
@@ -318,9 +318,9 @@ def send_test_event(request):
                 transaction.on_commit(
                     lambda: deliver_event.delay(str(event.id)), robust=True
                 )
-        except APIException as exc:
+        except EventQuotaExceeded:
             return _render_console(
-                request, project, membership, projects, error=str(exc.detail)
+                request, project, membership, projects, error="Monthly event limit reached."
             )
         messages.success(request, "Test event queued. Check its delivery status below.")
         return redirect(f"/app/?project={project.id}#activity")
