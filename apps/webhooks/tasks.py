@@ -378,3 +378,4 @@ def prune_expired_terminal_events() -> None:
     from django.core.management import call_command
 
     call_command("prune_webhook_data")
+    call_command("prune_inbound_messages")
