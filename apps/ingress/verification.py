@@ -80,7 +80,10 @@ def parse_message(source: IncomingSource, headers, body: bytes):
     provider = source.provider
     if provider == IncomingSource.Provider.GITHUB:
         event_type = headers.get("x-github-event", "")
-        external_id = headers.get("x-github-delivery", "")
+        # GitHub's delivery ID header is not part of the signed body.
+        # Use the body digest as the deduplication key to prevent header
+        # rewriting from replaying the same signed payload.
+        external_id = None
     elif provider == IncomingSource.Provider.PAYSTACK:
         event_type = data.get("event")
         # Paystack has no universally unique delivery ID; stable raw-body hash
@@ -88,9 +91,9 @@ def parse_message(source: IncomingSource, headers, body: bytes):
         external_id = None
     else:
         event_type = data.get("type") or data.get("event_type")
+        # Custom X-Webhook-Id is also outside the signed HMAC payload.
+        # Only trust an ID inside the signed body (or its raw-body hash).
         external_id = data.get("id")
-        if provider == IncomingSource.Provider.CUSTOM:
-            external_id = headers.get("x-webhook-id") or external_id
 
     if not isinstance(event_type, str) or not (1 <= len(event_type) <= 160):
         raise InvalidPayload("A valid event type is required.")
