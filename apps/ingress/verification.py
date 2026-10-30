@@ -23,7 +23,7 @@ def _digest(secret: str, body: bytes, algorithm) -> str:
 
 def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
     """All checks operate on the unmodified request body and use constant-time comparison."""
-    secret = source.signing_secret
+    secret = source.get_signing_secret()
     provider = source.provider
     if provider == IncomingSource.Provider.PAYSTACK:
         supplied = headers.get("x-paystack-signature", "")
@@ -34,9 +34,17 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
         expected = "sha256=" + _digest(secret, body, hashlib.sha256)
         valid = hmac.compare_digest(expected, supplied)
     elif provider == IncomingSource.Provider.CUSTOM:
+        # Timestamp-bound authentication prevents indefinite reuse of captured bodies.
+        stamp = headers.get("x-webhook-timestamp", "")
+        try:
+            ts = int(stamp)
+        except (ValueError, TypeError):
+            ts = 0
         supplied = headers.get("x-webhook-signature", "")
-        expected = "sha256=" + _digest(secret, body, hashlib.sha256)
-        valid = hmac.compare_digest(expected, supplied)
+        expected = "sha256=" + _digest(
+            secret, stamp.encode("utf-8") + b"." + body, hashlib.sha256
+        )
+        valid = abs(time.time() - ts) <= 300 and hmac.compare_digest(expected, supplied)
     elif provider == IncomingSource.Provider.STRIPE:
         header = headers.get("stripe-signature", "")
         parts = [part.strip().split("=", 1) for part in header.split(",") if "=" in part]
@@ -79,7 +87,9 @@ def parse_message(source: IncomingSource, headers, body: bytes):
 
     provider = source.provider
     if provider == IncomingSource.Provider.GITHUB:
-        event_type = headers.get("x-github-event", "")
+        # X-GitHub-Event is not covered by GitHub's body signature.
+        # Use an authenticated static category; JSON selectors can refine routing.
+        event_type = "github.event"
         # GitHub's delivery ID header is not part of the signed body.
         # Use the body digest as the deduplication key to prevent header
         # rewriting from replaying the same signed payload.
