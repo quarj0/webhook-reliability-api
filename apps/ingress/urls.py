@@ -1,12 +1,12 @@
 from django.urls import path
 
 from .views import (
+    IngressStatsView,
     BindingDetailView,
     BindingListCreateView,
     MessageDetailView,
     MessageListView,
     MessageRedispatchView,
-    IngressStatsView,
     RouteDetailView,
     RouteListCreateView,
     SourceDetailView,
