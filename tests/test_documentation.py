@@ -66,6 +66,24 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Trusted reference")
         self.assertNotContains(response, "Swagger UI")
 
+    def test_provider_enum_names_match_model_choice_sets(self):
+        # The fail-on-warn schema check requires disambiguated provider choices.
+        from django.conf import settings
+        from apps.controlplane.models import ExternalConsumerIdentity, ProjectSubscription
+        from apps.ingress.models import IncomingSource
+
+        overrides = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
+        self.assertEqual(
+            overrides["IncomingSourceProviderEnum"], list(IncomingSource.Provider.choices)
+        )
+        self.assertEqual(
+            overrides["SubscriptionProviderEnum"], list(ProjectSubscription.Provider.choices)
+        )
+        self.assertEqual(
+            overrides["ExternalConsumerProviderEnum"],
+            list(ExternalConsumerIdentity.Provider.choices),
+        )
+
     def test_static_assets_are_discoverable(self):
         self.assertIsNotNone(finders.find("docs/docs.css"))
         self.assertIsNotNone(finders.find("docs/docs.js"))
