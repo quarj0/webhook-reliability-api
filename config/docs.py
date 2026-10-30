@@ -33,8 +33,6 @@ def _examples(endpoint, base_url):
         headers["Authorization"] = auth_header
     if body is not None:
         headers["Content-Type"] = "application/json"
-    if path == "/api/v1/events/" and method == "POST":
-        headers["Idempotency-Key"] = "order-123-payment-completed"
 
     curl = [f"curl -X {method} '{url}'"]
     for name, value in headers.items():
