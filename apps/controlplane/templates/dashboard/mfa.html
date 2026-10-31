@@ -1,37 +1,102 @@
 {% load static %}
-<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Account security — Webhook Reliability</title>
 <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
-<style>.auth-card .secret {font-family:monospace;padding:10px;word-break:break-all;
-background:#edf2f4;border-radius:8px}.auth-card input {width:100%;padding:12px;
-border:1px solid #97acb9;border-radius:9px;box-sizing:border-box;font:inherit}
-.auth-card .primary-action {margin-top:14px;width:100%}
-.auth-card code {overflow-wrap:anywhere}</style>
-</head><body class="auth-page"><a class="auth-brand" href="{% url 'docs' %}">
-<span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+<style>
+.auth-card .secret{font-family:monospace;padding:10px;word-break:break-all;
+background:#edf2f4;border-radius:8px}
+.auth-card input{width:100%;padding:12px;border:1px solid #97acb9;
+border-radius:9px;box-sizing:border-box;font:inherit}
+.auth-card .primary-action{margin-top:14px;width:100%}
+.auth-card code{overflow-wrap:anywhere}
+</style></head>
+<body class="auth-page">
+<a class="auth-brand" href="{% url 'docs' %}"><span class="auth-mark">
+W<span>.</span></span> Webhook Reliability</a>
 <main class="auth-layout"><section class="auth-intro">
-<div class="eyebrow">ACCOUNT PROTECTION</div><h1>Secure your workspace.</h1>
-<p>Protect API keys, webhook signing secrets and billing controls with an authenticator app.</p>
+<div class="eyebrow">ACCOUNT PROTECTION</div>
+<h1>Secure your workspace.</h1>
+<p>Protect signing secrets, billing and membership with a second factor.</p>
 </section><section class="auth-card"><div class="small-kicker">ACCOUNT SECURITY</div>
 <h2>{{ heading }}</h2>
-{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
-{% if recovery %}
-<p>Save these one-time recovery codes securely. They will not be displayed again.</p>
-<div class="secret">{% for code in recovery %}<div><code>{{ code }}</code></div>{% endfor %}</div>
-<p><a href="{% url 'console' %}">Continue to workspace →</a></p>
+{% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}
+{% if enrollment %}
+<p>Your authenticator setup and recovery codes will be displayed
+once after a secure confirmation. Save recovery codes offline.</p>
+<form id="mfa-csrf" method="post">{% csrf_token %}</form>
+<button id="generate" type="button" class="primary-action">Begin setup</button>
+<div id="enrollment" hidden>
+  <p>Enter this secret in your authenticator app, or copy the URI into it.</p>
+  <p class="secret"><code id="mfa-secret"></code></p>
+  <details><summary>Authenticator setup URI</summary>
+    <p class="secret"><code id="mfa-uri"></code></p>
+  </details>
+  <form id="confirm">
+    <label for="mfa-code">6-digit code from your authenticator</label>
+    <input type="text" id="mfa-code" name="code" inputmode="numeric"
+      minlength="6" maxlength="6" autocomplete="one-time-code" required>
+    <button type="submit" class="primary-action">Confirm MFA setup</button>
+  </form>
+</div>
+<div id="mfa-recovery" hidden>
+  <h3>Save your recovery codes now</h3>
+  <p>Each code works only once. They are not retrievable later.</p>
+  <pre class="secret" id="mfa-recovery-codes"></pre>
+  <a href="{% url 'console' %}">Continue to workspace →</a>
+</div>
+<p role="alert" aria-live="assertive" id="mfa-error"></p>
+<script>
+(() => {
+  const csrf = document.querySelector('#mfa-csrf [name=csrfmiddlewaretoken]').value;
+  const button = document.querySelector('#generate');
+  const panel = document.querySelector('#enrollment');
+  const recovery = document.querySelector('#mfa-recovery');
+  const error = document.querySelector('#mfa-error');
+  const form = document.querySelector('#confirm');
+  async function post(url, formData) {
+    const response = await fetch(url, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-CSRFToken': csrf }, body: formData || new FormData(),
+      cache: 'no-store',
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Verification failed.');
+    return data;
+  }
+  button.addEventListener('click', async () => {
+    button.disabled = true; error.textContent = '';
+    try {
+      const data = await post("{% url 'console-mfa-start' %}");
+      document.querySelector('#mfa-secret').textContent = data.secret;
+      document.querySelector('#mfa-uri').textContent = data.uri;
+      panel.hidden = false;
+    } catch (e) { error.textContent = e.message; button.disabled = false; }
+  });
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    const submit = form.querySelector('button');
+    submit.disabled = true;
+    try {
+      const data = await post(
+        "{% url 'console-mfa-confirm' %}", new FormData(form)
+      );
+      document.querySelector('#mfa-secret').textContent = '';
+      document.querySelector('#mfa-uri').textContent = '';
+      document.querySelector('#mfa-recovery-codes').textContent =
+        data.recovery_codes.join('\n');
+      panel.hidden = true; button.hidden = true; recovery.hidden = false;
+    } catch (e) { error.textContent = e.message; submit.disabled = false; }
+  });
+})();
+</script>
 {% else %}
-{% if secret %}
-<p>In an authenticator app, add this secret or use the setup URI:</p>
-<p class="secret"><code>{{ secret }}</code></p>
-<details><summary>Show authenticator setup URI</summary>
-<p class="secret"><code>{{ uri }}</code></p></details>
-{% endif %}
 <form method="post">{% csrf_token %}
-<label for="code">Authenticator code{% if not secret %} or recovery code{% endif %}</label>
-<input type="text" id="code" name="code" inputmode="numeric"
+<label for="code">Authenticator code or recovery code</label>
+<input type="text" id="code" name="code" inputmode="text"
 autocomplete="one-time-code" maxlength="32" required autofocus>
 <button class="primary-action" type="submit">Verify and continue →</button>
 </form>
-{% endif %}</section></main></body></html>
+{% endif %}
+</section></main></body></html>
