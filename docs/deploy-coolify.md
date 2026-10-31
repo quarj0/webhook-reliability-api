@@ -45,12 +45,16 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 
 | Variable | Meaning |
 | --- | --- |
-| `DJANGO_SECRET_KEY` | Unique, random value of at least 50 characters |
+| `DATABASE_URL` | Your existing Neon PostgreSQL URL, including credentials and TLS query options |
 | `DJANGO_ALLOWED_HOSTS` | Exact hostname serving this app, without scheme/port |
-| `POSTGRES_HOST` | Neon pooled hostname, e.g. `ep-...-pooler....neon.tech` |
-| `POSTGRES_DB` | Neon database name |
-| `POSTGRES_USER` | Neon database user |
-| `POSTGRES_PASSWORD` | Neon database password |
+| `DJANGO_SECRET_KEY` | Your existing Django secret, at least 50 characters |
+
+These are the **only three required Coolify variables**. Keep the existing
+Neon connection string and Django secret: changing them is not necessary.
+`DATABASE_URL` must use `postgres://` or `postgresql://` and must
+include a username, password, hostname and database name. Typical Neon
+strings include `?sslmode=require&channel_binding=require`.
+Do not paste this connection string into logs, a Git commit, or chat.
 
 Generate the application secret **locally**, not in chat or Git:
 
@@ -58,21 +62,18 @@ Generate the application secret **locally**, not in chat or Git:
 python -c 'import secrets;print(secrets.token_urlsafe(64))'
 ```
 
-Optional variables are already defaulted in the Compose file:
+All non-secret settings have defaults in `config/settings.py` or
+fixed values in `docker-compose.coolify.yml`. You do **not** need to add
+Postgres host/user/password fields, Redis URLs, worker concurrency, HSTS
+flags, or service feature flags to Coolify's environment form.
 
-```env
-POSTGRES_PORT=5432
-POSTGRES_SSLMODE=require
-WEBHOOK_API_RATE=600/min
-WEBHOOK_MAX_ATTEMPTS=6
-WEBHOOK_REQUEST_TIMEOUT_SECONDS=10
-WEBHOOK_DELIVERY_LEASE_SECONDS=60
-WEBHOOK_EVENT_RETENTION_DAYS=30
-WEBHOOK_RECONCILE_INTERVAL_SECONDS=60
-WEBHOOK_RECONCILE_BATCH_SIZE=500
-CELERY_WORKER_CONCURRENCY=100
-RAPIDAPI_ENABLED=0
-```
+The Compose configuration forces `DJANGO_DEBUG=0`, secure cookies and
+HTTPS, supplies the internal Redis connection addresses automatically,
+and disables optional inbound ingress and RapidAPI until separately
+configured. The database always uses `DATABASE_URL` and fails closed
+rather than falling back to SQLite. To enable inbound later, plan a
+separate security-reviewed deployment with its own encryption key and
+network-restricted egress proxy.
 
 Redis has a private Docker network connection and persistent `redis_data`
 volume; the stack uses separate logical Redis DBs for broker, result backend
@@ -89,7 +90,7 @@ The initial deployment should use direct control-plane API keys.
   `DJANGO_TRUST_PROXY_SSL_HEADER=1` is set.
 - HSTS is initially only one hour and does not include subdomains/preload.
   Increase HSTS only when the final domain has been verified.
-- Neon credentials remain in Coolify; never commit `.env.production`.
+- Neon URL and Django secret remain in Coolify; never commit them.
 - For production security, restrict outbound egress with a firewall/egress
   proxy (especially link-local/metadata and private network ranges). The
   application's DNS/URL checks **do not eliminate DNS-rebinding SSRF**.
