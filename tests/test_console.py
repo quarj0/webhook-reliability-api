@@ -8,7 +8,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from apps.controlplane.models import AccountMembership, ProjectSubscription
-from apps.webhooks.models import APIKey, Account, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 User = get_user_model()
 
