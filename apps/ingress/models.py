@@ -303,8 +303,12 @@ class EndpointDeliveryContract(models.Model):
 
     def set_credential(self, value):
         # Never inspect a caller-supplied prefix; always encrypt new credentials.
-        if not isinstance(value, str) or not 1 <= len(value) <= 512:
-            raise ValueError("Credential must be between 1 and 512 characters.")
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= 512
+            or any(not 33 <= ord(character) <= 126 for character in value)
+        ):
+            raise ValueError("Credential must be 1 to 512 visible ASCII characters.")
         self.credential_ciphertext = encrypt_secret(value, self.endpoint_id)
 
     def get_credential(self):
