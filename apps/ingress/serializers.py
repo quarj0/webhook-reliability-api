@@ -4,7 +4,15 @@ from rest_framework import serializers
 
 from apps.webhooks.models import Endpoint
 
-from .models import EventRoute, IncomingMessage, IncomingSource, ReferenceBinding, new_source_secret
+from .delivery_contracts import InvalidDeliveryContract, validate_field_map
+from .models import (
+    EndpointDeliveryContract,
+    EventRoute,
+    IncomingMessage,
+    IncomingSource,
+    ReferenceBinding,
+    new_source_secret,
+)
 from .verification import valid_event_pattern, valid_match_path
 
 
@@ -177,3 +185,70 @@ class IngressStatsSerializer(serializers.Serializer):
     unrouted = serializers.IntegerField()
     outbound_deliveries = serializers.IntegerField()
     delivery_statuses = IngressStatusCountsSerializer()
+
+
+class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
+    credential = serializers.CharField(
+        required=False, write_only=True, trim_whitespace=False, allow_blank=True, max_length=512
+    )
+    credential_configured = serializers.SerializerMethodField()
+
+    class Meta:
+        model = EndpointDeliveryContract
+        fields = [
+            "endpoint", "payload_format", "field_map", "auth_mode",
+            "credential", "credential_configured", "updated_at",
+        ]
+        read_only_fields = ["endpoint", "credential_configured", "updated_at"]
+
+    def get_credential_configured(self, obj):
+        return bool(obj.credential_ciphertext)
+
+    def validate_field_map(self, value):
+        if not value:
+            return {}
+        try:
+            return validate_field_map(value)
+        except InvalidDeliveryContract as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate(self, attrs):
+        mode = attrs.get(
+            "payload_format", getattr(self.instance, "payload_format", "envelope")
+        )
+        mapping = attrs.get("field_map", getattr(self.instance, "field_map", {}))
+        if mode == EndpointDeliveryContract.Format.MAPPED and not mapping:
+            raise serializers.ValidationError({"field_map": "Provide a JSON field map."})
+        auth = attrs.get(
+            "auth_mode", getattr(self.instance, "auth_mode", "signed")
+        )
+        current = bool(
+            self.instance and self.instance.credential_ciphertext
+        )
+        credential = attrs.get("credential", "")
+        if auth != EndpointDeliveryContract.Authentication.SIGNED and not (
+            credential or current
+        ):
+            raise serializers.ValidationError(
+                {"credential": "Provide the destination's authentication token."}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        credential = validated_data.pop("credential", "")
+        contract = EndpointDeliveryContract(**validated_data)
+        if contract.auth_mode != EndpointDeliveryContract.Authentication.SIGNED:
+            contract.set_credential(credential)
+        contract.save()
+        return contract
+
+    def update(self, instance, validated_data):
+        credential = validated_data.pop("credential", None)
+        for field, value in validated_data.items():
+            setattr(instance, field, value)
+        if instance.auth_mode == EndpointDeliveryContract.Authentication.SIGNED:
+            instance.credential_ciphertext = ""
+        elif credential:
+            instance.set_credential(credential)
+        instance.save()
+        return instance
