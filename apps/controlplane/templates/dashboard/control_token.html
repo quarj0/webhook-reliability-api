@@ -1,23 +1,30 @@
-{% load static %}
-<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Control API token — Hookstride</title>
-<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
-<style>main{max-width:650px;margin:40px auto;padding:20px}
-code{word-break:break-all;background:#eef4f6;padding:12px;display:block}
-button{padding:12px;border-radius:8px;border:0}</style></head><body>
-<main><a href="{% url 'console' %}">← Dashboard</a>
-<h1>Control API access</h1>
-<p>Issue a management token after completing MFA. Store it securely; it will
-not be displayed again after this page.</p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}
-<form method="post" id="token-form">{% csrf_token %}
-<button type="submit" id="create-token">Generate new management token</button>
+{% extends "dashboard/workspace_shell.html" %}
+{% block title %}Control API access{% endblock %}
+{% block content %}
+<header class="workspace-heading"><div><a class="workspace-back" href="{% url 'console' %}">← Overview</a>
+<p class="kicker">SECURITY &amp; INTEGRATIONS</p><h1>Control API access</h1>
+<p>Use a management token to automate project administration securely.</p></div>
+<span class="workspace-badge">MFA protected</span></header>
+<section class="workspace-card" style="max-width:790px">
+<div class="workspace-card-head"><div><h2>Generate a management token</h2>
+<p>Only use this token in a trusted backend or secrets manager.</p></div></div>
+<div class="workspace-note">Each token is shown only once. You must complete MFA in this browser session before generating one. Never put it in client-side code.</div>
+{% if error %}<p class="inline-error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" id="token-form" action="{% url 'console-control-token' %}">
+{% csrf_token %}<div class="workspace-actions"><button type="submit" id="create-token" class="workspace-button">Generate management token →</button></div>
 </form>
-<p id="token-error" role="alert" aria-live="assertive"></p>
-<section id="token-display" hidden>
-<p>Copy this one-time token now:</p><code id="token-output"></code>
+<p id="token-error" class="inline-error" role="alert" aria-live="assertive" hidden></p>
+<section id="token-display" hidden aria-label="One-time management token">
+<h3>Your new token</h3><p>Copy this secret now. You cannot view it again.</p>
+<code class="workspace-secret" id="token-output"></code>
+<div class="workspace-actions"><button type="button" class="workspace-button" data-copy="token-output">Copy token</button>
+<a class="workspace-button workspace-button-alt" href="{% url 'console' %}">Done →</a></div></section>
 </section>
+<section class="workspace-card" style="max-width:790px">
+<h2>Security guidance</h2><p>Keep your management token in a backend secret store, rotate it when team access changes, and avoid using management credentials in frontend applications.</p>
+<a class="workspace-back" href="{% url 'docs' %}">Read API documentation →</a></section>
+{% endblock %}
+{% block scripts %}
 <script>
 (() => {
   const form = document.querySelector('#token-form');
@@ -25,22 +32,20 @@ not be displayed again after this page.</p>
   form.addEventListener('submit', async (event) => {
     event.preventDefault(); button.disabled = true;
     const csrf = form.querySelector('[name=csrfmiddlewaretoken]').value;
+    const error = document.querySelector('#token-error');
+    error.hidden = true;
     try {
-      const res = await fetch("{% url 'console-control-token' %}", {
+      const res = await fetch(form.action, {
         method: 'POST', credentials: 'same-origin',
-        headers: { 'X-CSRFToken': csrf }, body: new FormData(form),
-        cache: 'no-store',
+        headers: {'X-CSRFToken': csrf}, body: new FormData(form), cache: 'no-store',
       });
       if (!res.ok) throw new Error('Could not issue a management token.');
-      const json = await res.json();
-      document.querySelector('#token-output').textContent = json.token;
+      const data = await res.json();
+      document.querySelector('#token-output').textContent = data.token;
       document.querySelector('#token-display').hidden = false;
       form.hidden = true;
-    } catch (err) {
-      document.querySelector('#token-error').textContent = err.message;
-      button.disabled = false;
-    }
+    } catch (err) { error.textContent = err.message; error.hidden = false; button.disabled = false; }
   });
 })();
 </script>
-</main></body></html>
+{% endblock %}
