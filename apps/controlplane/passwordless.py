@@ -179,7 +179,8 @@ def verified_user(*, email, workspace_name="", google_subject=None, google_name=
         user = User(username=email, email=email, is_active=True)
         user.set_unusable_password()
         try:
-            user.save()
+            with transaction.atomic():
+                user.save()
         except IntegrityError:
             user = User.objects.get(username__iexact=email)
         if not AccountMembership.objects.filter(user=user).exists():
