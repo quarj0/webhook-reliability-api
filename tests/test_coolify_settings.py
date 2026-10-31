@@ -147,6 +147,49 @@ class OptionalEnvironmentTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_nonsecret_security_defaults_come_from_django_settings(self):
+        environment = os.environ.copy()
+        for name in (
+            "DJANGO_TRUST_PROXY_SSL_HEADER",
+            "DJANGO_SECURE_SSL_REDIRECT",
+            "DJANGO_SESSION_COOKIE_SECURE",
+            "DJANGO_CSRF_COOKIE_SECURE",
+            "DJANGO_SECURE_HSTS_SECONDS",
+            "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS",
+            "DJANGO_SECURE_HSTS_PRELOAD",
+        ):
+            environment.pop(name, None)
+        environment.update({
+            "PYTHON_DOTENV_DISABLED": "1",
+            "DJANGO_DEBUG": "0",
+            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": (
+                "postgresql://user:password@db.example.com/webhooks"
+                "?sslmode=require"
+            ),
+        })
+        code = (
+            "from config import settings as s; "
+            "assert s.SECURE_PROXY_SSL_HEADER == "
+            "('HTTP_X_FORWARDED_PROTO', 'https'); "
+            "assert s.SECURE_SSL_REDIRECT; "
+            "assert s.SESSION_COOKIE_SECURE; "
+            "assert s.CSRF_COOKIE_SECURE; "
+            "assert s.SECURE_HSTS_SECONDS == 3600; "
+            "assert not s.SECURE_HSTS_INCLUDE_SUBDOMAINS; "
+            "assert not s.SECURE_HSTS_PRELOAD"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_production_settings_import_with_blank_optional_values(self):
         environment = os.environ.copy()
         environment.update({

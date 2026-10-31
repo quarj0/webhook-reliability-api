@@ -86,12 +86,10 @@ Postgres host/user/password fields, Redis URLs, worker concurrency, HSTS
 flags, or service feature flags to Coolify's environment form.
 
 Compose selects production mode (`DJANGO_DEBUG=0`) and supplies the internal
-service environment; Django's `config/settings.py` owns the HTTPS redirect
-policy (on in production, off in local DEBUG mode). Secure cookies are retained
-in the Coolify service configuration. Internal Redis connection addresses
-are provided automatically,
-and disables optional inbound ingress and RapidAPI until separately
-configured. The database always uses `DATABASE_URL` and fails closed
+service environment. Django's `config/settings.py` owns HTTPS redirect,
+secure cookies, proxy-header trust, and HSTS defaults. Internal Redis
+connection addresses are provided automatically. Optional inbound ingress
+and RapidAPI remain disabled until separately configured. The database always uses `DATABASE_URL` and fails closed
 rather than falling back to SQLite. To enable inbound later, plan a
 separate security-reviewed deployment with its own encryption key and
 network-restricted egress proxy.
@@ -106,9 +104,11 @@ The initial deployment should use direct control-plane API keys.
 
 **Settings safety:**
 
-- The stack forces `DJANGO_DEBUG=0`, secure cookies and HTTPS routing.
-- Coolify's reverse proxy must set `X-Forwarded-Proto` correctly, because
-  `DJANGO_TRUST_PROXY_SSL_HEADER=1` is set.
+- Compose forces `DJANGO_DEBUG=0`; Django settings enable secure cookies
+  and HTTPS redirects in production.
+- Coolify's trusted reverse proxy must set `X-Forwarded-Proto` correctly;
+  Django enables proxy-header trust by default in production. Deployments
+  without a trusted proxy must explicitly disable this setting.
 - HSTS is initially only one hour and does not include subdomains/preload.
   Increase HSTS only when the final domain has been verified.
 - Neon URL and Django secret remain in Coolify; never commit them.

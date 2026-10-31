@@ -13,13 +13,7 @@ x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
-  DJANGO_TRUST_PROXY_SSL_HEADER: "1"
-  # Django's production settings enable HTTPS redirects by default.
-  DJANGO_SESSION_COOKIE_SECURE: "1"
-  DJANGO_CSRF_COOKIE_SECURE: "1"
-  DJANGO_SECURE_HSTS_SECONDS: "3600"
-  DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "0"
-  DJANGO_SECURE_HSTS_PRELOAD: "0"
+  # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback
   # supplies the application default even when the variable is present but blank.

@@ -406,13 +406,17 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
+# Hookstride is served behind Coolify's trusted HTTPS reverse proxy in production.
+# Non-secret security defaults belong here; Compose selects DEBUG mode only.
+# For a non-proxied production deployment explicitly disable proxy-header trust.
+if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER", default=not DEBUG):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# Hookstride's public origin uses trusted HTTPS. Only DEBUG mode defaults to HTTP.
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", default=not DEBUG)
-SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
-CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
-SECURE_HSTS_SECONDS = env_optional_int("DJANGO_SECURE_HSTS_SECONDS", 0)
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE", default=not DEBUG)
+CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE", default=not DEBUG)
+SECURE_HSTS_SECONDS = env_optional_int(
+    "DJANGO_SECURE_HSTS_SECONDS", 3600 if not DEBUG else 0
+)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
 SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD")
 
