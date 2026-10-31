@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 def _plan_catalog():
     try:
-        plans = json.loads(os.getenv("BILLING_PLANS_JSON", "{}"))
+        plans = json.loads(os.getenv("BILLING_PLANS_JSON", "").strip() or "{}")
     except json.JSONDecodeError:
         raise ValueError("Invalid billing plan configuration.") from None
     if not isinstance(plans, dict):
