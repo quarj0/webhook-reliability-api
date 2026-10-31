@@ -255,6 +255,7 @@ urlpatterns = [
               <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
               <button type="button" class="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI / Python receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-fastapi">import hashlib
 import hmac
+import json
 import os
 import time
 import uuid
@@ -281,8 +282,14 @@ async def hookstride_receiver(request: Request):
     ).hexdigest()
     if not hmac.compare_digest(signature, "v1=" + digest):
         raise HTTPException(status_code=401, detail="Invalid signature")
-    # TODO: validate JSON, durably store event_id as UNIQUE,
-    # and process pending receipts with your worker.
+    try:
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict) or envelope.get("id") != event_id:
+            raise ValueError("Webhook ID does not match signed payload")
+    except (ValueError, UnicodeError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid event body")
+    # TODO: durably store envelope["id"] as UNIQUE before returning 2xx,
+    # and process pending receipts idempotently with your worker.
     return {"received": True}</code></pre>
             </details>
             <details class="guide-framework"><summary>Express / Node.js receiver example</summary>
@@ -309,8 +316,18 @@ app.post("/webhooks/hookstride",
     if (actual.length !== correct.length ||
         !timingSafeEqual(actual, correct)) return res.sendStatus(401);
 
-    // TODO: validate JSON and durably store eventId with a
-    // unique constraint before acknowledging; process in a worker.
+    let envelope;
+    try {
+      envelope = JSON.parse(req.body.toString("utf8"));
+    } catch {
+      return res.sendStatus(400);
+    }
+    if (!envelope || typeof envelope !== "object" ||
+        Array.isArray(envelope) || envelope.id !== eventId) {
+      return res.sendStatus(400);
+    }
+    // TODO: durably store envelope.id with a unique constraint
+    // before returning 2xx; process with an idempotent worker.
     return res.status(200).json({ received: true });
   }
 );</code></pre>
@@ -335,16 +352,21 @@ $expected = 'v1=' . hash_hmac(
 );
 if (!hash_equals($expected, $provided)) abort(401);
 
-// TODO: validate, durably store unique eventId,
+$envelope = json_decode($raw, true);
+if (!is_array($envelope) || !isset($envelope['id']) ||
+    !is_string($envelope['id']) || $envelope['id'] !== $eventId) {
+    abort(400);
+}
+// TODO: durably store $envelope['id'] as UNIQUE before returning 2xx,
 // and process with a queued, idempotent job.
 return response()->json(['received' => true]);</code></pre>
             </details>
 
             <div class="guide-grid">
               <div class="info-card"><span class="kicker">SECURITY</span><h3>Verify the exact bytes</h3><p>Hookstride signs <code>timestamp + "." + raw_request_body</code> using HMAC-SHA256 and a destination-specific secret. Validate the timestamp, compare signatures in constant time, and keep the original raw body until verification is complete.</p></div>
-              <div class="info-card"><span class="kicker">RELIABILITY</span><h3>Handle duplicate delivery</h3><p>Hookstride intentionally delivers at least once. Make the webhook ID unique in your database and ensure downstream side effects are idempotent. Return 2xx only when the event has been safely accepted.</p></div>
+              <div class="info-card"><span class="kicker">RELIABILITY</span><h3>Handle duplicate delivery</h3><p>Hookstride intentionally delivers at least once. Check that the ID in the verified, signed JSON body matches <code>X-Webhook-Id</code>. Make that verified ID unique in your database and ensure downstream side effects are idempotent. Return 2xx only when the event has been safely accepted.</p></div>
             </div>
-            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, store and deduplicate by <code>X-Webhook-Id</code>, safely process, then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
+            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, check that the signed JSON <code>id</code> matches <code>X-Webhook-Id</code>, deduplicate by the verified JSON ID, safely process, then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
           </section>
 
           <section class="doc-section" id="authentication">
