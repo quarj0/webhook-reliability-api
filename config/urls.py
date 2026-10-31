@@ -39,6 +39,8 @@ urlpatterns = [
     path("app/projects/create/", dashboard.create_project, name="console-create-project"),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
+    path("app/keys/rotate/", dashboard.rotate_key, name="console-rotate-key"),
+    path("app/keys/delete/", dashboard.delete_key, name="console-delete-key"),
     path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
     path("app/destinations/delivery/", dashboard.configure_destination_delivery,
          name="console-destination-delivery"),
