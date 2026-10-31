@@ -18,6 +18,8 @@ urlpatterns = [
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
     path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
+    path("app/destinations/delivery/", dashboard.configure_destination_delivery,
+         name="console-destination-delivery"),
     path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
     path("app/sources/create/", dashboard.create_incoming_source, name="console-source-create"),
     path("app/routes/create/", dashboard.create_incoming_route, name="console-route-create"),
