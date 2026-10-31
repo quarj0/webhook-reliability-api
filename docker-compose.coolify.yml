@@ -25,6 +25,13 @@ x-app-env: &app-env
   # Coolify may create optional variables with empty values. The :- fallback
   # supplies the application default even when the variable is present but blank.
   WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
+  # Optional integrations. Secrets are supplied via Coolify, never committed.
+  RESEND_API_KEY: "${RESEND_API_KEY:-}"
+  AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
+  GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+  GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+  PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
+  BILLING_PLANS_JSON: '${BILLING_PLANS_JSON:-{}}'
   # Keep inbound disabled until its encryption key and egress controls exist.
   WEBHOOK_INGRESS_ENABLED: "0"
   RAPIDAPI_ENABLED: "0"
