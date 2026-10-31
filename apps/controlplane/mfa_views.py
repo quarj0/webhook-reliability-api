@@ -44,9 +44,12 @@ def mfa_challenge(request):
         return _page(request, heading="Complete two-step verification", form=form)
     try:
         require_secure_transport(request)
-        if not cache.add(f"mfa:challenge:{user.pk}", "1", timeout=2):
-            raise ValidationError("Please try again shortly.")
+        attempt_key = f"mfa:attempts:{user.pk}"
+        if not cache.add(attempt_key, 1, timeout=900):
+            if cache.incr(attempt_key) > 5:
+                raise ValidationError("Too many failed attempts. Try again later.")
         check_code(user, form.cleaned_data["code"])
+        cache.delete(attempt_key)
         request.session.pop("auth_mfa_pending_id", None)
         request.session.pop("auth_mfa_pending_at", None)
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
