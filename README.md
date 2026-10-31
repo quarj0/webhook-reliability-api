@@ -426,16 +426,21 @@ For high-security production deployment, outbound webhook traffic should additio
 
 ## Coolify readiness and maintenance
 
-The additional `docker-compose.coolify.yml` is an alternative **Git-based
-Docker Compose** configuration using Coolify environment variables directly
-instead of a checked-in `.env.production` file. It runs the API, one-shot
-migrations, a gevent worker, a single Beat scheduler and private persistent
-Redis. It does **not** publish port 8000 on the host.
+`/docker-compose.coolify.yml` is the **only production Docker Compose file**
+for Git-based Coolify deployment. It reads required secrets from Coolify's
+Environment Variables, forces `DJANGO_DEBUG=0`, and refuses to boot without
+the PostgreSQL connection settings. It runs the API, one-shot migrations,
+a gevent worker, one Beat scheduler and private persistent Redis. It does not
+publish port 8000 on the host.
 
-**Existing Coolify applications can continue using
-`/docker-compose.production.yml`**. Do not switch the Compose location
-during a running release unless you intend to reconfigure the stack and its
-secrets/volumes. Follow `docs/deploy-coolify.md` to use the alternative.
+**Existing Coolify deployment:** If the Compose file location is still
+`/docker-compose.production.yml`, change it to
+`/docker-compose.coolify.yml` **before redeploying**. Keep the same Coolify
+resource/project, existing Neon database credentials and `redis_data`
+volume; never delete volumes or create a new database to fix this. Ensure
+`DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `POSTGRES_HOST`,
+`POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` are present
+in Coolify's Environment Variables. See `docs/deploy-coolify.md`.
 
 The service also exposes `GET /status/` to report DB/cache readiness plus
 the Beat-to-worker heartbeat (60-second task interval, 180-second freshness
@@ -499,7 +504,7 @@ Only enable proxy SSL trust when the application is actually behind a trusted re
 
 ### Coolify Docker Compose networking
 
-For manual deployment, use `/docker-compose.production.yml` and choose
+For deployment in Coolify, select `/docker-compose.coolify.yml` and choose
 **Docker Compose** for the build pack. Add your application's public domain
 under **Domains** for the `api` service, with **internal port 8000**.
 Coolify's proxy handles external HTTPS traffic and forwards it to the API's
