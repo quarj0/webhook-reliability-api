@@ -145,6 +145,37 @@ class Migration(migrations.Migration):
             ],
         ),
         migrations.CreateModel(
+            name="WorkspaceAuditEvent",
+            fields=[
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4,
+                    editable=False, serialize=False,
+                )),
+                ("action", models.CharField(max_length=80)),
+                ("subject", models.CharField(max_length=255, blank=True)),
+                ("metadata", models.JSONField(default=dict)),
+                ("created_at", models.DateTimeField(auto_now_add=True)),
+                ("account", models.ForeignKey(
+                    to="webhooks.account", related_name="security_events",
+                    on_delete=django.db.models.deletion.PROTECT,
+                )),
+                ("actor", models.ForeignKey(
+                    to=settings.AUTH_USER_MODEL,
+                    related_name="webhook_security_events",
+                    on_delete=django.db.models.deletion.SET_NULL,
+                    null=True, blank=True,
+                )),
+            ],
+            options={
+                "indexes": [
+                    models.Index(
+                        fields=["account", "-created_at"],
+                        name="ctl_workspace_audit_recent",
+                    ),
+                ],
+            },
+        ),
+        migrations.CreateModel(
             name="BillingRecord",
             fields=[
                 ("id", models.UUIDField(
