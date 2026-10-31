@@ -237,9 +237,8 @@ def control_token(request):
             "token": "", "error": "",
         })
     from .views import _issue_control_token
-    record, secret = _issue_control_token(
+    _, secret = _issue_control_token(
         request.user, name="Dashboard generated token", mfa_verified=True
     )
-    return render(request, "dashboard/control_token.html", {
-        "token": secret, "error": "",
-    })
+    from django.http import JsonResponse
+    return JsonResponse({"token": secret})
