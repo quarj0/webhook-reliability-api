@@ -35,7 +35,7 @@ def parse_postgres_url(
             options.setdefault("sslmode", "require")
             if options["sslmode"] not in {"require", "verify-ca", "verify-full"}:
                 raise ValueError("production database must require SSL")
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, UnicodeError):
         raise ImproperlyConfigured(
             "DATABASE_URL must be a valid PostgreSQL URL with credentials, "
             "hostname and database name; production requires TLS."
