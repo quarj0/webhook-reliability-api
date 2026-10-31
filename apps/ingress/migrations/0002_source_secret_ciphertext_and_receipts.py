@@ -10,9 +10,21 @@ def encrypt_legacy_source_credentials(apps, schema_editor):
     from apps.ingress.secrets import PREFIX, encrypt_secret
 
     for source in Source.objects.all().iterator(chunk_size=500):
-        if source.signing_secret and not source.signing_secret.startswith(PREFIX):
-            ciphertext = encrypt_secret(source.signing_secret, source.pk)
-            Source.objects.filter(pk=source.pk).update(signing_secret=ciphertext)
+        if not source.signing_secret:
+            continue
+        # A legacy plaintext credential might itself start with "enc:v1:".
+        # Only authenticated decryption proves it was actually encrypted.
+        if source.signing_secret.startswith(PREFIX):
+            from apps.ingress.secrets import decrypt_secret
+
+            try:
+                decrypt_secret(source.signing_secret, source.pk)
+            except ValueError:
+                pass
+            else:
+                continue
+        ciphertext = encrypt_secret(source.signing_secret, source.pk)
+        Source.objects.filter(pk=source.pk).update(signing_secret=ciphertext)
 
 
 def backfill_incoming_replay_receipts(apps, schema_editor):
