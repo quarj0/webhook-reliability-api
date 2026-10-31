@@ -58,10 +58,14 @@ class DatabaseUrlTests(SimpleTestCase):
             Path(__file__).resolve().parent.parent / "docker-compose.coolify.yml"
         ).read_text()
         placeholders = set(re.findall(r"\$\{([^}]+)\}", compose))
+        required = {item for item in placeholders if item.endswith(":?")}
         self.assertEqual(
-            placeholders,
+            required,
             {"DATABASE_URL:?", "DJANGO_ALLOWED_HOSTS:?", "DJANGO_SECRET_KEY:?"},
         )
+        # A fallback placeholder is optional: it does not require users to
+        # add another Coolify variable to deploy successfully.
+        self.assertEqual(placeholders - required, {"WEBHOOK_MAX_ATTEMPTS:-6"})
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn('WEBHOOK_INGRESS_ENABLED: "0"', compose)
 
