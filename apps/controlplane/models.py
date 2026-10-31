@@ -115,6 +115,7 @@ class ProjectSubscription(models.Model):
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
         RAPIDAPI = "rapidapi", "RapidAPI"
+        JOJAPI = "jojapi", "JoJ API"
         MANUAL = "manual", "Manual"
 
     class Status(models.TextChoices):
@@ -303,6 +304,7 @@ class BillingRecord(models.Model):
     )
     provider = models.CharField(max_length=20, choices=Provider.choices)
     external_id = models.CharField(max_length=255)
+    plan_code = models.CharField(max_length=80, blank=True)
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
     status = models.CharField(max_length=20, choices=Status.choices)
