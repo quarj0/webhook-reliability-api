@@ -208,7 +208,7 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
             )
         return value
 
-    def get_credential_configured(self, obj):
+    def get_credential_configured(self, obj: EndpointDeliveryContract) -> bool:
         return bool(obj.credential_ciphertext)
 
     def validate_field_map(self, value):
