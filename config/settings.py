@@ -6,6 +6,8 @@ from pathlib import Path
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
+from .db_url import parse_postgres_url
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
@@ -103,29 +105,22 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-if not DEBUG:
-    required_postgres_settings = [
-        "POSTGRES_HOST",
-        "POSTGRES_DB",
-        "POSTGRES_USER",
-        "POSTGRES_PASSWORD",
-    ]
-    missing_postgres_settings = [
-        name for name in required_postgres_settings if not os.getenv(name)
-    ]
-    if missing_postgres_settings:
-        raise ImproperlyConfigured(
-            "Missing required production PostgreSQL settings: "
-            + ", ".join(missing_postgres_settings)
+# DATABASE_URL is the only database credential needed in Coolify. Keep the
+# legacy POSTGRES_* configuration for local development only.
+database_url = os.getenv("DATABASE_URL", "").strip()
+postgres_host = os.getenv("POSTGRES_HOST", "").strip()
+if database_url:
+    DATABASES = {
+        "default": parse_postgres_url(
+            database_url,
+            conn_max_age=int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
+            require_ssl=not DEBUG,
         )
-
-postgres_host = os.getenv("POSTGRES_HOST")
-if postgres_host:
-    postgres_options = {}
-    postgres_sslmode = os.getenv("POSTGRES_SSLMODE")
-    if postgres_sslmode:
-        postgres_options["sslmode"] = postgres_sslmode
-
+    }
+elif DEBUG and postgres_host:
+    local_options = {}
+    if os.getenv("POSTGRES_SSLMODE"):
+        local_options["sslmode"] = os.environ["POSTGRES_SSLMODE"]
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -135,7 +130,7 @@ if postgres_host:
             "HOST": postgres_host,
             "PORT": os.getenv("POSTGRES_PORT", "5432"),
             "CONN_MAX_AGE": int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
-            "OPTIONS": postgres_options,
+            "OPTIONS": local_options,
         }
     }
 elif DEBUG:
@@ -146,9 +141,15 @@ elif DEBUG:
         }
     }
 else:
-    raise ImproperlyConfigured("POSTGRES_HOST is required when DJANGO_DEBUG=0.")
+    raise ImproperlyConfigured(
+        "DATABASE_URL is required in production; refusing to fall back to SQLite."
+    )
 
-CACHE_URL = os.getenv("CACHE_URL")
+# Production Compose provides a private Redis service on its own network.
+# Nonsecret Redis connection addresses are defaults, not Coolify secrets.
+CACHE_URL = os.getenv("CACHE_URL") or (
+    "redis://redis:6379/2" if not DEBUG else ""
+)
 if CACHE_URL:
     CACHES = {
         "default": {
@@ -156,15 +157,13 @@ if CACHE_URL:
             "LOCATION": CACHE_URL,
         }
     }
-elif DEBUG:
+else:
     CACHES = {
         "default": {
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "webhook-reliability-api",
         }
     }
-else:
-    raise ImproperlyConfigured("CACHE_URL is required when DJANGO_DEBUG=0.")
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -252,18 +251,11 @@ SPECTACULAR_SETTINGS = {
     },
 }
 
-broker_url = os.getenv("CELERY_BROKER_URL")
-result_backend = os.getenv("CELERY_RESULT_BACKEND")
-if DEBUG:
-    CELERY_BROKER_URL = broker_url or "redis://localhost:6379/0"
-    CELERY_RESULT_BACKEND = result_backend or "redis://localhost:6379/1"
-else:
-    if not broker_url:
-        raise ImproperlyConfigured("CELERY_BROKER_URL is required when DJANGO_DEBUG=0.")
-    if not result_backend:
-        raise ImproperlyConfigured("CELERY_RESULT_BACKEND is required when DJANGO_DEBUG=0.")
-    CELERY_BROKER_URL = broker_url
-    CELERY_RESULT_BACKEND = result_backend
+# All production services share the private Redis container. Override
+# these URLs only for a different (e.g. managed) Redis deployment.
+_redis_host = "localhost" if DEBUG else "redis"
+CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL") or f"redis://{_redis_host}:6379/0"
+CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND") or f"redis://{_redis_host}:6379/1"
 
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
