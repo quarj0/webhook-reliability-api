@@ -18,6 +18,7 @@ uv run python manage.py check
 uv run python manage.py makemigrations --check --dry-run
 uv run python manage.py spectacular --file /tmp/webhook-reliability-schema.yml --validate --fail-on-warn
 uv run ruff check .
+uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 uv run pytest
 
 echo "Local checks passed with a disposable test database."
