@@ -1,5 +1,7 @@
 """Strict project-scoped serializers for reusable webhook infrastructure."""
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.webhooks.models import Endpoint
@@ -208,6 +210,7 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
             )
         return value
 
+    @extend_schema_field(OpenApiTypes.BOOL)
     def get_credential_configured(self, obj: EndpointDeliveryContract) -> bool:
         return bool(obj.credential_ciphertext)
 
