@@ -11,7 +11,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 # Fallback when a pinned dependency has no compatible wheel.
 # CFFI requires a C compiler and libffi headers for source installations.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libffi-dev \
+    && apt-get install -y --no-install-recommends build-essential libffi-dev libssl-dev pkg-config rustc cargo \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
