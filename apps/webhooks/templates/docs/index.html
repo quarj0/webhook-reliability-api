@@ -114,8 +114,8 @@
               <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys" class="guide-link">API keys</a>.</p>
               <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is different from your API key.</p>
             </div>
-            <h3 class="guide-subheading">cURL: send a ticket purchase</h3>
-            <pre class="guide-code"><code>curl -X POST '{{ base_url }}/api/v1/events/' \
+            <h3 class="guide-subheading">cURL: send a ticket purchase <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send a ticket purchase example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: ticket-98231-purchased' \
@@ -128,8 +128,8 @@
       "currency": "GHS"
     }
   }'</code></pre>
-            <h3 class="guide-subheading">Python / Django backend</h3>
-            <pre class="guide-code"><code>import os
+            <h3 class="guide-subheading">Python / Django backend <button type="button" class="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-python">import os
 import requests
 
 def notify_ticket_purchased(ticket):
@@ -153,8 +153,8 @@ def notify_ticket_purchased(ticket):
     response.raise_for_status()
     return response.json()</code></pre>
             <p class="muted-caption">Call this only after the ticket purchase is committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
-            <h3 class="guide-subheading">JavaScript / Node.js backend</h3>
-            <pre class="guide-code"><code>const response = await fetch("{{ base_url }}/api/v1/events/", {
+            <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v1/events/", {
   method: "POST",
   headers: {
     Authorization: "Bearer " + process.env.HOOKSTRIDE_API_KEY,
@@ -179,8 +179,8 @@ console.log(await response.json());</code></pre>
               <p>If your website is <code>voteeasy.net</code>, you might implement <code>https://api.voteeasy.net/api/v1/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
               <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
             </div>
-            <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt</h3>
-            <pre class="guide-code"><code># models.py — run makemigrations and migrate after adding
+            <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" class="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy 1. Django model: durable, duplicate-safe receipt example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-model"># models.py — run makemigrations and migrate after adding
 from django.db import models
 
 class HookstrideReceipt(models.Model):
@@ -189,8 +189,8 @@ class HookstrideReceipt(models.Model):
     envelope = models.JSONField()
     processed = models.BooleanField(default=False)
     received_at = models.DateTimeField(auto_now_add=True)</code></pre>
-            <h3 class="guide-subheading">2. Django view: verify before accepting</h3>
-            <pre class="guide-code"><code># views.py
+            <h3 class="guide-subheading">2. Django view: verify before accepting <button type="button" class="mini-copy" data-copy-target="guide-receive-django-view" aria-label="Copy 2. Django view: verify before accepting example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-view"># views.py
 import hashlib
 import hmac
 import json
@@ -241,8 +241,8 @@ def receive_hookstride(request):
         return HttpResponse(status=400)
     # A separate worker should process unprocessed receipts idempotently.
     return JsonResponse({"received": True})</code></pre>
-            <h3 class="guide-subheading">3. Django URL</h3>
-            <pre class="guide-code"><code># urls.py
+            <h3 class="guide-subheading">3. Django URL <button type="button" class="mini-copy" data-copy-target="guide-receive-django-url" aria-label="Copy 3. Django URL example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-url"># urls.py
 from django.urls import path
 from .views import receive_hookstride
 
@@ -253,7 +253,7 @@ urlpatterns = [
 
             <details class="guide-framework"><summary>FastAPI / Python receiver example</summary>
               <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
-              <pre class="guide-code"><code>import hashlib
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI / Python receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-fastapi">import hashlib
 import hmac
 import os
 import time
@@ -287,7 +287,7 @@ async def hookstride_receiver(request: Request):
             </details>
             <details class="guide-framework"><summary>Express / Node.js receiver example</summary>
               <p>Register <code>express.raw()</code> on this route <strong>before</strong> any global JSON body parser. Persist and deduplicate before returning 2xx.</p>
-              <pre class="guide-code"><code>import express from "express";
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-express" aria-label="Copy Express / Node.js receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-express">import express from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const app = express();
@@ -317,7 +317,7 @@ app.post("/webhooks/hookstride",
             </details>
             <details class="guide-framework"><summary>Laravel / PHP receiver example</summary>
               <p>Exclude this webhook route from browser CSRF protection, verify its HMAC, then persist a unique receipt before acknowledging.</p>
-              <pre class="guide-code"><code>// Laravel route handler (inside your controller)
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-laravel" aria-label="Copy Laravel / PHP receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-laravel">// Laravel route handler (inside your controller)
 $raw = $request->getContent();
 $timestamp = $request->header('X-Webhook-Timestamp', '');
 $provided = $request->header('X-Webhook-Signature', '');
