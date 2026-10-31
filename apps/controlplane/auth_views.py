@@ -1,11 +1,12 @@
 """Passwordless dashboard login and Google OIDC callback views."""
 
 import logging
+import time
 import uuid
 
 from django import forms
 from django.conf import settings
-from django.contrib.auth import login, logout, get_user_model
+from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
@@ -115,7 +116,7 @@ def _finalize_login(request, user):
     if has_mfa(user):
         request.session.cycle_key()
         request.session["auth_mfa_pending_id"] = user.pk
-        request.session["auth_mfa_pending_at"] = __import__("time").time()
+        request.session["auth_mfa_pending_at"] = time.time()
         return redirect("console-mfa-challenge")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     _pending_invitation(request, user)
