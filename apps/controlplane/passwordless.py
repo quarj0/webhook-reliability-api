@@ -81,8 +81,12 @@ def issue_code(*, email, workspace_name="", request=None):
         require_secure_transport(request)
         source = request.META.get("REMOTE_ADDR", "")
         # Limit by both client IP and target email without trusting spoofable headers.
-        if not throttle(f"auth:ip:{digest(source)}", seconds=3):
-            raise ValidationError("Too many requests. Try again shortly.")
+        ip_key = f"auth:ip:window:{digest(source)}"
+        # Coolify may forward all traffic from one proxy address: permit a
+        # sensible shared budget, but bound attempts across arbitrary emails.
+        if not cache.add(ip_key, 1, timeout=60):
+            if cache.incr(ip_key) > 120:
+                raise ValidationError("Too many requests. Try again shortly.")
     if not throttle(f"auth:email:{digest(address)}", seconds=60):
         raise ValidationError("Wait a minute before requesting another code.")
 
