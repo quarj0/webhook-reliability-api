@@ -1,7 +1,5 @@
 """Public passwordless Control API; no password-based account endpoints."""
 
-from django.contrib.auth import login
-from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
@@ -12,7 +10,6 @@ from rest_framework.views import APIView
 from .mfa import has_mfa
 from .models import AccountMembership
 from .passwordless import consume_code, issue_code, require_secure_transport, verified_user
-from .serializers import AuthTokenResponseSerializer
 from .views import _auth_payload, _issue_control_token
 
 
