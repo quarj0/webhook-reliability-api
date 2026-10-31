@@ -23,11 +23,12 @@ No production Stripe/Paystack secrets are required: this is a provider-neutral
 2. Add application from private GitHub repository
    `quarj0/webhook-reliability-api`.
 3. Select **Docker Compose** build pack and the `main` branch.
-4. For a **new** Coolify stack, set Docker Compose location to
-   `/docker-compose.coolify.yml`, base directory to `/`, and normal/managed
-   Compose deployment (NOT Raw). Existing applications using
-   `/docker-compose.production.yml` can keep that configuration to avoid
-   accidental service/volume changes.
+4. Set Docker Compose location to `/docker-compose.coolify.yml`, base directory
+   `/`, and managed Compose deployment (not Raw). This is the canonical
+   production Compose file. For an existing Coolify resource previously
+   configured with the legacy production file, update the path in that same
+   resource before redeploying. Preserve its existing Neon database and
+   persistent Redis volume.
 5. In the Domains setting select **api** service, internal port **8000**.
    Set its own HTTPS host; Coolify format may show
    `https://your-webhooks-domain.example:8000`, where `:8000` selects
