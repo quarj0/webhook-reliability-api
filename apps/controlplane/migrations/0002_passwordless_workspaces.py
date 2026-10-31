@@ -15,6 +15,17 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.AlterField(
+            model_name="projectsubscription",
+            name="provider",
+            field=models.CharField(
+                max_length=20,
+                choices=[
+                    ("direct", "Direct"), ("rapidapi", "RapidAPI"),
+                    ("jojapi", "JoJ API"), ("manual", "Manual"),
+                ],
+            ),
+        ),
+        migrations.AlterField(
             model_name="accountmembership",
             name="role",
             field=models.CharField(
@@ -129,6 +140,7 @@ class Migration(migrations.Migration):
                     ("direct", "Direct"), ("rapidapi", "RapidAPI"), ("jojapi", "JoJ API"),
                 ])),
                 ("external_id", models.CharField(max_length=255)),
+                ("plan_code", models.CharField(max_length=80, blank=True)),
                 ("amount_minor", models.PositiveBigIntegerField()),
                 ("currency", models.CharField(max_length=3)),
                 ("status", models.CharField(max_length=20, choices=[
