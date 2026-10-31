@@ -1,0 +1,18 @@
+{% load static %}
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Control API token — Webhook Reliability</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<style>main{max-width:650px;margin:40px auto;padding:20px}
+code{word-break:break-all;background:#eef4f6;padding:12px;display:block}
+button{padding:12px;border-radius:8px;border:0}</style></head><body>
+<main><a href="{% url 'console' %}">← Dashboard</a>
+<h1>Control API access</h1>
+<p>Issue a management token after completing MFA. Store it securely; it will
+not be shown again after this page.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if token %}<p role="status">Copy this one-time token now:</p>
+<code>{{ token }}</code>
+{% else %}<form method="post">{% csrf_token %}
+<button type="submit">Generate new management token</button></form>{% endif %}
+</main></body></html>
