@@ -24,3 +24,53 @@ color:#172532;margin:18px 0}
 .pricing-footnote{font-size:12px;color:#657781;margin:21px 0}
 .pricing-footnote a{color:#148575;text-decoration:underline}
 @media(max-width:680px){.contact-grid{grid-template-columns:1fr}.contact-panel{padding:19px}}
+
+
+/* Product explanation: readable without account or JavaScript. */
+.product-intro{background:#fff;border-bottom:1px solid var(--line)}
+.intro-cards,.explainer-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.intro-cards article,.explainer-cards article{padding:27px;background:var(--paper);border:1px solid var(--line);border-radius:14px}
+.intro-cards h3,.explainer-cards h3{font-size:21px;line-height:1.25;margin:14px 0 11px}
+.intro-cards p,.explainer-cards p{font-size:14px;color:#556e77;margin:0}
+.intro-more{display:flex;gap:23px;flex-wrap:wrap;margin:26px 0 0;font-size:13px}
+.explainer-hero h1{font-size:clamp(40px,5vw,65px);line-height:1.12}
+.explainer-body{max-width:1060px;padding-bottom:70px}
+.explainer-jump{display:flex;gap:12px;flex-wrap:wrap;padding:25px 0;border-bottom:1px solid var(--line);margin-bottom:48px}
+.explainer-jump a{font-size:12px;font-weight:700;color:#367971;border:1px solid var(--line);background:#fff;padding:7px 12px;border-radius:999px}
+.explainer-jump a:hover{border-color:var(--teal)}
+.explainer-section{padding:0 0 56px;margin:0 0 56px;border-bottom:1px solid var(--line);scroll-margin-top:106px}
+.explainer-section h2{font-size:clamp(29px,3.3vw,44px);line-height:1.2;max-width:850px;margin:15px 0 23px}
+.explainer-section p{font-size:16px;color:#546c76;max-width:890px}
+.explainer-section code{padding:2px 5px;background:#e9f2ef;border-radius:4px;overflow-wrap:anywhere;color:#275e58}
+.explainer-flow{display:flex;align-items:stretch;gap:12px;margin:34px 0 22px}
+.explainer-flow>div{min-width:0;flex:1;background:#fff;border:1px solid var(--line);border-radius:13px;padding:22px 18px;display:flex;flex-direction:column;gap:4px}
+.explainer-flow>div.flow-focus{background:#e8f5ef;border-color:#a9d8c7}
+.explainer-flow small{font:700 10px ui-monospace,monospace;letter-spacing:.07em;color:#62827b}
+.explainer-flow strong{font:700 21px 'Space Grotesk',sans-serif;color:var(--ink);letter-spacing:-.04em}
+.explainer-flow span{font-size:12px;color:#5c737c}
+.explainer-flow>b{align-self:center;color:#df7655;font-size:30px}
+.explainer-note{border-left:3px solid var(--coral);background:#fff4ed;padding:15px 19px;border-radius:0 9px 9px 0}
+.explainer-cards{grid-template-columns:repeat(2,minmax(0,1fr));margin:26px 0}
+.explainer-cards article{background:white}
+.explainer-list{counter-reset:explainer;margin:27px 0;padding:0;list-style:none;display:grid;gap:12px;max-width:850px}
+.explainer-list li{counter-increment:explainer;position:relative;padding:16px 20px 16px 60px;border:1px solid var(--line);background:#fff;border-radius:12px;font-size:14px;color:#526a73}
+.explainer-list li:before{content:counter(explainer,decimal-leading-zero);position:absolute;left:20px;top:16px;font:700 12px ui-monospace,monospace;color:#d96c4c}
+.explainer-list strong{color:#203745}
+.explainer-table-wrap{overflow-x:auto;border:1px solid var(--line);background:#fff;border-radius:13px;margin:24px 0}
+.explainer-table{border-collapse:collapse;width:100%;min-width:580px;font-size:13px}
+.explainer-table th,.explainer-table td{padding:13px 18px;text-align:left;border-bottom:1px solid var(--line)}
+.explainer-table th{background:#ebf3f0;color:#2e5d56}
+.explainer-table tr:last-child td{border-bottom:0}
+.explainer-actions{display:flex;gap:14px;flex-wrap:wrap}
+.explainer-faq{display:grid;gap:12px}
+.explainer-faq details{border:1px solid var(--line);border-radius:12px;background:#fff;padding:17px 22px}
+.explainer-faq summary{cursor:pointer;font-weight:700;color:#203745}
+.explainer-faq p{font-size:14px;margin:14px 0 0}
+@media(max-width:750px){
+  .intro-cards,.explainer-cards{grid-template-columns:1fr}
+  .explainer-jump{margin-bottom:35px}
+  .explainer-section{padding-bottom:40px;margin-bottom:40px}
+  .explainer-flow{flex-direction:column}
+  .explainer-flow>b{transform:rotate(90deg);line-height:1}
+  .explainer-flow>div{width:100%}
+}
