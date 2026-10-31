@@ -85,8 +85,11 @@ fixed values in `docker-compose.coolify.yml`. You do **not** need to add
 Postgres host/user/password fields, Redis URLs, worker concurrency, HSTS
 flags, or service feature flags to Coolify's environment form.
 
-The Compose configuration forces `DJANGO_DEBUG=0`, secure cookies and
-HTTPS, supplies the internal Redis connection addresses automatically,
+Compose selects production mode (`DJANGO_DEBUG=0`) and supplies the internal
+service environment; Django's `config/settings.py` owns the HTTPS redirect
+policy (on in production, off in local DEBUG mode). Secure cookies are retained
+in the Coolify service configuration. Internal Redis connection addresses
+are provided automatically,
 and disables optional inbound ingress and RapidAPI until separately
 configured. The database always uses `DATABASE_URL` and fails closed
 rather than falling back to SQLite. To enable inbound later, plan a

@@ -14,8 +14,7 @@ x-app-env: &app-env
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
   DJANGO_TRUST_PROXY_SSL_HEADER: "1"
-  # Hookstride's canonical origin is https://hookstride.voteeasy.net.
-  DJANGO_SECURE_SSL_REDIRECT: "1"
+  # Django's production settings enable HTTPS redirects by default.
   DJANGO_SESSION_COOKIE_SECURE: "1"
   DJANGO_CSRF_COOKIE_SECURE: "1"
   DJANGO_SECURE_HSTS_SECONDS: "3600"

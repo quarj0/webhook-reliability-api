@@ -494,7 +494,7 @@ DATABASE_URL=<existing-Neon-PostgreSQL-URL-with-SSL>
 # Coolify provides internal Redis, queue and cache defaults automatically.
 ```
 
-Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
+HTTPS redirect defaults are defined in `config/settings.py`: enabled in production and disabled in local DEBUG mode. Coolify does not need a `DJANGO_SECURE_SSL_REDIRECT` value. Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
 
 ### Coolify Docker Compose networking
 
