@@ -65,7 +65,15 @@ class DatabaseUrlTests(SimpleTestCase):
         )
         # A fallback placeholder is optional: it does not require users to
         # add another Coolify variable to deploy successfully.
-        self.assertEqual(placeholders - required, {"WEBHOOK_MAX_ATTEMPTS:-6"})
+        self.assertEqual(
+            placeholders - required,
+            {"WEBHOOK_MAX_ATTEMPTS:-6", "DJANGO_SECURE_SSL_REDIRECT:-1"},
+        )
+        # Preview mode is optional: production still defaults to HTTPS.
+        self.assertIn(
+            'DJANGO_SECURE_SSL_REDIRECT: "${DJANGO_SECURE_SSL_REDIRECT:-1}"',
+            compose,
+        )
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn('WEBHOOK_INGRESS_ENABLED: "0"', compose)
 
