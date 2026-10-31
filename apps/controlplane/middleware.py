@@ -1,7 +1,6 @@
 """Enforce stronger authentication for privileged workspace access."""
 
 from django.shortcuts import redirect
-from django.urls import reverse
 
 from .models import AccountMembership
 from .mfa import has_mfa
