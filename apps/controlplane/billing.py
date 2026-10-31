@@ -177,7 +177,9 @@ def paystack_checkout(request, project_id):
             "amount": str(plan["amount_minor"]),
             "currency": plan["currency"],
             "reference": reference,
-            "callback_url": request.build_absolute_uri("/app/"),
+            "callback_url": request.build_absolute_uri(
+                f"/app/projects/{project.pk}/billing/"
+            ),
         })
         url = data["authorization_url"]
         hostname = urlsplit(url).hostname or ""
