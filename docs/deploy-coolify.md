@@ -1,4 +1,4 @@
-# Webhook Reliability API — Contabo + Coolify deployment
+# Hookstride API — Contabo + Coolify deployment
 
 This document covers the API, delivery worker, Celery Beat scheduler, one-shot
 database migration and durable internal Redis using a **single Git-based

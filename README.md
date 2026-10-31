@@ -1,4 +1,4 @@
-# Webhook Reliability API
+# Hookstride API
 
 Reliable, project-isolated webhook delivery infrastructure for developers and SaaS products.
 

@@ -33,7 +33,7 @@ in production even when anonymous docs/health work over HTTP.
 
 Add only real credentials through Coolify's environment UI; Compose forwards:
 - `RESEND_API_KEY`: backend-only API key from Resend.
-- `AUTH_EMAIL_FROM`: verified sender, e.g. `Webhook Reliability <auth@yourdomain>`.
+- `AUTH_EMAIL_FROM`: verified sender, e.g. `Hookstride <auth@yourdomain>`.
 - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: Google OAuth
   web application credentials. Register exact authorized redirect URI:
   `https://YOUR_HOST/app/google/callback/`. Do not use wildcard URIs.
