@@ -3,6 +3,7 @@
 import uuid
 
 from django import forms
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import HttpResponseForbidden
@@ -10,6 +11,8 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from rest_framework.exceptions import ValidationError
+
+from apps.webhooks.models import Project
 
 from .models import AccountMembership, WorkspaceAuditEvent, WorkspaceInvitation
 from .passwordless import accept_invitation, require_secure_transport, send_invitation
@@ -60,11 +63,13 @@ def team(request, account_id):
                 role=role, invited_by=request.user,
                 base_url=request.build_absolute_uri("/").rstrip("/"),
             )
+            messages.success(request, "Team invitation sent.")
             return redirect("console-team", account_id=membership.account_id)
         except ValidationError as exc:
             error = str(exc.detail)
     return render(request, "dashboard/team.html", {
         "form": form, "error": error, "membership": membership,
+        "project": Project.objects.filter(account=membership.account, is_active=True).first(),
         "members": AccountMembership.objects.select_related("user").filter(
             account=membership.account, is_active=True
         ).order_by("role", "user__email"),
@@ -123,6 +128,7 @@ def update_member(request, account_id, member_id):
         action=action_name, subject=str(member.user_id),
         metadata={"role": member.role},
     )
+    messages.success(request, "Team membership updated.")
     return redirect("console-team", account_id=membership.account_id)
 
 
@@ -166,6 +172,7 @@ def revoke_invite(request, account_id, invite_id):
         from django.utils import timezone
         invitation.revoked_at = timezone.now()
         invitation.save(update_fields=["revoked_at"])
+        messages.success(request, "Invitation revoked.")
         WorkspaceAuditEvent.objects.create(
             account=membership.account, actor=request.user,
             action="member.invitation_revoked", subject=str(invitation.pk),

@@ -102,6 +102,9 @@ def billing_page(request, project_id):
     ).order_by("-created_at")[:30]
     return render(request, "dashboard/billing.html", {
         "project": project,
+        "membership": AccountMembership.objects.get(
+            account=project.account, user=request.user, is_active=True,
+        ),
         "plans": _plan_catalog(),
         "records": records,
     })
