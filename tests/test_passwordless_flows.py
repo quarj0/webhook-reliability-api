@@ -150,6 +150,9 @@ class PasswordlessTestCase(TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+        from apps.controlplane.mfa import _totp, check_code, start_enrollment
+        _, secret = start_enrollment(user)
+        check_code(user, _totp(secret, int(time.time()) // 30), enrolling=True)
         _, verified_token = ControlToken.issue(
             user=user, name="Verified token", expires_at=expires,
             mfa_verified=True,
@@ -208,6 +211,9 @@ class PasswordlessTestCase(TestCase):
                 "currency": "GHS", "monthly_event_quota": 20000,
             }
         }
+        from apps.controlplane.mfa import _totp, check_code, start_enrollment
+        _, secret = start_enrollment(owner)
+        check_code(owner, _totp(secret, int(time.time()) // 30), enrolling=True)
         self.client.force_login(owner)
         response = self.client.post(
             f"/app/projects/{project.pk}/billing/checkout/",
