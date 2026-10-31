@@ -1,0 +1,85 @@
+"""Database configuration must match the three-variable Coolify deployment."""
+
+import os
+import subprocess
+import sys
+
+from django.core.exceptions import ImproperlyConfigured
+from django.test import SimpleTestCase
+
+from config.db_url import parse_postgres_url
+
+
+class DatabaseUrlTests(SimpleTestCase):
+    def test_neon_url_decodes_credentials_and_tls_options(self):
+        db = parse_postgres_url(
+            "postgresql://my_user:p%40ss%3Aword@ep-example.neon.tech:5432/"
+            "neondb?sslmode=require&channel_binding=require",
+            conn_max_age=0,
+            require_ssl=True,
+        )
+        self.assertEqual(db["ENGINE"], "django.db.backends.postgresql")
+        self.assertEqual(db["NAME"], "neondb")
+        self.assertEqual(db["HOST"], "ep-example.neon.tech")
+        self.assertEqual(db["USER"], "my_user")
+        self.assertEqual(db["PASSWORD"], "p@ss:word")
+        self.assertEqual(db["PORT"], 5432)
+        self.assertEqual(db["CONN_MAX_AGE"], 0)
+        self.assertEqual(db["OPTIONS"], {
+            "sslmode": "require", "channel_binding": "require",
+        })
+
+    def test_postgres_alias_defaults_to_tls_in_production(self):
+        db = parse_postgres_url(
+            "postgres://user:secret@db.example.com/mydb", require_ssl=True
+        )
+        self.assertEqual(db["PORT"], 5432)
+        self.assertEqual(db["OPTIONS"]["sslmode"], "require")
+
+    def test_invalid_database_urls_fail_without_exposing_credentials(self):
+        for url in (
+            "sqlite:///tmp/db.sqlite3",
+            "mysql://user:secret@localhost/db",
+            "postgresql://user:secret@/db",
+            "postgresql://user:secret@localhost",
+            "postgresql://user:secret@localhost:abc/mydb",
+            "postgresql://user:secret@localhost/db?sslmode=disable",
+            "postgresql://user:secret@localhost/db?sslmode=require&sslmode=disable",
+        ):
+            with self.subTest(url=url.split(":")[0]):
+                with self.assertRaises(ImproperlyConfigured) as caught:
+                    parse_postgres_url(url, require_ssl=True)
+                self.assertNotIn("secret", str(caught.exception))
+
+    def test_production_settings_use_only_three_coolify_variables(self):
+        env = os.environ.copy()
+        env.update({
+            "DATABASE_URL": "postgresql://user:test-password@db.example.com/app_db",
+            "DJANGO_ALLOWED_HOSTS": "api.example.com",
+            "DJANGO_SECRET_KEY": "S" * 64,
+            "DJANGO_DEBUG": "0",
+            "WEBHOOK_INGRESS_ENABLED": "0",
+            "CACHE_URL": "",
+            "CELERY_BROKER_URL": "",
+            "CELERY_RESULT_BACKEND": "",
+        })
+        result = subprocess.run(
+            [
+                sys.executable, "-c",
+                "from config import settings as s; "
+                "assert s.DATABASES['default']['ENGINE'] == "
+                "'django.db.backends.postgresql'; "
+                "assert s.DATABASES['default']['NAME'] == 'app_db'; "
+                "assert s.DATABASES['default']['OPTIONS']['sslmode'] == 'require'; "
+                "assert s.CACHES['default']['LOCATION'] == 'redis://redis:6379/2'; "
+                "assert s.CELERY_BROKER_URL == 'redis://redis:6379/0'; "
+                "assert s.CELERY_RESULT_BACKEND == 'redis://redis:6379/1'; "
+                "assert s.DEBUG is False",
+            ],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
