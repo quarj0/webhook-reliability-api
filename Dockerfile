@@ -20,8 +20,19 @@ COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY . .
-RUN uv sync --frozen --no-dev \
-    && uv run python manage.py collectstatic --noinput
+RUN uv sync --frozen --no-dev
+
+# collectstatic is an image-build operation, not a deployment migration.
+# Use fixed, nonsecret production-shaped settings so Coolify build ARGs
+# (including DATABASE_URL) cannot make builds depend on Neon availability.
+# No PostgreSQL connection is opened by collectstatic.
+RUN DJANGO_DEBUG=0 \
+    DJANGO_SECRET_KEY="temporary-build-only-key-not-for-runtime-00000000000000000000000000" \
+    DJANGO_ALLOWED_HOSTS=localhost \
+    DATABASE_URL="postgresql://build:build@localhost/build?sslmode=require" \
+    WEBHOOK_INGRESS_ENABLED=0 \
+    RAPIDAPI_ENABLED=0 \
+    python manage.py collectstatic --noinput
 
 # Runtime contains only application artifacts and libffi runtime, not gcc or headers.
 FROM python:3.14.6-slim AS runtime
