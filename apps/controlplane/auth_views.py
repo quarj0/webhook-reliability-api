@@ -239,6 +239,7 @@ def control_token(request):
         project, membership, _ = _select_project(request)
         return render(request, "dashboard/control_token.html", {
             "token": "", "error": "", "project": project, "membership": membership,
+            "active_page": "token",
         })
     from .views import _issue_control_token
     _, secret = _issue_control_token(

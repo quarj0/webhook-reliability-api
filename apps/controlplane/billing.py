@@ -107,6 +107,7 @@ def billing_page(request, project_id):
         ),
         "plans": _plan_catalog(),
         "records": records,
+        "active_page": "billing",
     })
 
 

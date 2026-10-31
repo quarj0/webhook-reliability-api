@@ -69,6 +69,7 @@ def team(request, account_id):
             error = str(exc.detail)
     return render(request, "dashboard/team.html", {
         "form": form, "error": error, "membership": membership,
+        "active_page": "team",
         "project": Project.objects.filter(account=membership.account, is_active=True).first(),
         "members": AccountMembership.objects.select_related("user").filter(
             account=membership.account, is_active=True
