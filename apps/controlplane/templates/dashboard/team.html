@@ -24,6 +24,8 @@ input,select,button {padding:9px;margin:5px}fieldset {padding:20px;border:1px so
 </form>{% else %}Owner{% endif %}</td></tr>{% empty %}<tr><td colspan="3">No members</td></tr>{% endfor %}
 </tbody></table>
 <h2>Pending invitations</h2><ul>
-{% for invite in invitations %}<li>{{ invite.email }} — {{ invite.role }} (expires {{ invite.expires_at }})</li>
+{% for invite in invitations %}<li>{{ invite.email }} — {{ invite.role }} (expires {{ invite.expires_at }})
+<form method="post" action="{% url 'console-invite-revoke' membership.account.id invite.id %}">
+{% csrf_token %}<button type="submit">Revoke invitation</button></form></li>
 {% empty %}<li>No pending invitations.</li>{% endfor %}
 </ul></main></body></html>
