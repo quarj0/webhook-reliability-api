@@ -1,9 +1,12 @@
 """Session dashboard ingress onboarding, CSRF and tenant isolation."""
 
+import time
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from apps.controlplane.mfa import _totp, check_code, start_enrollment
 from apps.controlplane.models import AccountMembership
 from apps.ingress.models import (
     EndpointDeliveryContract,
@@ -34,6 +37,10 @@ class DashboardIngressTests(TestCase):
         )
         self.destination = Endpoint.objects.create(
             project=self.project, name="Website A", url="https://app.example/hooks"
+        )
+        _, secret = start_enrollment(self.owner)
+        check_code(
+            self.owner, _totp(secret, int(time.time()) // 30), enrolling=True
         )
         self.client.force_login(self.owner)
 
