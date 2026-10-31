@@ -168,12 +168,92 @@ routing. Use one **limited registration key per receiving application**,
 scoped to a single source and destination; provision and revoke them in the
 dashboard. Never embed any secret key in client-side apps.
 
+## Different applications, different delivery contracts
+
+The gateway never needs to know whether your application is a voting system,
+a marketplace, an identity service, a subscription platform, or something else.
+It verifies the upstream sender and selects the intended destination. **Your
+application remains responsible for its own business rules**, such as counting
+a vote, activating a subscription, issuing credits, or reversing an order.
+
+A single source can deliver one verified upstream event to different
+applications, and **each destination can independently choose a delivery
+contract**. In the dashboard, open **Destinations → Delivery format &
+authentication**:
+
+| Format | Receiver gets | Best for |
+| --- | --- | --- |
+| Standard | `{id, type, created_at, data}` | New applications |
+| Original JSON | The stored upstream JSON object | Existing provider-shaped handlers |
+| Custom fields | A bounded mapped JSON shape | Existing application-specific APIs |
+
+All delivery modes **retain our `X-Webhook-Id`, `X-Webhook-Event`,
+`X-Webhook-Timestamp`, `X-Webhook-Signature` headers**. The signature is
+computed over the exact JSON bytes sent, using each destination's own signing
+secret. Original JSON means equivalent parsed JSON, **not byte-for-byte
+preservation** of the provider's original wire payload. It does not magically
+reproduce a provider's native cryptographic signature.
+
+Example custom field mapping for one application:
+
+```json
+{
+  "transaction.reference": "payload.data.reference",
+  "transaction.event": "event.type",
+  "owner": {"const": "my-application"}
+}
+```
+
+The receiver sees a nested object:
+
+```json
+{
+  "transaction": {
+    "reference": "ORDER-123",
+    "event": "charge.success"
+  },
+  "owner": "my-application"
+}
+```
+
+Source paths are limited to `event.id`, `event.type`,
+`event.created_at`, or `payload.some.nested.field`. Output keys can use
+dotted names to create nested objects. The mapping allows only scalar
+constants, bounded field paths, and **no scripts, template execution,
+arbitrary headers, URL expansion, or expression evaluation**. Missing fields
+produce JSON `null`.
+
+The optional receiver-auth modes are: signed webhooks only (default),
+`Authorization: Bearer <token>` plus the webhook signature, or
+`X-Api-Key: <token>` plus the signature. Receiver tokens are encrypted at
+rest, shown only when entered, and excluded from API and dashboard reads.
+Keep using the per-destination signing secret to verify authenticity even
+when bearer/API-key authentication is present.
+
+Configure these through `PUT` or `PATCH` on
+`/api/v1/destinations/{id}/delivery/` with a project API key. `GET`
+returns safe configuration metadata without exposing credentials.
+
+For reliable retries, **the delivery payload format and field map are
+snapshotted at the first send attempt**. Later edits apply to newly sent
+events, not the body of an in-flight retry. Credential rotation can affect
+future attempts, as expected. A problem at one destination does not block
+independently queued deliveries to other destinations. Applications must still
+make their webhook handlers idempotent by event ID.
+
+**Compatibility limitation:** this layer does not forward browser callback
+redirects, transform signatures to impersonate third-party providers, or
+perform business actions. Existing webhooks that insist on a provider-native
+HMAC must be updated to verify our distinct destination signature, or use an
+adapter controlled by the application owner.
+
 ## API endpoints
 
 The dashboard handles the normal setup. Applications wanting automation can
 use the project API key on these paths:
 
 ```http
+GET, PUT, PATCH           /api/v1/destinations/{id}/delivery/
 GET, POST                 /api/v1/sources/
 GET, PATCH               /api/v1/sources/{id}/
 POST                     /api/v1/sources/{id}/rotate-secret/
