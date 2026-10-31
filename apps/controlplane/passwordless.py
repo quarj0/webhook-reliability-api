@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import logging
 import secrets
-import string
 import uuid
 from datetime import timedelta
 
@@ -88,6 +87,10 @@ def issue_code(*, email, workspace_name="", request=None):
         raise ValidationError("Wait a minute before requesting another code.")
 
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+    # A new request revokes every previously unconsumed code for this email.
+    EmailChallenge.objects.filter(
+        email=address, used_at__isnull=True,
+    ).update(expires_at=timezone.now())
     challenge = EmailChallenge.objects.create(
         email=address,
         workspace_name=workspace_name,
@@ -108,27 +111,29 @@ def issue_code(*, email, workspace_name="", request=None):
     return challenge
 
 
-@transaction.atomic
 def consume_code(*, challenge_id, code):
-    try:
-        challenge = EmailChallenge.objects.select_for_update().get(pk=challenge_id)
-    except (EmailChallenge.DoesNotExist, ValueError, TypeError):
-        raise ValidationError("Invalid or expired code.") from None
-    now = timezone.now()
-    if challenge.used_at or challenge.expires_at <= now or challenge.attempts >= 5:
-        raise ValidationError("Invalid or expired code.")
-    challenge.attempts += 1
-    valid_format = len(code) == CODE_LENGTH and all(c in CODE_ALPHABET for c in code)
-    correct = valid_format and hmac.compare_digest(
-        digest(f"{challenge.email}:{code}"), challenge.code_digest
-    )
+    """Persist failed attempts even when the function rejects the code."""
+    with transaction.atomic():
+        try:
+            challenge = EmailChallenge.objects.select_for_update().get(pk=challenge_id)
+        except (EmailChallenge.DoesNotExist, ValueError, TypeError):
+            raise ValidationError("Invalid or expired code.") from None
+        now = timezone.now()
+        if challenge.used_at or challenge.expires_at <= now or challenge.attempts >= 5:
+            raise ValidationError("Invalid or expired code.")
+        challenge.attempts += 1
+        valid_format = len(code) == CODE_LENGTH and all(c in CODE_ALPHABET for c in code)
+        correct = valid_format and hmac.compare_digest(
+            digest(f"{challenge.email}:{code}"), challenge.code_digest
+        )
+        if correct:
+            challenge.used_at = now
+            challenge.save(update_fields=["attempts", "used_at"])
+        else:
+            challenge.save(update_fields=["attempts"])
     if not correct:
-        challenge.save(update_fields=["attempts"])
         raise ValidationError("Invalid or expired code.")
-    challenge.used_at = now
-    challenge.save(update_fields=["attempts", "used_at"])
     return challenge
-
 
 def _provision_workspace(user, name):
     label = (name or "My Workspace").strip()[:120]
