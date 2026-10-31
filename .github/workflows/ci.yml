@@ -52,6 +52,13 @@ jobs:
           DATABASE_URL: "postgresql://webhooks:ci-only-database-password@localhost:5432/webhooks?sslmode=require"
         run: uv run python manage.py check --deploy --fail-level WARNING
 
+      - name: Validate Coolify Compose with only three environment variables
+        env:
+          DATABASE_URL: "postgresql://user:ci-password@db.example.com/app_db?sslmode=require"
+          DJANGO_ALLOWED_HOSTS: "api.example.com"
+          DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
+        run: docker compose -f docker-compose.coolify.yml config --quiet
+
       - name: Verify gevent runtime
         run: uv run python -c "import gevent; print(gevent.__version__)"
 
