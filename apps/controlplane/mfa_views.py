@@ -1,4 +1,4 @@
-"""Secure MFA enrollment and second step of passwordless sign-in."""
+"""MFA challenge, POST-only enrollment secrets and recovery code delivery."""
 
 import time
 
@@ -6,9 +6,10 @@ from django import forms
 from django.contrib.auth import get_user_model, login
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from rest_framework.exceptions import ValidationError
 
 from .mfa import check_code, has_mfa, start_enrollment
@@ -19,10 +20,10 @@ class CodeForm(forms.Form):
     code = forms.CharField(max_length=32, strip=True)
 
 
-def _page(request, *, heading, form=None, error="", secret="", uri="", recovery=None):
+def _page(request, *, heading, form=None, error="", enrollment=False):
     return render(request, "dashboard/mfa.html", {
-        "heading": heading, "form": form or CodeForm(), "error": error,
-        "secret": secret, "uri": uri, "recovery": recovery or [],
+        "heading": heading, "form": form or CodeForm(),
+        "error": error, "enrollment": enrollment,
     })
 
 
@@ -65,7 +66,7 @@ def mfa_challenge(request):
 
 @never_cache
 @login_required(login_url="console-login")
-@require_http_methods(["GET", "POST"])
+@require_GET
 def mfa_setup(request):
     try:
         require_secure_transport(request)
@@ -73,21 +74,39 @@ def mfa_setup(request):
         return _page(request, heading="Set up your authenticator", error=str(exc.detail))
     if has_mfa(request.user):
         return redirect("console")
-    if request.method == "GET":
-        uri, secret = start_enrollment(request.user)
-        return _page(
-            request, heading="Set up two-step verification", secret=secret, uri=uri
-        )
-    form = CodeForm(request.POST)
-    if not form.is_valid():
-        return _page(request, heading="Set up two-step verification", form=form)
+    # No credentials are generated or placed in the GET/template response.
+    return _page(request, heading="Set up two-step verification", enrollment=True)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def mfa_enrollment_start(request):
     try:
-        recovery_codes = check_code(request.user, form.cleaned_data["code"], enrolling=True)
+        require_secure_transport(request)
+        if has_mfa(request.user):
+            raise ValidationError("MFA is already enabled.")
+        uri, secret = start_enrollment(request.user)
+        return JsonResponse({"uri": uri, "secret": secret})
     except ValidationError as exc:
-        return _page(
-            request, heading="Set up two-step verification", form=form,
-            error=str(exc.detail),
-        )
-    return _page(
-        request, heading="Save your recovery codes", recovery=recovery_codes
-    )
+        return JsonResponse({"error": str(exc.detail)}, status=400)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def mfa_enrollment_confirm(request):
+    try:
+        require_secure_transport(request)
+        form = CodeForm(request.POST)
+        if not form.is_valid():
+            raise ValidationError("Enter an authenticator code.")
+        attempt_key = f"mfa:enroll:attempts:{request.user.pk}"
+        if not cache.add(attempt_key, 1, timeout=900):
+            if cache.incr(attempt_key) > 5:
+                raise ValidationError("Too many attempts. Try again later.")
+        recovery = check_code(request.user, form.cleaned_data["code"], enrolling=True)
+        cache.delete(attempt_key)
+        return JsonResponse({"recovery_codes": recovery})
+    except ValidationError as exc:
+        return JsonResponse({"error": str(exc.detail)}, status=400)
