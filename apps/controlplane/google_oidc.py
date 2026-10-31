@@ -76,6 +76,8 @@ def verify_id_token(token, *, audience, nonce):
             raise ValueError("oversized token")
         header = json.loads(_b64(header_segment))
         claims = json.loads(_b64(payload_segment))
+        if not isinstance(header, dict) or not isinstance(claims, dict):
+            raise ValueError("invalid token claims")
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
             raise ValueError("unsupported token algorithm")
         jwks = cache.get("auth:google:jwks")
