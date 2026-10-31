@@ -49,13 +49,7 @@ jobs:
           DJANGO_SECURE_HSTS_SECONDS: "31536000"
           DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "1"
           DJANGO_SECURE_HSTS_PRELOAD: "1"
-          POSTGRES_HOST: "localhost"
-          POSTGRES_DB: "webhooks"
-          POSTGRES_USER: "webhooks"
-          POSTGRES_PASSWORD: "ci-only-database-password"
-          CACHE_URL: "redis://localhost:6379/2"
-          CELERY_BROKER_URL: "redis://localhost:6379/0"
-          CELERY_RESULT_BACKEND: "redis://localhost:6379/1"
+          DATABASE_URL: "postgresql://webhooks:ci-only-database-password@localhost:5432/webhooks?sslmode=require"
         run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Verify gevent runtime
