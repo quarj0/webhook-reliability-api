@@ -6,6 +6,7 @@ set -euo pipefail
 export DJANGO_DEBUG=1
 export DJANGO_SECRET_KEY="temporary-local-validation-secret-not-for-production"
 export DJANGO_ALLOWED_HOSTS="localhost,127.0.0.1,testserver"
+export DATABASE_URL=""
 export POSTGRES_HOST=""
 export CACHE_URL=""
 export DJANGO_TRUST_PROXY_SSL_HEADER=0
