@@ -10,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 
 from config.settings import (
     env_bool,
+    env_optional_bool,
     env_optional_float,
     env_optional_int,
     env_optional_text,
@@ -45,7 +46,39 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"WEBHOOK_INGRESS_ENABLED": ""})
     def test_blank_optional_boolean_uses_default(self):
-        self.assertFalse(env_bool("WEBHOOK_INGRESS_ENABLED", False))
+        self.assertFalse(env_optional_bool("WEBHOOK_INGRESS_ENABLED", False))
+
+    @patch.dict(os.environ, {"DJANGO_DEBUG": ""})
+    def test_blank_debug_flag_is_rejected(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_bool("DJANGO_DEBUG", True)
+
+    @patch.dict(os.environ, {"DJANGO_SECURE_SSL_REDIRECT": ""})
+    def test_blank_security_flag_is_rejected(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_bool("DJANGO_SECURE_SSL_REDIRECT", False)
+
+    def test_blank_debug_flag_fails_during_real_settings_import(self):
+        environment = os.environ.copy()
+        environment.update({
+            "DJANGO_DEBUG": "",
+            "DJANGO_ALLOWED_HOSTS": "example.com",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": (
+                "postgresql://user:password@db.example.com/webhooks"
+                "?sslmode=require"
+            ),
+        })
+        result = subprocess.run(
+            [sys.executable, "-c", "from config import settings"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DJANGO_DEBUG must be a boolean value", result.stderr)
 
     @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
     def test_blank_throttle_uses_default(self):
