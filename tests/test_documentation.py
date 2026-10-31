@@ -52,6 +52,14 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
         self.assertEqual(self.client.post("/how-it-works/").status_code, 405)
 
+    def test_receiver_examples_use_the_signed_envelope_id(self):
+        response = self.client.get("/docs/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'envelope.get("id") != event_id')
+        self.assertContains(response, 'envelope.id !== eventId')
+        self.assertContains(response, "$envelope['id'] !== $eventId")
+        self.assertContains(response, "deduplicate by the verified JSON ID")
+
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)
         self.assertEqual(self.client.post("/docs/").status_code, 405)
