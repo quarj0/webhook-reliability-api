@@ -43,7 +43,10 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="EmailChallenge",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4,
+                    editable=False, serialize=False,
+                )),
                 ("email", models.EmailField(max_length=150, db_index=True)),
                 ("workspace_name", models.CharField(max_length=120, blank=True)),
                 ("code_digest", models.CharField(max_length=64)),
@@ -61,7 +64,10 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="OAuthIdentity",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4,
+                    editable=False, serialize=False,
+                )),
                 ("provider", models.CharField(max_length=32, default="google")),
                 ("subject", models.CharField(max_length=255)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
@@ -83,7 +89,10 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="WorkspaceInvitation",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4,
+                    editable=False, serialize=False,
+                )),
                 ("email", models.EmailField(max_length=150)),
                 ("role", models.CharField(
                     max_length=20,
@@ -135,7 +144,10 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="BillingRecord",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
+                ("id", models.UUIDField(
+                    primary_key=True, default=uuid.uuid4,
+                    editable=False, serialize=False,
+                )),
                 ("provider", models.CharField(max_length=20, choices=[
                     ("direct", "Direct"), ("rapidapi", "RapidAPI"), ("jojapi", "JoJ API"),
                 ])),
