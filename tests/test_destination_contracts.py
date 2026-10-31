@@ -1,0 +1,210 @@
+"""Destination-specific delivery contracts: isolation, encryption, retries and formats."""
+
+import json
+from unittest.mock import Mock, patch
+
+from celery.exceptions import Retry
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
+from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
+from apps.webhooks.models import APIKey, Account, Endpoint, Event, Project
+from apps.webhooks.tasks import deliver_event
+
+KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
+
+
+@override_settings(WEBHOOK_INGRESS_ENABLED=True, WEBHOOK_INGRESS_ENCRYPTION_KEY=KEY)
+class DestinationContractTests(APITestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Example", slug="contract-example")
+        self.project = Project.objects.create(account=account, name="Production", slug="prod")
+        _, raw_key = APIKey.issue(project=self.project, name="Test")
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {raw_key}"}
+        self.endpoint = Endpoint.objects.create(
+            project=self.project, name="VoteEasy", url="https://vote.example/webhook"
+        )
+        self.marketlift = Endpoint.objects.create(
+            project=self.project, name="Marketlift", url="https://market.example/webhook"
+        )
+        other = Account.objects.create(name="Other", slug="contract-other")
+        outside = Project.objects.create(account=other, name="Other", slug="other")
+        self.outside = Endpoint.objects.create(
+            project=outside, name="Private", url="https://other.example/webhook"
+        )
+
+    def url(self, endpoint=None):
+        target = endpoint or self.endpoint
+        return f"/api/v1/destinations/{target.id}/delivery/"
+
+    def set_success(self, stream):
+        response = Mock(status_code=200, headers={})
+        response.iter_bytes.return_value = [b"ok"]
+        stream.return_value.__enter__.return_value = response
+
+    def test_default_contract_does_not_change_existing_destinations(self):
+        response = self.client.get(self.url(), **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["payload_format"], "envelope")
+        self.assertEqual(response.data["auth_mode"], "signed")
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
+
+    def test_cross_tenant_credentials_and_config_are_not_disclosed(self):
+        self.assertEqual(
+            self.client.get(self.url(self.outside), **self.auth).status_code, 404
+        )
+        self.assertEqual(
+            self.client.put(
+                self.url(self.outside), {"payload_format": "raw"},
+                format="json", **self.auth,
+            ).status_code, 404
+        )
+        self.assertEqual(self.client.get(self.url()).status_code, 401)
+
+    def test_token_encrypted_and_not_echoed_by_api(self):
+        response = self.client.put(
+            self.url(), {
+                "payload_format": "mapped",
+                "field_map": {
+                    "action": "event.type",
+                    "details.reference": "payload.data.reference",
+                    "application": {"const": "voteeasy"},
+                },
+                "auth_mode": "bearer", "credential": "destination-private-token",
+            }, format="json", **self.auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertNotIn("credential", response.data)
+        self.assertNotIn("credential_ciphertext", response.data)
+        self.assertTrue(response.data["credential_configured"])
+        contract = EndpointDeliveryContract.objects.get(endpoint=self.endpoint)
+        self.assertTrue(contract.credential_ciphertext.startswith("enc:v1:"))
+        self.assertNotIn("destination-private-token", contract.credential_ciphertext)
+        self.assertEqual(contract.get_credential(), "destination-private-token")
+        self.assertNotIn(
+            "destination-private-token", str(self.client.get(self.url(), **self.auth).data)
+        )
+
+    def test_mapping_rejects_scripts_prototype_keys_and_oversized_formats(self):
+        for mapping in (
+            {"__proto__.admin": {"const": True}},
+            {"status": "payload.__proto__.admin"},
+            {"status": "__import__(os).system"},
+            {"a": "event.type", "a.b": "event.id"},
+            {"a": {"expr": "payload.data"}},
+        ):
+            response = self.client.put(
+                self.url(), {"payload_format": "mapped", "field_map": mapping},
+                format="json", **self.auth,
+            )
+            self.assertEqual(response.status_code, 400, mapping)
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
+
+    def test_authentication_requires_a_token_and_can_be_cleared(self):
+        missing = self.client.put(
+            self.url(), {"auth_mode": "api_key"}, format="json", **self.auth,
+        )
+        self.assertEqual(missing.status_code, 400)
+        supplied = self.client.put(
+            self.url(), {"auth_mode": "api_key", "credential": "api-secret"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(supplied.status_code, 200)
+        removed = self.client.patch(
+            self.url(), {"auth_mode": "signed"}, format="json", **self.auth,
+        )
+        self.assertEqual(removed.status_code, 200)
+        self.assertFalse(removed.data["credential_configured"])
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_different_apps_receive_their_own_payload_and_auth(self, stream, validate):
+        self.set_success(stream)
+        vote_map = {
+            "subscription.action": "event.type",
+            "subscription.reference": "payload.data.reference",
+            "application": {"const": "VoteEasy"},
+        }
+        self.client.put(
+            self.url(), {
+                "payload_format": "mapped", "field_map": vote_map,
+                "auth_mode": "bearer", "credential": "vote-token",
+            }, format="json", **self.auth,
+        )
+        self.client.put(
+            self.url(self.marketlift), {
+                "payload_format": "raw",
+                "auth_mode": "api_key", "credential": "market-token",
+            }, format="json", **self.auth,
+        )
+        payload = {"data": {"reference": "ORDER-123"}, "event": "charge.success"}
+        vote_event = Event.objects.create(
+            endpoint=self.endpoint, event_type="charge.success", payload=payload
+        )
+        market_event = Event.objects.create(
+            endpoint=self.marketlift, event_type="charge.success", payload=payload
+        )
+        deliver_event.run(str(vote_event.id))
+        deliver_event.run(str(market_event.id))
+
+        vote = stream.call_args_list[0].kwargs
+        market = stream.call_args_list[1].kwargs
+        self.assertEqual(
+            json.loads(vote["content"]),
+            {
+                "subscription": {
+                    "action": "charge.success", "reference": "ORDER-123",
+                },
+                "application": "VoteEasy",
+            },
+        )
+        self.assertEqual(json.loads(market["content"]), payload)
+        self.assertEqual(vote["headers"]["Authorization"], "Bearer vote-token")
+        self.assertNotIn("X-Api-Key", vote["headers"])
+        self.assertEqual(market["headers"]["X-Api-Key"], "market-token")
+        self.assertNotIn("Authorization", market["headers"])
+        self.assertTrue(vote["headers"]["X-Webhook-Signature"].startswith("v1="))
+        self.assertTrue(market["headers"]["X-Webhook-Signature"].startswith("v1="))
+        self.assertEqual(EventDeliverySnapshot.objects.count(), 2)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_retry_keeps_first_delivery_shape_after_contract_update(self, stream, validate):
+        response = Mock(status_code=503, headers={})
+        response.iter_bytes.return_value = [b"try again"]
+        stream.return_value.__enter__.return_value = response
+        self.client.put(
+            self.url(), {"payload_format": "raw"}, format="json", **self.auth,
+        )
+        event = Event.objects.create(
+            endpoint=self.endpoint, event_type="subscription.renewed",
+            payload={"account": "acct_42"},
+        )
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()),
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(event.id))
+        first = stream.call_args.kwargs["content"]
+        self.client.patch(
+            self.url(), {"payload_format": "envelope"}, format="json", **self.auth,
+        )
+        Event.objects.filter(id=event.id).update(next_attempt_at=None)
+        self.set_success(stream)
+        deliver_event.run(str(event.id))
+        second = stream.call_args.kwargs["content"]
+        self.assertEqual(first, second)
+        self.assertEqual(json.loads(second), {"account": "acct_42"})
+        self.assertEqual(EventDeliverySnapshot.objects.get(event=event).payload_format, "raw")
+
+    def test_direct_renderer_rejects_unbounded_mappings(self):
+        event = Event.objects.create(
+            endpoint=self.endpoint, event_type="check", payload={"value": 12}
+        )
+        with self.assertRaises(InvalidDeliveryContract):
+            render_body(event, "mapped", {"status": "payload.not.valid[0]"})
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=False)
+    def test_feature_off_hides_contract_api(self):
+        self.assertEqual(self.client.get(self.url(), **self.auth).status_code, 404)
