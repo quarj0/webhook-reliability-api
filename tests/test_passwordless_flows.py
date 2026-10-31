@@ -5,28 +5,31 @@ import hashlib
 import hmac
 import json
 import time
-import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives import hashes
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings, RequestFactory
-from django.urls import reverse
+from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.controlplane.google_oidc import verify_id_token
 from apps.controlplane.mfa import _totp, check_code, has_mfa, start_enrollment
 from apps.controlplane.models import (
-    AccountMembership, BillingRecord, EmailChallenge, OAuthIdentity,
-    ProjectSubscription, WorkspaceInvitation,
+    AccountMembership,
+    BillingRecord,
+    OAuthIdentity,
+    WorkspaceInvitation,
 )
 from apps.controlplane.passwordless import (
-    accept_invitation, consume_code, digest, issue_code, verified_user,
+    accept_invitation,
+    consume_code,
+    digest,
+    issue_code,
+    verified_user,
 )
 from apps.webhooks.models import Account, Project
 
@@ -74,7 +77,8 @@ class PasswordlessTestCase(TestCase):
     @patch("apps.controlplane.passwordless._mail")
     def test_latest_code_invalidates_older_code(self, mail):
         first = issue_code(email="test@example.com")
-        cache.clear()\n        second = issue_code(email="test@example.com")
+        cache.clear()
+        second = issue_code(email="test@example.com")
         first.refresh_from_db()
         self.assertLessEqual(first.expires_at, timezone.now())
         self.assertNotEqual(first.pk, second.pk)
