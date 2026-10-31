@@ -23,7 +23,6 @@ class PublicSiteTests(SimpleTestCase):
         response = self.client.get(reverse("how-it-works"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "What is Hookstride?")
-        self.assertContains(response, "Why developers use it".upper().replace("DEVELOPERS USE IT", "DEVELOPERS USE IT")) if False else None
         self.assertContains(response, "Build or choose a receiver")
         self.assertContains(response, "at least once")
         self.assertContains(response, reverse("docs"))
