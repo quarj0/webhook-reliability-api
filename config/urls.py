@@ -14,6 +14,7 @@ urlpatterns = [
     path("privacy/", privacy, name="privacy"),
     path("terms/", terms, name="terms"),
     path("support/", support, name="support"),
+    path("contact/", support, name="contact"),
     path("app/", dashboard.console, name="console"),
     path("app/register/", auth_views.sign_up, name="console-register"),
     path("app/login/", auth_views.sign_in, name="console-login"),

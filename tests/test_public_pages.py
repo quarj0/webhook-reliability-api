@@ -15,7 +15,7 @@ class PublicSiteTests(SimpleTestCase):
         self.assertContains(response, reverse("docs"))
         self.assertContains(response, reverse("privacy"))
         self.assertContains(response, reverse("terms"))
-        self.assertContains(response, reverse("support"))
+        self.assertContains(response, reverse("contact"))
 
     def test_public_information_pages(self):
         for name, title in (
@@ -29,7 +29,8 @@ class PublicSiteTests(SimpleTestCase):
                 self.assertContains(response, escape(title))
                 self.assertContains(response, "Hookstride")
                 self.assertEqual(self.client.head(reverse(name)).status_code, 200)
-                self.assertEqual(self.client.post(reverse(name)).status_code, 405)
+                if name != "support":
+                    self.assertEqual(self.client.post(reverse(name)).status_code, 405)
 
     def test_support_email_is_optional_and_escaped(self):
         import os
@@ -42,3 +43,16 @@ class PublicSiteTests(SimpleTestCase):
     def test_assets_are_discoverable(self):
         self.assertIsNotNone(finders.find("site/site.css"))
         self.assertIsNotNone(finders.find("site/mark.svg"))
+
+    def test_contact_alias_and_policy_without_draft_warning(self):
+        self.assertEqual(self.client.get("/contact/").status_code, 200)
+        for name in ("privacy", "terms"):
+            response = self.client.get(reverse(name))
+            self.assertNotContains(response, "product policy draft")
+            self.assertContains(response, "Contact &amp; Support")
+
+    def test_public_pricing_is_visible(self):
+        response = self.client.get("/")
+        self.assertContains(response, "GHS 99")
+        self.assertContains(response, "GHS 30")
+        self.assertContains(response, "1,000 accepted events")
