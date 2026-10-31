@@ -55,8 +55,8 @@ def _plan_catalog():
                 not isinstance(currency, str) or len(currency) != 3):
             raise ValueError("Invalid billing plan entry.")
         catalog[code] = {
-            "amount_minor": amount, "monthly_event_quota": quota,
-            "currency": currency.upper(),
+            "amount_minor": amount, "amount_major": amount / 100,
+            "monthly_event_quota": quota, "currency": currency.upper(),
         }
     return catalog
 
@@ -202,7 +202,11 @@ def paystack_webhook(request):
             subscription.provider = ProjectSubscription.Provider.DIRECT
             subscription.plan_code = record.plan_code
             subscription.status = ProjectSubscription.Status.ACTIVE
-            subscription.current_period_end = timezone.now() + timedelta(days=30)
+            start = max(
+                timezone.now(),
+                subscription.current_period_end or timezone.now(),
+            )
+            subscription.current_period_end = start + timedelta(days=30)
             subscription.save(update_fields=[
                 "provider", "plan_code", "status", "current_period_end"
             ])
