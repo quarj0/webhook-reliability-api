@@ -238,7 +238,7 @@
         {% endif %}
 
         <section class="integration-card" id="integration">
-          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_write and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
+          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_send_test and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
           {% if command %}
           <div class="example-window"><div class="code-topline"><span><i></i><i></i><i></i> TERMINAL / CURL</span><button type="button" class="copy-code" data-copy="integration-code">Copy code</button></div><pre id="integration-code"><code>{{ command }}</code></pre></div>
           <p class="code-caption">Set <code>API_KEY</code> to the key you created in step two. The endpoint ID is already included.</p>
