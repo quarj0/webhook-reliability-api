@@ -395,6 +395,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
     },
+    "expire-direct-prepaid-subscriptions": {
+        "task": "apps.controlplane.tasks.expire_direct_billing_periods",
+        "schedule": 24 * 60 * 60,
+    },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",
         "schedule": 24 * 60 * 60,
