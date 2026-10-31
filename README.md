@@ -169,6 +169,29 @@ Development can fall back to an in-memory cache, but production requires `CACHE_
 
 `POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
+## Receive webhooks from external services
+
+The optional **inbound gateway** lets you receive one signed webhook and route
+it to the correct application, or to multiple destinations. It is provider-neutral:
+connect an existing service or your own backend, use event rules or trusted
+reference bindings, and let the existing signed delivery/retry engine handle
+the rest.
+
+**Easy setup:** create a destination in the dashboard, connect a sender, select
+the destination, then copy the generated gateway URL into your sender's webhook
+configuration. The initial routing rule is created automatically.
+
+For a shared sender serving several websites, add more destinations and use
+**Advanced routing** for type-based subscriptions or per-event reference
+registration from a trusted backend.
+
+Read [Inbound gateway quickstart](docs/universal-ingress.md) or run the
+copyable examples under `examples/python/` and `examples/javascript/`.
+
+The gateway is deliberately **disabled by default** until secrets, tests,
+outbound filtering and an independent security review are ready. Existing
+outbound-webhook deployments are unaffected by the disabled feature.
+
 ## Five-minute setup
 
 1. Open `/app/register/` to create a workspace and an initial project.

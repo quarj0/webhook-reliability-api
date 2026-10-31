@@ -21,6 +21,16 @@ from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
+from apps.ingress.models import (
+    EndpointDeliveryContract,
+    EventRoute,
+    IncomingSource,
+    ReferenceBinding,
+    ReferenceRegistrationKey,
+    new_source_secret,
+)
+from apps.ingress.serializers import EndpointDeliveryContractSerializer
+from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer
 from apps.webhooks.tasks import deliver_event
@@ -177,6 +187,16 @@ def _may_write(membership):
 
 def _render_console(request, project, membership, projects, *, secret=None, error=""):
     endpoints = list(Endpoint.objects.filter(project=project).order_by("-created_at")[:40])
+    if settings.WEBHOOK_INGRESS_ENABLED:
+        contracts = {
+            item.endpoint_id: item
+            for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)
+        }
+        for endpoint in endpoints:
+            endpoint.ui_delivery_contract = contracts.get(endpoint.id)
+            endpoint.ui_mapping_json = json.dumps(
+                contracts[endpoint.id].field_map, indent=2
+            ) if endpoint.id in contracts else "{}"
     keys = list(APIKey.objects.filter(project=project).order_by("-created_at")[:20])
     events = list(
         Event.objects.select_related("endpoint")
@@ -206,6 +226,28 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "  -H 'Content-Type: application/json' \\\n"
             f"  -d '{payload}'"
         )
+    sources = (
+        list(IncomingSource.objects.filter(project=project).order_by("-created_at")[:30])
+        if settings.WEBHOOK_INGRESS_ENABLED else []
+    )
+    rules = (
+        list(EventRoute.objects.select_related("source", "endpoint").filter(
+            source__project=project
+        ).order_by("-created_at")[:40])
+        if settings.WEBHOOK_INGRESS_ENABLED else []
+    )
+    bindings = (
+        list(ReferenceBinding.objects.select_related("source", "endpoint").filter(
+            source__project=project
+        ).order_by("-created_at")[:40])
+        if settings.WEBHOOK_INGRESS_ENABLED else []
+    )
+    reference_keys = (
+        list(ReferenceRegistrationKey.objects.select_related("source", "endpoint").filter(
+            source__project=project
+        ).order_by("-created_at")[:30])
+        if settings.WEBHOOK_INGRESS_ENABLED else []
+    )
     return render(
         request,
         "dashboard/index.html",
@@ -226,6 +268,11 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "secret": secret,
             "error": error,
             "command": command,
+            "ingress_enabled": settings.WEBHOOK_INGRESS_ENABLED,
+            "sources": sources,
+            "rules": rules,
+            "bindings": bindings,
+            "reference_keys": reference_keys,
             "sample_endpoint": sample_endpoint,
             "base_url": base_url,
         },
@@ -408,3 +455,255 @@ def event_details(request, event_id):
             "payload_json": json.dumps(event.payload, indent=2),
         },
     )
+
+
+def _incoming_uuid(value):
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise Http404("Invalid resource ID.") from exc
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_incoming_source(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+    def action(project, membership, projects):
+        provider = request.POST.get("provider", "custom")
+        routing = request.POST.get("routing", "rules")
+        name = request.POST.get("name", "").strip()
+        secret = request.POST.get("signing_secret", "")
+        reference_path = request.POST.get("reference_path", "").strip()
+        if (provider not in IncomingSource.Provider.values
+                or routing not in IncomingSource.Routing.values
+                or not 1 <= len(name) <= 120 or len(secret) > 255
+                or len(reference_path) > 160
+                or (reference_path and not valid_match_path(reference_path))):
+            return _render_console(
+                request, project, membership, projects, error="Invalid source settings."
+            )
+        if provider != IncomingSource.Provider.CUSTOM and not secret:
+            return _render_console(
+                request, project, membership, projects,
+                error="Enter the signing secret from the provider."
+            )
+        destination_id = request.POST.get("default_destination", "").strip()
+        destination = None
+        if destination_id:
+            destination = get_object_or_404(
+                Endpoint, id=_incoming_uuid(destination_id), project=project, is_active=True
+            )
+        with transaction.atomic():
+            source = IncomingSource.objects.create(
+                project=project, name=name, provider=provider, routing=routing,
+                signing_secret=secret or new_source_secret(),
+                reference_path=reference_path,
+            )
+            if destination and routing == IncomingSource.Routing.RULES:
+                EventRoute.objects.create(
+                    source=source, endpoint=destination, event_pattern="*"
+                )
+        message = "Connected. Your sender can now use its gateway URL."
+        if provider == IncomingSource.Provider.CUSTOM:
+            return _render_console(
+                request, project, membership, projects,
+                secret={"title": "Custom source signing secret",
+                        "value": source.get_signing_secret()},
+            )
+        messages.success(request, message)
+        return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_incoming_route(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+    def action(project, membership, projects):
+        source = get_object_or_404(
+            IncomingSource, project=project,
+            pk=_incoming_uuid(request.POST.get("source_id")),
+            routing=IncomingSource.Routing.RULES,
+        )
+        endpoint = get_object_or_404(
+            Endpoint, project=project,
+            pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            is_active=True,
+        )
+        pattern = request.POST.get("event_pattern", "*").strip() or "*"
+        path = request.POST.get("match_path", "").strip()
+        value = request.POST.get("match_value", "").strip()
+        if (len(pattern) > 160 or not valid_event_pattern(pattern)
+                or len(path) > 160 or len(value) > 255
+                or bool(path) != bool(value)
+                or (path and not valid_match_path(path))):
+            return _render_console(
+                request, project, membership, projects, error="Invalid routing rule."
+            )
+        try:
+            with transaction.atomic():
+                EventRoute.objects.create(
+                    source=source, endpoint=endpoint, event_pattern=pattern,
+                    match_path=path, match_value=value,
+                )
+        except IntegrityError:
+            return _render_console(
+                request, project, membership, projects, error="This rule already exists."
+            )
+        messages.success(request, "Routing rule added.")
+        return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_incoming_binding(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+    def action(project, membership, projects):
+        source = get_object_or_404(
+            IncomingSource, project=project, pk=request.POST.get("source_id"),
+            routing=IncomingSource.Routing.REFERENCE,
+        )
+        endpoint = get_object_or_404(
+            Endpoint, project=project, pk=request.POST.get("endpoint_id"),
+            is_active=True,
+        )
+        reference = request.POST.get("reference", "").strip()
+        if not 1 <= len(reference) <= 255:
+            return _render_console(
+                request, project, membership, projects,
+                error="Enter an event reference up to 255 characters."
+            )
+        with transaction.atomic():
+            binding, created = ReferenceBinding.objects.get_or_create(
+                source=source, reference=reference,
+                defaults={"endpoint": endpoint},
+            )
+            if binding.endpoint_id != endpoint.id:
+                return _render_console(
+                    request, project, membership, projects,
+                    error="This reference is assigned to a different destination."
+                )
+        messages.success(request, "Reference assigned.")
+        return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def create_registration_key(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        source = get_object_or_404(
+            IncomingSource, pk=_incoming_uuid(request.POST.get("source_id")),
+            project=project, is_active=True, routing=IncomingSource.Routing.REFERENCE,
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            project=project, is_active=True,
+        )
+        label = request.POST.get("name", "").strip()
+        if not 1 <= len(label) <= 120:
+            return _render_console(
+                request, project, membership, projects,
+                error="Name this integration key."
+            )
+        _, raw = ReferenceRegistrationKey.issue(
+            source=source, endpoint=endpoint, name=label,
+            expires_at=timezone.now() + timedelta(days=90),
+        )
+        return _render_console(
+            request, project, membership, projects,
+            secret={
+                "title": "Destination registration key",
+                "value": raw,
+                "note": (
+                    "Store this key only on the selected application's backend. "
+                    "It can register references for this destination only."
+                ),
+            },
+        )
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def revoke_registration_key(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        key = get_object_or_404(
+            ReferenceRegistrationKey,
+            pk=_incoming_uuid(request.POST.get("key_id")),
+            source__project=project,
+        )
+        key.is_active = False
+        key.save(update_fields=["is_active"])
+        messages.success(request, "Application registration key revoked.")
+        return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@sensitive_post_parameters("credential")
+@login_required(login_url="console-login")
+@require_POST
+def configure_destination_delivery(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        endpoint_id = _incoming_uuid(request.POST.get("endpoint_id"))
+        endpoint = get_object_or_404(
+            Endpoint, pk=endpoint_id, project=project
+        )
+        raw_mapping = request.POST.get("field_map", "{}").strip() or "{}"
+        if len(raw_mapping) > 4096:
+            return _render_console(
+                request, project, membership, projects, error="Field mapping is too large."
+            )
+        try:
+            mapping = json.loads(raw_mapping)
+        except (ValueError, TypeError):
+            return _render_console(
+                request, project, membership, projects, error="Enter a valid JSON mapping."
+            )
+        data = {
+            "payload_format": request.POST.get("payload_format", "envelope"),
+            "field_map": mapping,
+            "auth_mode": request.POST.get("auth_mode", "signed"),
+        }
+        if request.POST.get("credential"):
+            data["credential"] = request.POST["credential"]
+        with transaction.atomic():
+            # Serialize concurrent updates and ensure this tenant owns the destination.
+            endpoint = Endpoint.objects.select_for_update().get(pk=endpoint.id)
+            contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+            serializer = EndpointDeliveryContractSerializer(
+                instance=contract, data=data, partial=True
+            )
+            if not serializer.is_valid():
+                errors = "; ".join(
+                    f"{name}: {', '.join(map(str, values))}"
+                    for name, values in serializer.errors.items()
+                )
+                return _render_console(
+                    request, project, membership, projects,
+                    error=errors[:300] or "Invalid destination settings.",
+                )
+            serializer.save(endpoint=endpoint)
+        messages.success(request, "Destination delivery settings saved.")
+        return redirect(f"/app/?project={project.id}#destinations")
+
+    return _console_action(request, action=action)

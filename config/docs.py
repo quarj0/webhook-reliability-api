@@ -4,11 +4,18 @@ import json
 from functools import lru_cache
 from pathlib import Path
 
+from django.conf import settings
 from django.shortcuts import render
 from django.utils.text import slugify
 from django.views.decorators.http import require_safe
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
+
+AUTH_VARIABLES = {
+    "control": "CONTROL_TOKEN",
+    "project": "API_KEY",
+    "registration": "REGISTRATION_KEY",
+}
 
 
 @lru_cache(maxsize=1)
@@ -27,6 +34,7 @@ def _examples(endpoint, base_url):
         "none": None,
         "control": "Bearer $CONTROL_TOKEN",
         "project": "Bearer $API_KEY",
+        "registration": "Bearer $REGISTRATION_KEY",
     }[auth]
     headers = {"Accept": "application/json"}
     if auth_header:
@@ -46,19 +54,21 @@ def _examples(endpoint, base_url):
     curl_code = " \\\n".join(curl)
 
     js_headers = {
-        name: (value.replace("$CONTROL_TOKEN", "${CONTROL_TOKEN}").replace(
-            "$API_KEY", "${API_KEY}"
-        ))
+        name: (
+            value.replace("$CONTROL_TOKEN", "${CONTROL_TOKEN}")
+            .replace("$API_KEY", "${API_KEY}")
+            .replace("$REGISTRATION_KEY", "${REGISTRATION_KEY}")
+        )
         for name, value in headers.items()
     }
     js_lines = []
     if auth != "none":
-        variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+        variable = AUTH_VARIABLES[auth]
         js_lines.append(f"const {variable} = 'YOUR_TOKEN';")
     js_header_lines = []
     for name, value in js_headers.items():
         if name == "Authorization":
-            variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+            variable = AUTH_VARIABLES[auth]
             js_header_lines.append(f"    Authorization: `Bearer ${{{variable}}}`,")
         else:
             js_header_lines.append(f"    {json.dumps(name)}: {json.dumps(value)},")
@@ -79,7 +89,7 @@ def _examples(endpoint, base_url):
 
     py_lines = ["import requests", ""]
     if auth != "none":
-        variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+        variable = AUTH_VARIABLES[auth]
         py_lines.extend([f"{variable} = 'YOUR_TOKEN'", ""])
     py_lines.extend([
         "response = requests.request(",
@@ -89,7 +99,7 @@ def _examples(endpoint, base_url):
     ])
     for name, value in headers.items():
         if name == "Authorization":
-            variable = "CONTROL_TOKEN" if auth == "control" else "API_KEY"
+            variable = AUTH_VARIABLES[auth]
             py_lines.append(f"        'Authorization': f'Bearer {{{variable}}}',")
         else:
             py_lines.append(f"        {json.dumps(name)}: {json.dumps(value)},")
@@ -116,6 +126,8 @@ def documentation(request):
     base_url = request.build_absolute_uri("/").rstrip("/")
     endpoints = []
     for item in catalog["endpoints"]:
+        if item["group"] == "ingress" and not settings.WEBHOOK_INGRESS_ENABLED:
+            continue
         endpoint = dict(item)
         cleaned_path = item["path"].replace("/", "-").replace("_", "-")
         endpoint["anchor"] = slugify(f"{item['method']}-{cleaned_path}")
@@ -135,7 +147,11 @@ def documentation(request):
         "docs/index.html",
         {
             "endpoints": endpoints,
-            "groups": catalog["groups"],
+            "groups": [
+                group for group in catalog["groups"]
+                if group["id"] != "ingress" or settings.WEBHOOK_INGRESS_ENABLED
+            ],
+            "ingress_enabled": settings.WEBHOOK_INGRESS_ENABLED,
             "base_url": base_url,
             "api_version": catalog["version"],
         },

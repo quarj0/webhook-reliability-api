@@ -2,6 +2,8 @@ from django.contrib import admin
 from django.urls import include, path
 
 from apps.controlplane import dashboard
+from apps.ingress.registration import RegisterReferenceView
+from apps.ingress.views import IncomingWebhookView
 
 from .docs import documentation
 from .health import health, operational_status, readiness
@@ -16,13 +18,34 @@ urlpatterns = [
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
     path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
+    path("app/destinations/delivery/", dashboard.configure_destination_delivery,
+         name="console-destination-delivery"),
     path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
+    path("app/sources/create/", dashboard.create_incoming_source, name="console-source-create"),
+    path("app/routes/create/", dashboard.create_incoming_route, name="console-route-create"),
+    path("app/bindings/create/", dashboard.create_incoming_binding, name="console-binding-create"),
+    path(
+        "app/registration-keys/create/",
+        dashboard.create_registration_key,
+        name="console-reg-key-create",
+    ),
+    path(
+        "app/registration-keys/revoke/",
+        dashboard.revoke_registration_key,
+        name="console-reg-key-revoke",
+    ),
     path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
     path("status/", operational_status, name="operational-status"),
     path("docs/", documentation, name="docs"),
+    path("ingest/v1/<uuid:source_id>/", IncomingWebhookView.as_view(), name="webhook-ingest"),
+    path(
+        "ingest/v1/register-reference/",
+        RegisterReferenceView.as_view(),
+        name="reference-register",
+    ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),

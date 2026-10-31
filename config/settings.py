@@ -1,3 +1,5 @@
+import base64
+import binascii
 import os
 from pathlib import Path
 
@@ -68,6 +70,7 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.webhooks",
     "apps.controlplane",
+    "apps.ingress",
 ]
 
 MIDDLEWARE = [
@@ -175,9 +178,18 @@ USE_I18N = True
 USE_TZ = True
 STATIC_URL = "/static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+# Hashed static assets are enforced in production. In local development
+# and the SQLite test suite, use source static files without a collectstatic
+# manifest so tests can render the dashboard/docs directly from app assets.
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
-    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if DEBUG
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        )
+    },
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
@@ -196,6 +208,9 @@ REST_FRAMEWORK = {
     ],
     "DEFAULT_THROTTLE_RATES": {
         "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
+        "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "300/min"),
+        "webhook_ingress_ip": os.getenv("WEBHOOK_INGEST_IP_RATE", "1200/min"),
+        "webhook_registration": os.getenv("WEBHOOK_REGISTRATION_RATE", "120/min"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -207,6 +222,20 @@ SPECTACULAR_SETTINGS = {
     "SERVE_INCLUDE_SCHEMA": False,
     "COMPONENT_SPLIT_REQUEST": True,
     "ENUM_NAME_OVERRIDES": {
+        # Explicit enum names avoid collisions between unrelated "provider" fields.
+        # Keep these labels aligned with the corresponding model TextChoices.
+        "IncomingSourceProviderEnum": [
+            ("custom", "Custom HMAC SHA-256"),
+            ("paystack", "Paystack HMAC SHA-512"),
+            ("github", "GitHub HMAC SHA-256"),
+            ("stripe", "Stripe signed timestamp"),
+        ],
+        "SubscriptionProviderEnum": [
+            ("direct", "Direct"),
+            ("rapidapi", "RapidAPI"),
+            ("manual", "Manual"),
+        ],
+        "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
         "WebhookEventStatusEnum": [
             ("pending", "Pending"),
             ("delivering", "Delivering"),
@@ -294,6 +323,43 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     raise ImproperlyConfigured(
         "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
     )
+
+# Inbound gateway is opt-in until its credential encryption and egress controls are configured.
+WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
+WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = int(
+    os.getenv("WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", "365")
+)
+WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
+WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
+if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
+    raise ImproperlyConfigured(
+        "WEBHOOK_EGRESS_PROXY is required for production inbound gateway; "
+        "configure an outbound filtering proxy that blocks private/metadata destinations."
+    )
+
+if WEBHOOK_INGRESS_ENABLED:
+    try:
+        _source_key_bytes = base64.urlsafe_b64decode(
+            WEBHOOK_INGRESS_ENCRYPTION_KEY.encode("ascii")
+        )
+    except (ValueError, UnicodeError, binascii.Error) as exc:
+        raise ImproperlyConfigured(
+            "WEBHOOK_INGRESS_ENCRYPTION_KEY must be URL-safe base64."
+        ) from exc
+    if len(_source_key_bytes) != 32:
+        raise ImproperlyConfigured(
+            "WEBHOOK_INGRESS_ENCRYPTION_KEY must decode to exactly 32 bytes."
+        )
+if (
+    WEBHOOK_INGRESS_ENABLED
+    and WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS <= WEBHOOK_EVENT_RETENTION_DAYS
+):
+    raise ImproperlyConfigured(
+        "Receipt retention must exceed outbound event/payload retention."
+    )
+if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
+    raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
 
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {

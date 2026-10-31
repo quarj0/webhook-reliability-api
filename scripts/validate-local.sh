@@ -11,6 +11,7 @@ export CACHE_URL=""
 export DJANGO_TRUST_PROXY_SSL_HEADER=0
 export DJANGO_SECURE_SSL_REDIRECT=0
 
+uv lock --check
 uv sync --frozen --all-groups
 uv run python manage.py check
 uv run python manage.py makemigrations --check --dry-run

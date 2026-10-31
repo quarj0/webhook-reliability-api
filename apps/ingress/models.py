@@ -1,0 +1,330 @@
+"""Tenant-owned webhook ingestion, routing and correlation models."""
+
+import hashlib
+import hmac
+import secrets
+import uuid
+
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.utils import timezone
+
+from apps.webhooks.models import Endpoint, Event, Project
+
+from .secrets import decrypt_secret, encrypt_secret
+
+
+def new_source_secret():
+    return secrets.token_urlsafe(48)
+
+
+class IncomingSource(models.Model):
+    class Provider(models.TextChoices):
+        CUSTOM = "custom", "Custom HMAC SHA-256"
+        PAYSTACK = "paystack", "Paystack HMAC SHA-512"
+        GITHUB = "github", "GitHub HMAC SHA-256"
+        STRIPE = "stripe", "Stripe signed timestamp"
+
+    class Routing(models.TextChoices):
+        RULES = "rules", "Event subscriptions"
+        REFERENCE = "reference", "Trusted reference bindings"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, related_name="incoming_sources", on_delete=models.PROTECT)
+    name = models.CharField(max_length=120)
+    provider = models.CharField(max_length=20, choices=Provider.choices)
+    routing = models.CharField(max_length=20, choices=Routing.choices, default=Routing.RULES)
+    signing_secret = models.CharField(max_length=1024)
+    reference_path = models.CharField(max_length=160, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
+
+    @classmethod
+    def from_db(cls, db, field_names, values, *, fetch_mode=None):
+        instance = super().from_db(
+            db, field_names, values, fetch_mode=fetch_mode
+        )
+        # Track ciphertext loaded from the database, not its prefix: callers
+        # may legitimately supply plaintext beginning with "enc:v1:".
+        instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
+        return instance
+
+    def save(self, *args, **kwargs):
+        # Always encrypt a new/changed credential, regardless of its prefix.
+        # Saving unrelated fields must not encrypt persisted ciphertext again.
+        fields = kwargs.get("update_fields")
+        writes_secret = fields is None or "signing_secret" in fields
+        if writes_secret and (
+            self._state.adding
+            or self.signing_secret != getattr(self, "_loaded_signing_secret", None)
+        ):
+            self.signing_secret = encrypt_secret(self.signing_secret, self.pk)
+        super().save(*args, **kwargs)
+        if writes_secret:
+            self._loaded_signing_secret = self.signing_secret
+
+    def get_signing_secret(self):
+        return decrypt_secret(self.signing_secret, self.pk)
+
+    def __str__(self):
+        return f"{self.project_id} / {self.name} ({self.provider})"
+
+
+class EventRoute(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="routes", on_delete=models.CASCADE)
+    endpoint = models.ForeignKey(Endpoint, related_name="incoming_routes", on_delete=models.PROTECT)
+    event_pattern = models.CharField(max_length=160, default="*")
+    match_path = models.CharField(max_length=160, blank=True)
+    match_value = models.CharField(max_length=255, blank=True)
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "endpoint", "event_pattern", "match_path", "match_value"],
+                name="uniq_ing_route_selector",
+            )
+        ]
+
+    def clean(self):
+        if (
+            self.source_id and self.endpoint_id
+            and self.source.project_id != self.endpoint.project_id
+        ):
+            raise ValidationError("Route source and endpoint must belong to the same project.")
+
+
+class ReferenceBinding(models.Model):
+    """Trusted, API-key-authenticated ownership mapping for a provider reference."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="bindings", on_delete=models.CASCADE)
+    endpoint = models.ForeignKey(
+        Endpoint, related_name="reference_bindings", on_delete=models.PROTECT
+    )
+    reference = models.CharField(max_length=255)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "reference"], name="uniq_ing_source_reference"
+            )
+        ]
+
+    def clean(self):
+        if (
+            self.source_id and self.endpoint_id
+            and self.source.project_id != self.endpoint.project_id
+        ):
+            raise ValidationError("Reference source and endpoint must belong to the same project.")
+
+
+class IncomingMessage(models.Model):
+    """One accepted upstream event, independent of the number of destinations."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, related_name="messages", on_delete=models.PROTECT)
+    external_id = models.CharField(max_length=255)
+    event_type = models.CharField(max_length=160)
+    reference = models.CharField(max_length=255, blank=True)
+    payload = models.JSONField()
+    content_hash = models.CharField(max_length=64)
+    route_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["source", "external_id"], name="uniq_ing_source_event")
+        ]
+        indexes = [
+            models.Index(fields=["source", "created_at"], name="ing_msg_source_created"),
+            models.Index(fields=["created_at"], name="ing_msg_created")
+        ]
+
+
+class IncomingDelivery(models.Model):
+    message = models.ForeignKey(
+        IncomingMessage, related_name="deliveries", on_delete=models.CASCADE
+    )
+    event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["message", "event"], name="uniq_ing_msg_delivery")
+        ]
+
+
+class IncomingReceipt(models.Model):
+    """Long-lived, payload-free replay tombstone independent of message retention."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(
+        IncomingSource, related_name="receipts", on_delete=models.PROTECT
+    )
+    external_id = models.CharField(max_length=255)
+    content_hash = models.CharField(max_length=64)
+    original_message_id = models.UUIDField()
+    route_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["source", "external_id"], name="uniq_ing_receipt_event"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
+            models.Index(fields=["created_at"], name="ing_rcpt_created")
+        ]
+
+
+class IncomingRouteReceipt(models.Model):
+    """Permanent per-message destination claim while an inbound payload exists.
+
+    This record survives pruning of its associated outbound Event. Without it,
+    redispatch could resend a completed event to the same destination after
+    its original delivery history has been pruned.
+    """
+
+    message = models.ForeignKey(
+        IncomingMessage, related_name="route_receipts", on_delete=models.CASCADE
+    )
+    endpoint = models.ForeignKey(
+        Endpoint, related_name="incoming_route_receipts", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["message", "endpoint"], name="uniq_ing_msg_endpoint"
+            )
+        ]
+
+
+class ReferenceRegistrationKey(models.Model):
+    """One narrow write-only credential for one source and one application."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(
+        IncomingSource, on_delete=models.PROTECT, related_name="registration_keys"
+    )
+    endpoint = models.ForeignKey(
+        Endpoint, on_delete=models.PROTECT, related_name="reference_registration_keys"
+    )
+    name = models.CharField(max_length=120)
+    prefix = models.CharField(max_length=16, unique=True, editable=False)
+    key_hash = models.CharField(max_length=64, unique=True, editable=False)
+    last_four = models.CharField(max_length=4, editable=False)
+    expires_at = models.DateTimeField()
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["source", "endpoint"], name="ing_reg_src_endpoint")
+        ]
+
+    @classmethod
+    def issue(cls, *, source, endpoint, name, expires_at):
+        if source.project_id != endpoint.project_id:
+            raise ValidationError("Registration key must target the source project.")
+        if source.routing != IncomingSource.Routing.REFERENCE:
+            raise ValidationError("Registration key requires reference routing.")
+        prefix = secrets.token_hex(8)
+        raw = f"whrr_{prefix}_{secrets.token_urlsafe(32)}"
+        key = cls.objects.create(
+            source=source,
+            endpoint=endpoint,
+            name=name,
+            prefix=prefix,
+            key_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            last_four=raw[-4:],
+            expires_at=expires_at,
+        )
+        return key, raw
+
+    def matches(self, raw):
+        return hmac.compare_digest(
+            hashlib.sha256(raw.encode("utf-8")).hexdigest(), self.key_hash
+        )
+
+    def is_usable(self):
+        return (
+            self.is_active
+            and self.expires_at > timezone.now()
+            and self.source.is_active
+            and self.source.project.is_active
+            and self.source.project.account.is_active
+            and self.endpoint.is_active
+            and self.source.project_id == self.endpoint.project_id
+        )
+
+    @property
+    def masked_key(self):
+        return f"whrr_{self.prefix}_...{self.last_four}"
+
+
+class EndpointDeliveryContract(models.Model):
+    """Per-destination compatibility contract; the default keeps the original envelope."""
+
+    class Format(models.TextChoices):
+        ENVELOPE = "envelope", "Signed standard envelope"
+        RAW = "raw", "Original JSON payload"
+        MAPPED = "mapped", "Mapped JSON fields"
+
+    class Authentication(models.TextChoices):
+        SIGNED = "signed", "Signed webhook"
+        BEARER = "bearer", "Bearer token and signed webhook"
+        API_KEY = "api_key", "X-Api-Key and signed webhook"
+
+    endpoint = models.OneToOneField(
+        Endpoint, primary_key=True, on_delete=models.CASCADE, related_name="delivery_contract"
+    )
+    payload_format = models.CharField(
+        max_length=16, choices=Format.choices, default=Format.ENVELOPE
+    )
+    field_map = models.JSONField(default=dict, blank=True)
+    auth_mode = models.CharField(
+        max_length=16, choices=Authentication.choices, default=Authentication.SIGNED
+    )
+    credential_ciphertext = models.CharField(max_length=2048, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def set_credential(self, value):
+        # Never inspect a caller-supplied prefix; always encrypt new credentials.
+        if (
+            not isinstance(value, str)
+            or not 1 <= len(value) <= 512
+            or any(not 33 <= ord(character) <= 126 for character in value)
+        ):
+            raise ValueError("Credential must be 1 to 512 visible ASCII characters.")
+        self.credential_ciphertext = encrypt_secret(value, self.endpoint_id)
+
+    def get_credential(self):
+        if not self.credential_ciphertext:
+            return ""
+        return decrypt_secret(self.credential_ciphertext, self.endpoint_id)
+
+
+class EventDeliverySnapshot(models.Model):
+    """Immutable delivery shape fixed at first lease, preserving retry semantics."""
+
+    event = models.OneToOneField(
+        Event, primary_key=True, on_delete=models.CASCADE, related_name="delivery_snapshot"
+    )
+    payload_format = models.CharField(max_length=16)
+    field_map = models.JSONField(default=dict, blank=True)
+    auth_mode = models.CharField(max_length=16, default="signed")

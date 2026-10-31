@@ -1,7 +1,7 @@
 """Regression coverage for the native documentation, without Swagger UI."""
 
 from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 from django.urls import resolve
 
 from config.docs import get_catalog
@@ -44,12 +44,47 @@ class DocumentationTests(SimpleTestCase):
 
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
-        self.assertEqual(len(catalog["endpoints"]), 24)
+        self.assertEqual(len(catalog["endpoints"]), 41)
         groups = {entry["group"] for entry in catalog["endpoints"]}
-        self.assertEqual(groups, {"control", "webhook"})
+        self.assertEqual(groups, {"control", "webhook", "ingress"})
         self.assertEqual(
             len({(entry["method"], entry["path"]) for entry in catalog["endpoints"]}),
-            24,
+            41,
+        )
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=False)
+    def test_inbound_reference_is_hidden_by_default(self):
+        response = self.client.get("/docs/")
+        self.assertNotContains(response, "One URL. Multiple destinations.")
+        self.assertNotContains(response, "/api/v1/sources/")
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_inbound_reference_is_visible_when_enabled(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, "One URL. Multiple destinations.")
+        self.assertContains(response, "/api/v1/sources/")
+        self.assertContains(response, "Trusted reference")
+        self.assertContains(response, "Register an application reference")
+        self.assertContains(response, "REGISTRATION_KEY")
+        self.assertNotContains(response, "Swagger UI")
+
+    def test_provider_enum_names_match_model_choice_sets(self):
+        # The fail-on-warn schema check requires disambiguated provider choices.
+        from django.conf import settings
+
+        from apps.controlplane.models import ExternalConsumerIdentity, ProjectSubscription
+        from apps.ingress.models import IncomingSource
+
+        overrides = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
+        self.assertEqual(
+            overrides["IncomingSourceProviderEnum"], list(IncomingSource.Provider.choices)
+        )
+        self.assertEqual(
+            overrides["SubscriptionProviderEnum"], list(ProjectSubscription.Provider.choices)
+        )
+        self.assertEqual(
+            overrides["ExternalConsumerProviderEnum"],
+            list(ExternalConsumerIdentity.Provider.choices),
         )
 
     def test_static_assets_are_discoverable(self):

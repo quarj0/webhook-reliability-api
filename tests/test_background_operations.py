@@ -53,7 +53,9 @@ class BackgroundOperationsTests(TestCase):
     @patch("django.core.management.call_command")
     def test_retention_task_calls_existing_safe_prune_command(self, command):
         prune_expired_terminal_events.run()
-        command.assert_called_once_with("prune_webhook_data")
+        self.assertEqual(command.call_count, 2)
+        command.assert_any_call("prune_webhook_data")
+        command.assert_any_call("prune_inbound_messages")
 
     def test_retention_does_not_delete_active_events(self):
         account = Account.objects.create(name="Retention", slug="retention-ops")

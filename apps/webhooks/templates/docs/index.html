@@ -25,6 +25,7 @@
         <a href="#overview" class="nav-link">Overview</a>
         <a href="#quickstart" class="nav-link">Quickstart</a>
         <a href="#authentication" class="nav-link">Authentication</a>
+        {% if ingress_enabled %}<a href="#inbound-routing" class="nav-link">Inbound routing</a>{% endif %}
         <a href="#webhook-security" class="nav-link">Signing &amp; retries</a>
         <div class="nav-caption space-above">API reference</div>
         {% for group in groups %}
@@ -94,6 +95,19 @@
             <div class="section-heading"><div><span class="section-overline">AUTHENTICATION</span><h2>One API key for your app</h2><p>Generate a project key in your dashboard and pass it with each request.</p></div></div>
             <div class="info-card"><h3>Authorization header</h3><div class="inline-code">Authorization: Bearer $API_KEY</div><p class="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend only needs this key to send events.</p></div>
           </section>
+
+          {% if ingress_enabled %}
+          <section class="doc-section" id="inbound-routing">
+            <div class="section-heading"><div><span class="section-overline">INBOUND GATEWAY</span><h2>One URL. Multiple destinations.</h2><p>Receive signed events from external services and route them to the right application.</p></div></div>
+            <div class="steps">
+              <article class="step"><span class="step-number">01</span><h3>Connect your sender</h3><p>Create a source in the dashboard and copy its gateway URL into the sender's webhook settings.</p><a href="/app/#connections">Connect a source <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">02</span><h3>Choose destinations</h3><p>Add any number of destinations. You can route by event type, JSON field, or a reference registered by your backend.</p><a href="/app/#destinations">Manage destinations <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">03</span><h3>Let delivery run</h3><p>Each matching destination receives a signed event with automatic retries, history, and replay.</p><a href="#ingress">Explore inbound endpoints <span aria-hidden="true">→</span></a></article>
+            </div>
+            <div class="info-card"><h3>Gateway URL format</h3><div class="inline-code multi-line">{{ base_url }}/ingest/v1/SOURCE_UUID/</div><p class="muted-caption">Custom HMAC, GitHub, Stripe and Paystack verifiers are available. For other senders, add an adapter that validates their signed payload.</p></div>
+            <div class="info-card"><h3>Trusted reference routing</h3><p>Sharing one sender account across several applications? Register each operation's reference from its owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only to the destination bound to that reference—not to every application.</p><p class="muted-caption">Use a project API key or a limited registration key (REGISTRATION_KEY) for the trusted registration request. An untrusted application ID in a webhook payload cannot select the destination.</p><a href="#post-ingest-v1-register-reference">Register an application reference <span aria-hidden="true">→</span></a></div>
+          </section>
+          {% endif %}
 
           <section class="doc-section" id="webhook-security">
             <div class="section-heading"><div><span class="section-overline">RELIABILITY</span><h2>Delivery &amp; security</h2><p>Every event is persisted before async delivery, with a signed request and audit trail.</p></div></div>

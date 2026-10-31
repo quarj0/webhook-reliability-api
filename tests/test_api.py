@@ -4,6 +4,7 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.usage import current_period_start
 
 
 class WebhookAPITests(APITestCase):
@@ -182,7 +183,7 @@ class WebhookAPITests(APITestCase):
         self.project.save(update_fields=["monthly_event_quota"])
         UsageMonthly.objects.create(
             project=self.project,
-            period_start="2026-09-01",
+            period_start=current_period_start(),
             events_ingested=25,
             delivery_attempts=30,
             events_delivered=20,

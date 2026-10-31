@@ -33,11 +33,11 @@ class OperationalTests(TestCase):
         self.assertTrue(ready.json()["checks"]["database"])
         self.assertTrue(ready.json()["checks"]["cache"])
 
-    def test_openapi_schema_is_available(self):
+    def test_schema_route_is_not_public(self):
+        # OpenAPI is generated for CI from the management command, not
+        # served to visitors. Our custom docs page is the public reference.
         response = self.client.get("/schema/")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn(b"Webhook Reliability API", response.content)
+        self.assertEqual(response.status_code, 404)
 
     def test_prune_command_only_deletes_old_terminal_events(self):
         old_terminal = Event.objects.create(

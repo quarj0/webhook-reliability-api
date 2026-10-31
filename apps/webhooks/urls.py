@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 
 from .views import (
     DeliveryStatsView,
@@ -13,6 +13,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("", include("apps.ingress.urls")),
     path("project/", ProjectDetailView.as_view(), name="project-detail"),
     path("usage/", UsageView.as_view(), name="usage"),
     path("endpoints/", EndpointListCreateView.as_view(), name="endpoint-list-create"),
