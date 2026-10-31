@@ -17,7 +17,7 @@ are managed by their respective platforms.</p>
 <h2>Available direct plans</h2>
 {% for code, details in plans.items %}
 <article><h3>{{ code }}</h3>
-<p>{{ details.currency }} {{ details.amount_minor }} minor units per 30-day period.</p>
+<p>{{ details.currency }} {{ details.amount_major|floatformat:2 }} for 30 days (prepaid; not automatic renewal).</p>
 <form method="post" action="{% url 'console-billing-checkout' project.id %}">
 {% csrf_token %}<input type="hidden" name="plan_code" value="{{ code }}">
 <button type="submit">Continue to Paystack →</button></form></article>
