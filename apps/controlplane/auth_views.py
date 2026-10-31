@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 
 from .google_oidc import finish_google, start_google
 from .mfa import has_mfa
-from .models import OAuthIdentity
+from .models import OAuthIdentity, AccountMembership
 from .passwordless import (
     accept_invitation,
     consume_code,
@@ -108,6 +108,9 @@ def _pending_invitation(request, user):
         except ValidationError:
             # Invitation remains unaccepted. The user can request a new link.
             logger.info("An invitation could not be accepted after verified login.")
+    if not AccountMembership.objects.filter(user=user, is_active=True).exists():
+        from .passwordless import _provision_workspace
+        _provision_workspace(user, user.email.split("@")[0].replace(".", " ").title())
 
 
 def _finalize_login(request, user):
@@ -149,7 +152,8 @@ def verify_email(request):
             challenge_id=challenge_id, code=form.cleaned_data["code"].strip().upper()
         )
         user = verified_user(
-            email=challenge.email, workspace_name=challenge.workspace_name
+            email=challenge.email, workspace_name=challenge.workspace_name,
+            create_workspace=not bool(request.session.get("workspace_invite_token")),
         )
         pending_google = request.session.pop("pending_google_link", None)
         if (isinstance(pending_google, dict)
@@ -190,6 +194,7 @@ def google_callback(request):
             user = verified_user(
                 email=claims["email"], google_subject=claims["sub"],
                 google_name=claims.get("name", ""),
+                create_workspace=not bool(request.session.get("workspace_invite_token")),
             )
         except ValidationError:
             # Existing email account must prove control via one-time email code.
