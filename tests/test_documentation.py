@@ -71,6 +71,7 @@ class DocumentationTests(SimpleTestCase):
     def test_provider_enum_names_match_model_choice_sets(self):
         # The fail-on-warn schema check requires disambiguated provider choices.
         from django.conf import settings
+
         from apps.controlplane.models import ExternalConsumerIdentity, ProjectSubscription
         from apps.ingress.models import IncomingSource
 
