@@ -13,9 +13,9 @@ x-app-env: &app-env
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
   DJANGO_TRUST_PROXY_SSL_HEADER: "1"
-  # HTTPS stays enforced by default. Set DJANGO_SECURE_SSL_REDIRECT=0 only
-  # for a temporary, HTTP-only sslip.io preview; never transmit secrets over HTTP.
-  DJANGO_SECURE_SSL_REDIRECT: "${DJANGO_SECURE_SSL_REDIRECT:-1}"
+  # SSL redirect is selected by Django based on the configured host.
+  # A sole sslip.io host supports HTTP-only public preview; custom hosts
+  # enforce HTTPS by default. Do not transmit credentials over HTTP.
   DJANGO_SESSION_COOKIE_SECURE: "1"
   DJANGO_CSRF_COOKIE_SECURE: "1"
   DJANGO_SECURE_HSTS_SECONDS: "3600"
