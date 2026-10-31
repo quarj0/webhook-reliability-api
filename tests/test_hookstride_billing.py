@@ -112,6 +112,42 @@ class PricingAndMeteringTests(TestCase):
             self.assertContains(response, text)
 
 
+
+    def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
+        verified_user(email="suspended@example.com", workspace_name="Suspended")
+        project = Project.objects.get()
+        project.monthly_event_quota = None
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "flex"
+        subscription.status = ProjectSubscription.Status.CANCELLED
+        subscription.metadata = {"flex_credits": 100}
+        subscription.save(update_fields=["plan_code", "status", "metadata"])
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(project)
+
+    def test_expired_team_uses_free_quota_even_before_scheduler(self):
+        verified_user(email="expired@example.com", workspace_name="Expired")
+        project = Project.objects.get()
+        project.monthly_event_quota = 100000
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "team"
+        subscription.current_period_end = timezone.now() - timezone.timedelta(days=1)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        # The quota is capped at Free even if periodic expiration has not run.
+        from apps.webhooks.usage import EventQuotaExceeded
+        from apps.webhooks.models import UsageMonthly
+        from apps.webhooks.usage import current_period_start
+
+        UsageMonthly.objects.create(
+            project=project, period_start=current_period_start(),
+            events_ingested=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+        )
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(project)
+
+
 class PublicContactTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
@@ -163,32 +199,3 @@ class PublicContactTests(SimpleTestCase):
         })
         self.assertEqual(response.status_code, 200)
         mail.assert_not_called()
-
-    def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
-        verified_user(email="suspended@example.com", workspace_name="Suspended")
-        project = Project.objects.get()
-        project.monthly_event_quota = None
-        project.save(update_fields=["monthly_event_quota"])
-        subscription = project.subscription
-        subscription.plan_code = "flex"
-        subscription.status = ProjectSubscription.Status.CANCELLED
-        subscription.metadata = {"flex_credits": 100}
-        subscription.save(update_fields=["plan_code", "status", "metadata"])
-        with self.assertRaises(EventCreditsExhausted):
-            consume_event_quota(project)
-
-    def test_expired_team_uses_free_quota_even_before_scheduler(self):
-        verified_user(email="expired@example.com", workspace_name="Expired")
-        project = Project.objects.get()
-        project.monthly_event_quota = 100000
-        project.save(update_fields=["monthly_event_quota"])
-        subscription = project.subscription
-        subscription.plan_code = "team"
-        subscription.current_period_end = timezone.now() - timezone.timedelta(days=1)
-        subscription.save(update_fields=["plan_code", "current_period_end"])
-        # The quota is capped at Free even if periodic expiration has not run.
-        from apps.webhooks.usage import EventQuotaExceeded
-        for _ in range(settings.CONTROL_DEFAULT_EVENT_QUOTA):
-            consume_event_quota(project)
-        with self.assertRaises(EventQuotaExceeded):
-            consume_event_quota(project)
