@@ -1,11 +1,10 @@
 from unittest.mock import patch
 
 from django.test import override_settings
-
-from apps.webhooks.usage import current_period_start
 from rest_framework.test import APITestCase
 
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.usage import current_period_start
 
 
 class WebhookAPITests(APITestCase):
