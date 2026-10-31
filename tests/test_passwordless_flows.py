@@ -26,7 +26,7 @@ from apps.controlplane.models import (
     ProjectSubscription, WorkspaceInvitation,
 )
 from apps.controlplane.passwordless import (
-    accept_invitation, consume_code, issue_code, verified_user,
+    accept_invitation, consume_code, digest, issue_code, verified_user,
 )
 from apps.webhooks.models import Account, Project
 
@@ -137,6 +137,84 @@ class PasswordlessTestCase(TestCase):
         self.assertTrue(check_code(user, recovery[0]))
         with self.assertRaises(ValidationError):
             check_code(user, recovery[0])
+
+    def test_privileged_control_tokens_require_mfa_issuance(self):
+        from apps.controlplane.models import ControlToken
+        user = verified_user(email="owner@example.com", workspace_name="Company")
+        expires = timezone.now() + timedelta(hours=2)
+        _, old_token = ControlToken.issue(
+            user=user, name="Legacy token", expires_at=expires
+        )
+        response = self.client.get(
+            "/control/v1/me/", HTTP_AUTHORIZATION=f"Bearer {old_token}"
+        )
+        self.assertEqual(response.status_code, 401)
+
+        _, verified_token = ControlToken.issue(
+            user=user, name="Verified token", expires_at=expires,
+            mfa_verified=True,
+        )
+        response = self.client.get(
+            "/control/v1/me/", HTTP_AUTHORIZATION=f"Bearer {verified_token}"
+        )
+        self.assertEqual(response.status_code, 200)
+
+    @patch("apps.controlplane.passwordless._mail")
+    def test_member_removal_revokes_pending_invitations(self, mail):
+        owner = verified_user(email="owner@example.com", workspace_name="Workspace")
+        target = verified_user(email="member@example.com")
+        account = Account.objects.get(name="Workspace")
+        member = AccountMembership.objects.create(
+            user=target, account=account, role=AccountMembership.Role.DEVELOPER
+        )
+        # Simulate an invitation already pending before a member was removed.
+        invitation = WorkspaceInvitation.objects.create(
+            account=account, email=target.email, role="viewer",
+            token_digest=digest("test-invite"),
+            invited_by=owner, expires_at=timezone.now() + timedelta(days=1),
+        )
+        from apps.controlplane.workspace_views import update_member
+        request = self.factory.post(
+            "/app/workspaces/team/member/", {"action": "remove"}
+        )
+        request.user = owner
+        response = update_member(request, account.pk, member.pk)
+        self.assertEqual(response.status_code, 302)
+        invitation.refresh_from_db()
+        self.assertIsNotNone(invitation.revoked_at)
+        with self.assertRaises(ValidationError):
+            accept_invitation(token="test-invite", user=target)
+
+    def test_mfa_enrollment_get_never_returns_secret(self):
+        user = verified_user(email="mfaadmin@example.com", workspace_name="Workspace")
+        self.client.force_login(user)
+        response = self.client.get("/app/mfa/setup/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "otpauth://")
+        from apps.controlplane.models import UserMFA
+        self.assertFalse(UserMFA.objects.filter(user=user).exists())
+
+    @patch("apps.controlplane.billing._plan_catalog")
+    def test_paid_plan_switch_cannot_reuse_cheaper_prepaid_period(self, catalog):
+        owner = verified_user(email="owner@example.com", workspace_name="Company")
+        project = Project.objects.get()
+        subscription = project.subscription
+        subscription.plan_code = "basic"
+        subscription.current_period_end = timezone.now() + timedelta(days=40)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        catalog.return_value = {
+            "pro": {
+                "amount_minor": 2000, "amount_major": 20,
+                "currency": "GHS", "monthly_event_quota": 20000,
+            }
+        }
+        self.client.force_login(owner)
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/checkout/",
+            data={"plan_code": "pro"}, secure=True,
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(BillingRecord.objects.count(), 0)
 
     def test_payment_webhook_rejects_unsigned_events(self):
         response = self.client.post(
