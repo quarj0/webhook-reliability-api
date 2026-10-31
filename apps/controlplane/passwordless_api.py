@@ -1,8 +1,9 @@
 """Public passwordless Control API; no password-based account endpoints."""
 
 from django.core.exceptions import ImproperlyConfigured
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
-from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,24 +11,38 @@ from rest_framework.views import APIView
 from .mfa import has_mfa
 from .models import AccountMembership
 from .passwordless import consume_code, issue_code, require_secure_transport, verified_user
+from .serializers import (
+    AuthTokenResponseSerializer,
+    EmailCodeStartResponseSerializer,
+    EmailCodeStartSerializer,
+    EmailCodeVerifySerializer,
+)
 from .views import _auth_payload, _issue_control_token
 
 
 class EmailCodeStartView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    serializer_class = EmailCodeStartSerializer
     throttle_scope = "control_auth"
 
+    @extend_schema(
+        request=EmailCodeStartSerializer,
+        responses={
+            200: EmailCodeStartResponseSerializer,
+            400: OpenApiTypes.OBJECT,
+            503: OpenApiTypes.OBJECT,
+        },
+        description="Send a short-lived, single-use email verification code.",
+    )
     def post(self, request):
-        email = request.data.get("email", "")
-        if not isinstance(email, str) or len(email) > 150 or "@" not in email:
-            raise ValidationError({"email": "Enter a valid email address."})
-        workspace = request.data.get("workspace_name", "")
-        if not isinstance(workspace, str):
-            raise ValidationError({"workspace_name": "Enter a valid workspace name."})
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
         try:
             challenge = issue_code(
-                email=email, workspace_name=workspace, request=request._request
+                email=serializer.validated_data["email"],
+                workspace_name=serializer.validated_data.get("workspace_name", ""),
+                request=request._request,
             )
         except ImproperlyConfigured:
             return Response(
@@ -40,14 +55,29 @@ class EmailCodeStartView(APIView):
 class EmailCodeVerifyView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
+    serializer_class = EmailCodeVerifySerializer
+    throttle_scope = "control_auth"
 
+    @extend_schema(
+        request=EmailCodeVerifySerializer,
+        responses={
+            200: AuthTokenResponseSerializer,
+            400: OpenApiTypes.OBJECT,
+            403: OpenApiTypes.OBJECT,
+        },
+        description=(
+            "Verify a one-time email code. Owners/admins must finish "
+            "MFA in the secure browser dashboard before receiving API tokens."
+        ),
+    )
     def post(self, request):
-        challenge_id = request.data.get("challenge", "")
-        code = request.data.get("code", "")
-        if not isinstance(code, str) or not isinstance(challenge_id, str):
-            raise ValidationError({"code": "Invalid verification code."})
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
         require_secure_transport(request._request)
-        challenge = consume_code(challenge_id=challenge_id, code=code.upper())
+        challenge = consume_code(
+            challenge_id=serializer.validated_data["challenge"],
+            code=serializer.validated_data["code"].upper(),
+        )
         user = verified_user(email=challenge.email, workspace_name=challenge.workspace_name)
         # Never bypass privileged MFA by issuing a long-lived API token from
         # proof of email alone. Privileged members must enroll/verify in browser.
@@ -61,8 +91,3 @@ class EmailCodeVerifyView(APIView):
             )
         token, raw = _issue_control_token(user)
         return Response(_auth_payload(user, token, raw))
-
-
-# Backward-compatible route names, but old password payloads are rejected.
-RegisterView = EmailCodeStartView
-LoginView = EmailCodeStartView
