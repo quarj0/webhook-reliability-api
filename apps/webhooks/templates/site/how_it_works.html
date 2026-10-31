@@ -1,0 +1,101 @@
+{% extends "site/base.html" %}
+{% block title %}How Hookstride Works — What, Why &amp; Integration Guide{% endblock %}
+{% block meta_description %}Understand what Hookstride is, why teams use it, and how to send signed webhooks from your backend to receivers in a few steps.{% endblock %}
+{% block content %}
+<section class="page-hero explainer-hero">
+  <div class="container narrow">
+    <span class="eyebrow">A PLAIN-ENGLISH INTRODUCTION</span>
+    <h1>What is Hookstride?<br>Why use it? How does it work?</h1>
+    <p>Hookstride is the delivery layer between an event in your backend and the service that needs to know about it. Learn the moving parts before writing code.</p>
+    <div class="hero-buttons">
+      <a class="button button-dark" href="{% url 'docs' %}#quickstart">Start the technical guide <span aria-hidden="true">→</span></a>
+      <a class="button button-outline" href="{% url 'console-register' %}">Create a workspace</a>
+    </div>
+  </div>
+</section>
+<div class="container explainer-body">
+  <nav class="explainer-jump" aria-label="How Hookstride works sections">
+    <a href="#what">What it is</a><a href="#why">Why it matters</a><a href="#flow">The event journey</a><a href="#responsibilities">What you build</a><a href="#setup">Get started</a><a href="#questions">Common questions</a>
+  </nav>
+  <section class="explainer-section" id="what">
+    <span class="eyebrow">01 / UNDERSTAND THE PRODUCT</span>
+    <h2>Webhooks connect applications. Hookstride makes delivery reliable.</h2>
+    <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a ticketing app might notify its notification service when a customer buys a ticket.</p>
+    <p>Without a delivery layer, the app must manage failures, timeouts, retry schedules, signatures, and delivery logs. <strong>Hookstride accepts your event, stores it, and delivers a signed HTTP POST to your chosen receiving URL.</strong> It tracks attempts and retries transient failures.</p>
+    <div class="explainer-flow" role="img" aria-label="Your backend sends an event to Hookstride, which delivers it to your receiving application">
+      <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Payment confirmed</span></div>
+      <b aria-hidden="true">→</b>
+      <div class="flow-focus"><small>DELIVERY INFRASTRUCTURE</small><strong>Hookstride</strong><span>Queue · Sign · Retry · Track</span></div>
+      <b aria-hidden="true">→</b>
+      <div><small>DESTINATION</small><strong>Receiver URL</strong><span>Process the event</span></div>
+    </div>
+    <p class="explainer-note">Hookstride is <strong>not</strong> a payment processor, event scheduler, email provider, or replacement for your application's business logic.</p>
+  </section>
+  <section class="explainer-section" id="why">
+    <span class="eyebrow">02 / WHY DEVELOPERS USE IT</span>
+    <h2>What if the destination is down?</h2>
+    <p>Imagine VoteEasy confirms a ticket purchase and wants an email service to notify the buyer. The email service returns <code>503 Service Unavailable</code>. Without a reliable delivery system, that notification could be lost unless you build and operate your own queue, retries, and monitoring.</p>
+    <div class="explainer-cards">
+      <article><span class="eyebrow">WITHOUT HOOKSTRIDE</span><h3>Build every delivery concern</h3><p>Persist events, schedule retries, handle duplicate sends, secure each request, and troubleshoot errors across services.</p></article>
+      <article><span class="eyebrow">WITH HOOKSTRIDE</span><h3>Focus on the business event</h3><p>Send one authenticated API request. Inspect delivery history; Hookstride retries supported transient failures and signs each delivery.</p></article>
+    </div>
+    <p>Delivery is <strong>at least once</strong>, not exactly once. Your receiver must safely handle the same event more than once, and an accepted event does not guarantee immediate downstream processing.</p>
+  </section>
+  <section class="explainer-section" id="flow">
+    <span class="eyebrow">03 / FOLLOW ONE EVENT</span>
+    <h2>A ticket purchase, step by step</h2>
+    <ol class="explainer-list">
+      <li><strong>VoteEasy verifies the payment.</strong> Its backend records that the customer's ticket has been purchased.</li>
+      <li><strong>VoteEasy sends an event.</strong> It makes an authenticated <code>POST /api/v1/events/</code> request, naming the event type, data, and destination UUID.</li>
+      <li><strong>Hookstride accepts the event.</strong> It persists the event, checks the project's quota, and queues a delivery.</li>
+      <li><strong>Hookstride calls the destination.</strong> It sends signed JSON to the HTTPS URL the developer registered.</li>
+      <li><strong>The receiver checks and processes it.</strong> It verifies the signature and timestamp, prevents duplicate processing, safely records work, and returns HTTP 2xx.</li>
+      <li><strong>Hookstride records the result.</strong> Failed transient attempts are retried according to policy. The developer can inspect status and attempts, or replay a terminal event.</li>
+    </ol>
+  </section>
+  <section class="explainer-section" id="responsibilities">
+    <span class="eyebrow">04 / WHO DOES WHAT?</span>
+    <h2>You define the event and receiver. We handle transport.</h2>
+    <div class="explainer-table-wrap"><table class="explainer-table">
+      <thead><tr><th>Task</th><th>Your application</th><th>Hookstride</th></tr></thead>
+      <tbody>
+        <tr><td>Decide when a payment or ticket event happened</td><td>Yes</td><td>No</td></tr>
+        <tr><td>Send the event using a project API key</td><td>Yes</td><td>Accept it</td></tr>
+        <tr><td>Provide an HTTPS receiving endpoint</td><td>Yes, or use an existing receiver</td><td>Store the destination URL</td></tr>
+        <tr><td>Sign, queue, and retry webhook delivery</td><td>No</td><td>Yes</td></tr>
+        <tr><td>Verify signatures and deduplicate at the receiver</td><td>Yes</td><td>Provide signed headers</td></tr>
+        <tr><td>Run application-specific business logic</td><td>Yes</td><td>No</td></tr>
+        <tr><td>Track delivery attempts and manual replay</td><td>Use dashboard/API</td><td>Yes</td></tr>
+      </tbody>
+    </table></div>
+    <p class="explainer-note">A destination is <strong>not</strong> your homepage. If your site is <code>voteeasy.net</code>, the receiver could be a separately implemented route such as <code>https://api.voteeasy.net/api/v1/webhooks/hookstride/</code>. That URL is an example, not an endpoint Hookstride creates automatically.</p>
+  </section>
+  <section class="explainer-section" id="setup">
+    <span class="eyebrow">05 / HOOKSTRIDE YOUR APPLICATION</span>
+    <h2>From dashboard to your first delivery</h2>
+    <ol class="explainer-list">
+      <li><strong>Build or choose a receiver.</strong> Create an HTTP POST route in Django, FastAPI, Express, Laravel, or use a supported external webhook listener. Respond with 2xx only when the event is safely accepted.</li>
+      <li><strong>Register its public URL.</strong> Open the Hookstride dashboard, add a destination, and save its one-time signing secret for signature verification.</li>
+      <li><strong>Generate a project API key.</strong> Store it in your backend's environment, not browser JavaScript, mobile apps, or source control.</li>
+      <li><strong>Send an event from your backend.</strong> Call <code>POST /api/v1/events/</code> with the destination UUID, event type, payload, and a stable <code>Idempotency-Key</code>.</li>
+      <li><strong>Test a failure.</strong> Inspect the delivery status and attempts, then confirm retries and deduplication at your receiver.</li>
+    </ol>
+    <div class="explainer-actions"><a class="button button-dark" href="{% url 'docs' %}#send-events">See sending examples →</a><a class="button button-outline" href="{% url 'docs' %}#receive-webhooks">Build a receiver →</a></div>
+  </section>
+  <section class="explainer-section" id="questions">
+    <span class="eyebrow">06 / COMMON QUESTIONS</span>
+    <h2>Questions developers ask first</h2>
+    <div class="explainer-faq">
+      <details><summary>Do I need to build an entire webhook system?</summary><p>No. You implement your business event and a receiver (or use a receiver that already exists). Hookstride provides the queueing, signed delivery, retries, logging, and replay infrastructure.</p></details>
+      <details><summary>Can I put my website's homepage as the destination?</summary><p>Usually not. The destination needs to accept POST requests, verify Hookstride's signature, record and process events, and respond with 2xx. A normal homepage typically does none of those.</p></details>
+      <details><summary>Do recipients need a Hookstride account?</summary><p>No. Only the sending project needs Hookstride credentials. A receiving service only needs the signed request format and the destination's signing secret.</p></details>
+      <details><summary>Can I start without creating a receiver?</summary><p>Yes. Register a temporary webhook testing service URL and send a sample event. Replace it with your production HTTPS endpoint before handling real events; never send sensitive user data to public testing URLs.</p></details>
+      <details><summary>Can I send one event to multiple destinations?</summary><p>The standard outgoing API targets one destination UUID per event. Create an event for each destination you want to notify. An optional inbound gateway supports routing a verified upstream webhook to one or more destinations, but that gateway is disabled by default.</p></details>
+      <details><summary>Does Hookstride receive external provider webhooks too?</summary><p>A separate inbound gateway is being developed to accept verified webhooks from configured providers and route them to destinations. It is disabled by default and should not be assumed available in your workspace. Sending your own events through the core API is the standard integration.</p></details>
+    </div>
+  </section>
+</div>
+<section class="cta-section">
+  <div class="container cta-inner"><div><span class="eyebrow">READY TO BUILD</span><h2>Understand the flow. Then ship your first event.</h2></div><a class="button button-light" href="{% url 'docs' %}#quickstart">Read the integration guide →</a></div>
+</section>
+{% endblock %}

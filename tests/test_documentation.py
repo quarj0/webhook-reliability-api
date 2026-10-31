@@ -15,6 +15,14 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Every event.")
         self.assertContains(response, "Integrate in three steps")
         self.assertContains(response, "One API key for your app")
+        self.assertContains(response, "What is Hookstride, and when should you use it?")
+        self.assertContains(response, "Send an event from your backend")
+        self.assertContains(response, "Build the destination that gets the webhook")
+        self.assertContains(response, "HOOKSTRIDE_SIGNING_SECRET")
+        self.assertContains(response, "FastAPI / Python receiver example")
+        self.assertContains(response, "Express / Node.js receiver example")
+        self.assertContains(response, "Laravel / PHP receiver example")
+        self.assertContains(response, "/how-it-works/")
         self.assertContains(response, "/app/register/")
         self.assertContains(response, "Account API (advanced)")
         self.assertContains(response, "Webhook API")
@@ -32,6 +40,25 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Hookstride")
         self.assertContains(response, "/docs/")
+
+    def test_how_it_works_explains_the_product_without_auth(self):
+        response = self.client.get("/how-it-works/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "What is Hookstride?")
+        self.assertContains(response, "Why use it?")
+        self.assertContains(response, "A ticket purchase, step by step")
+        self.assertContains(response, "not</strong> your homepage")
+        self.assertContains(response, "/docs/#receive-webhooks")
+        self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
+        self.assertEqual(self.client.post("/how-it-works/").status_code, 405)
+
+    def test_receiver_examples_use_the_signed_envelope_id(self):
+        response = self.client.get("/docs/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'envelope.get("id") != event_id')
+        self.assertContains(response, 'envelope.id !== eventId')
+        self.assertContains(response, "$envelope['id'] !== $eventId")
+        self.assertContains(response, "deduplicate by the verified JSON ID")
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)

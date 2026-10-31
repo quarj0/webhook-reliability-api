@@ -4,6 +4,29 @@ Reliable, project-isolated webhook delivery infrastructure for developers and Sa
 
 The service accepts an event, persists it before delivery, meters usage, queues delivery through Celery, signs outbound requests, retries transient failures, records every attempt, self-recovers stale/due deliveries, and supports manual replay of terminal events.
 
+## What is Hookstride, and why would you use it?
+
+Hookstride is a developer-facing **webhook delivery service**. Your backend
+creates a business event, such as `ticket.purchased`, and submits it to
+`POST /api/v1/events/` with a project API key and destination UUID.
+Hookstride stores the event, sends signed HTTP POST requests to the configured
+receiver, retries supported transient failures, and records delivery attempts.
+
+Building a webhook **receiver** is usually straightforward. Running a durable
+delivery queue with backoff, signatures, idempotency, diagnostics, and replay
+requires more infrastructure. Hookstride handles that delivery layer while
+your applications remain responsible for business logic and safe, idempotent
+receiver processing.
+
+**Integration:** build or choose a receiving endpoint (not a website homepage),
+register its URL and keep its signing secret, generate a project API key,
+then send events from your backend. The standard outgoing API targets **one
+destination per event**. The optional inbound gateway is disabled by default.
+
+For a beginner-friendly explanation visit `/how-it-works/`. For code samples
+and signature verification visit `/docs/#send-events` and
+`/docs/#receive-webhooks`.
+
 ## Current capabilities
 
 - Multi-tenant `Account -> Project -> API key` isolation

@@ -12,10 +12,20 @@ class PublicSiteTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Hookstride")
         self.assertContains(response, "Signed webhook delivery")
+        self.assertContains(response, "New to Hookstride? Start here.")
+        self.assertContains(response, reverse("how-it-works"))
         self.assertContains(response, reverse("docs"))
         self.assertContains(response, reverse("privacy"))
         self.assertContains(response, reverse("terms"))
         self.assertContains(response, reverse("contact"))
+
+    def test_how_it_works_is_public_and_describes_receiver_responsibilities(self):
+        response = self.client.get(reverse("how-it-works"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "What is Hookstride?")
+        self.assertContains(response, "Build or choose a receiver")
+        self.assertContains(response, "at least once")
+        self.assertContains(response, reverse("docs"))
 
     def test_public_information_pages(self):
         for name, title in (

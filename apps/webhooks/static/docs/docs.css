@@ -225,3 +225,22 @@ code {overflow-wrap:anywhere;}
 /* Keep the quickstart focused: only the base URL appears in the service strip. */
 .intro-strip {grid-template-columns:minmax(0,1fr)}
 .intro-strip>div:first-child{width:100%}
+
+/* Educational guides use the existing docs tokens and dark-mode palette. */
+.guide-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:23px 0}
+.guide-grid .info-card{margin:0;min-width:0}
+.guide-flow{display:flex;gap:12px;align-items:stretch;margin:25px 0}
+.guide-flow span{display:flex;flex:1;flex-direction:column;gap:5px;min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:17px}
+.guide-flow strong{font-size:13px;color:var(--ink)}
+.guide-flow small{font-size:11px;color:var(--muted)}
+.guide-flow>b{align-self:center;color:var(--accent)}
+.guide-link{color:var(--blue);font-weight:700;text-decoration:underline;text-underline-offset:2px}
+.guide-subheading{font-size:17px;line-height:1.35;margin:27px 0 12px;color:var(--ink)}
+.guide-code{background:var(--code);border-radius:10px;overflow-x:auto;padding:18px;margin:13px 0 20px;border:1px solid var(--border);color:#d5ecf1;font:12px/1.7 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.guide-code code{white-space:pre;overflow-wrap:normal;color:inherit}
+@media(max-width:690px){.guide-grid{grid-template-columns:1fr}.guide-flow{flex-direction:column}.guide-flow>b{transform:rotate(90deg)}.guide-code{font-size:11px;padding:13px}}
+
+.guide-framework{margin:13px 0;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px}
+.guide-framework summary{font-weight:700;font-size:14px;cursor:pointer;color:var(--ink)}
+.guide-framework p{font-size:12px;color:var(--muted);margin:11px 0}
+.guide-framework .guide-code{margin-bottom:0}

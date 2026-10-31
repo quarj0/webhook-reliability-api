@@ -331,6 +331,11 @@ def home(request):
 
 
 @require_safe
+def how_it_works(request):
+    return render(request, "site/how_it_works.html")
+
+
+@require_safe
 def privacy(request):
     return render(request, "site/page.html", _context("privacy"))
 

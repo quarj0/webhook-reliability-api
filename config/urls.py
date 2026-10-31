@@ -7,10 +7,11 @@ from apps.ingress.views import IncomingWebhookView
 
 from .docs import documentation
 from .health import health, operational_status, readiness
-from .public_pages import home, privacy, support, terms
+from .public_pages import home, how_it_works, privacy, support, terms
 
 urlpatterns = [
     path("", home, name="home"),
+    path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),
     path("terms/", terms, name="terms"),
     path("support/", support, name="support"),

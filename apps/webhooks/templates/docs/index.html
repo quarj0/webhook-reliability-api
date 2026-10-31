@@ -23,7 +23,10 @@
       <nav class="side-nav" aria-label="On this page">
         <div class="nav-caption">Start here</div>
         <a href="#overview" class="nav-link">Overview</a>
+        <a href="#concepts" class="nav-link">What &amp; why</a>
         <a href="#quickstart" class="nav-link">Quickstart</a>
+        <a href="#send-events" class="nav-link">Send events</a>
+        <a href="#receive-webhooks" class="nav-link">Receive webhooks</a>
         <a href="#authentication" class="nav-link">Authentication</a>
         {% if ingress_enabled %}<a href="#inbound-routing" class="nav-link">Inbound routing</a>{% endif %}
         <a href="#webhook-security" class="nav-link">Signing &amp; retries</a>
@@ -38,6 +41,7 @@
         {% endfor %}
         <div class="nav-caption space-above">Resources</div>
         <a href="#errors" class="nav-link">Errors &amp; limits</a>
+        <a href="{% url 'how-it-works' %}" class="nav-link">How Hookstride works ↗</a>
         <a href="/app/" class="nav-link">Dashboard ↗</a>
       </nav>
       <div class="sidebar-footer"><span class="footer-icon">↗</span><span>Built for reliable delivery.<br><strong>Durable by design.</strong></span></div>
@@ -63,7 +67,7 @@
             <p>Send events with one request. We handle signing, retries, delivery history, and recovery in the background.</p>
             <div class="hero-actions">
               <a class="btn-primary" href="/app/register/">Create free account <span aria-hidden="true">→</span></a>
-              <a class="btn-outline" href="#quickstart">How it works <span aria-hidden="true">↗</span></a>
+              <a class="btn-outline" href="{% url 'how-it-works' %}">What is Hookstride? <span aria-hidden="true">↗</span></a>
             </div>
             <div class="hero-features"><span><b>✓</b> HMAC signing</span><span><b>✓</b> Automatic retries</span><span><b>✓</b> Event replay</span></div>
           </div>
@@ -82,13 +86,287 @@
             
           </section>
 
+
+          <section class="doc-section" id="concepts">
+            <div class="section-heading"><div><span class="section-overline">BEFORE YOU BUILD</span><h2>What is Hookstride, and when should you use it?</h2><p>A practical introduction to the delivery layer between your backend and a webhook receiver.</p></div></div>
+            <div class="guide-grid">
+              <article class="info-card"><span class="kicker">WHAT</span><h3>Webhook delivery infrastructure</h3><p>Hookstride accepts your event, stores it, and sends a signed HTTP POST to the destination URL you register. It retries eligible failures and records each attempt.</p></article>
+              <article class="info-card"><span class="kicker">WHY</span><h3>Receivers are not always available</h3><p>When a downstream service times out or returns a transient error, you should not need to build your own queue, retry scheduler, and delivery dashboard.</p></article>
+            </div>
+            <div class="guide-flow" aria-label="Webhook event flow"><span><strong>Your backend</strong><small>Creates the event</small></span><b aria-hidden="true">→</b><span><strong>Hookstride</strong><small>Persists, signs and retries</small></span><b aria-hidden="true">→</b><span><strong>Receiver</strong><small>Verifies and processes</small></span></div>
+            <p class="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride's responsibility:</strong> reliably attempt delivery and show you the outcome. <a href="{% url 'how-it-works' %}" class="guide-link">Read the plain-English explanation →</a></p>
+          </section>
+
           <section class="doc-section" id="quickstart">
             <div class="section-heading"><div><span class="section-overline">GET STARTED</span><h2>Integrate in three steps</h2><p>Everything you need to send your first webhook.</p></div></div>
             <div class="steps">
               <article class="step"><span class="step-number">01</span><div class="step-icon">◎</div><h3>Create an account</h3><p>We create your project automatically.</p><a href="/app/register/">Create your workspace <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">02</span><div class="step-icon">↗</div><h3>Add a destination</h3><p>Enter the URL where your app receives webhooks.</p><a href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">02</span><div class="step-icon">↗</div><h3>Add a destination</h3><p>Create or choose a POST receiver (not your homepage), then enter its public URL.</p><a href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a></article>
               <article class="step"><span class="step-number">03</span><div class="step-icon">⌘</div><h3>Generate a key &amp; send</h3><p>Copy your API key, then send your first event with one request.</p><a href="/app/#keys">Get your key <span aria-hidden="true">→</span></a></article>
             </div>
+          </section>
+
+
+          <section class="doc-section" id="send-events">
+            <div class="section-heading"><div><span class="section-overline">SENDING</span><h2>Send an event from your backend</h2><p>Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser and mobile app.</p></div></div>
+            <div class="info-card">
+              <h3>Before you send</h3>
+              <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys" class="guide-link">API keys</a>.</p>
+              <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is different from your API key.</p>
+            </div>
+            <h3 class="guide-subheading">cURL: send a ticket purchase <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send a ticket purchase example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
+  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: ticket-98231-purchased' \
+  -d '{
+    "endpoint": "DESTINATION_UUID",
+    "event_type": "ticket.purchased",
+    "payload": {
+      "ticket_id": "98231",
+      "amount": 50,
+      "currency": "GHS"
+    }
+  }'</code></pre>
+            <h3 class="guide-subheading">Python / Django backend <button type="button" class="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-python">import os
+import requests
+
+def notify_ticket_purchased(ticket):
+    response = requests.post(
+        "{{ base_url }}/api/v1/events/",
+        headers={
+            "Authorization": "Bearer " + os.environ["HOOKSTRIDE_API_KEY"],
+            "Idempotency-Key": f"ticket-{ticket.pk}-purchased",
+        },
+        json={
+            "endpoint": os.environ["HOOKSTRIDE_ENDPOINT_ID"],
+            "event_type": "ticket.purchased",
+            "payload": {
+                "ticket_id": str(ticket.pk),
+                "amount": str(ticket.amount),
+                "currency": "GHS",
+            },
+        },
+        timeout=10,
+    )
+    response.raise_for_status()
+    return response.json()</code></pre>
+            <p class="muted-caption">Call this only after the ticket purchase is committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
+            <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v1/events/", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer " + process.env.HOOKSTRIDE_API_KEY,
+    "Content-Type": "application/json",
+    "Idempotency-Key": "ticket-98231-purchased",
+  },
+  body: JSON.stringify({
+    endpoint: process.env.HOOKSTRIDE_ENDPOINT_ID,
+    event_type: "ticket.purchased",
+    payload: { ticket_id: "98231", amount: 50, currency: "GHS" },
+  }),
+});
+if (!response.ok) throw new Error("Hookstride rejected the event");
+console.log(await response.json());</code></pre>
+            <div class="info-card"><h3>What happens next?</h3><p>A new event normally returns <code>201 Created</code> with a pending event. The receiver has <strong>not necessarily received it yet</strong>. Inspect the event in the dashboard or API. An identical retry with the same <code>Idempotency-Key</code>, endpoint and body returns the existing event with <code>200 OK</code>; reusing the key with different data returns <code>409 Conflict</code>.</p></div>
+          </section>
+
+          <section class="doc-section" id="receive-webhooks">
+            <div class="section-heading"><div><span class="section-overline">RECEIVING</span><h2>Build the destination that gets the webhook</h2><p>Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving route—not your homepage or Hookstride's API.</p></div></div>
+            <div class="info-card">
+              <h3>Example: a VoteEasy receiver</h3>
+              <p>If your website is <code>voteeasy.net</code>, you might implement <code>https://api.voteeasy.net/api/v1/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
+              <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
+            </div>
+            <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" class="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy 1. Django model: durable, duplicate-safe receipt example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-model"># models.py — run makemigrations and migrate after adding
+from django.db import models
+
+class HookstrideReceipt(models.Model):
+    event_id = models.UUIDField(primary_key=True)
+    event_type = models.CharField(max_length=160)
+    envelope = models.JSONField()
+    processed = models.BooleanField(default=False)
+    received_at = models.DateTimeField(auto_now_add=True)</code></pre>
+            <h3 class="guide-subheading">2. Django view: verify before accepting <button type="button" class="mini-copy" data-copy-target="guide-receive-django-view" aria-label="Copy 2. Django view: verify before accepting example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-view"># views.py
+import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+from .models import HookstrideReceipt
+
+@csrf_exempt  # External webhooks use HMAC, not browser CSRF tokens.
+@require_POST
+def receive_hookstride(request):
+    raw = request.body
+    timestamp = request.headers.get("X-Webhook-Timestamp", "")
+    signature = request.headers.get("X-Webhook-Signature", "")
+    event_id = request.headers.get("X-Webhook-Id", "")
+
+    try:
+        event_uuid = uuid.UUID(event_id)
+        seconds = int(timestamp)
+        if abs(time.time() - seconds) > 300:
+            return HttpResponse(status=401)
+    except (ValueError, TypeError):
+        return HttpResponse(status=401)
+
+    secret = os.environ["HOOKSTRIDE_SIGNING_SECRET"].encode()
+    digest = hmac.new(
+        secret, timestamp.encode() + b"." + raw, hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(signature, "v1=" + digest):
+        return HttpResponse(status=401)
+
+    try:
+        envelope = json.loads(raw)
+        if envelope["id"] != str(event_uuid):
+            return HttpResponse(status=400)
+        HookstrideReceipt.objects.get_or_create(
+            event_id=event_uuid,
+            defaults={
+                "event_type": envelope["type"],
+                "envelope": envelope,
+            },
+        )
+    except (ValueError, KeyError, TypeError):
+        return HttpResponse(status=400)
+    # A separate worker should process unprocessed receipts idempotently.
+    return JsonResponse({"received": True})</code></pre>
+            <h3 class="guide-subheading">3. Django URL <button type="button" class="mini-copy" data-copy-target="guide-receive-django-url" aria-label="Copy 3. Django URL example">Copy</button></h3>
+            <pre class="guide-code"><code id="guide-receive-django-url"># urls.py
+from django.urls import path
+from .views import receive_hookstride
+
+urlpatterns = [
+    path("api/v1/webhooks/hookstride/", receive_hookstride),
+]</code></pre>
+            <p class="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP 5xx when you cannot safely persist the event.</p>
+
+            <details class="guide-framework"><summary>FastAPI / Python receiver example</summary>
+              <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI / Python receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-fastapi">import hashlib
+import hmac
+import json
+import os
+import time
+import uuid
+from fastapi import FastAPI, HTTPException, Request
+
+app = FastAPI()
+
+@app.post("/webhooks/hookstride")
+async def hookstride_receiver(request: Request):
+    body = await request.body()
+    timestamp = request.headers.get("x-webhook-timestamp", "")
+    signature = request.headers.get("x-webhook-signature", "")
+    event_id = request.headers.get("x-webhook-id", "")
+    try:
+        uuid.UUID(event_id)
+        if abs(time.time() - int(timestamp)) > 300:
+            raise ValueError("Expired signature")
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid timestamp or ID")
+    digest = hmac.new(
+        os.environ["HOOKSTRIDE_SIGNING_SECRET"].encode(),
+        timestamp.encode() + b"." + body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(signature, "v1=" + digest):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    try:
+        envelope = json.loads(body)
+        if not isinstance(envelope, dict) or envelope.get("id") != event_id:
+            raise ValueError("Webhook ID does not match signed payload")
+    except (ValueError, UnicodeError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid event body")
+    # TODO: durably store envelope["id"] as UNIQUE before returning 2xx,
+    # and process pending receipts idempotently with your worker.
+    return {"received": True}</code></pre>
+            </details>
+            <details class="guide-framework"><summary>Express / Node.js receiver example</summary>
+              <p>Register <code>express.raw()</code> on this route <strong>before</strong> any global JSON body parser. Persist and deduplicate before returning 2xx.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-express" aria-label="Copy Express / Node.js receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-express">import express from "express";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const app = express();
+app.post("/webhooks/hookstride",
+  express.raw({ type: "application/json" }), async (req, res) => {
+    const timestamp = req.get("X-Webhook-Timestamp") || "";
+    const signature = req.get("X-Webhook-Signature") || "";
+    const eventId = req.get("X-Webhook-Id") || "";
+    const seconds = Number(timestamp);
+    if (!eventId || !Number.isInteger(seconds) ||
+        Math.abs(Date.now() / 1000 - seconds) > 300) {
+      return res.sendStatus(401);
+    }
+    const expected = "v1=" + createHmac(
+      "sha256", process.env.HOOKSTRIDE_SIGNING_SECRET
+    ).update(timestamp + ".").update(req.body).digest("hex");
+    const actual = Buffer.from(signature);
+    const correct = Buffer.from(expected);
+    if (actual.length !== correct.length ||
+        !timingSafeEqual(actual, correct)) return res.sendStatus(401);
+
+    let envelope;
+    try {
+      envelope = JSON.parse(req.body.toString("utf8"));
+    } catch {
+      return res.sendStatus(400);
+    }
+    if (!envelope || typeof envelope !== "object" ||
+        Array.isArray(envelope) || envelope.id !== eventId) {
+      return res.sendStatus(400);
+    }
+    // TODO: durably store envelope.id with a unique constraint
+    // before returning 2xx; process with an idempotent worker.
+    return res.status(200).json({ received: true });
+  }
+);</code></pre>
+            </details>
+            <details class="guide-framework"><summary>Laravel / PHP receiver example</summary>
+              <p>Exclude this webhook route from browser CSRF protection, verify its HMAC, then persist a unique receipt before acknowledging.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-laravel" aria-label="Copy Laravel / PHP receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-laravel">// Laravel route handler (inside your controller)
+$raw = $request->getContent();
+$timestamp = $request->header('X-Webhook-Timestamp', '');
+$provided = $request->header('X-Webhook-Signature', '');
+$eventId = $request->header('X-Webhook-Id', '');
+
+if (!ctype_digit($timestamp) ||
+    abs(time() - (int) $timestamp) > 300 ||
+    empty($eventId)) {
+    abort(401);
+}
+$expected = 'v1=' . hash_hmac(
+    'sha256',
+    $timestamp . '.' . $raw,
+    config('services.hookstride.signing_secret')
+);
+if (!hash_equals($expected, $provided)) abort(401);
+
+$envelope = json_decode($raw, true);
+if (!is_array($envelope) || !isset($envelope['id']) ||
+    !is_string($envelope['id']) || $envelope['id'] !== $eventId) {
+    abort(400);
+}
+// TODO: durably store $envelope['id'] as UNIQUE before returning 2xx,
+// and process with a queued, idempotent job.
+return response()->json(['received' => true]);</code></pre>
+            </details>
+
+            <div class="guide-grid">
+              <div class="info-card"><span class="kicker">SECURITY</span><h3>Verify the exact bytes</h3><p>Hookstride signs <code>timestamp + "." + raw_request_body</code> using HMAC-SHA256 and a destination-specific secret. Validate the timestamp, compare signatures in constant time, and keep the original raw body until verification is complete.</p></div>
+              <div class="info-card"><span class="kicker">RELIABILITY</span><h3>Handle duplicate delivery</h3><p>Hookstride intentionally delivers at least once. Check that the ID in the verified, signed JSON body matches <code>X-Webhook-Id</code>. Make that verified ID unique in your database and ensure downstream side effects are idempotent. Return 2xx only when the event has been safely accepted.</p></div>
+            </div>
+            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, check that the signed JSON <code>id</code> matches <code>X-Webhook-Id</code>, deduplicate by the verified JSON ID, safely process, then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
           </section>
 
           <section class="doc-section" id="authentication">
