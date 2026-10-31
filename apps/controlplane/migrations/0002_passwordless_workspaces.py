@@ -129,6 +129,9 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="UserMFA",
             fields=[
+                ("id", models.BigAutoField(
+                    auto_created=True, primary_key=True, serialize=False, verbose_name="ID",
+                )),
                 ("encrypted_secret", models.TextField()),
                 ("confirmed_at", models.DateTimeField(blank=True, null=True)),
                 ("last_counter", models.BigIntegerField(default=-1)),
