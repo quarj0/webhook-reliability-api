@@ -20,6 +20,9 @@ x-app-env: &app-env
   DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "0"
   DJANGO_SECURE_HSTS_PRELOAD: "0"
   POSTGRES_CONN_MAX_AGE: "0"
+  # Coolify may create optional variables with empty values. The :- fallback
+  # supplies the application default even when the variable is present but blank.
+  WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
   # Keep inbound disabled until its encryption key and egress controls exist.
   WEBHOOK_INGRESS_ENABLED: "0"
   RAPIDAPI_ENABLED: "0"

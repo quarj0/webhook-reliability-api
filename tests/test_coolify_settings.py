@@ -1,0 +1,120 @@
+"""Regression coverage for empty optional environment values from Coolify."""
+
+import os
+import subprocess
+import sys
+import unittest
+from unittest.mock import patch
+
+from django.core.exceptions import ImproperlyConfigured
+
+from config.settings import (
+    env_bool,
+    env_optional_bool,
+    env_optional_float,
+    env_optional_int,
+    env_optional_text,
+)
+
+
+class OptionalEnvironmentTests(unittest.TestCase):
+    @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": ""})
+    def test_blank_integer_uses_default(self):
+        self.assertEqual(env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6), 6)
+
+    @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": "  "})
+    def test_whitespace_integer_uses_default(self):
+        self.assertEqual(env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6), 6)
+
+    @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": "8"})
+    def test_explicit_integer_is_respected(self):
+        self.assertEqual(env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6), 8)
+
+    @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": "six"})
+    def test_invalid_integer_is_not_silently_defaulted(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6)
+
+    @patch.dict(os.environ, {"WEBHOOK_REQUEST_TIMEOUT_SECONDS": ""})
+    def test_blank_float_uses_default(self):
+        self.assertEqual(env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0), 10)
+
+    @patch.dict(os.environ, {"WEBHOOK_REQUEST_TIMEOUT_SECONDS": "NaN"})
+    def test_nonfinite_float_is_rejected(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0)
+
+    @patch.dict(os.environ, {"WEBHOOK_INGRESS_ENABLED": ""})
+    def test_blank_optional_boolean_uses_default(self):
+        self.assertFalse(env_optional_bool("WEBHOOK_INGRESS_ENABLED", False))
+
+    @patch.dict(os.environ, {"DJANGO_DEBUG": ""})
+    def test_blank_debug_flag_is_rejected(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_bool("DJANGO_DEBUG", True)
+
+    @patch.dict(os.environ, {"DJANGO_SECURE_SSL_REDIRECT": ""})
+    def test_blank_security_flag_is_rejected(self):
+        with self.assertRaises(ImproperlyConfigured):
+            env_bool("DJANGO_SECURE_SSL_REDIRECT", False)
+
+    def test_blank_debug_flag_fails_during_real_settings_import(self):
+        environment = os.environ.copy()
+        environment.update({
+            "DJANGO_DEBUG": "",
+            "DJANGO_ALLOWED_HOSTS": "example.com",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": (
+                "postgresql://user:password@db.example.com/webhooks"
+                "?sslmode=require"
+            ),
+        })
+        result = subprocess.run(
+            [sys.executable, "-c", "from config import settings"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DJANGO_DEBUG must be a boolean value", result.stderr)
+
+    @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
+    def test_blank_throttle_uses_default(self):
+        self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")
+
+    def test_production_settings_import_with_blank_optional_values(self):
+        environment = os.environ.copy()
+        environment.update({
+            "DJANGO_DEBUG": "0",
+            "DJANGO_ALLOWED_HOSTS": "example.com",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": "postgresql://user:password@db.example.com/webhooks?sslmode=require",
+            "WEBHOOK_MAX_ATTEMPTS": "",
+            "WEBHOOK_REQUEST_TIMEOUT_SECONDS": " ",
+            "WEBHOOK_RECONCILE_INTERVAL_SECONDS": "",
+            "CELERY_WORKER_PREFETCH_MULTIPLIER": "",
+            "CONTROL_TOKEN_TTL_HOURS": "",
+            "WEBHOOK_API_RATE": "",
+            "WEBHOOK_INGRESS_ENABLED": "0",
+            "RAPIDAPI_ENABLED": "0",
+        })
+        script = (
+            "from config import settings; "
+            "assert settings.WEBHOOK_MAX_ATTEMPTS == 6; "
+            "assert settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS == 10; "
+            "assert settings.WEBHOOK_RECONCILE_INTERVAL_SECONDS == 60; "
+            "assert settings.CELERY_WORKER_PREFETCH_MULTIPLIER == 1; "
+            "assert settings.CONTROL_TOKEN_TTL_HOURS == 720; "
+            "assert settings.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']['project'] == '600/min'"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)

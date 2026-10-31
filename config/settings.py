@@ -1,5 +1,6 @@
 import base64
 import binascii
+import math
 import os
 from pathlib import Path
 
@@ -13,6 +14,7 @@ load_dotenv(BASE_DIR / ".env")
 
 
 def env_bool(name: str, default: bool = False) -> bool:
+    """Strict boolean parser: blank security flags are configuration errors."""
     value = os.getenv(name)
     if value is None:
         return default
@@ -23,6 +25,13 @@ def env_bool(name: str, default: bool = False) -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be a boolean value.")
+
+
+def env_optional_bool(name: str, default: bool = False) -> bool:
+    """Blank is allowed only for opt-in, non-security deployment features."""
+    if not os.getenv(name, "").strip():
+        return default
+    return env_bool(name, default)
 
 
 def env_optional_int(name: str, default: int | None = None) -> int | None:
@@ -36,6 +45,23 @@ def env_optional_int(name: str, default: int | None = None) -> int | None:
     if parsed < 0:
         raise ImproperlyConfigured(f"{name} cannot be negative.")
     return parsed
+
+
+def env_optional_float(name: str, default: float) -> float:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    try:
+        parsed = float(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} must be a finite number or blank.") from exc
+    if not math.isfinite(parsed):
+        raise ImproperlyConfigured(f"{name} must be a finite number or blank.")
+    return parsed
+
+
+def env_optional_text(name: str, default: str) -> str:
+    return os.getenv(name, "").strip() or default
 
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
@@ -113,7 +139,7 @@ if database_url:
     DATABASES = {
         "default": parse_postgres_url(
             database_url,
-            conn_max_age=int(os.getenv("POSTGRES_CONN_MAX_AGE", "60")),
+            conn_max_age=env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
             require_ssl=not DEBUG,
         )
     }
@@ -206,10 +232,10 @@ REST_FRAMEWORK = {
         "apps.webhooks.throttling.ProjectRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
-        "project": os.getenv("WEBHOOK_API_RATE", "600/min"),
-        "webhook_ingress": os.getenv("WEBHOOK_INGEST_RATE", "300/min"),
-        "webhook_ingress_ip": os.getenv("WEBHOOK_INGEST_IP_RATE", "1200/min"),
-        "webhook_registration": os.getenv("WEBHOOK_REGISTRATION_RATE", "120/min"),
+        "project": env_optional_text("WEBHOOK_API_RATE", "600/min"),
+        "webhook_ingress": env_optional_text("WEBHOOK_INGEST_RATE", "300/min"),
+        "webhook_ingress_ip": env_optional_text("WEBHOOK_INGEST_IP_RATE", "1200/min"),
+        "webhook_registration": env_optional_text("WEBHOOK_REGISTRATION_RATE", "120/min"),
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -261,25 +287,23 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_WORKER_PREFETCH_MULTIPLIER = int(os.getenv("CELERY_WORKER_PREFETCH_MULTIPLIER", "1"))
+CELERY_WORKER_PREFETCH_MULTIPLIER = env_optional_int("CELERY_WORKER_PREFETCH_MULTIPLIER", 1)
 
-WEBHOOK_MAX_ATTEMPTS = int(os.getenv("WEBHOOK_MAX_ATTEMPTS", "6"))
-WEBHOOK_REQUEST_TIMEOUT_SECONDS = float(os.getenv("WEBHOOK_REQUEST_TIMEOUT_SECONDS", "10"))
-WEBHOOK_DELIVERY_LEASE_SECONDS = int(os.getenv("WEBHOOK_DELIVERY_LEASE_SECONDS", "60"))
-WEBHOOK_MAX_PAYLOAD_BYTES = int(os.getenv("WEBHOOK_MAX_PAYLOAD_BYTES", str(256 * 1024)))
-WEBHOOK_MAX_RESPONSE_BODY_BYTES = int(os.getenv("WEBHOOK_MAX_RESPONSE_BODY_BYTES", "4096"))
-WEBHOOK_EVENT_RETENTION_DAYS = int(os.getenv("WEBHOOK_EVENT_RETENTION_DAYS", "30"))
-WEBHOOK_RECONCILE_INTERVAL_SECONDS = int(os.getenv("WEBHOOK_RECONCILE_INTERVAL_SECONDS", "60"))
-WEBHOOK_RECONCILE_BATCH_SIZE = int(os.getenv("WEBHOOK_RECONCILE_BATCH_SIZE", "500"))
+WEBHOOK_MAX_ATTEMPTS = env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6)
+WEBHOOK_REQUEST_TIMEOUT_SECONDS = env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0)
+WEBHOOK_DELIVERY_LEASE_SECONDS = env_optional_int("WEBHOOK_DELIVERY_LEASE_SECONDS", 60)
+WEBHOOK_MAX_PAYLOAD_BYTES = env_optional_int("WEBHOOK_MAX_PAYLOAD_BYTES", 256 * 1024)
+WEBHOOK_MAX_RESPONSE_BODY_BYTES = env_optional_int("WEBHOOK_MAX_RESPONSE_BODY_BYTES", 4096)
+WEBHOOK_EVENT_RETENTION_DAYS = env_optional_int("WEBHOOK_EVENT_RETENTION_DAYS", 30)
+WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int("WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60)
+WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
 
-CONTROL_TOKEN_TTL_HOURS = int(os.getenv("CONTROL_TOKEN_TTL_HOURS", "720"))
+CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
-CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = int(
-    os.getenv("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", "90")
-)
-CONTROL_AUTH_RATE = os.getenv("CONTROL_AUTH_RATE", "20/hour")
+CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
+CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 
-RAPIDAPI_ENABLED = env_bool("RAPIDAPI_ENABLED", False)
+RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
 RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
 RAPIDAPI_PLAN_EVENT_QUOTAS = {
     "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
@@ -317,10 +341,10 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     )
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
-WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
-WEBHOOK_MAX_FANOUT = int(os.getenv("WEBHOOK_MAX_FANOUT", "25"))
-WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = int(
-    os.getenv("WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", "365")
+WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
+WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
+    "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
@@ -373,11 +397,11 @@ if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT")
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
 CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
-SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_SECURE_HSTS_SECONDS", "0"))
+SECURE_HSTS_SECONDS = env_optional_int("DJANGO_SECURE_HSTS_SECONDS", 0)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
 SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD")
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO")
+LOG_LEVEL = env_optional_text("LOG_LEVEL", "INFO")
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
