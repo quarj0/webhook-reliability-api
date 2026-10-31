@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from apps.controlplane import dashboard, auth_views, mfa_views, workspace_views, billing
+from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
