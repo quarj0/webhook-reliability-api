@@ -26,7 +26,7 @@ from apps.controlplane.models import (
     ProjectSubscription, WorkspaceInvitation,
 )
 from apps.controlplane.passwordless import (
-    accept_invitation, consume_code, digest, issue_code, verified_user,
+    accept_invitation, consume_code, issue_code, verified_user,
 )
 from apps.webhooks.models import Account, Project
 
@@ -74,7 +74,7 @@ class PasswordlessTestCase(TestCase):
     @patch("apps.controlplane.passwordless._mail")
     def test_latest_code_invalidates_older_code(self, mail):
         first = issue_code(email="test@example.com")
-        second = issue_code(email="test@example.com")
+        cache.clear()\n        second = issue_code(email="test@example.com")
         first.refresh_from_db()
         self.assertLessEqual(first.expires_at, timezone.now())
         self.assertNotEqual(first.pk, second.pk)
