@@ -14,6 +14,7 @@ urlpatterns = [
     path("app/register/", auth_views.sign_up, name="console-register"),
     path("app/login/", auth_views.sign_in, name="console-login"),
     path("app/verify/", auth_views.verify_email, name="console-verify"),
+    path("app/tokens/new/", auth_views.control_token, name="console-control-token"),
     path("app/google/start/", auth_views.google_begin, name="console-google-start"),
     path("app/google/callback/", auth_views.google_callback, name="console-google-callback"),
     path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
