@@ -273,3 +273,52 @@ class ReferenceRegistrationKey(models.Model):
     @property
     def masked_key(self):
         return f"whrr_{self.prefix}_...{self.last_four}"
+
+
+class EndpointDeliveryContract(models.Model):
+    """Per-destination compatibility contract; the default keeps the original envelope."""
+
+    class Format(models.TextChoices):
+        ENVELOPE = "envelope", "Signed standard envelope"
+        RAW = "raw", "Original JSON payload"
+        MAPPED = "mapped", "Mapped JSON fields"
+
+    class Authentication(models.TextChoices):
+        SIGNED = "signed", "Signed webhook"
+        BEARER = "bearer", "Bearer token and signed webhook"
+        API_KEY = "api_key", "X-Api-Key and signed webhook"
+
+    endpoint = models.OneToOneField(
+        Endpoint, primary_key=True, on_delete=models.CASCADE, related_name="delivery_contract"
+    )
+    payload_format = models.CharField(
+        max_length=16, choices=Format.choices, default=Format.ENVELOPE
+    )
+    field_map = models.JSONField(default=dict, blank=True)
+    auth_mode = models.CharField(
+        max_length=16, choices=Authentication.choices, default=Authentication.SIGNED
+    )
+    credential_ciphertext = models.CharField(max_length=2048, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def set_credential(self, value):
+        # Never inspect a caller-supplied prefix; always encrypt new credentials.
+        if not isinstance(value, str) or not 1 <= len(value) <= 512:
+            raise ValueError("Credential must be between 1 and 512 characters.")
+        self.credential_ciphertext = encrypt_secret(value, self.endpoint_id)
+
+    def get_credential(self):
+        if not self.credential_ciphertext:
+            return ""
+        return decrypt_secret(self.credential_ciphertext, self.endpoint_id)
+
+
+class EventDeliverySnapshot(models.Model):
+    """Immutable delivery shape fixed at first lease, preserving retry semantics."""
+
+    event = models.OneToOneField(
+        Event, primary_key=True, on_delete=models.CASCADE, related_name="delivery_snapshot"
+    )
+    payload_format = models.CharField(max_length=16)
+    field_map = models.JSONField(default=dict, blank=True)
+    auth_mode = models.CharField(max_length=16, default="signed")
