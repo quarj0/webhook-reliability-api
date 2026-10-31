@@ -108,6 +108,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.controlplane.middleware.PrivilegedMFAMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -302,6 +303,14 @@ CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
 CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
+
+# Passwordless sign-in and Google OpenID Connect; deploy with trusted HTTPS.
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+AUTH_EMAIL_FROM = os.getenv("AUTH_EMAIL_FROM", "")
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+
 
 RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
 RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
