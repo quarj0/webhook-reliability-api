@@ -165,7 +165,7 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS=60
 WEBHOOK_RECONCILE_BATCH_SIZE=500
 ```
 
-Development can fall back to an in-memory cache, but production requires `CACHE_URL` so throttling is shared across API processes. When `DJANGO_DEBUG=0`, the service also requires a real Django secret key, allowed hosts, PostgreSQL, and explicit Celery broker/result-backend configuration instead of silently falling back to development defaults.
+Development can use an in-memory cache; production defaults to the private `redis` service for caching and Celery. A custom Redis endpoint may still be provided via `CACHE_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`. In Coolify, production requires only `DATABASE_URL`, `DJANGO_SECRET_KEY` and `DJANGO_ALLOWED_HOSTS`: the Compose file fixes `DJANGO_DEBUG=0`, and Django refuses to use SQLite in production.
 
 `POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
@@ -438,9 +438,9 @@ publish port 8000 on the host.
 `/docker-compose.coolify.yml` **before redeploying**. Keep the same Coolify
 resource/project, existing Neon database credentials and `redis_data`
 volume; never delete volumes or create a new database to fix this. Ensure
-`DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS`, `POSTGRES_HOST`,
-`POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` are present
-in Coolify's Environment Variables. See `docs/deploy-coolify.md`.
+`DATABASE_URL`, `DJANGO_ALLOWED_HOSTS`, and `DJANGO_SECRET_KEY` are
+present in Coolify's Environment Variables. No separate `POSTGRES_*`
+variables are needed. See `docs/deploy-coolify.md`.
 
 The service also exposes `GET /status/` to report DB/cache readiness plus
 the Beat-to-worker heartbeat (60-second task interval, 180-second freshness
@@ -489,15 +489,9 @@ DJANGO_SECURE_HSTS_SECONDS=31536000
 DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=0
 DJANGO_SECURE_HSTS_PRELOAD=0
 
-POSTGRES_HOST=<production-postgres-host>
-POSTGRES_DB=webhooks
-POSTGRES_USER=<production-user>
-POSTGRES_PASSWORD=<production-password>
-# POSTGRES_SSLMODE=require
+DATABASE_URL=<existing-Neon-PostgreSQL-URL-with-SSL>
 
-CACHE_URL=redis://<redis-host>/2
-CELERY_BROKER_URL=redis://<redis-host>/0
-CELERY_RESULT_BACKEND=redis://<redis-host>/1
+# Coolify provides internal Redis, queue and cache defaults automatically.
 ```
 
 Only enable proxy SSL trust when the application is actually behind a trusted reverse proxy that sets `X-Forwarded-Proto` correctly. Only enable HSTS subdomains/preload after confirming that every relevant subdomain is HTTPS-only and that you want the associated browser behavior.
