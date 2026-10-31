@@ -1,0 +1,37 @@
+{% load static %}
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Account security — Webhook Reliability</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<style>.auth-card .secret {font-family:monospace;padding:10px;word-break:break-all;
+background:#edf2f4;border-radius:8px}.auth-card input {width:100%;padding:12px;
+border:1px solid #97acb9;border-radius:9px;box-sizing:border-box;font:inherit}
+.auth-card .primary-action {margin-top:14px;width:100%}
+.auth-card code {overflow-wrap:anywhere}</style>
+</head><body class="auth-page"><a class="auth-brand" href="{% url 'docs' %}">
+<span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+<main class="auth-layout"><section class="auth-intro">
+<div class="eyebrow">ACCOUNT PROTECTION</div><h1>Secure your workspace.</h1>
+<p>Protect API keys, webhook signing secrets and billing controls with an authenticator app.</p>
+</section><section class="auth-card"><div class="small-kicker">ACCOUNT SECURITY</div>
+<h2>{{ heading }}</h2>
+{% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+{% if recovery %}
+<p>Save these one-time recovery codes securely. They will not be displayed again.</p>
+<div class="secret">{% for code in recovery %}<div><code>{{ code }}</code></div>{% endfor %}</div>
+<p><a href="{% url 'console' %}">Continue to workspace →</a></p>
+{% else %}
+{% if secret %}
+<p>In an authenticator app, add this secret or use the setup URI:</p>
+<p class="secret"><code>{{ secret }}</code></p>
+<details><summary>Show authenticator setup URI</summary>
+<p class="secret"><code>{{ uri }}</code></p></details>
+{% endif %}
+<form method="post">{% csrf_token %}
+<label for="code">Authenticator code{% if not secret %} or recovery code{% endif %}</label>
+<input type="text" id="code" name="code" inputmode="numeric"
+autocomplete="one-time-code" maxlength="32" required autofocus>
+<button class="primary-action" type="submit">Verify and continue →</button>
+</form>
+{% endif %}</section></main></body></html>
