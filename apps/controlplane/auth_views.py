@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 
 from .google_oidc import finish_google, start_google
 from .mfa import has_mfa
-from .models import OAuthIdentity, AccountMembership
+from .models import AccountMembership, OAuthIdentity
 from .passwordless import (
     accept_invitation,
     consume_code,

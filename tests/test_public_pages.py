@@ -3,6 +3,7 @@
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase
 from django.urls import reverse
+from django.utils.html import escape
 
 
 class PublicSiteTests(SimpleTestCase):
@@ -25,7 +26,7 @@ class PublicSiteTests(SimpleTestCase):
             with self.subTest(name=name):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, title)
+                self.assertContains(response, escape(title))
                 self.assertContains(response, "Hookstride")
                 self.assertEqual(self.client.head(reverse(name)).status_code, 200)
                 self.assertEqual(self.client.post(reverse(name)).status_code, 405)

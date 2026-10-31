@@ -241,7 +241,7 @@ class PasswordlessTestCase(TestCase):
         catalog.return_value = {
             "pro": {"amount_minor": 2000, "currency": "GHS", "monthly_event_quota": 20000}
         }
-        user = verified_user(email="payer@example.com", workspace_name="Company")
+        verified_user(email="payer@example.com", workspace_name="Company")
         project = Project.objects.get()
         record = BillingRecord.objects.create(
             subscription=project.subscription, provider="direct",

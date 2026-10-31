@@ -2,8 +2,8 @@
 
 from django.shortcuts import redirect
 
-from .models import AccountMembership
 from .mfa import has_mfa
+from .models import AccountMembership
 
 
 class PrivilegedMFAMiddleware:

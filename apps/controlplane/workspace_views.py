@@ -11,8 +11,6 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from rest_framework.exceptions import ValidationError
 
-from apps.webhooks.models import Account
-
 from .models import AccountMembership, WorkspaceAuditEvent, WorkspaceInvitation
 from .passwordless import accept_invitation, require_secure_transport, send_invitation
 
@@ -31,7 +29,7 @@ def _manage_membership(request, account_id):
     try:
         account_id = uuid.UUID(str(account_id))
     except (TypeError, ValueError):
-        raise ValidationError("Invalid workspace.")
+        raise ValidationError("Invalid workspace.") from None
     return get_object_or_404(
         AccountMembership.objects.select_related("account"),
         user=request.user, account_id=account_id, is_active=True,

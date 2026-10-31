@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_GET, require_POST, require_http_methods
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
 from .mfa import check_code, has_mfa, start_enrollment
@@ -46,9 +46,8 @@ def mfa_challenge(request):
     try:
         require_secure_transport(request)
         attempt_key = f"mfa:attempts:{user.pk}"
-        if not cache.add(attempt_key, 1, timeout=900):
-            if cache.incr(attempt_key) > 5:
-                raise ValidationError("Too many failed attempts. Try again later.")
+        if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:
+            raise ValidationError("Too many failed attempts. Try again later.")
         check_code(user, form.cleaned_data["code"])
         cache.delete(attempt_key)
         request.session.pop("auth_mfa_pending_id", None)
@@ -102,9 +101,8 @@ def mfa_enrollment_confirm(request):
         if not form.is_valid():
             raise ValidationError("Enter an authenticator code.")
         attempt_key = f"mfa:enroll:attempts:{request.user.pk}"
-        if not cache.add(attempt_key, 1, timeout=900):
-            if cache.incr(attempt_key) > 5:
-                raise ValidationError("Too many attempts. Try again later.")
+        if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:
+            raise ValidationError("Too many attempts. Try again later.")
         recovery = check_code(request.user, form.cleaned_data["code"], enrolling=True)
         cache.delete(attempt_key)
         return JsonResponse({"recovery_codes": recovery})

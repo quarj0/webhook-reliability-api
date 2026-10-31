@@ -23,8 +23,8 @@ from .models import (
     AccountMembership,
     EmailChallenge,
     ProjectSubscription,
-    WorkspaceInvitation,
     WorkspaceAuditEvent,
+    WorkspaceInvitation,
 )
 
 logger = logging.getLogger(__name__)
@@ -85,9 +85,8 @@ def issue_code(*, email, workspace_name="", request=None):
         ip_key = f"auth:ip:window:{digest(source)}"
         # Coolify may forward all traffic from one proxy address: permit a
         # sensible shared budget, but bound attempts across arbitrary emails.
-        if not cache.add(ip_key, 1, timeout=60):
-            if cache.incr(ip_key) > 120:
-                raise ValidationError("Too many requests. Try again shortly.")
+        if not cache.add(ip_key, 1, timeout=60) and cache.incr(ip_key) > 120:
+            raise ValidationError("Too many requests. Try again shortly.")
     if not throttle(f"auth:email:{digest(address)}", seconds=60):
         raise ValidationError("Wait a minute before requesting another code.")
 

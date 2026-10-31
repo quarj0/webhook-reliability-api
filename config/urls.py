@@ -6,8 +6,8 @@ from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
 from .docs import documentation
-from .public_pages import home, privacy, support, terms
 from .health import health, operational_status, readiness
+from .public_pages import home, privacy, support, terms
 
 urlpatterns = [
     path("", home, name="home"),

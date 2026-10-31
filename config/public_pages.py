@@ -5,7 +5,6 @@ import os
 from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
-
 PAGES = {
     "privacy": {
         "title": "Privacy Policy",
