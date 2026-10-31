@@ -14,8 +14,9 @@ load_dotenv(BASE_DIR / ".env")
 
 
 def env_bool(name: str, default: bool = False) -> bool:
+    """Strict boolean parser: blank security flags are configuration errors."""
     value = os.getenv(name)
-    if value is None or not value.strip():
+    if value is None:
         return default
 
     normalized = value.strip().lower()
@@ -24,6 +25,13 @@ def env_bool(name: str, default: bool = False) -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ImproperlyConfigured(f"{name} must be a boolean value.")
+
+
+def env_optional_bool(name: str, default: bool = False) -> bool:
+    """Blank is allowed only for opt-in, non-security deployment features."""
+    if not os.getenv(name, "").strip():
+        return default
+    return env_bool(name, default)
 
 
 def env_optional_int(name: str, default: int | None = None) -> int | None:
@@ -295,7 +303,7 @@ CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 10
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
 CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 
-RAPIDAPI_ENABLED = env_bool("RAPIDAPI_ENABLED", False)
+RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
 RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
 RAPIDAPI_PLAN_EVENT_QUOTAS = {
     "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
@@ -333,7 +341,7 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     )
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
-WEBHOOK_INGRESS_ENABLED = env_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365
