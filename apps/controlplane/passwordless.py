@@ -24,6 +24,7 @@ from .models import (
     EmailChallenge,
     ProjectSubscription,
     WorkspaceInvitation,
+    WorkspaceAuditEvent,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,6 +157,9 @@ def _provision_workspace(user, name):
         project=project, provider=ProjectSubscription.Provider.DIRECT,
         plan_code="free", status=ProjectSubscription.Status.ACTIVE,
     )
+    WorkspaceAuditEvent.objects.create(
+        account=account, actor=user, action="workspace.created",
+    )
     return account
 
 
@@ -229,6 +233,10 @@ def send_invitation(*, account, email, role, invited_by, base_url):
     except Exception:
         invitation.delete()
         raise
+    WorkspaceAuditEvent.objects.create(
+        account=account, actor=invited_by, action="member.invited",
+        subject=str(invitation.pk), metadata={"role": role},
+    )
     return invitation
 
 
@@ -253,4 +261,8 @@ def accept_invitation(*, token, user):
         membership.save(update_fields=["is_active", "role"])
     invitation.accepted_at = timezone.now()
     invitation.save(update_fields=["accepted_at"])
+    WorkspaceAuditEvent.objects.create(
+        account=invitation.account, actor=user, action="member.invitation_accepted",
+        subject=str(invitation.pk), metadata={"role": membership.role},
+    )
     return membership
