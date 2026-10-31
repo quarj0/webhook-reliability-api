@@ -1,8 +1,10 @@
 """Database configuration must match the three-variable Coolify deployment."""
 
 import os
+import re
 import subprocess
 import sys
+from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase
@@ -50,6 +52,18 @@ class DatabaseUrlTests(SimpleTestCase):
                 with self.assertRaises(ImproperlyConfigured) as caught:
                     parse_postgres_url(url, require_ssl=True)
                 self.assertNotIn("secret", str(caught.exception))
+
+    def test_coolify_compose_requires_only_existing_three_variables(self):
+        compose = (
+            Path(__file__).resolve().parent.parent / "docker-compose.coolify.yml"
+        ).read_text()
+        placeholders = set(re.findall(r"\$\{([^}]+)\}", compose))
+        self.assertEqual(
+            placeholders,
+            {"DATABASE_URL:?", "DJANGO_ALLOWED_HOSTS:?", "DJANGO_SECRET_KEY:?"},
+        )
+        self.assertIn('DJANGO_DEBUG: "0"', compose)
+        self.assertIn('WEBHOOK_INGRESS_ENABLED: "0"', compose)
 
     def test_production_settings_use_only_three_coolify_variables(self):
         env = os.environ.copy()
