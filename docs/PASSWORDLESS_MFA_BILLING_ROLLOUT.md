@@ -22,23 +22,20 @@ first (the current environment reported 0 users, 0 accounts and 0 projects).
   via member-management POST. Team and billing links are in the dashboard.
 
 ## Coolify / HTTPS prerequisites
-Your planned VoteEasy subdomain must be configured with a **trusted HTTPS**
-certificate, assigned to the **api** service at internal port 8000. Update
-`DJANGO_ALLOWED_HOSTS` to the hostname. Set `DJANGO_DEBUG=0` (Compose pins
-this), keep proxy SSL header and secure cookie settings enabled.
-
-**Never run the new login or billing flows over the HTTP-only sslip.io preview.**
-The server deliberately rejects authentication requests on insecure transport
-in production even when anonymous docs/health work over HTTP.
+`https://hookstride.voteeasy.net` must have a **trusted HTTPS** certificate
+and point to the Coolify **api** service (internal port 8000). Set
+`DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net`. Compose pins `DJANGO_DEBUG=0`,
+enables HTTPS redirects and secure cookies, and trusts the Coolify proxy.
+Do not use HTTP for authentication, billing or webhook requests.
 
 Add only real credentials through Coolify's environment UI; Compose forwards:
 - `RESEND_API_KEY`: backend-only API key from Resend.
 - `AUTH_EMAIL_FROM`: verified sender, e.g. `Hookstride <auth@yourdomain>`.
 - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: Google OAuth
   web application credentials. Register exact authorized redirect URI:
-  `https://YOUR_HOST/app/google/callback/`. Do not use wildcard URIs.
+  `https://hookstride.voteeasy.net/app/google/callback/`. Do not use wildcard URIs.
 - `PAYSTACK_SECRET_KEY`: backend-only Paystack secret (test key in staging).
-  Configure `https://YOUR_HOST/billing/webhooks/paystack/` as Paystack
+  Configure `https://hookstride.voteeasy.net/billing/webhooks/paystack/` as Paystack
   webhook in its dashboard. Check the Paystack business/payment account
   supports the chosen currency and recurring needs.
 - `BILLING_PLANS_JSON`: server-controlled optional pricing catalog. Example:

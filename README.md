@@ -480,7 +480,7 @@ For a reverse-proxy deployment, configure production settings explicitly, for ex
 ```env
 DJANGO_DEBUG=0
 DJANGO_SECRET_KEY=<long-random-production-secret>
-DJANGO_ALLOWED_HOSTS=api.example.com
+DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net
 DJANGO_TRUST_PROXY_SSL_HEADER=1
 DJANGO_SECURE_SSL_REDIRECT=1
 DJANGO_SESSION_COOKIE_SECURE=1
@@ -507,8 +507,8 @@ rather than `ports:` to avoid conflicts with other services already using
 port 8000 on the host. Redis, Celery worker, and Beat have no public ports.
 
 For example, a domain with an internal-port hint looks like
-`https://webhook.example.com:8000` in Coolify's domain configuration;
-visitors still browse `https://webhook.example.com` without a port suffix.
+`https://hookstride.voteeasy.net:8000` in Coolify's domain configuration;
+visitors still browse `https://hookstride.voteeasy.net` without a port suffix.
 
 After changing the Compose file in Git, reload/refresh its source
 configuration in Coolify, save the domain association to the `api` service,

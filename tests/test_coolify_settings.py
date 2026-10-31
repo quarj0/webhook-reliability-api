@@ -84,11 +84,11 @@ class OptionalEnvironmentTests(unittest.TestCase):
     def test_blank_throttle_uses_default(self):
         self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")
 
-    def test_ssl_redirect_defaults_follow_domain_type(self):
+    def test_ssl_redirect_defaults_to_https_for_production_hosts(self):
         for hosts, expected_redirect in (
-            ("webhook.167.86.121.75.sslip.io", False),
-            ("hooks.beenasocia.com", True),
-            ("hooks.beenasocia.com,webhook.167.86.121.75.sslip.io", True),
+            ("hookstride.voteeasy.net", True),
+            ("api.example.com", True),
+            ("hookstride.voteeasy.net,api.example.com", True),
         ):
             with self.subTest(hosts=hosts):
                 environment = os.environ.copy()
@@ -124,7 +124,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
         environment.update({
             "PYTHON_DOTENV_DISABLED": "1",
             "DJANGO_DEBUG": "0",
-            "DJANGO_ALLOWED_HOSTS": "webhook.167.86.121.75.sslip.io",
+            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
             "DJANGO_SECRET_KEY": "x" * 64,
             "DATABASE_URL": (
                 "postgresql://user:password@db.example.com/webhooks"

@@ -408,16 +408,8 @@ CELERY_BEAT_SCHEDULE = {
 
 if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# Coolify's generated sslip.io preview URLs only have an HTTP route. Allow
-# a single sslip.io hostname to be tested over HTTP without weakening the
-# default HTTPS policy for real production hostnames. Never use the HTTP
-# preview for credentials, logins, or signed webhook traffic.
-_preview_host = ALLOWED_HOSTS[0].lower() if len(ALLOWED_HOSTS) == 1 else ""
-_sslip_http_preview = _preview_host.endswith(".sslip.io")
-SECURE_SSL_REDIRECT = env_bool(
-    "DJANGO_SECURE_SSL_REDIRECT",
-    default=not DEBUG and not _sslip_http_preview,
-)
+# Hookstride's public origin uses trusted HTTPS. Only DEBUG mode defaults to HTTP.
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", default=not DEBUG)
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
 CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
 SECURE_HSTS_SECONDS = env_optional_int("DJANGO_SECURE_HSTS_SECONDS", 0)

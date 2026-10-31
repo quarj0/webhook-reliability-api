@@ -1,6 +1,7 @@
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
-# domain to the 'api' service (internal port 8000). Do NOT use Raw deployment.
+# domain https://hookstride.voteeasy.net to 'api' (internal port 8000).
+# Do NOT use Raw deployment.
 #
 # All secrets are supplied via Coolify Environment Variables. No local
 # .env.production file or public host port is needed.
@@ -13,9 +14,8 @@ x-app-env: &app-env
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
   DJANGO_TRUST_PROXY_SSL_HEADER: "1"
-  # SSL redirect is selected by Django based on the configured host.
-  # A sole sslip.io host supports HTTP-only public preview; custom hosts
-  # enforce HTTPS by default. Do not transmit credentials over HTTP.
+  # Hookstride's canonical origin is https://hookstride.voteeasy.net.
+  DJANGO_SECURE_SSL_REDIRECT: "1"
   DJANGO_SESSION_COOKIE_SECURE: "1"
   DJANGO_CSRF_COOKIE_SECURE: "1"
   DJANGO_SECURE_HSTS_SECONDS: "3600"
