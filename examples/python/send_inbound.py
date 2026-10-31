@@ -10,8 +10,8 @@ import hmac
 import json
 import os
 import time
-import uuid
 import urllib.request
+import uuid
 
 url = os.environ["WEBHOOK_SOURCE_URL"]
 secret = os.environ["WEBHOOK_SOURCE_SECRET"].encode()
