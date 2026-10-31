@@ -45,8 +45,10 @@ class IncomingSource(models.Model):
         indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
 
     @classmethod
-    def from_db(cls, db, field_names, values):
-        instance = super().from_db(db, field_names, values)
+    def from_db(cls, db, field_names, values, *, fetch_mode=None):
+        instance = super().from_db(
+            db, field_names, values, fetch_mode=fetch_mode
+        )
         # Track ciphertext loaded from the database, not its prefix: callers
         # may legitimately supply plaintext beginning with "enc:v1:".
         instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
