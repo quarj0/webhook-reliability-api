@@ -259,6 +259,7 @@ SPECTACULAR_SETTINGS = {
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
             ("rapidapi", "RapidAPI"),
+            ("jojapi", "JoJ API"),
             ("manual", "Manual"),
         ],
         "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
