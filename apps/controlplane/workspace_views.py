@@ -13,7 +13,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.webhooks.models import Account
 
-from .models import AccountMembership
+from .models import AccountMembership, WorkspaceAuditEvent
 from .passwordless import accept_invitation, require_secure_transport, send_invitation
 
 
@@ -107,11 +107,18 @@ def update_member(request, account_id, member_id):
     if request.POST.get("action") == "remove":
         member.is_active = False
         member.save(update_fields=["is_active"])
+        action_name = "member.removed"
     elif request.POST.get("action") == "role" and role:
         member.role = role
         member.save(update_fields=["role"])
+        action_name = "member.role_changed"
     else:
         return HttpResponseForbidden("Invalid action.")
+    WorkspaceAuditEvent.objects.create(
+        account=membership.account, actor=request.user,
+        action=action_name, subject=str(member.user_id),
+        metadata={"role": member.role},
+    )
     return redirect("console-team", account_id=membership.account_id)
 
 
