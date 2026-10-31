@@ -84,11 +84,11 @@ class OptionalEnvironmentTests(unittest.TestCase):
     def test_blank_throttle_uses_default(self):
         self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")
 
-    def test_ssl_redirect_defaults_follow_domain_type(self):
+    def test_ssl_redirect_defaults_to_https_for_production_hosts(self):
         for hosts, expected_redirect in (
-            ("webhook.167.86.121.75.sslip.io", False),
-            ("hooks.beenasocia.com", True),
-            ("hooks.beenasocia.com,webhook.167.86.121.75.sslip.io", True),
+            ("hookstride.voteeasy.net", True),
+            ("api.example.com", True),
+            ("hookstride.voteeasy.net,api.example.com", True),
         ):
             with self.subTest(hosts=hosts):
                 environment = os.environ.copy()
@@ -124,7 +124,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
         environment.update({
             "PYTHON_DOTENV_DISABLED": "1",
             "DJANGO_DEBUG": "0",
-            "DJANGO_ALLOWED_HOSTS": "webhook.167.86.121.75.sslip.io",
+            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
             "DJANGO_SECRET_KEY": "x" * 64,
             "DATABASE_URL": (
                 "postgresql://user:password@db.example.com/webhooks"
@@ -139,6 +139,49 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "from config.settings import SECURE_SSL_REDIRECT; "
                 "assert SECURE_SSL_REDIRECT is True",
             ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_nonsecret_security_defaults_come_from_django_settings(self):
+        environment = os.environ.copy()
+        for name in (
+            "DJANGO_TRUST_PROXY_SSL_HEADER",
+            "DJANGO_SECURE_SSL_REDIRECT",
+            "DJANGO_SESSION_COOKIE_SECURE",
+            "DJANGO_CSRF_COOKIE_SECURE",
+            "DJANGO_SECURE_HSTS_SECONDS",
+            "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS",
+            "DJANGO_SECURE_HSTS_PRELOAD",
+        ):
+            environment.pop(name, None)
+        environment.update({
+            "PYTHON_DOTENV_DISABLED": "1",
+            "DJANGO_DEBUG": "0",
+            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": (
+                "postgresql://user:password@db.example.com/webhooks"
+                "?sslmode=require"
+            ),
+        })
+        code = (
+            "from config import settings as s; "
+            "assert s.SECURE_PROXY_SSL_HEADER == "
+            "('HTTP_X_FORWARDED_PROTO', 'https'); "
+            "assert s.SECURE_SSL_REDIRECT; "
+            "assert s.SESSION_COOKIE_SECURE; "
+            "assert s.CSRF_COOKIE_SECURE; "
+            "assert s.SECURE_HSTS_SECONDS == 3600; "
+            "assert not s.SECURE_HSTS_INCLUDE_SUBDOMAINS; "
+            "assert not s.SECURE_HSTS_PRELOAD"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
             env=environment,
             capture_output=True,
             text=True,

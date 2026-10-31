@@ -7,9 +7,10 @@ from .models import AccountMembership
 
 ROLE_LEVEL = {
     AccountMembership.Role.VIEWER: 0,
-    AccountMembership.Role.DEVELOPER: 1,
-    AccountMembership.Role.ADMIN: 2,
-    AccountMembership.Role.OWNER: 3,
+    AccountMembership.Role.CONTRIBUTOR: 1,
+    AccountMembership.Role.DEVELOPER: 2,
+    AccountMembership.Role.ADMIN: 3,
+    AccountMembership.Role.OWNER: 4,
 }
 
 

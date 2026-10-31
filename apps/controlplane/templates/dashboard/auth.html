@@ -4,11 +4,11 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#172532">
-  <title>{% if signup %}Create account{% else %}Sign in{% endif %} — Webhook Reliability</title>
+  <title>{% if signup %}Create account{% else %}Sign in{% endif %} — Hookstride</title>
   <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
 </head>
 <body class="auth-page">
-  <a class="auth-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+  <a class="auth-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span> Hookstride</a>
   <main class="auth-layout">
     <section class="auth-intro">
       <div class="eyebrow">THE WEBHOOK PLATFORM FOR BUILDERS</div>
@@ -31,7 +31,7 @@
         {% endfor %}
         <button type="submit" class="primary-action">{% if signup %}Create workspace{% else %}Sign in{% endif %} <span aria-hidden="true">→</span></button>
       </form>
-      <p class="auth-switch">{% if signup %}Already have an account? <a href="{% url 'console-login' %}">Sign in</a>{% else %}New to Webhook Reliability? <a href="{% url 'console-register' %}">Create an account</a>{% endif %}</p>
+      <p class="auth-switch">{% if signup %}Already have an account? <a href="{% url 'console-login' %}">Sign in</a>{% else %}New to Hookstride? <a href="{% url 'console-register' %}">Create an account</a>{% endif %}</p>
       <a href="{% url 'docs' %}" class="back-link">← View documentation</a>
     </section>
   </main>

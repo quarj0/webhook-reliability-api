@@ -1,0 +1,13 @@
+{% load static %}
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Workspace invitation</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}"></head>
+<body class="auth-page"><main class="auth-layout"><section class="auth-card">
+<h1>Accept workspace invitation</h1>
+<p>You must be signed in with the email address the invitation was sent to.</p>
+{% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}
+<form method="post">{% csrf_token %}
+<input type="hidden" name="token" value="{{ token }}">
+<button class="primary-action" type="submit">Accept invitation</button>
+</form><p><a href="{% url 'console' %}">Return to dashboard</a></p>
+</section></main></body></html>

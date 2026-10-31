@@ -1,7 +1,7 @@
 from django.urls import path
 
+from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
-    LoginView,
     LogoutView,
     MeView,
     ProjectAPIKeyListCreateView,
@@ -10,12 +10,13 @@ from .views import (
     ProjectListCreateView,
     ProjectSubscriptionView,
     ProjectUsageView,
-    RegisterView,
 )
 
 urlpatterns = [
-    path("auth/register/", RegisterView.as_view(), name="control-register"),
-    path("auth/login/", LoginView.as_view(), name="control-login"),
+    path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
+    path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
+    path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
+    path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),

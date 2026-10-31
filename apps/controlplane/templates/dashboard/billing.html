@@ -1,0 +1,31 @@
+{% load static %}
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Billing — Hookstride</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<style>main{max-width:940px;margin:30px auto;padding:0 20px}table{width:100%;border-collapse:collapse}
+td,th{padding:12px;border-bottom:1px solid #dae2e8;text-align:left}
+article{border:1px solid #d6e1e8;padding:18px;margin:12px 0;border-radius:12px}
+button{padding:12px;border:0;border-radius:8px;cursor:pointer}</style>
+</head><body><main>
+<a href="{% url 'console' %}">← Workspace dashboard</a>
+<h1>Billing — {{ project.name }}</h1>
+<p>Current plan: <strong>{{ project.subscription.plan_code }}</strong>
+({{ project.subscription.get_status_display }})</p>
+<p>First-party charges are recorded in this workspace. Marketplace subscriptions
+are managed by their respective platforms.</p>
+<h2>Available direct plans</h2>
+{% for code, details in plans.items %}
+<article><h3>{{ code }}</h3>
+<p>{{ details.currency }} {{ details.amount_major|floatformat:2 }} for 30 days (prepaid; not automatic renewal).</p>
+<form method="post" action="{% url 'console-billing-checkout' project.id %}">
+{% csrf_token %}<input type="hidden" name="plan_code" value="{{ code }}">
+<button type="submit">Continue to Paystack →</button></form></article>
+{% empty %}<p>Paid plans have not been configured yet.</p>{% endfor %}
+<h2>Payment history</h2><table>
+<thead><tr><th>Date</th><th>Plan</th><th>Provider</th><th>Status</th></tr></thead>
+<tbody>{% for payment in records %}
+<tr><td>{{ payment.occurred_at }}</td><td>{{ payment.plan_code }}</td>
+<td>{{ payment.provider }}</td><td>{{ payment.status }}</td></tr>
+{% empty %}<tr><td colspan="4">No payments yet.</td></tr>{% endfor %}</tbody>
+</table></main></body></html>

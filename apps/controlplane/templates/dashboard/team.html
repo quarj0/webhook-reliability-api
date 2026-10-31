@@ -1,0 +1,31 @@
+{% load static %}
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Workspace team</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<style>main {max-width:950px;margin:40px auto;padding:0 20px}
+table {width:100%;border-collapse:collapse}td,th {padding:12px;border-bottom:1px solid #ddd;text-align:left}
+input,select,button {padding:9px;margin:5px}fieldset {padding:20px;border:1px solid #ddd;border-radius:12px}</style>
+</head><body><main><a href="{% url 'console' %}">← Dashboard</a>
+<h1>Members — {{ membership.account.name }}</h1>
+<p>Invite a teammate and choose what they can access.</p>
+{% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}
+<fieldset><legend>Invite teammate</legend><form method="post">{% csrf_token %}
+{{ form.as_p }}<button type="submit">Send invitation</button></form></fieldset>
+<h2>Members</h2><table><thead><tr><th>Email</th><th>Role</th><th>Actions</th></tr></thead><tbody>
+{% for member in members %}<tr><td>{{ member.user.email }}</td><td>{{ member.get_role_display }}</td>
+<td>{% if member.role != "owner" %}
+<form method="post" action="{% url 'console-team-member' membership.account.id member.id %}">
+{% csrf_token %}<select name="role">
+<option value="viewer">Viewer</option><option value="contributor">Contributor</option>
+<option value="developer">Developer</option>
+{% if membership.role == "owner" %}<option value="admin">Admin</option>{% endif %}
+</select><button name="action" value="role">Update role</button>
+<button name="action" value="remove" onclick="return confirm('Remove member?')">Remove</button>
+</form>{% else %}Owner{% endif %}</td></tr>{% empty %}<tr><td colspan="3">No members</td></tr>{% endfor %}
+</tbody></table>
+<h2>Pending invitations</h2><ul>
+{% for invite in invitations %}<li>{{ invite.email }} — {{ invite.role }} (expires {{ invite.expires_at }})
+<form method="post" action="{% url 'console-invite-revoke' membership.account.id invite.id %}">
+{% csrf_token %}<button type="submit">Revoke invitation</button></form></li>
+{% empty %}<li>No pending invitations.</li>{% endfor %}
+</ul></main></body></html>

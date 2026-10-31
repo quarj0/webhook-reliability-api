@@ -13,6 +13,25 @@ User = get_user_model()
 USERNAME_MAX_LENGTH = User._meta.get_field("username").max_length
 
 
+class EmailCodeStartSerializer(serializers.Serializer):
+    """Request a one-time email code; workspace name is optional for sign-in."""
+
+    email = serializers.EmailField(max_length=USERNAME_MAX_LENGTH)
+    workspace_name = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, trim_whitespace=True
+    )
+
+
+class EmailCodeStartResponseSerializer(serializers.Serializer):
+    challenge = serializers.UUIDField()
+    expires_in = serializers.IntegerField(min_value=1)
+
+
+class EmailCodeVerifySerializer(serializers.Serializer):
+    challenge = serializers.UUIDField()
+    code = serializers.CharField(min_length=8, max_length=8, trim_whitespace=True)
+
+
 class RegistrationSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=USERNAME_MAX_LENGTH)
     password = serializers.CharField(write_only=True, trim_whitespace=False)

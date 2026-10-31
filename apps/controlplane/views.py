@@ -40,9 +40,13 @@ from .throttling import ControlAuthRateThrottle
 User = get_user_model()
 
 
-def _issue_control_token(user, *, name: str = "Dashboard session") -> tuple[ControlToken, str]:
+def _issue_control_token(
+    user, *, name: str = "Dashboard session", mfa_verified=False
+) -> tuple[ControlToken, str]:
     expires_at = timezone.now() + timedelta(hours=settings.CONTROL_TOKEN_TTL_HOURS)
-    return ControlToken.issue(user=user, name=name, expires_at=expires_at)
+    return ControlToken.issue(
+        user=user, name=name, expires_at=expires_at, mfa_verified=mfa_verified
+    )
 
 
 def _auth_payload(user, token: ControlToken, raw_token: str) -> dict:

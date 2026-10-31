@@ -27,10 +27,11 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotContains(response, "Keep credentials server-side")
         self.assertNotContains(response, "RapidAPI integration")
 
-    def test_home_shows_the_same_documentation(self):
+    def test_home_is_public_landing_page(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Developer Docs")
+        self.assertContains(response, "Hookstride")
+        self.assertContains(response, "/docs/")
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)

@@ -1,5 +1,7 @@
 """End-to-end dashboard onboarding and isolation tests."""
 
+import re
+import time
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -7,29 +9,53 @@ from django.core.cache import cache
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.controlplane.mfa import _totp
+from apps.controlplane.models import AccountMembership, EmailChallenge, ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 User = get_user_model()
 
 
 class ConsoleOnboardingTests(TestCase):
-    password = "S3cure!LongPassphrase-2048"
-
     def setUp(self):
         cache.clear()
 
+    def _request_code(self, *, email, url, workspace_name=None):
+        payload = {"email": email}
+        if workspace_name is not None:
+            payload["workspace_name"] = workspace_name
+        with patch("apps.controlplane.passwordless._mail") as mail:
+            response = self.client.post(reverse(url), payload, secure=True)
+        self.assertEqual(response.status_code, 302)
+        challenge = EmailChallenge.objects.filter(email=email).latest("created_at")
+        code = re.search(
+            r"code is ([A-Z2-9]{8})", mail.call_args.args[2]
+        ).group(1)
+        return challenge, code
+
+    def _verify_code(self, challenge, code):
+        return self.client.post(
+            reverse("console-verify"),
+            {"challenge": str(challenge.pk), "code": code},
+            secure=True,
+        )
 
     def register(self, email="owner@example.com"):
-        return self.client.post(
-            reverse("console-register"),
-            {
-                "email": email,
-                "password": self.password,
-                "account_name": "Acme Webhooks",
-                "project_name": "Production",
-            },
+        challenge, code = self._request_code(
+            email=email,
+            url="console-register",
+            workspace_name="Acme Webhooks",
         )
+        self.assertFalse(User.objects.filter(username=email).exists())
+        response = self._verify_code(challenge, code)
+        user = User.objects.get(username=email)
+        start = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(start.status_code, 200)
+        code = _totp(start.json()["secret"], int(time.time()) // 30)
+        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        self.assertEqual(result.status_code, 200)
+        self.recovery_codes = result.json()["recovery_codes"]
+        return response
 
     def test_registration_creates_workspace_and_session(self):
         response = self.register()
@@ -52,23 +78,27 @@ class ConsoleOnboardingTests(TestCase):
     def test_invalid_signup_does_not_create_account(self):
         response = self.client.post(
             reverse("console-register"),
-            {
-                "email": "bad@example.com",
-                "password": "123",
-                "account_name": "Acme",
-                "project_name": "Production",
-            },
+            {"email": "bad@example.com", "workspace_name": ""},
+            secure=True,
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "password")
+        self.assertContains(response, "required")
         self.assertEqual(User.objects.count(), 0)
 
     def test_sign_in_and_sign_out(self):
         self.register()
         self.client.post(reverse("console-logout"))
+        # Simulate the one-minute resend cooldown having elapsed.
+        cache.clear()
+        challenge, code = self._request_code(
+            email="owner@example.com", url="console-login"
+        )
+        response = self._verify_code(challenge, code)
+        self.assertRedirects(response, reverse("console-mfa-challenge"))
         response = self.client.post(
-            reverse("console-login"),
-            {"email": "owner@example.com", "password": self.password},
+            reverse("console-mfa-challenge"),
+            {"code": self.recovery_codes[0]},
+            secure=True,
         )
         self.assertRedirects(response, reverse("console"))
         response = self.client.post(reverse("console-logout"))
@@ -154,7 +184,7 @@ class ConsoleOnboardingTests(TestCase):
         other = User.objects.create_user(
             username="other@example.com",
             email="other@example.com",
-            password=self.password,
+            password=None,
         )
         self.client.force_login(other)
         self.assertEqual(
@@ -176,7 +206,7 @@ class ConsoleOnboardingTests(TestCase):
         viewer = User.objects.create_user(
             username="viewer@example.com",
             email="viewer@example.com",
-            password=self.password,
+            password=None,
         )
         AccountMembership.objects.create(
             user=viewer,
@@ -225,7 +255,7 @@ class ConsoleOnboardingTests(TestCase):
         other = User.objects.create_user(
             username="other@example.com",
             email="other@example.com",
-            password=self.password,
+            password=None,
         )
         self.client.force_login(other)
         self.assertEqual(
@@ -241,6 +271,6 @@ class ConsoleOnboardingTests(TestCase):
         client = Client(enforce_csrf_checks=True)
         response = client.post(
             reverse("console-login"),
-            {"email": "owner@example.com", "password": self.password},
+            {"email": "owner@example.com"},
         )
         self.assertEqual(response.status_code, 403)

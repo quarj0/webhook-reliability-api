@@ -1,19 +1,41 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from apps.controlplane import dashboard
+from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
 from .docs import documentation
 from .health import health, operational_status, readiness
+from .public_pages import home, privacy, support, terms
 
 urlpatterns = [
-    path("", documentation, name="home"),
+    path("", home, name="home"),
+    path("privacy/", privacy, name="privacy"),
+    path("terms/", terms, name="terms"),
+    path("support/", support, name="support"),
     path("app/", dashboard.console, name="console"),
-    path("app/register/", dashboard.sign_up, name="console-register"),
-    path("app/login/", dashboard.sign_in, name="console-login"),
-    path("app/logout/", dashboard.sign_out, name="console-logout"),
+    path("app/register/", auth_views.sign_up, name="console-register"),
+    path("app/login/", auth_views.sign_in, name="console-login"),
+    path("app/verify/", auth_views.verify_email, name="console-verify"),
+    path("app/tokens/new/", auth_views.control_token, name="console-control-token"),
+    path("app/google/start/", auth_views.google_begin, name="console-google-start"),
+    path("app/google/callback/", auth_views.google_callback, name="console-google-callback"),
+    path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
+    path("app/mfa/setup/", mfa_views.mfa_setup, name="console-mfa-setup"),
+    path("app/mfa/setup/start/", mfa_views.mfa_enrollment_start,
+         name="console-mfa-start"),
+    path("app/mfa/setup/confirm/", mfa_views.mfa_enrollment_confirm,
+         name="console-mfa-confirm"),
+    path("app/logout/", auth_views.sign_out, name="console-logout"),
+    path("app/invitations/accept/", workspace_views.accept_team_invite,
+         name="console-invite-accept"),
+    path("app/workspaces/<uuid:account_id>/team/", workspace_views.team,
+         name="console-team"),
+    path("app/workspaces/<uuid:account_id>/team/<uuid:member_id>/",
+         workspace_views.update_member, name="console-team-member"),
+    path("app/workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
+         workspace_views.revoke_invite, name="console-invite-revoke"),
     path("app/projects/create/", dashboard.create_project, name="console-create-project"),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
@@ -35,6 +57,12 @@ urlpatterns = [
         name="console-reg-key-revoke",
     ),
     path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
+    path("app/projects/<uuid:project_id>/billing/", billing.billing_page,
+         name="console-billing"),
+    path("app/projects/<uuid:project_id>/billing/checkout/", billing.paystack_checkout,
+         name="console-billing-checkout"),
+    path("billing/webhooks/paystack/", billing.paystack_webhook,
+         name="billing-paystack-webhook"),
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),

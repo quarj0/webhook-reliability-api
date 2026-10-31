@@ -1,4 +1,4 @@
-# Review guidance for Webhook Reliability
+# Review guidance for Hookstride
 
 This is a multi-tenant SaaS handling attacker-controlled inbound webhooks and
 dispatching HTTP requests from worker processes. Prioritize correctness,

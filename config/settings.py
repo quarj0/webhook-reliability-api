@@ -108,6 +108,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "apps.controlplane.middleware.PrivilegedMFAMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
@@ -241,7 +242,7 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Webhook Reliability API",
+    "TITLE": "Hookstride API",
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
     "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -258,6 +259,7 @@ SPECTACULAR_SETTINGS = {
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
             ("rapidapi", "RapidAPI"),
+            ("jojapi", "JoJ API"),
             ("manual", "Manual"),
         ],
         "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
@@ -302,6 +304,14 @@ CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
 CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
+
+# Passwordless sign-in and Google OpenID Connect; deploy with trusted HTTPS.
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+AUTH_EMAIL_FROM = os.getenv("AUTH_EMAIL_FROM", "")
+GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+
 
 RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
 RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
@@ -386,27 +396,27 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
     },
+    "expire-direct-prepaid-subscriptions": {
+        "task": "apps.controlplane.tasks.expire_direct_billing_periods",
+        "schedule": 24 * 60 * 60,
+    },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",
         "schedule": 24 * 60 * 60,
     },
 }
 
-if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
+# Hookstride is served behind Coolify's trusted HTTPS reverse proxy in production.
+# Non-secret security defaults belong here; Compose selects DEBUG mode only.
+# For a non-proxied production deployment explicitly disable proxy-header trust.
+if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER", default=not DEBUG):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
-# Coolify's generated sslip.io preview URLs only have an HTTP route. Allow
-# a single sslip.io hostname to be tested over HTTP without weakening the
-# default HTTPS policy for real production hostnames. Never use the HTTP
-# preview for credentials, logins, or signed webhook traffic.
-_preview_host = ALLOWED_HOSTS[0].lower() if len(ALLOWED_HOSTS) == 1 else ""
-_sslip_http_preview = _preview_host.endswith(".sslip.io")
-SECURE_SSL_REDIRECT = env_bool(
-    "DJANGO_SECURE_SSL_REDIRECT",
-    default=not DEBUG and not _sslip_http_preview,
+SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", default=not DEBUG)
+SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE", default=not DEBUG)
+CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE", default=not DEBUG)
+SECURE_HSTS_SECONDS = env_optional_int(
+    "DJANGO_SECURE_HSTS_SECONDS", 3600 if not DEBUG else 0
 )
-SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
-CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
-SECURE_HSTS_SECONDS = env_optional_int("DJANGO_SECURE_HSTS_SECONDS", 0)
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
 SECURE_HSTS_PRELOAD = env_bool("DJANGO_SECURE_HSTS_PRELOAD")
 

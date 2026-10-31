@@ -256,6 +256,9 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "projects": projects,
             "membership": membership,
             "can_write": _may_write(membership),
+            "can_send_test": (
+                ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.CONTRIBUTOR]
+            ),
             "can_manage_projects": (
                 ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
             ),
@@ -287,9 +290,11 @@ def console(request):
     return _render_console(request, project, membership, projects)
 
 
-def _console_action(request, *, action):
+def _console_action(
+    request, *, action, minimum_role=AccountMembership.Role.DEVELOPER
+):
     project, membership, projects = _select_project(request)
-    if not _may_write(membership):
+    if ROLE_LEVEL[membership.role] < ROLE_LEVEL[minimum_role]:
         return HttpResponseForbidden("Insufficient permissions.")
     return action(project, membership, projects)
 
@@ -406,7 +411,7 @@ def send_test_event(request):
                 event = Event.objects.create(
                     endpoint=endpoint,
                     event_type="webhook.test",
-                    payload={"message": "Hello from Webhook Reliability!"},
+                    payload={"message": "Hello from Hookstride!"},
                 )
                 transaction.on_commit(
                     lambda: deliver_event.delay(str(event.id)), robust=True
@@ -418,7 +423,9 @@ def send_test_event(request):
         messages.success(request, "Test event queued. Check its delivery status below.")
         return redirect(f"/app/?project={project.id}#activity")
 
-    return _console_action(request, action=action)
+    return _console_action(
+        request, action=action, minimum_role=AccountMembership.Role.CONTRIBUTOR
+    )
 
 
 @never_cache

@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#172532">
-  <title>Dashboard — Webhook Reliability</title>
+  <title>Dashboard — Hookstride</title>
   <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
   <script src="{% static 'dashboard/console.js' %}" defer></script>
 </head>
@@ -15,7 +15,7 @@
       <a class="console-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span><strong>WEBHOOK <small>RELIABILITY</small></strong></a>
       <span class="side-label">WORKSPACE</span>
       <div class="sidebar-workspace"><span class="workspace-avatar">{{ project.account.name|slice:":1"|upper }}</span><span>{{ project.account.name }}<small>{{ project.name }}</small></span></div>
-      <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a>{% if ingress_enabled %}<a href="#connections">⇄ <span>Connections</span></a>{% endif %}<a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a></nav>
+      <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a>{% if ingress_enabled %}<a href="#connections">⇄ <span>Connections</span></a>{% endif %}<a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a><a href="{% url 'console-control-token' %}">◎ <span>Control token</span></a>{% if can_manage_projects %}<a href="{% url 'console-team' project.account.id %}">♙ <span>Team</span></a>{% endif %}{% if membership.role == "owner" %}<a href="{% url 'console-billing' project.id %}">▦ <span>Billing</span></a>{% endif %}</nav>
       <div class="console-sidebar-bottom"><span class="account-email">{{ request.user.email }}</span><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out ↗</button></form></div>
     </aside>
     <div class="console-content">
@@ -238,7 +238,7 @@
         {% endif %}
 
         <section class="integration-card" id="integration">
-          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_write and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
+          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_send_test and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
           {% if command %}
           <div class="example-window"><div class="code-topline"><span><i></i><i></i><i></i> TERMINAL / CURL</span><button type="button" class="copy-code" data-copy="integration-code">Copy code</button></div><pre id="integration-code"><code>{{ command }}</code></pre></div>
           <p class="code-caption">Set <code>API_KEY</code> to the key you created in step two. The endpoint ID is already included.</p>
@@ -249,7 +249,7 @@
         <section id="activity" class="content-card activity-card"><div class="card-head"><div><span class="kicker">DELIVERY LOG</span><h2>Recent activity</h2><p>See what happened to each event.</p></div><span class="count">{{ events|length }} recent</span></div>
           <div class="activity-list">{% for event in events %}<a class="activity-row" href="{% url 'console-event' event.id %}?project={{ project.id }}"><span class="activity-status status-{{ event.status }}">{{ event.status }}</span><div class="activity-title"><strong>{{ event.event_type }}</strong><small>{{ event.endpoint.name }}</small></div><span class="activity-date">{{ event.created_at|date:"M j, H:i" }}</span><span class="activity-arrow">↗</span></a>{% empty %}<div class="empty-state">Your first event will appear here.</div>{% endfor %}</div>
         </section>
-        <footer class="console-footer"><span>Webhook Reliability</span><span>Need help? <a href="{% url 'docs' %}">Browse the docs ↗</a></span></footer>
+        <footer class="console-footer"><span>Hookstride</span><span>Need help? <a href="{% url 'docs' %}">Browse the docs ↗</a></span></footer>
       </main>
     </div>
   </div>

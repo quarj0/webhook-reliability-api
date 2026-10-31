@@ -23,6 +23,7 @@ class AccountMembership(models.Model):
         OWNER = "owner", "Owner"
         ADMIN = "admin", "Admin"
         DEVELOPER = "developer", "Developer"
+        CONTRIBUTOR = "contributor", "Contributor"
         VIEWER = "viewer", "Viewer"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -65,6 +66,7 @@ class ControlToken(models.Model):
     expires_at = models.DateTimeField()
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    mfa_verified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -74,7 +76,9 @@ class ControlToken(models.Model):
         ]
 
     @classmethod
-    def issue(cls, *, user, name: str, expires_at) -> tuple[ControlToken, str]:
+    def issue(
+        cls, *, user, name: str, expires_at, mfa_verified=False
+    ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
             user=user,
@@ -83,6 +87,7 @@ class ControlToken(models.Model):
             token_hash=digest,
             last_four=raw_token[-4:],
             expires_at=expires_at,
+            mfa_verified_at=timezone.now() if mfa_verified else None,
         )
         return token, raw_token
 
@@ -114,6 +119,7 @@ class ProjectSubscription(models.Model):
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
         RAPIDAPI = "rapidapi", "RapidAPI"
+        JOJAPI = "jojapi", "JoJ API"
         MANUAL = "manual", "Manual"
 
     class Status(models.TextChoices):
@@ -208,3 +214,135 @@ class ExternalConsumerIdentity(models.Model):
 
     def __str__(self) -> str:
         return f"{self.provider}:{self.external_id} -> {self.project}"
+
+
+class EmailChallenge(models.Model):
+    """One-time proof of control over an email address (never store raw code)."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    email = models.EmailField(max_length=150, db_index=True)
+    workspace_name = models.CharField(max_length=120, blank=True)
+    code_digest = models.CharField(max_length=64)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["email", "-created_at"], name="ctl_email_chal_recent_idx"),
+        ]
+
+
+class OAuthIdentity(models.Model):
+    """Federated identity keyed by provider subject, never mutable email."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    provider = models.CharField(max_length=32, default="google")
+    subject = models.CharField(max_length=255)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="webhook_oauth_identities"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "subject"], name="uniq_ctl_oauth_provider_subject"
+            ),
+        ]
+
+
+class WorkspaceInvitation(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        "webhooks.Account", on_delete=models.CASCADE, related_name="invitations"
+    )
+    email = models.EmailField(max_length=150)
+    role = models.CharField(max_length=20, choices=AccountMembership.Role.choices)
+    token_digest = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sent_webhook_invites"
+    )
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["account", "email"], name="ctl_invite_account_email_idx"),
+        ]
+
+
+class UserMFA(models.Model):
+    """Encrypted TOTP seed and hashed single-use recovery codes."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="webhook_mfa"
+    )
+    encrypted_secret = models.TextField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_counter = models.BigIntegerField(default=-1)
+    recovery_digests = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class BillingRecord(models.Model):
+    """Local source of truth for charges from direct and marketplace channels."""
+
+    class Provider(models.TextChoices):
+        DIRECT = "direct", "Direct"
+        RAPIDAPI = "rapidapi", "RapidAPI"
+        JOJAPI = "jojapi", "JoJ API"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        SUCCEEDED = "succeeded", "Succeeded"
+        FAILED = "failed", "Failed"
+        REFUNDED = "refunded", "Refunded"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    subscription = models.ForeignKey(
+        ProjectSubscription, on_delete=models.PROTECT, related_name="billing_records"
+    )
+    provider = models.CharField(max_length=20, choices=Provider.choices)
+    external_id = models.CharField(max_length=255)
+    plan_code = models.CharField(max_length=80, blank=True)
+    amount_minor = models.PositiveBigIntegerField()
+    currency = models.CharField(max_length=3)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    occurred_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["provider", "external_id"], name="uniq_ctl_billing_provider_ref"
+            ),
+        ]
+
+
+class WorkspaceAuditEvent(models.Model):
+    """Security-sensitive workspace actions, without credentials or tokens."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        "webhooks.Account", on_delete=models.PROTECT, related_name="security_events"
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="webhook_security_events",
+    )
+    action = models.CharField(max_length=80)
+    subject = models.CharField(max_length=255, blank=True)
+    metadata = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["account", "-created_at"],
+                name="ctl_workspace_audit_recent",
+            ),
+        ]

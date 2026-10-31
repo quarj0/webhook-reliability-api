@@ -1,6 +1,6 @@
 # Receive once. Deliver to the right applications.
 
-A single Webhook Reliability project can receive signed events from a service
+A single Hookstride project can receive signed events from a service
 you use and forward them to one or many HTTPS destinations. The sender might
 be your own backend, a code-hosting provider, a payment provider, or another
 system. The platform is **not** specific to payments.
@@ -22,7 +22,7 @@ Each source gets its own public ingress URL:
 https://YOUR_GATEWAY_DOMAIN/ingest/v1/SOURCE_UUID/
 ```
 
-The receiver sees the existing Webhook Reliability **outbound envelope**, signed
+The receiver sees the existing Hookstride **outbound envelope**, signed
 with the destination's own secret. Automatic retries, attempt history and
 replay work as they do for events sent directly through the API.
 

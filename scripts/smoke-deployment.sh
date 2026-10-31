@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Read-only deployment health check. Never prints your secret API key.
+# Read-only deployment health check for https://hookstride.voteeasy.net.
+# Never prints your secret API key.
 set -euo pipefail
 
 : "${WEBHOOK_API_BASE_URL:?Set WEBHOOK_API_BASE_URL to the deployed HTTPS base URL}"

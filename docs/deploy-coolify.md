@@ -1,4 +1,4 @@
-# Webhook Reliability API — Contabo + Coolify deployment
+# Hookstride API — Contabo + Coolify deployment
 
 This document covers the API, delivery worker, Celery Beat scheduler, one-shot
 database migration and durable internal Redis using a **single Git-based
@@ -10,12 +10,30 @@ Use a separate Neon database/project for this service. Choose the Neon
 region nearest to the Contabo host, and use its **pooled** connection hostname.
 The repository ships with Python 3.14.6, Django 6.1 and a Dockerfile.
 
-The application has no frontend build. Domain selection is separate; do
-not reuse a URL owned by Lodvex, VoteEasy or another application. Configure an
-HTTPS domain you control for this API.
+The application includes the Hookstride public site and API without a
+separate frontend build. Its canonical production origin is
+`https://hookstride.voteeasy.net`; do not reuse another app's hostname.
 
 No production Stripe/Paystack secrets are required: this is a provider-neutral
 **outbound webhook delivery** service, not a payment gateway.
+
+## Production hostname cutover
+
+1. In Cloudflare DNS, configure the `hookstride` A record for
+   `voteeasy.net` to reach the Contabo server hosting Hookstride. Confirm the
+   server IP before updating DNS.
+2. In the **existing** Coolify application, replace the old domain association
+   with `https://hookstride.voteeasy.net` on the `api` service's internal
+   port `8000`. Configure TLS/Let's Encrypt and verify the certificate.
+3. Set Coolify `DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net` (no scheme).
+   Keep the existing `DATABASE_URL` and `DJANGO_SECRET_KEY`, and do not
+   create another application or database to change the hostname.
+4. Use `https://hookstride.voteeasy.net/app/google/callback/` as the exact
+   Google OAuth redirect and
+   `https://hookstride.voteeasy.net/billing/webhooks/paystack/` for Paystack.
+   Google branding links use `/`, `/privacy/`, and `/terms/` on this host.
+5. Redeploy only after DNS and TLS are ready, then run the smoke check.
+   Do not send production sign-in or billing traffic over HTTP.
 
 ## 1. Create the Git-based application in Coolify
 
@@ -30,9 +48,9 @@ No production Stripe/Paystack secrets are required: this is a provider-neutral
    resource before redeploying. Preserve its existing Neon database and
    persistent Redis volume.
 5. In the Domains setting select **api** service, internal port **8000**.
-   Set its own HTTPS host; Coolify format may show
-   `https://your-webhooks-domain.example:8000`, where `:8000` selects
-   the **internal** port only.
+   Set `https://hookstride.voteeasy.net:8000` if Coolify requires the internal
+   port in its domain field. The `:8000` part selects the internal service port;
+   public visitors use `https://hookstride.voteeasy.net` without a port.
 6. Route only `api` publicly. Do **not** publish `worker`, `beat`, `redis`
    or `migrate`, and do not open host ports for them.
 
@@ -46,7 +64,7 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 | Variable | Meaning |
 | --- | --- |
 | `DATABASE_URL` | Your existing Neon PostgreSQL URL, including credentials and TLS query options |
-| `DJANGO_ALLOWED_HOSTS` | Exact hostname serving this app, without scheme/port |
+| `DJANGO_ALLOWED_HOSTS` | `hookstride.voteeasy.net` (hostname only; no scheme or port) |
 | `DJANGO_SECRET_KEY` | Your existing Django secret, at least 50 characters |
 
 These are the **only three required Coolify variables**. Keep the existing
@@ -67,10 +85,11 @@ fixed values in `docker-compose.coolify.yml`. You do **not** need to add
 Postgres host/user/password fields, Redis URLs, worker concurrency, HSTS
 flags, or service feature flags to Coolify's environment form.
 
-The Compose configuration forces `DJANGO_DEBUG=0`, secure cookies and
-HTTPS, supplies the internal Redis connection addresses automatically,
-and disables optional inbound ingress and RapidAPI until separately
-configured. The database always uses `DATABASE_URL` and fails closed
+Compose selects production mode (`DJANGO_DEBUG=0`) and supplies the internal
+service environment. Django's `config/settings.py` owns HTTPS redirect,
+secure cookies, proxy-header trust, and HSTS defaults. Internal Redis
+connection addresses are provided automatically. Optional inbound ingress
+and RapidAPI remain disabled until separately configured. The database always uses `DATABASE_URL` and fails closed
 rather than falling back to SQLite. To enable inbound later, plan a
 separate security-reviewed deployment with its own encryption key and
 network-restricted egress proxy.
@@ -85,9 +104,11 @@ The initial deployment should use direct control-plane API keys.
 
 **Settings safety:**
 
-- The stack forces `DJANGO_DEBUG=0`, secure cookies and HTTPS routing.
-- Coolify's reverse proxy must set `X-Forwarded-Proto` correctly, because
-  `DJANGO_TRUST_PROXY_SSL_HEADER=1` is set.
+- Compose forces `DJANGO_DEBUG=0`; Django settings enable secure cookies
+  and HTTPS redirects in production.
+- Coolify's trusted reverse proxy must set `X-Forwarded-Proto` correctly;
+  Django enables proxy-header trust by default in production. Deployments
+  without a trusted proxy must explicitly disable this setting.
 - HSTS is initially only one hour and does not include subdomains/preload.
   Increase HSTS only when the final domain has been verified.
 - Neon URL and Django secret remain in Coolify; never commit them.
@@ -104,12 +125,12 @@ The initial deployment should use direct control-plane API keys.
 2. Check deployment logs: `redis` healthy; `migrate` completes successfully;
    `api`, `worker`, `beat` running. The worker should use the
    `gevent` pool and 100 greenlets by default.
-3. Check HTTPS and the reverse proxy on your selected domain.
+3. Check HTTPS and the reverse proxy on `https://hookstride.voteeasy.net`.
 
 From a terminal, using your actual deployed HTTPS URL:
 
 ```bash
-export WEBHOOK_API_BASE_URL="https://your-webhooks-domain.example"
+export WEBHOOK_API_BASE_URL="https://hookstride.voteeasy.net"
 bash scripts/smoke-deployment.sh
 ```
 
@@ -143,7 +164,7 @@ Create an endpoint pointing to a receiver **you control** (for instance a
 test service that returns HTTP 200 and records the raw request):
 
 ```bash
-export WEBHOOK_API_BASE_URL="https://your-webhooks-domain.example"
+export WEBHOOK_API_BASE_URL="https://hookstride.voteeasy.net"
 export WEBHOOK_API_KEY="<project-key>"
 export WEBHOOK_TEST_RECEIVER_URL="https://your-test-receiver.example/webhook"
 

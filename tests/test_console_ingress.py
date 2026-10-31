@@ -1,9 +1,12 @@
 """Session dashboard ingress onboarding, CSRF and tenant isolation."""
 
+import time
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from apps.controlplane.mfa import _totp, check_code, start_enrollment
 from apps.controlplane.models import AccountMembership
 from apps.ingress.models import (
     EndpointDeliveryContract,
@@ -27,7 +30,7 @@ class DashboardIngressTests(TestCase):
             account=self.account, name="Production", slug="production"
         )
         self.owner = User.objects.create_user(
-            username="owner@sample.test", email="owner@sample.test", password="secret-pass"
+            username="owner@sample.test", email="owner@sample.test", password=None
         )
         AccountMembership.objects.create(
             account=self.account, user=self.owner, role=AccountMembership.Role.OWNER
@@ -35,7 +38,15 @@ class DashboardIngressTests(TestCase):
         self.destination = Endpoint.objects.create(
             project=self.project, name="Website A", url="https://app.example/hooks"
         )
+        _, secret = start_enrollment(self.owner)
+        codes = check_code(
+            self.owner, _totp(secret, int(time.time()) // 30), enrolling=True
+        )
         self.client.force_login(self.owner)
+        pending = self.client.get("/app/", secure=True)
+        self.assertEqual(pending.status_code, 302)
+        step_up = self.client.post("/app/mfa/", {"code": codes[0]}, secure=True)
+        self.assertEqual(step_up.status_code, 302)
 
     def test_can_connect_source_and_assign_reference_to_one_destination(self):
         created = self.client.post(reverse("console-source-create"), {

@@ -5,9 +5,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172532">
-  <meta name="description" content="Webhook Reliability API developer documentation: ship signed, durable webhook events with retries, replay and observability.">
-  <title>Developer Docs — Webhook Reliability</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23172532'/%3E%3Cpath d='M13 33l10 12 9-27 9 27 10-12' fill='none' stroke='%23ff8b65' stroke-width='6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Hookstride developer documentation: ship signed, durable webhook events with retries, replay and observability.">
+  <title>Developer Docs — Hookstride</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'site/mark.svg' %}">
   <link rel="stylesheet" href="{% static 'docs/docs.css' %}">
   <script src="{% static 'docs/docs.js' %}" defer></script>
 </head>
@@ -15,9 +15,9 @@
   <a class="skip-link" href="#main">Skip to main content</a>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar" aria-label="Documentation navigation">
-      <a class="brand" href="#overview" aria-label="Webhook Reliability documentation home">
+      <a class="brand" href="/" aria-label="Hookstride home">
         <span class="brand-mark" aria-hidden="true">W<span>.</span></span>
-        <span><strong>WEBHOOK</strong><small>RELIABILITY / API</small></span>
+        <span><strong>HOOKSTRIDE</strong><small>WEBHOOK INFRASTRUCTURE</small></span>
       </a>
       <div class="sidebar-meta"><span class="live-dot" aria-hidden="true"></span> Developer documentation <span class="version-pill">{{ api_version }}</span></div>
       <nav class="side-nav" aria-label="On this page">
@@ -168,7 +168,7 @@
             <p class="muted-caption">Event listings support <code>?status=delivered</code>, <code>?event_type=payment.completed</code>, and <code>?endpoint=UUID</code>. Endpoint and event lists are paginated.</p>
           </section>
 
-          <footer class="page-footer"><span><strong>W.</strong> Webhook Reliability API</span><span>Built for dependable systems · {{ api_version }}</span><a href="#overview">Back to top ↑</a></footer>
+          <footer class="page-footer"><span><strong>W.</strong> Hookstride</span><span>Built for dependable systems · {{ api_version }}</span><a href="{% url 'privacy' %}">Privacy</a><a href="{% url 'terms' %}">Terms</a><a href="{% url 'support' %}">Support</a><a href="#overview">Back to top ↑</a></footer>
         </div>
       </main>
     </div>
