@@ -1,0 +1,165 @@
+"""Pricing, prepaid Flex credit accounting and production contact behavior."""
+
+import hashlib
+import hmac
+import json
+from unittest.mock import patch
+
+from django.conf import settings
+from django.utils import timezone
+from django.core.cache import cache
+from django.test import SimpleTestCase, TestCase, override_settings
+
+from apps.controlplane.billing import _plan_catalog
+from apps.controlplane.models import BillingRecord
+from apps.controlplane.passwordless import verified_user
+from apps.webhooks.models import Project
+from apps.webhooks.usage import EventCreditsExhausted, consume_event_quota
+
+
+class PricingAndMeteringTests(TestCase):
+    def test_published_catalog_has_two_prepaid_paid_plans(self):
+        with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
+            plans = _plan_catalog()
+        self.assertEqual(set(plans), {"team", "flex"})
+        self.assertEqual(plans["team"]["amount_minor"], 9900)
+        self.assertEqual(plans["team"]["monthly_event_quota"], 100000)
+        self.assertEqual(plans["flex"]["amount_minor"], 3000)
+        self.assertEqual(plans["flex"]["credits_per_purchase"], 10000)
+        self.assertEqual(settings.HOOKSTRIDE_FREE_PLAN["monthly_event_quota"], 1000)
+
+    @override_settings(PAYSTACK_SECRET_KEY="ps_test_webhook_secret")
+    @patch("apps.controlplane.billing._paystack")
+    def test_flex_topup_verifies_paystack_and_is_idempotent(self, paystack):
+        verified_user(email="prepaid@example.com", workspace_name="Flex Test")
+        project = Project.objects.get()
+        record = BillingRecord.objects.create(
+            subscription=project.subscription, provider="direct",
+            external_id="whr_flex_purchase", plan_code="flex",
+            amount_minor=3000, currency="GHS", status="pending",
+            occurred_at=timezone.now(),
+        )
+        paystack.return_value = {
+            "status": "success", "reference": record.external_id,
+            "amount": 3000, "currency": "GHS",
+        }
+        body = json.dumps({
+            "event": "charge.success",
+            "data": {"reference": record.external_id},
+        }).encode()
+        sig = hmac.new(b"ps_test_webhook_secret", body, hashlib.sha512).hexdigest()
+        with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
+            for _ in range(2):
+                response = self.client.post(
+                    "/billing/webhooks/paystack/", body,
+                    content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig,
+                )
+                self.assertEqual(response.status_code, 200)
+        project.subscription.refresh_from_db()
+        project.refresh_from_db()
+        self.assertEqual(project.subscription.plan_code, "flex")
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertIsNone(project.monthly_event_quota)
+        self.assertIsNone(project.subscription.current_period_end)
+        self.assertEqual(BillingRecord.objects.get(pk=record.pk).status, "succeeded")
+
+        consume_event_quota(project)
+        project.subscription.refresh_from_db()
+        self.assertEqual(project.subscription.metadata["flex_credits"], 9999)
+
+    def test_flex_credits_are_consumed_and_stop_at_zero(self):
+        verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
+        project = Project.objects.get()
+        subscription = project.subscription
+        subscription.plan_code = "flex"
+        subscription.metadata = {"flex_credits": 2}
+        subscription.save(update_fields=["plan_code", "metadata"])
+        project.monthly_event_quota = None
+        project.save(update_fields=["monthly_event_quota"])
+        consume_event_quota(project)
+        consume_event_quota(project)
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(project)
+        subscription.refresh_from_db()
+        self.assertEqual(subscription.metadata["flex_credits"], 0)
+        self.assertEqual(project.usage_months.get().events_ingested, 2)
+
+    def test_non_flex_uses_regular_monthly_quota(self):
+        verified_user(email="free@example.com", workspace_name="Free Test")
+        project = Project.objects.get()
+        project.monthly_event_quota = 1
+        project.save(update_fields=["monthly_event_quota"])
+        consume_event_quota(project)
+        from apps.webhooks.usage import EventQuotaExceeded
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(project)
+
+    def test_billing_page_shows_three_plans_and_verified_usage(self):
+        user = verified_user(email="billing@example.com", workspace_name="Billing Test")
+        project = Project.objects.get()
+        self.client.force_login(user)
+        from apps.controlplane.mfa import _totp
+        import time
+        started = self.client.post("/app/mfa/setup/start/", secure=True)
+        code = _totp(started.json()["secret"], int(time.time()) // 30)
+        self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
+            response = self.client.get(
+                f"/app/projects/{project.pk}/billing/", secure=True
+            )
+        self.assertEqual(response.status_code, 200)
+        for text in ("Free", "Team", "Flex", "GHS 99", "GHS 30", "100000"):
+            self.assertContains(response, text)
+
+
+class PublicContactTests(SimpleTestCase):
+    def setUp(self):
+        cache.clear()
+
+    @override_settings(
+        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
+    )
+    @patch("config.public_pages._mail")
+    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
+    def test_public_contact_form_sends_to_configured_mailbox(self, mail):
+        response = self.client.post("/contact/", {
+            "name": "Example",
+            "email": "example@company.com",
+            "topic": "integration",
+            "message": "Please help with a webhook delivery status.",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your message has been submitted")
+        mail.assert_called_once()
+        args = mail.call_args.args
+        self.assertEqual(args[0], "support@example.com")
+        self.assertIn("example@company.com", args[2])
+
+    @override_settings(
+        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
+    )
+    @patch("config.public_pages._mail")
+    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
+    def test_contact_is_throttled_without_leaking_message(self, mail):
+        data = {
+            "name": "Example", "email": "example@company.com",
+            "topic": "security", "message": "Security enquiry concerning webhook deliveries.",
+        }
+        self.client.post("/contact/", data)
+        result = self.client.post("/contact/", data)
+        self.assertContains(result, "wait a minute")
+        mail.assert_called_once()
+
+    @override_settings(
+        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
+    )
+    @patch("config.public_pages._mail")
+    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
+    def test_contact_honeypot_ignores_bot_submissions(self, mail):
+        response = self.client.post("/contact/", {
+            "name": "Bot", "email": "bot@example.com", "topic": "other",
+            "message": "Some content for hidden form field submission.",
+            "website": "https://spam.example",
+        })
+        self.assertEqual(response.status_code, 200)
+        mail.assert_not_called()
