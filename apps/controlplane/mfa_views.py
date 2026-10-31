@@ -12,7 +12,12 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
-from .mfa import check_code, has_mfa, start_enrollment
+from .mfa import (
+    check_code,
+    has_mfa,
+    mark_session_mfa_verified,
+    start_enrollment,
+)
 from .passwordless import require_secure_transport
 
 
@@ -53,6 +58,7 @@ def mfa_challenge(request):
         request.session.pop("auth_mfa_pending_id", None)
         request.session.pop("auth_mfa_pending_at", None)
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        mark_session_mfa_verified(request, user)
         from .auth_views import _pending_invitation
         _pending_invitation(request, user)
         return redirect("console")
@@ -104,6 +110,7 @@ def mfa_enrollment_confirm(request):
         if not cache.add(attempt_key, 1, timeout=900) and cache.incr(attempt_key) > 5:
             raise ValidationError("Too many attempts. Try again later.")
         recovery = check_code(request.user, form.cleaned_data["code"], enrolling=True)
+        mark_session_mfa_verified(request, request.user)
         cache.delete(attempt_key)
         return JsonResponse({"recovery_codes": recovery})
     except ValidationError as exc:

@@ -2,7 +2,7 @@
 
 from django.shortcuts import redirect
 
-from .mfa import has_mfa
+from .mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from .models import AccountMembership
 
 
@@ -27,7 +27,10 @@ class PrivilegedMFAMiddleware:
                 user=request.user, is_active=True,
                 role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
             ).exists()
-            and not has_mfa(request.user)
         ):
-            return redirect("console-mfa-setup")
+            if not has_mfa(request.user):
+                return redirect("console-mfa-setup")
+            if not session_mfa_verified(request):
+                start_session_mfa_challenge(request, request.user)
+                return redirect("console-mfa-challenge")
         return self.get_response(request)

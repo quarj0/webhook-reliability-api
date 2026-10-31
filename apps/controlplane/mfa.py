@@ -112,3 +112,36 @@ def _consume_recovery(device, token):
 
 def has_mfa(user):
     return UserMFA.objects.filter(user=user, confirmed_at__isnull=False).exists()
+
+
+def mark_session_mfa_verified(request, user):
+    """Bind successful MFA to this browser session and enrollment generation."""
+    confirmed_at = UserMFA.objects.filter(
+        user=user, confirmed_at__isnull=False
+    ).values_list("confirmed_at", flat=True).first()
+    if confirmed_at is None:
+        raise ValidationError("MFA must be enrolled before confirming the session.")
+    request.session["auth_mfa_verified_user_id"] = str(user.pk)
+    request.session["auth_mfa_verified_enrollment"] = confirmed_at.isoformat()
+
+
+def session_mfa_verified(request):
+    """Enrollment alone is insufficient; every privileged session needs MFA."""
+    user = request.user
+    if not user.is_authenticated:
+        return False
+    if request.session.get("auth_mfa_verified_user_id") != str(user.pk):
+        return False
+    confirmed_at = UserMFA.objects.filter(
+        user=user, confirmed_at__isnull=False
+    ).values_list("confirmed_at", flat=True).first()
+    return confirmed_at is not None and (
+        request.session.get("auth_mfa_verified_enrollment") == confirmed_at.isoformat()
+    )
+
+
+def start_session_mfa_challenge(request, user):
+    """Require a verified second factor for an already authenticated session."""
+    request.session["auth_mfa_pending_id"] = user.pk
+    request.session["auth_mfa_pending_at"] = time.time()
+

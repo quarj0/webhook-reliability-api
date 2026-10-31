@@ -1,7 +1,6 @@
 """Passwordless dashboard login and Google OIDC callback views."""
 
 import logging
-import time
 import uuid
 
 from django import forms
@@ -16,7 +15,7 @@ from django.views.decorators.http import require_http_methods
 from rest_framework.exceptions import ValidationError
 
 from .google_oidc import finish_google, start_google
-from .mfa import has_mfa
+from .mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from .models import AccountMembership, OAuthIdentity
 from .passwordless import (
     accept_invitation,
@@ -118,8 +117,7 @@ def _finalize_login(request, user):
         return redirect("console-login")
     if has_mfa(user):
         request.session.cycle_key()
-        request.session["auth_mfa_pending_id"] = user.pk
-        request.session["auth_mfa_pending_at"] = time.time()
+        start_session_mfa_challenge(request, user)
         return redirect("console-mfa-challenge")
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     _pending_invitation(request, user)
@@ -232,6 +230,9 @@ def control_token(request):
         }, status=403)
     if not has_mfa(request.user):
         return redirect("console-mfa-setup")
+    if not session_mfa_verified(request):
+        start_session_mfa_challenge(request, request.user)
+        return redirect("console-mfa-challenge")
     if request.method == "GET":
         return render(request, "dashboard/control_token.html", {
             "token": "", "error": "",

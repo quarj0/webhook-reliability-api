@@ -192,6 +192,54 @@ class PasswordlessTestCase(TestCase):
         with self.assertRaises(ValidationError):
             accept_invitation(token="test-invite", user=target)
 
+    def test_mfa_assurance_is_session_bound_and_controls_token_issuance(self):
+        from django.test import Client
+
+        user = verified_user(email="owner-two-sessions@example.com", workspace_name="Team")
+        second_browser = Client()
+        self.client.force_login(user)
+        second_browser.force_login(user)
+
+        # Enrolling in one browser must NOT confer MFA assurance on the other.
+        start = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(start.status_code, 200)
+        secret = start.json()["secret"]
+        code = _totp(secret, int(time.time()) // 30)
+        confirmed = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        self.assertEqual(
+            self.client.get("/app/tokens/new/", secure=True).status_code, 200
+        )
+
+        blocked = second_browser.get("/app/tokens/new/", secure=True)
+        self.assertRedirects(
+            blocked, "/app/mfa/", fetch_redirect_response=False
+        )
+        self.assertFalse(
+            second_browser.session.get("auth_mfa_verified_user_id")
+        )
+        # A TOTP from the first session is consumed; one-use recovery works.
+        recovery = confirmed.json()["recovery_codes"][0]
+        response = second_browser.post("/app/mfa/", {"code": recovery}, secure=True)
+        self.assertRedirects(response, "/app/", fetch_redirect_response=False)
+        self.assertEqual(
+            second_browser.get("/app/tokens/new/", secure=True).status_code, 200
+        )
+        self.assertEqual(
+            self.client.session["auth_mfa_verified_user_id"], str(user.pk)
+        )
+
+    def test_privileged_session_without_mfa_cannot_access_dashboard(self):
+        user = verified_user(email="needs-mfa@example.com", workspace_name="Team")
+        self.client.force_login(user)
+        self.assertRedirects(
+            self.client.get("/app/", secure=True),
+            "/app/mfa/setup/",
+            fetch_redirect_response=False,
+        )
+
     def test_mfa_enrollment_get_never_returns_secret(self):
         user = verified_user(email="mfaadmin@example.com", workspace_name="Workspace")
         self.client.force_login(user)
@@ -277,6 +325,42 @@ def _b64(value):
 
 @override_settings(DEBUG=True)
 class GoogleIdTokenTestCase(TestCase):
+    @patch("apps.controlplane.google_oidc.httpx.get")
+    def test_unknown_kid_refreshes_cached_jwks_once(self, fetch):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        pub = key.public_key().public_numbers()
+        kid = "rotated-key"
+        good_jwks = {"keys": [{
+            "kty": "RSA", "kid": kid, "alg": "RS256", "use": "sig",
+            "n": _b64(pub.n.to_bytes((pub.n.bit_length() + 7) // 8, "big")),
+            "e": _b64(pub.e.to_bytes((pub.e.bit_length() + 7) // 8, "big")),
+        }]}
+        cache.set("auth:google:jwks", {"keys": []}, timeout=1800)
+        fetch.return_value.json.return_value = good_jwks
+        now = int(time.time())
+        claims = {
+            "iss": "https://accounts.google.com", "aud": "client-id",
+            "nonce": "nonce", "exp": now + 300, "iat": now,
+            "sub": "stable-id", "email": "user@gmail.com", "email_verified": True,
+        }
+        head = _b64(json.dumps({"alg": "RS256", "kid": kid}).encode())
+        body = _b64(json.dumps(claims).encode())
+        sig = key.sign(
+            f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256()
+        )
+        token = f"{head}.{body}.{_b64(sig)}"
+        result = verify_id_token(token, audience="client-id", nonce="nonce")
+        self.assertEqual(result["sub"], "stable-id")
+        fetch.assert_called_once()
+        self.assertEqual(cache.get("auth:google:jwks"), good_jwks)
+
+        cache.set("auth:google:jwks", {"keys": []}, timeout=1800)
+        fetch.reset_mock()
+        fetch.return_value.json.return_value = {"keys": []}
+        with self.assertRaises(ValidationError):
+            verify_id_token(token, audience="client-id", nonce="nonce")
+        fetch.assert_called_once()
+
     def test_valid_signed_google_identity_and_nonce_validation(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pub = key.public_key().public_numbers()

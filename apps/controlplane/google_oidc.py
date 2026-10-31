@@ -33,6 +33,16 @@ def _redirect_uri(request):
     return request.build_absolute_uri(reverse("console-google-callback"))
 
 
+def _download_google_jwks():
+    response = httpx.get(JWK_URL, timeout=8.0)
+    response.raise_for_status()
+    jwks = response.json()
+    if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
+        raise ValueError("Invalid Google key set.")
+    cache.set("auth:google:jwks", jwks, timeout=1800)
+    return jwks
+
+
 def _oauth_config():
     client_id = getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
     client_secret = getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
@@ -81,18 +91,28 @@ def verify_id_token(token, *, audience, nonce):
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
             raise ValueError("unsupported token algorithm")
         jwks = cache.get("auth:google:jwks")
+        was_cached = jwks is not None
         if jwks is None:
-            response = httpx.get(JWK_URL, timeout=8.0)
-            response.raise_for_status()
-            jwks = response.json()
-            cache.set("auth:google:jwks", jwks, timeout=1800)
-        key = next(
-            k for k in jwks["keys"]
-            if k.get("kid") == header["kid"]
-            and k.get("kty") == "RSA"
-            and k.get("alg", "RS256") == "RS256"
-            and k.get("use", "sig") == "sig"
-        )
+            jwks = _download_google_jwks()
+
+        def find_signing_key(value):
+            return next(
+                (
+                    key for key in value["keys"]
+                    if key.get("kid") == header["kid"]
+                    and key.get("kty") == "RSA"
+                    and key.get("alg", "RS256") == "RS256"
+                    and key.get("use", "sig") == "sig"
+                ),
+                None,
+            )
+
+        key = find_signing_key(jwks)
+        if key is None and was_cached:
+            # Google rotated signing keys. Refresh once, not on every failure.
+            key = find_signing_key(_download_google_jwks())
+        if key is None:
+            raise ValueError("Unknown Google signing key.")
         n = int.from_bytes(_b64(key["n"]), "big")
         e = int.from_bytes(_b64(key["e"]), "big")
         public_key = rsa.RSAPublicNumbers(e, n).public_key()
