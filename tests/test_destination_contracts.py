@@ -17,7 +17,7 @@ from apps.ingress.models import (
     EventRoute,
     IncomingSource,
 )
-from apps.webhooks.models import APIKey, Account, Endpoint, Event, Project
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
 KEY = "YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE="
