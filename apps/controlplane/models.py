@@ -66,6 +66,7 @@ class ControlToken(models.Model):
     expires_at = models.DateTimeField()
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
+    mfa_verified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -75,7 +76,9 @@ class ControlToken(models.Model):
         ]
 
     @classmethod
-    def issue(cls, *, user, name: str, expires_at) -> tuple[ControlToken, str]:
+    def issue(
+        cls, *, user, name: str, expires_at, mfa_verified=False
+    ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
             user=user,
@@ -84,6 +87,7 @@ class ControlToken(models.Model):
             token_hash=digest,
             last_four=raw_token[-4:],
             expires_at=expires_at,
+            mfa_verified_at=timezone.now() if mfa_verified else None,
         )
         return token, raw_token
 
