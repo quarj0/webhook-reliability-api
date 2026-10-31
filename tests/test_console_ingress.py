@@ -5,7 +5,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.controlplane.models import AccountMembership
-from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
+from apps.ingress.models import EndpointDeliveryContract, EventRoute, IncomingSource, ReferenceBinding
 from apps.webhooks.models import Account, Endpoint, Project
 
 User = get_user_model()
@@ -147,6 +147,50 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(revoked.status_code, 302)
         key.refresh_from_db()
         self.assertFalse(key.is_active)
+
+    def test_configure_existing_destination_without_learning_a_new_api(self):
+        response = self.client.post(reverse("console-destination-delivery"), {
+            "project_id": str(self.project.id),
+            "endpoint_id": str(self.destination.id),
+            "payload_format": "mapped",
+            "field_map": '{"subscription.ref":"payload.data.reference"}',
+            "auth_mode": "bearer",
+            "credential": "super-private-receiver-token",
+        })
+        self.assertEqual(response.status_code, 302)
+        contract = EndpointDeliveryContract.objects.get(endpoint=self.destination)
+        self.assertEqual(contract.payload_format, "mapped")
+        self.assertEqual(contract.field_map["subscription.ref"], "payload.data.reference")
+        self.assertEqual(contract.get_credential(), "super-private-receiver-token")
+        dashboard = self.client.get(reverse("console"))
+        self.assertContains(dashboard, "Custom JSON field mapping")
+        self.assertNotContains(dashboard, "super-private-receiver-token")
+        self.assertNotContains(dashboard, contract.credential_ciphertext)
+
+    def test_destination_contract_rejects_cross_tenant_and_bad_mapping(self):
+        outside = Account.objects.create(name="Other", slug="other-contract-dashboard")
+        project = Project.objects.create(
+            account=outside, name="Other", slug="other-contract"
+        )
+        endpoint = Endpoint.objects.create(
+            project=project, name="Other", url="https://other.example/hooks"
+        )
+        unrelated = self.client.post(reverse("console-destination-delivery"), {
+            "project_id": str(self.project.id), "endpoint_id": str(endpoint.id),
+            "payload_format": "raw",
+        })
+        self.assertEqual(unrelated.status_code, 404)
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
+
+        invalid = self.client.post(reverse("console-destination-delivery"), {
+            "project_id": str(self.project.id),
+            "endpoint_id": str(self.destination.id),
+            "payload_format": "mapped",
+            "field_map": '{"__proto__.value":"payload.data.reference"}',
+        })
+        self.assertEqual(invalid.status_code, 200)
+        self.assertContains(invalid, "unsupported components")
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
 
     def test_dashboard_never_displays_the_provider_secret(self):
         IncomingSource.objects.create(
