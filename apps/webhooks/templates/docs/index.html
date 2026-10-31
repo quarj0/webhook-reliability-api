@@ -250,11 +250,101 @@ urlpatterns = [
     path("api/v1/webhooks/hookstride/", receive_hookstride),
 ]</code></pre>
             <p class="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP 5xx when you cannot safely persist the event.</p>
+
+            <details class="guide-framework"><summary>FastAPI / Python receiver example</summary>
+              <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
+              <pre class="guide-code"><code>import hashlib
+import hmac
+import os
+import time
+import uuid
+from fastapi import FastAPI, HTTPException, Request
+
+app = FastAPI()
+
+@app.post("/webhooks/hookstride")
+async def hookstride_receiver(request: Request):
+    body = await request.body()
+    timestamp = request.headers.get("x-webhook-timestamp", "")
+    signature = request.headers.get("x-webhook-signature", "")
+    event_id = request.headers.get("x-webhook-id", "")
+    try:
+        uuid.UUID(event_id)
+        if abs(time.time() - int(timestamp)) > 300:
+            raise ValueError("Expired signature")
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Invalid timestamp or ID")
+    digest = hmac.new(
+        os.environ["HOOKSTRIDE_SIGNING_SECRET"].encode(),
+        timestamp.encode() + b"." + body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(signature, "v1=" + digest):
+        raise HTTPException(status_code=401, detail="Invalid signature")
+    # TODO: validate JSON, durably store event_id as UNIQUE,
+    # and process pending receipts with your worker.
+    return {"received": True}</code></pre>
+            </details>
+            <details class="guide-framework"><summary>Express / Node.js receiver example</summary>
+              <p>Register <code>express.raw()</code> on this route <strong>before</strong> any global JSON body parser. Persist and deduplicate before returning 2xx.</p>
+              <pre class="guide-code"><code>import express from "express";
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const app = express();
+app.post("/webhooks/hookstride",
+  express.raw({ type: "application/json" }), async (req, res) => {
+    const timestamp = req.get("X-Webhook-Timestamp") || "";
+    const signature = req.get("X-Webhook-Signature") || "";
+    const eventId = req.get("X-Webhook-Id") || "";
+    const seconds = Number(timestamp);
+    if (!eventId || !Number.isInteger(seconds) ||
+        Math.abs(Date.now() / 1000 - seconds) > 300) {
+      return res.sendStatus(401);
+    }
+    const expected = "v1=" + createHmac(
+      "sha256", process.env.HOOKSTRIDE_SIGNING_SECRET
+    ).update(timestamp + ".").update(req.body).digest("hex");
+    const actual = Buffer.from(signature);
+    const correct = Buffer.from(expected);
+    if (actual.length !== correct.length ||
+        !timingSafeEqual(actual, correct)) return res.sendStatus(401);
+
+    // TODO: validate JSON and durably store eventId with a
+    // unique constraint before acknowledging; process in a worker.
+    return res.status(200).json({ received: true });
+  }
+);</code></pre>
+            </details>
+            <details class="guide-framework"><summary>Laravel / PHP receiver example</summary>
+              <p>Exclude this webhook route from browser CSRF protection, verify its HMAC, then persist a unique receipt before acknowledging.</p>
+              <pre class="guide-code"><code>// Laravel route handler (inside your controller)
+$raw = $request->getContent();
+$timestamp = $request->header('X-Webhook-Timestamp', '');
+$provided = $request->header('X-Webhook-Signature', '');
+$eventId = $request->header('X-Webhook-Id', '');
+
+if (!ctype_digit($timestamp) ||
+    abs(time() - (int) $timestamp) > 300 ||
+    empty($eventId)) {
+    abort(401);
+}
+$expected = 'v1=' . hash_hmac(
+    'sha256',
+    $timestamp . '.' . $raw,
+    config('services.hookstride.signing_secret')
+);
+if (!hash_equals($expected, $provided)) abort(401);
+
+// TODO: validate, durably store unique eventId,
+// and process with a queued, idempotent job.
+return response()->json(['received' => true]);</code></pre>
+            </details>
+
             <div class="guide-grid">
               <div class="info-card"><span class="kicker">SECURITY</span><h3>Verify the exact bytes</h3><p>Hookstride signs <code>timestamp + "." + raw_request_body</code> using HMAC-SHA256 and a destination-specific secret. Validate the timestamp, compare signatures in constant time, and keep the original raw body until verification is complete.</p></div>
               <div class="info-card"><span class="kicker">RELIABILITY</span><h3>Handle duplicate delivery</h3><p>Hookstride intentionally delivers at least once. Make the webhook ID unique in your database and ensure downstream side effects are idempotent. Return 2xx only when the event has been safely accepted.</p></div>
             </div>
-            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, store and deduplicate by <code>X-Webhook-Id</code>, safely process, then return 2xx. See the framework-specific examples below and the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
+            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, store and deduplicate by <code>X-Webhook-Id</code>, safely process, then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
           </section>
 
           <section class="doc-section" id="authentication">
