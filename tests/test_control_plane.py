@@ -1,55 +1,108 @@
+"""Control API authorization, provisioning, and tenant isolation under passwordless auth."""
+
+import re
+import time
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import IntegrityError
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.controlplane.mfa import _totp, check_code, start_enrollment
+from apps.controlplane.models import (
+    AccountMembership,
+    ControlToken,
+    ProjectSubscription,
+)
 from apps.webhooks.models import APIKey, Project
 
 User = get_user_model()
 
 
 class ControlPlaneTests(APITestCase):
-    password = "S3cure!LongPassphrase-2048"
+    def setUp(self):
+        cache.clear()
 
-    def register(self, email="owner@example.com", password=None):
+    def request_code(self, *, email="owner@example.com", workspace=""):
+        payload = {"email": email}
+        if workspace:
+            payload["workspace_name"] = workspace
+        with patch("apps.controlplane.passwordless._mail") as mail:
+            response = self.client.post(
+                "/control/v1/auth/email/start/",
+                payload,
+                format="json",
+                secure=True,
+            )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["expires_in"], 600)
+        code_match = re.search(
+            r"code is ([A-Z2-9]{8})", mail.call_args.args[2]
+        )
+        self.assertIsNotNone(code_match)
+        return response.data["challenge"], code_match.group(1)
+
+    def verify_code(self, challenge, code):
         return self.client.post(
-            "/control/v1/auth/register/",
-            {
-                "email": email,
-                "password": password or self.password,
-                "account_name": "Acme Webhooks",
-                "project_name": "Production",
-            },
+            "/control/v1/auth/email/verify/",
+            {"challenge": challenge, "code": code},
             format="json",
+            secure=True,
         )
 
-    def test_registration_bootstraps_customer_account_and_control_token(self):
-        response = self.register()
+    def register(self, *, email="owner@example.com"):
+        """Proof of email creates owner/workspace but cannot bypass mandatory MFA."""
+        challenge, code = self.request_code(email=email, workspace="Acme Webhooks")
+        self.assertFalse(User.objects.filter(username=email).exists())
+        result = self.verify_code(challenge, code)
+        self.assertEqual(result.status_code, 403)
+        user = User.objects.get(username=email)
+        self.assertFalse(user.has_usable_password())
+        return user
 
-        self.assertEqual(response.status_code, 201)
-        self.assertTrue(response.data["token"].startswith("whrctl_"))
-        user = User.objects.get(username="owner@example.com")
+    def provision_mfa_token(self, user):
+        uri, secret = start_enrollment(user)
+        self.assertIn("otpauth://", uri)
+        recovery = check_code(
+            user, _totp(secret, int(time.time()) // 30), enrolling=True
+        )
+        self.assertEqual(len(recovery), 10)
+        self.client.force_login(user)
+        response = self.client.post("/app/tokens/new/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        token = response.json()["token"]
+        self.client.logout()
+        return token
+
+    def authorize_owner(self):
+        user = self.register()
+        token = self.provision_mfa_token(user)
+        return user, {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+
+    def test_registration_bootstraps_customer_account_and_control_token(self):
+        user, auth = self.authorize_owner()
         membership = AccountMembership.objects.get(user=user)
         project = Project.objects.get(account=membership.account)
         subscription = ProjectSubscription.objects.get(project=project)
         token = ControlToken.objects.get(user=user)
+        raw = auth["HTTP_AUTHORIZATION"].split("Bearer ", 1)[1]
 
         self.assertEqual(membership.role, AccountMembership.Role.OWNER)
         self.assertEqual(project.monthly_event_quota, 1000)
         self.assertEqual(subscription.provider, ProjectSubscription.Provider.DIRECT)
         self.assertEqual(subscription.plan_code, "free")
-        self.assertNotEqual(token.token_hash, response.data["token"])
-        self.assertTrue(token.matches(response.data["token"]))
+        self.assertTrue(raw.startswith("whrctl_"))
+        self.assertIsNotNone(token.mfa_verified_at)
+        self.assertNotEqual(token.token_hash, raw)
+        self.assertTrue(token.matches(raw))
 
     def test_control_token_can_read_profile_and_projects(self):
-        registration = self.register()
-        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
-
+        _, auth = self.authorize_owner()
         me = self.client.get("/control/v1/me/", **auth)
         projects = self.client.get("/control/v1/projects/", **auth)
-
         self.assertEqual(me.status_code, 200)
         self.assertEqual(me.data["user"]["email"], "owner@example.com")
         self.assertEqual(me.data["memberships"][0]["role"], "owner")
@@ -58,48 +111,47 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(projects.data[0]["subscription"]["plan_code"], "free")
 
     def test_login_and_logout_rotate_dashboard_access(self):
-        registration = self.register()
-        first_token = registration.data["token"]
-
-        login = self.client.post(
-            "/control/v1/auth/login/",
-            {"email": "owner@example.com", "password": self.password},
-            format="json",
-        )
-        self.assertEqual(login.status_code, 200)
-        second_token = login.data["token"]
+        user, auth = self.authorize_owner()
+        first_token = auth["HTTP_AUTHORIZATION"].split("Bearer ", 1)[1]
+        cache.clear()  # A new sign-in after the one-minute resend interval.
+        challenge, code = self.request_code(email=user.email)
+        # Email proof alone does not issue another owner token.
+        self.assertEqual(self.verify_code(challenge, code).status_code, 403)
+        self.client.force_login(user)
+        second = self.client.post("/app/tokens/new/", secure=True)
+        self.assertEqual(second.status_code, 200)
+        second_token = second.json()["token"]
+        self.client.logout()
         self.assertNotEqual(first_token, second_token)
-
         logout = self.client.post(
             "/control/v1/auth/logout/",
             HTTP_AUTHORIZATION=f"Bearer {second_token}",
         )
         self.assertEqual(logout.status_code, 204)
-
-        rejected = self.client.get(
-            "/control/v1/me/",
-            HTTP_AUTHORIZATION=f"Bearer {second_token}",
+        self.assertEqual(
+            self.client.get(
+                "/control/v1/me/",
+                HTTP_AUTHORIZATION=f"Bearer {second_token}",
+            ).status_code,
+            401,
         )
-        self.assertEqual(rejected.status_code, 401)
-
-        still_valid = self.client.get(
-            "/control/v1/me/",
-            HTTP_AUTHORIZATION=f"Bearer {first_token}",
+        self.assertEqual(
+            self.client.get(
+                "/control/v1/me/",
+                HTTP_AUTHORIZATION=f"Bearer {first_token}",
+            ).status_code,
+            200,
         )
-        self.assertEqual(still_valid.status_code, 200)
 
     def test_owner_can_issue_and_revoke_project_api_key(self):
-        registration = self.register()
-        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
+        _, auth = self.authorize_owner()
         project = Project.objects.get()
-
         issued = self.client.post(
             f"/control/v1/projects/{project.id}/api-keys/",
             {"name": "Production application", "expires_days": 30},
             format="json",
             **auth,
         )
-
         self.assertEqual(issued.status_code, 201)
         self.assertTrue(issued.data["key"].startswith("whrk_"))
         api_key = APIKey.objects.get(id=issued.data["api_key"]["id"])
@@ -116,74 +168,66 @@ class ControlPlaneTests(APITestCase):
         self.assertIsNotNone(api_key.revoked_at)
 
     def test_viewer_cannot_issue_api_keys(self):
-        self.register()
-        owner = User.objects.get(username="owner@example.com")
+        owner, _ = self.authorize_owner()
         membership = AccountMembership.objects.get(user=owner)
         project = Project.objects.get(account=membership.account)
-
-        viewer = User.objects.create_user(
-            username="viewer@example.com",
-            email="viewer@example.com",
-            password=self.password,
-        )
+        viewer = User(username="viewer@example.com", email="viewer@example.com")
+        viewer.set_unusable_password()
+        viewer.save()
         AccountMembership.objects.create(
             account=membership.account,
             user=viewer,
             role=AccountMembership.Role.VIEWER,
         )
-        viewer_token, raw_token = ControlToken.issue(
+        _, raw_token = ControlToken.issue(
             user=viewer,
             name="Viewer session",
-            expires_at=ControlToken.objects.get(user=owner).expires_at,
+            expires_at=timezone.now() + timedelta(hours=2),
         )
-        self.assertIsNotNone(viewer_token)
-
         response = self.client.post(
             f"/control/v1/projects/{project.id}/api-keys/",
             {"name": "Should fail"},
             format="json",
             HTTP_AUTHORIZATION=f"Bearer {raw_token}",
         )
-
         self.assertEqual(response.status_code, 403)
         self.assertEqual(APIKey.objects.count(), 0)
 
-    def test_duplicate_registration_is_rejected(self):
-        first = self.register()
-        second = self.register()
+    def test_repeated_email_verification_reuses_original_workspace(self):
+        user = self.register()
+        cache.clear()
+        challenge, code = self.request_code(
+            email=user.email, workspace="Should not create a duplicate"
+        )
+        self.assertEqual(self.verify_code(challenge, code).status_code, 403)
+        self.assertEqual(User.objects.count(), 1)
+        self.assertEqual(Project.objects.count(), 1)
 
-        self.assertEqual(first.status_code, 201)
-        self.assertEqual(second.status_code, 400)
-        self.assertIn("email", second.data)
-
-    def test_registration_password_is_validated_against_pending_user(self):
-        email = "similar-password-owner@example.com"
-        response = self.register(email=email, password=email)
-
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("password", response.data)
-        self.assertEqual(User.objects.count(), 0)
+    def test_passwordless_registration_does_not_create_password(self):
+        user = self.register()
+        self.assertFalse(user.has_usable_password())
 
     def test_registration_email_is_bounded_by_username_column(self):
-        email = f"{'a' * 140}@example.com"
-        response = self.register(email=email)
-
+        response = self.client.post(
+            "/control/v1/auth/email/start/",
+            {"email": f"{'a' * 140}@example.com"},
+            format="json",
+            secure=True,
+        )
         self.assertEqual(response.status_code, 400)
         self.assertIn("email", response.data)
         self.assertEqual(User.objects.count(), 0)
 
-    def test_registration_integrity_race_returns_validation_error(self):
-        with patch.object(User.objects, "create_user", side_effect=IntegrityError):
-            response = self.register()
-
+    def test_invalid_verification_does_not_provision_user(self):
+        challenge, _ = self.request_code(workspace="Acme Webhooks")
+        response = self.verify_code(challenge, "AAAAAAAA")
         self.assertEqual(response.status_code, 400)
-        self.assertIn("email", response.data)
+        self.assertEqual(User.objects.count(), 0)
+        self.assertFalse(Project.objects.exists())
 
     def test_project_slug_integrity_race_returns_validation_error(self):
-        registration = self.register()
+        _, auth = self.authorize_owner()
         project = Project.objects.get()
-        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
-
         with patch.object(Project.objects, "create", side_effect=IntegrityError):
             response = self.client.post(
                 "/control/v1/projects/",
@@ -195,20 +239,16 @@ class ControlPlaneTests(APITestCase):
                 format="json",
                 **auth,
             )
-
         self.assertEqual(response.status_code, 400)
         self.assertIn("slug", response.data)
 
     def test_inactive_projects_and_accounts_cannot_be_accessed_directly(self):
-        registration = self.register()
+        _, auth = self.authorize_owner()
         project = Project.objects.select_related("account").get()
-        auth = {"HTTP_AUTHORIZATION": f"Bearer {registration.data['token']}"}
         detail_url = f"/control/v1/projects/{project.id}/"
-
         project.is_active = False
         project.save(update_fields=["is_active"])
         self.assertEqual(self.client.get(detail_url, **auth).status_code, 404)
-
         project.is_active = True
         project.save(update_fields=["is_active"])
         project.account.is_active = False
