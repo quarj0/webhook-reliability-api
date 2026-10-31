@@ -1,40 +1,66 @@
 {% extends "dashboard/workspace_shell.html" %}
 {% block title %}Billing{% endblock %}
 {% block content %}
-<header class="workspace-heading"><div><a class="workspace-back" href="{% url 'console' %}?project={{ project.id }}">← Overview</a>
-<p class="kicker">WORKSPACE BILLING</p><h1>Plans &amp; payments</h1>
-<p>Manage {{ project.name }} usage and review your payment history.</p></div>
+<header class="workspace-heading"><div><a href="{% url 'console' %}?project={{ project.id }}" class="workspace-back">← Overview</a>
+<p class="kicker">WORKSPACE BILLING</p><h1>Simple, transparent pricing.</h1>
+<p>Three ways to deliver your webhooks. No automatic renewals or surprise overages.</p></div>
 <span class="workspace-badge">{{ project.subscription.get_status_display }}</span></header>
-<section class="workspace-card"><div class="workspace-card-head"><div><h2>Current plan</h2>
-<p>Active subscription for this project.</p></div>
-<span class="workspace-badge">{{ project.subscription.plan_code|title }}</span></div>
-<p class="workspace-note">Direct plans use prepaid 30-day periods without automatic renewal.
-Subscriptions purchased through an API marketplace remain managed there.</p>
+<section class="workspace-card">
+<div class="workspace-card-head"><div><h2>Current plan: {{ project.subscription.plan_code|title }}</h2>
+<p>{{ usage.events_ingested }} accepted events this calendar month.</p></div>
+<span class="workspace-badge">{{ project.subscription.get_status_display }}</span></div>
+{% if project.subscription.plan_code == "flex" %}
+<p class="workspace-note"><strong>{{ flex_credits|default:0 }} event credits remaining.</strong>
+Each newly accepted event or manually replayed event uses one credit. Automatic retries do not.</p>
+{% elif project.subscription.current_period_end %}
+<p>Prepaid access ends {{ project.subscription.current_period_end|date:"M j, Y" }}.
+Monthly event quotas reset on the first day of each calendar month.</p>
+{% else %}<p>You can start on the Free plan. Upgrade only when you need more throughput.</p>{% endif %}
 </section>
-<section class="workspace-card"><div class="workspace-card-head"><div><h2>Available plans</h2>
-<p>Choose a plan based on your monthly event volume and capabilities.</p></div></div>
-{% if plans %}<div class="workspace-plan-grid">
+<section class="workspace-card">
+<div class="workspace-card-head"><div><h2>Choose your plan</h2>
+<p>All prices in Ghanaian cedis (GHS). Paystack checkout is secure and prepaid.</p></div></div>
+<div class="workspace-plan-grid">
+<article class="workspace-plan">
+<span class="kicker">DEVELOPER</span><h3>Free</h3><strong>GHS 0</strong>
+<p>1,000 accepted events per calendar month.</p>
+<p>Includes signed delivery, retries and delivery history. No card required.</p>
+{% if project.subscription.plan_code == "free" %}<span class="workspace-badge">Your plan</span>
+{% else %}<p class="workspace-muted">Returns after a prepaid period ends, where applicable.</p>{% endif %}
+</article>
 {% for code, details in plans.items %}
-<article class="workspace-plan"><span class="kicker">DIRECT PLAN</span><h3>{{ code|title }}</h3>
+<article class="workspace-plan">
+{% if code == "team" %}<span class="kicker">FOR GROWING TEAMS</span>{% else %}<span class="kicker">USAGE-BASED</span>{% endif %}
+<h3>{% if code == "team" %}Team{% else %}Flex{% endif %}</h3>
 <strong>{{ details.currency }} {{ details.amount_major|floatformat:2 }}</strong>
-<p>Per 30-day prepaid period · No auto-renewal</p>
-{% if details.monthly_event_quota %}<p>{{ details.monthly_event_quota }} events per month</p>{% endif %}
+{% if details.billing_kind == "credits" %}
+<p>Per {{ details.credits_per_purchase }} prepaid event credits. No monthly commitment.</p>
+{% else %}<p>Per 30-day prepaid access period · {{ details.monthly_event_quota }} events/calendar month.</p>{% endif %}
+<p>{{ details.description }}</p>
+{% if project.subscription.plan_code == "flex" and code != "flex" and flex_credits %}
+<p class="workspace-muted">Use remaining Flex credits before switching.</p>
+{% else %}
 <form method="post" action="{% url 'console-billing-checkout' project.id %}">
 {% csrf_token %}<input type="hidden" name="plan_code" value="{{ code }}">
-<button type="submit" class="workspace-button" data-confirm="Continue to Paystack to purchase this prepaid plan?">Continue to Paystack →</button>
-</form></article>{% endfor %}</div>
-{% else %}<div class="workspace-empty"><strong>Paid plans are not available yet.</strong>
-<p>Hookstride's free plan remains active. Pricing will appear here once configured.</p></div>{% endif %}
+<button type="submit" class="workspace-button" data-confirm="Continue to Paystack for this prepaid purchase?">
+{% if details.billing_kind == "credits" %}Buy 10,000 credits{% else %}Choose Team{% endif %} →</button></form>
+{% endif %}
+</article>
+{% endfor %}
+</div>
+<p class="workspace-note">How metering works: each accepted new event consumes one unit. Duplicate requests
+rejected by idempotency protection and automatic delivery retries do not consume additional units;
+manual replays count as new events. Free/Team usage resets each calendar month. Flex credit balances
+carry forward until consumed, unless the account is closed or the balance is forfeited under the Terms.</p>
 </section>
 <section class="workspace-card"><div class="workspace-card-head"><div><h2>Payment history</h2>
-<p>Charges recorded for this project.</p></div></div>
+<p>Verified transactions for {{ project.name }}.</p></div></div>
 {% if records %}<div class="workspace-scroll"><table class="workspace-table">
 <thead><tr><th>Date</th><th>Plan</th><th>Provider</th><th>Status</th></tr></thead>
 <tbody>{% for payment in records %}
-<tr><td>{{ payment.occurred_at|date:"M j, Y" }}</td>
-<td>{{ payment.plan_code|title }}</td><td>{{ payment.provider|title }}</td>
-<td><span class="workspace-badge">{{ payment.get_status_display }}</span></td></tr>
-{% endfor %}</tbody></table></div>
+<tr><td>{{ payment.occurred_at|date:"M j, Y" }}</td><td>{{ payment.plan_code|title }}</td>
+<td>{{ payment.provider|title }}</td><td>{{ payment.get_status_display }}</td></tr>{% endfor %}
+</tbody></table></div>
 {% else %}<div class="workspace-empty">No payments yet. Your payment history will appear here.</div>{% endif %}
 </section>
 {% endblock %}

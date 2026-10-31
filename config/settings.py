@@ -302,6 +302,24 @@ WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
+
+# Hookstride launch pricing is non-secret configuration. Currency is GHS,
+# amounts are in pesewas and payments are prepaid through Paystack.
+# Team is a 30-day pass; Flex credits are consumed per accepted event.
+HOOKSTRIDE_FREE_PLAN = {"code": "free", "monthly_event_quota": 1000, "currency": "GHS"}
+HOOKSTRIDE_DIRECT_PLANS = {
+    "team": {
+        "amount_minor": 9900, "currency": "GHS",
+        "monthly_event_quota": 100000, "billing_kind": "period",
+        "description": "100,000 events per calendar month during the 30-day pass.",
+    },
+    "flex": {
+        "amount_minor": 3000, "currency": "GHS",
+        "monthly_event_quota": None, "billing_kind": "credits",
+        "credits_per_purchase": 10000,
+        "description": "10,000 prepaid event credits with no automatic renewal.",
+    },
+}
 CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
 CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 

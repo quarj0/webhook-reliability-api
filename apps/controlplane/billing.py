@@ -1,7 +1,7 @@
 """First-party Paystack checkout and signed, idempotent payment reconciliation.
 
-Plans are disabled until BILLING_PLANS_JSON is configured. Prices and quotas
-always come from server configuration, never request payloads.
+Three published plans are Free, Team, and prepaid usage-based Flex.
+Prices, credits, and quotas always come from trusted server configuration.
 """
 
 import hashlib
@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 
 def _plan_catalog():
     try:
-        plans = json.loads(os.getenv("BILLING_PLANS_JSON", "").strip() or "{}")
+        override = os.getenv("BILLING_PLANS_JSON", "").strip()
+        plans = json.loads(override) if override else settings.HOOKSTRIDE_DIRECT_PLANS
     except json.JSONDecodeError:
         raise ValueError("Invalid billing plan configuration.") from None
     if not isinstance(plans, dict):
@@ -53,9 +54,18 @@ def _plan_catalog():
                 (quota is not None and (type(quota) is not int or quota < 1)) or
                 not isinstance(currency, str) or len(currency) != 3):
             raise ValueError("Invalid billing plan entry.")
+        kind = details.get("billing_kind", "period")
+        credits = details.get("credits_per_purchase", 0)
+        if (
+            kind not in ("period", "credits")
+            or (kind == "credits" and (type(credits) is not int or credits < 1))
+        ):
+            raise ValueError("Invalid billing plan configuration.")
         catalog[code] = {
             "amount_minor": amount, "amount_major": amount / 100,
             "monthly_event_quota": quota, "currency": currency.upper(),
+            "billing_kind": kind, "credits_per_purchase": credits,
+            "description": details.get("description", ""),
         }
     return catalog
 
@@ -100,8 +110,15 @@ def billing_page(request, project_id):
     records = BillingRecord.objects.filter(
         subscription=project.subscription
     ).order_by("-created_at")[:30]
+    from apps.webhooks.usage import get_current_usage
+
+    subscription = project.subscription
+    credits = int((subscription.metadata or {}).get("flex_credits", 0))
     return render(request, "dashboard/billing.html", {
         "project": project,
+        "free_plan": settings.HOOKSTRIDE_FREE_PLAN,
+        "flex_credits": credits if subscription.plan_code == "flex" else 0,
+        "usage": get_current_usage(project),
         "membership": AccountMembership.objects.get(
             account=project.account, user=request.user, is_active=True,
         ),
@@ -128,6 +145,14 @@ def paystack_checkout(request, project_id):
         ProjectSubscription.Provider.MANUAL,
     ):
         return HttpResponseForbidden("Switch billing provider before checkout.")
+    if (
+        project.subscription.plan_code == "flex"
+        and plan_code != "flex"
+        and int((project.subscription.metadata or {}).get("flex_credits", 0)) > 0
+    ):
+        return HttpResponseForbidden(
+            "Use remaining Flex credits before switching to a period plan."
+        )
     if (
         project.subscription.status == ProjectSubscription.Status.ACTIVE
         and project.subscription.current_period_end
@@ -224,14 +249,27 @@ def paystack_webhook(request):
             subscription.provider = ProjectSubscription.Provider.DIRECT
             subscription.plan_code = record.plan_code
             subscription.status = ProjectSubscription.Status.ACTIVE
-            start = max(
-                timezone.now(),
-                subscription.current_period_end or timezone.now(),
-            )
-            subscription.current_period_end = start + timedelta(days=30)
-            subscription.save(update_fields=[
-                "provider", "plan_code", "status", "current_period_end"
-            ])
+            if plan.get("billing_kind") == "credits":
+                # Serialized by the subscription lock: repeated webhook
+                # deliveries never double-credit the same payment record.
+                data = dict(subscription.metadata or {})
+                previous = int(data.get("flex_credits", 0))
+                data["flex_credits"] = previous + plan["credits_per_purchase"]
+                subscription.metadata = data
+                subscription.current_period_end = None
+                subscription.save(update_fields=[
+                    "provider", "plan_code", "status",
+                    "current_period_end", "metadata",
+                ])
+            else:
+                start = max(
+                    timezone.now(),
+                    subscription.current_period_end or timezone.now(),
+                )
+                subscription.current_period_end = start + timedelta(days=30)
+                subscription.save(update_fields=[
+                    "provider", "plan_code", "status", "current_period_end"
+                ])
             project = subscription.project
             project.monthly_event_quota = plan["monthly_event_quota"]
             project.save(update_fields=["monthly_event_quota"])

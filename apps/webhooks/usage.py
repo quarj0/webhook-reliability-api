@@ -19,6 +19,12 @@ class EventQuotaExceeded(APIException):
         )
 
 
+class EventCreditsExhausted(APIException):
+    status_code = 402
+    default_code = "EVENT_CREDITS_EXHAUSTED"
+    default_detail = "Your Flex event credits are exhausted. Add more credits in billing."
+
+
 def current_period_start():
     return timezone.localdate().replace(day=1)
 
@@ -33,15 +39,36 @@ def _get_or_create_usage(project_id) -> UsageMonthly:
 
 @transaction.atomic
 def consume_event_quota(project: Project) -> UsageMonthly:
+    # Acquire locks in subscription -> usage order. The same order is
+    # used by Paystack settlement to avoid double-spend of Flex credits.
+    from apps.controlplane.models import ProjectSubscription
+
+    subscription = ProjectSubscription.objects.select_for_update().filter(
+        project_id=project.pk
+    ).first()
+    is_flex = bool(
+        subscription
+        and subscription.provider == ProjectSubscription.Provider.DIRECT
+        and subscription.plan_code == "flex"
+        and subscription.status == ProjectSubscription.Status.ACTIVE
+    )
+    if is_flex:
+        metadata = dict(subscription.metadata or {})
+        credits = int(metadata.get("flex_credits", 0))
+        if credits <= 0:
+            raise EventCreditsExhausted()
     usage, _ = UsageMonthly.objects.select_for_update().get_or_create(
         project_id=project.id,
         period_start=current_period_start(),
     )
 
-    quota = project.monthly_event_quota
+    quota = None if is_flex else project.monthly_event_quota
     if quota is not None and usage.events_ingested >= quota:
         raise EventQuotaExceeded(quota)
-
+    if is_flex:
+        metadata["flex_credits"] = credits - 1
+        subscription.metadata = metadata
+        subscription.save(update_fields=["metadata", "updated_at"])
     usage.events_ingested += 1
     usage.save(update_fields=["events_ingested", "updated_at"])
     return usage
