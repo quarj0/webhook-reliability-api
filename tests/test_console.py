@@ -52,7 +52,7 @@ class ConsoleOnboardingTests(TestCase):
         response = self._verify_code(challenge, code)
         user = User.objects.get(username=email)
         _, secret = start_enrollment(user)
-        check_code(
+        self.recovery_codes = check_code(
             user, _totp(secret, int(time.time()) // 30), enrolling=True
         )
         return response
@@ -88,17 +88,16 @@ class ConsoleOnboardingTests(TestCase):
     def test_sign_in_and_sign_out(self):
         self.register()
         self.client.post(reverse("console-logout"))
+        # Simulate the one-minute resend cooldown having elapsed.
+        cache.clear()
         challenge, code = self._request_code(
             email="owner@example.com", url="console-login"
         )
         response = self._verify_code(challenge, code)
         self.assertRedirects(response, reverse("console-mfa-challenge"))
-        user = User.objects.get(username="owner@example.com")
-        from apps.controlplane.mfa import _decrypt
-        secret = _decrypt(user.webhook_mfa.encrypted_secret)
         response = self.client.post(
             reverse("console-mfa-challenge"),
-            {"code": _totp(secret, int(time.time()) // 30)},
+            {"code": self.recovery_codes[0]},
             secure=True,
         )
         self.assertRedirects(response, reverse("console"))
