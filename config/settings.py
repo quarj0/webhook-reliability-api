@@ -398,10 +398,8 @@ if env_bool("DJANGO_TRUST_PROXY_SSL_HEADER"):
 # a single sslip.io hostname to be tested over HTTP without weakening the
 # default HTTPS policy for real production hostnames. Never use the HTTP
 # preview for credentials, logins, or signed webhook traffic.
-_sslip_http_preview = (
-    len(ALLOWED_HOSTS) == 1
-    and ALLOWED_HOSTS[0].lower().endswith(".sslip.io")
-)
+_preview_host = ALLOWED_HOSTS[0].lower() if len(ALLOWED_HOSTS) == 1 else ""
+_sslip_http_preview = _preview_host.endswith(".sslip.io")
 SECURE_SSL_REDIRECT = env_bool(
     "DJANGO_SECURE_SSL_REDIRECT",
     default=not DEBUG and not _sslip_http_preview,
