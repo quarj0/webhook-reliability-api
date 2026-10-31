@@ -5,7 +5,12 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from apps.controlplane.models import AccountMembership
-from apps.ingress.models import EndpointDeliveryContract, EventRoute, IncomingSource, ReferenceBinding
+from apps.ingress.models import (
+    EndpointDeliveryContract,
+    EventRoute,
+    IncomingSource,
+    ReferenceBinding,
+)
 from apps.webhooks.models import Account, Endpoint, Project
 
 User = get_user_model()
