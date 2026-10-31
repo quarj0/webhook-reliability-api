@@ -65,15 +65,18 @@ def consume_event_quota(project: Project) -> UsageMonthly:
     )
 
     quota = None if is_flex else project.monthly_event_quota
-    if is_direct and subscription.plan_code != "flex":
-        if (
+    if (
+        is_direct
+        and subscription.plan_code != "flex"
+        and (
             subscription.status != ProjectSubscription.Status.ACTIVE
             or (
                 subscription.current_period_end
                 and subscription.current_period_end <= timezone.now()
             )
-        ):
-            quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
+        )
+    ):
+        quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
     if quota is not None and usage.events_ingested >= quota:
         raise EventQuotaExceeded(quota)
     if is_flex:

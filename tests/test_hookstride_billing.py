@@ -7,9 +7,9 @@ import time
 from unittest.mock import patch
 
 from django.conf import settings
-from django.utils import timezone
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 
 from apps.controlplane.billing import _plan_catalog
 from apps.controlplane.mfa import _totp

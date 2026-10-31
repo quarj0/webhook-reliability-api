@@ -18,7 +18,6 @@ from rest_framework.exceptions import ValidationError
 
 from apps.controlplane.passwordless import _mail
 
-
 PAGES = {
     "privacy": {
         "title": "Privacy Policy",

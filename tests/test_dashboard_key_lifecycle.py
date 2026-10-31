@@ -30,7 +30,8 @@ class DashboardKeyLifecycleTests(TestCase):
         self.assertContains(response, 'placeholder="Production API key"')
         self.assertNotContains(response, 'value="Production API key"')
         self.assertContains(response, 'name="expires_days"')
-        self.assertContains(response, "Rotate")
+        # Rotation is an action on an existing key, not an empty-state action.
+        self.assertNotContains(response, 'class="key-rotate-details"')
         self.assertContains(response, "HOOKSTRIDE")
 
         result = self.client.post("/app/keys/create/", {
@@ -41,6 +42,8 @@ class DashboardKeyLifecycleTests(TestCase):
         self.assertEqual(result.status_code, 200)
         key = APIKey.objects.get(project=self.project)
         self.assertTrue(key.is_usable())
+        self.assertContains(result, "Rotate")
+        self.assertContains(result, "Delete")
         self.assertLessEqual(key.expires_at, timezone.now() + timedelta(days=8))
         self.assertGreater(key.expires_at, timezone.now() + timedelta(days=6))
         self.assertTrue(
@@ -146,7 +149,7 @@ class DashboardKeyLifecycleTests(TestCase):
             f"/app/projects/{self.project.pk}/billing/", secure=True
         )
         self.assertEqual(billing.status_code, 200)
-        self.assertContains(billing, "Plans &amp; payments")
+        self.assertContains(billing, "Simple, transparent pricing.")
         control = self.client.get("/app/tokens/new/", secure=True)
         self.assertEqual(control.status_code, 200)
         self.assertContains(control, "Generate a management token")
