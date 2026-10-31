@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from apps.controlplane import dashboard
+from apps.controlplane import dashboard, auth_views, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
@@ -11,9 +11,20 @@ from .health import health, operational_status, readiness
 urlpatterns = [
     path("", documentation, name="home"),
     path("app/", dashboard.console, name="console"),
-    path("app/register/", dashboard.sign_up, name="console-register"),
-    path("app/login/", dashboard.sign_in, name="console-login"),
-    path("app/logout/", dashboard.sign_out, name="console-logout"),
+    path("app/register/", auth_views.sign_up, name="console-register"),
+    path("app/login/", auth_views.sign_in, name="console-login"),
+    path("app/verify/", auth_views.verify_email, name="console-verify"),
+    path("app/google/start/", auth_views.google_begin, name="console-google-start"),
+    path("app/google/callback/", auth_views.google_callback, name="console-google-callback"),
+    path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
+    path("app/mfa/setup/", mfa_views.mfa_setup, name="console-mfa-setup"),
+    path("app/logout/", auth_views.sign_out, name="console-logout"),
+    path("app/invitations/accept/", workspace_views.accept_team_invite,
+         name="console-invite-accept"),
+    path("app/workspaces/<uuid:account_id>/team/", workspace_views.team,
+         name="console-team"),
+    path("app/workspaces/<uuid:account_id>/team/<uuid:member_id>/",
+         workspace_views.update_member, name="console-team-member"),
     path("app/projects/create/", dashboard.create_project, name="console-create-project"),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
