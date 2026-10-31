@@ -107,6 +107,12 @@ def update_member(request, account_id, member_id):
     if request.POST.get("action") == "remove":
         member.is_active = False
         member.save(update_fields=["is_active"])
+        # A previously issued invitation must never reactivate a removed member.
+        from django.utils import timezone
+        WorkspaceInvitation.objects.filter(
+            account=membership.account, email__iexact=member.user.email,
+            accepted_at__isnull=True, revoked_at__isnull=True,
+        ).update(revoked_at=timezone.now())
         action_name = "member.removed"
     elif request.POST.get("action") == "role" and role:
         member.role = role
