@@ -154,6 +154,18 @@ class PublicContactTests(SimpleTestCase):
     @override_settings(
         RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
     )
+    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
+    def test_contact_get_renders_real_form_and_docs_link(self):
+        response = self.client.get("/contact/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="message"')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertContains(response, "Read the API documentation")
+        self.assertNotContains(response, "Questions or privacy requests?")
+
+    @override_settings(
+        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
+    )
     @patch("config.public_pages._mail")
     @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
     def test_public_contact_form_sends_to_configured_mailbox(self, mail):

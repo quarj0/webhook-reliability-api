@@ -27,7 +27,7 @@
       {% for paragraph in section.paragraphs %}
       <p>{{ paragraph }}</p>
       {% endfor %}
-      {% if page.eyebrow == "SUPPORT" and forloop.first %}
+      {% if is_support and forloop.first %}
       <p>
         <a class="text-link" href="{% url 'docs' %}">Read the API documentation ↗</a>
         · <a class="text-link" href="https://github.com/quarj0/webhook-reliability-api/issues">Public issue tracker ↗</a>
@@ -35,7 +35,7 @@
       {% endif %}
     </section>
     {% endfor %}
-    {% if page.eyebrow == "SUPPORT" %}
+    {% if is_support %}
       {% include "site/contact_form.html" %}
     {% else %}
     <section id="contact">

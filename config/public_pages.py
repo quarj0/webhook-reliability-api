@@ -320,6 +320,7 @@ class ContactForm(forms.Form):
 def _context(slug):
     return {
         "page": PAGES[slug],
+        "is_support": slug == "support",
         "support_email": os.getenv("HOOKSTRIDE_SUPPORT_EMAIL", "").strip(),
     }
 

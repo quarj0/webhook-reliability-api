@@ -185,8 +185,19 @@ class PasswordlessTestCase(TestCase):
             "/app/workspaces/team/member/", {"action": "remove"}
         )
         request.user = owner
+        # RequestFactory does not run SessionMiddleware or MessageMiddleware.
+        # Mirror the actual middleware stack before testing a message-using view.
+        from django.contrib.messages.middleware import MessageMiddleware
+        from django.contrib.sessions.middleware import SessionMiddleware
+
+        SessionMiddleware(lambda req: None).process_request(request)
+        MessageMiddleware(lambda req: None).process_request(request)
         response = update_member(request, account.pk, member.pk)
         self.assertEqual(response.status_code, 302)
+        self.assertIn(
+            "Team membership updated.",
+            [str(message) for message in request._messages],
+        )
         invitation.refresh_from_db()
         self.assertIsNotNone(invitation.revoked_at)
         with self.assertRaises(ValidationError):
