@@ -9,10 +9,38 @@ button{padding:12px;border-radius:8px;border:0}</style></head><body>
 <main><a href="{% url 'console' %}">← Dashboard</a>
 <h1>Control API access</h1>
 <p>Issue a management token after completing MFA. Store it securely; it will
-not be shown again after this page.</p>
+not be displayed again after this page.</p>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
-{% if token %}<p role="status">Copy this one-time token now:</p>
-<code>{{ token }}</code>
-{% else %}<form method="post">{% csrf_token %}
-<button type="submit">Generate new management token</button></form>{% endif %}
+<form method="post" id="token-form">{% csrf_token %}
+<button type="submit" id="create-token">Generate new management token</button>
+</form>
+<p id="token-error" role="alert" aria-live="assertive"></p>
+<section id="token-display" hidden>
+<p>Copy this one-time token now:</p><code id="token-output"></code>
+</section>
+<script>
+(() => {
+  const form = document.querySelector('#token-form');
+  const button = document.querySelector('#create-token');
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault(); button.disabled = true;
+    const csrf = form.querySelector('[name=csrfmiddlewaretoken]').value;
+    try {
+      const res = await fetch("{% url 'console-control-token' %}", {
+        method: 'POST', credentials: 'same-origin',
+        headers: { 'X-CSRFToken': csrf }, body: new FormData(form),
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error('Could not issue a management token.');
+      const json = await res.json();
+      document.querySelector('#token-output').textContent = json.token;
+      document.querySelector('#token-display').hidden = false;
+      form.hidden = true;
+    } catch (err) {
+      document.querySelector('#token-error').textContent = err.message;
+      button.disabled = false;
+    }
+  });
+})();
+</script>
 </main></body></html>
