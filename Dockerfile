@@ -27,7 +27,7 @@ RUN uv sync --frozen --no-dev
 # production secrets, and collectstatic never connects to Neon.
 RUN python manage.py collectstatic \
     --settings=config.static_build_settings \
-    --noinput --verbosity 2
+    --noinput --traceback --verbosity 2
 
 # Runtime contains only application artifacts and libffi runtime, not gcc or headers.
 FROM python:3.14.6-slim AS runtime
