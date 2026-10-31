@@ -13,7 +13,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.webhooks.models import Account
 
-from .models import AccountMembership, WorkspaceAuditEvent
+from .models import AccountMembership, WorkspaceAuditEvent, WorkspaceInvitation
 from .passwordless import accept_invitation, require_secure_transport, send_invitation
 
 
@@ -141,3 +141,29 @@ def accept_team_invite(request):
             })
         return redirect("console")
     return render(request, "dashboard/invitation.html", {"token": token, "error": ""})
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_http_methods(["POST"])
+@transaction.atomic
+def revoke_invite(request, account_id, invite_id):
+    membership = _manage_membership(request, account_id)
+    if membership.role not in (
+        AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN
+    ):
+        return HttpResponseForbidden("Insufficient permissions.")
+    require_secure_transport(request)
+    invitation = get_object_or_404(
+        WorkspaceInvitation.objects.select_for_update(),
+        pk=invite_id, account=membership.account, accepted_at__isnull=True,
+    )
+    if invitation.revoked_at is None:
+        from django.utils import timezone
+        invitation.revoked_at = timezone.now()
+        invitation.save(update_fields=["revoked_at"])
+        WorkspaceAuditEvent.objects.create(
+            account=membership.account, actor=request.user,
+            action="member.invitation_revoked", subject=str(invitation.pk),
+        )
+    return redirect("console-team", account_id=membership.account_id)
