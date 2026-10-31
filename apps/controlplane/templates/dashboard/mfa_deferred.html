@@ -1,0 +1,25 @@
+{% load static %}
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Security setup pending — Hookstride</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}"></head>
+<body class="auth-page">
+<a class="auth-brand" href="{% url 'home' %}"><span class="auth-mark">W<span>.</span></span> Hookstride</a>
+<main class="auth-layout">
+<section class="auth-intro"><span class="eyebrow">SECURE ONBOARDING</span>
+<h1>Explore now.<br><em>Secure your workspace later.</em></h1>
+<p>Your account is verified, but owner and administrator actions remain protected by MFA.</p>
+</section><section class="auth-card">
+<div class="small-kicker">LIMITED ACCESS</div>
+<h2>MFA setup is pending</h2>
+<p class="subtext">You may explore Hookstride's public documentation. Workspace
+data, API keys, delivery settings, billing, and team management stay locked
+until you enroll your authenticator.</p>
+<a href="{% url 'console-mfa-setup' %}" class="primary-action">Finish MFA setup →</a>
+<p class="auth-switch"><a href="{% url 'docs' %}">Explore the API docs ↗</a></p>
+<form method="post" action="{% url 'console-logout' %}">{% csrf_token %}
+<button type="submit" class="back-link" style="background:none;border:0;margin:auto">
+Sign out</button></form>
+</section></main></body></html>

@@ -1,0 +1,28 @@
+/* Hookstride MFA enrollment: responsive, private QR and recovery display. */
+.mfa-qr{display:flex;align-items:center;justify-content:center;padding:16px;
+max-width:350px;margin:10px auto 20px;border:1px solid #dce8e8;
+border-radius:12px;background:#fff}
+.mfa-qr svg{width:min(100%,300px);height:auto;display:block;shape-rendering:crispEdges}
+.mfa-label{font-size:12px;font-weight:700;color:#3d5a66;margin:14px 0 8px}
+.mfa-secret-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+background:#edf2f4;border-radius:8px;padding:10px}
+.mfa-secret-row code{flex:1;min-width:160px;font:13px/1.7 ui-monospace,monospace;
+overflow-wrap:anywhere;user-select:all}
+.mfa-secondary{border:1px solid #a7b8c0;background:#fff;color:#17313d;
+border-radius:7px;padding:8px 12px;font-size:12px;font-weight:700}
+.mfa-caption{font-size:11px;color:#607a83;margin:10px 0 18px}
+.mfa-continue{display:block;text-align:center;margin-top:14px;padding:12px 18px;
+border-radius:8px;background:#17313d;color:white;font-size:12px;font-weight:700}
+.mfa-continue.is-disabled{opacity:.45;pointer-events:none}
+.mfa-saved{display:flex;gap:10px;align-items:center;font-size:12px;margin:16px 0}
+.mfa-saved input{width:18px;height:18px;flex:none}
+.mfa-alternatives{border-top:1px solid #e1e9e9;margin-top:25px;padding-top:15px;
+display:flex;flex-direction:column;gap:5px;font-size:12px}
+.mfa-alternatives a{color:#158576;font-weight:700}
+.mfa-alternatives small{color:#6e8390}
+#mfa-recovery-codes{white-space:pre-wrap;word-break:break-word;columns:2;
+font-size:13px;line-height:1.9}
+#mfa-error{color:#b04532;font-size:12px}
+#mfa-status{color:#147c69;font-size:12px}
+[hidden]{display:none!important}
+@media(max-width:520px){.mfa-qr{padding:10px}#mfa-recovery-codes{columns:1}}
