@@ -17,8 +17,6 @@ User = get_user_model()
 
 
 class ConsoleOnboardingTests(TestCase):
-    password = "S3cure!LongPassphrase-2048"
-
     def setUp(self):
         cache.clear()
 
@@ -184,7 +182,7 @@ class ConsoleOnboardingTests(TestCase):
         other = User.objects.create_user(
             username="other@example.com",
             email="other@example.com",
-            password=self.password,
+            password=None,
         )
         self.client.force_login(other)
         self.assertEqual(
