@@ -317,3 +317,28 @@ class BillingRecord(models.Model):
                 fields=["provider", "external_id"], name="uniq_ctl_billing_provider_ref"
             ),
         ]
+
+
+class WorkspaceAuditEvent(models.Model):
+    """Security-sensitive workspace actions, without credentials or tokens."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    account = models.ForeignKey(
+        "webhooks.Account", on_delete=models.PROTECT, related_name="security_events"
+    )
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name="webhook_security_events",
+    )
+    action = models.CharField(max_length=80)
+    subject = models.CharField(max_length=255, blank=True)
+    metadata = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["account", "-created_at"],
+                name="ctl_workspace_audit_recent",
+            ),
+        ]
