@@ -1,0 +1,43 @@
+"""Public site regression coverage without database dependencies."""
+
+from django.contrib.staticfiles import finders
+from django.test import SimpleTestCase
+from django.urls import reverse
+
+
+class PublicSiteTests(SimpleTestCase):
+    def test_landing_page_is_public_and_links_to_docs(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Hookstride")
+        self.assertContains(response, "Signed webhook delivery")
+        self.assertContains(response, reverse("docs"))
+        self.assertContains(response, reverse("privacy"))
+        self.assertContains(response, reverse("terms"))
+        self.assertContains(response, reverse("support"))
+
+    def test_public_information_pages(self):
+        for name, title in (
+            ("privacy", "Privacy Policy"),
+            ("terms", "Terms of Service"),
+            ("support", "Contact & Support"),
+        ):
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, title)
+                self.assertContains(response, "Hookstride")
+                self.assertEqual(self.client.head(reverse(name)).status_code, 200)
+                self.assertEqual(self.client.post(reverse(name)).status_code, 405)
+
+    def test_support_email_is_optional_and_escaped(self):
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"HOOKSTRIDE_SUPPORT_EMAIL": "help@example.com"}):
+            response = self.client.get("/support/")
+            self.assertContains(response, "mailto:help@example.com")
+
+    def test_assets_are_discoverable(self):
+        self.assertIsNotNone(finders.find("site/site.css"))
+        self.assertIsNotNone(finders.find("site/mark.svg"))

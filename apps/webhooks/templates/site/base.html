@@ -1,0 +1,46 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172532">
+  <meta name="description" content="{% block meta_description %}Hookstride delivers signed webhooks with automatic retries, replay, and transparent delivery history.{% endblock %}">
+  <title>{% block title %}Hookstride — Reliable webhook infrastructure{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{% static 'site/mark.svg' %}">
+  <link rel="stylesheet" href="{% static 'site/site.css' %}">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a href="{% url 'home' %}" class="site-brand" aria-label="Hookstride home">
+        <img src="{% static 'site/mark.svg' %}" alt="" width="37" height="37">
+        <span>Hookstride<span class="brand-dot">.</span></span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="{% url 'home' %}#features">Features</a>
+        <a href="{% url 'docs' %}">Documentation</a>
+        <a href="{% url 'support' %}">Support</a>
+      </nav>
+      <div class="header-actions">
+        <a class="login-link" href="{% url 'console-login' %}">Sign in</a>
+        <a class="button button-dark header-cta" href="{% url 'console-register' %}">Get started <span aria-hidden="true">↗</span></a>
+      </div>
+    </div>
+  </header>
+  <main id="main">{% block content %}{% endblock %}</main>
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div><a href="{% url 'home' %}" class="footer-brand">Hookstride<span>.</span></a>
+        <p>Reliable delivery for the events that matter.</p></div>
+      <nav aria-label="Footer navigation">
+        <a href="{% url 'docs' %}">Developer docs</a>
+        <a href="{% url 'privacy' %}">Privacy</a>
+        <a href="{% url 'terms' %}">Terms</a>
+        <a href="{% url 'support' %}">Support</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

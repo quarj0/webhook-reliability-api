@@ -1,0 +1,51 @@
+{% extends "site/base.html" %}
+{% block title %}Hookstride — Webhooks, delivered with confidence{% endblock %}
+{% block content %}
+<section class="hero">
+  <div class="container hero-grid">
+    <div class="hero-copy">
+      <span class="eyebrow"><span class="signal" aria-hidden="true"></span> BUILT FOR DEPENDABLE SYSTEMS</span>
+      <h1>Ship the event.<br><em>We'll take it from here.</em></h1>
+      <p>Signed webhook delivery with automatic retries, delivery history, and event replay. Your team focuses on building; Hookstride handles the handoff.</p>
+      <div class="hero-buttons">
+        <a class="button button-dark" href="{% url 'console-register' %}">Create a workspace <span aria-hidden="true">→</span></a>
+        <a class="button button-outline" href="{% url 'docs' %}">Explore the API <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="hero-points"><span>✓ Signed delivery</span><span>✓ Idempotent ingestion</span><span>✓ Automatic retries</span></div>
+    </div>
+    <div class="delivery-preview" role="img" aria-label="Example delivery flow: event accepted, queued, and successfully delivered">
+      <div class="preview-top"><span class="preview-kicker">DELIVERY FLOW</span><span class="preview-live"><i></i> Sample event</span></div>
+      <div class="preview-event"><div class="event-icon">↗</div><div><small>EVENT</small><strong>payment.completed</strong><span>event_01 / accepted</span></div><span class="step-check">✓</span></div>
+      <div class="preview-connector" aria-hidden="true"></div>
+      <div class="preview-event"><div class="event-icon">⟳</div><div><small>QUEUE</small><strong>Ready for delivery</strong><span>Reliable, asynchronous processing</span></div><span class="step-check">✓</span></div>
+      <div class="preview-connector" aria-hidden="true"></div>
+      <div class="preview-event success"><div class="event-icon">✓</div><div><small>DESTINATION</small><strong>Webhook delivered</strong><span>200 OK / signed request</span></div><span class="status-pill">Delivered</span></div>
+      <p class="preview-caption">Illustrative delivery sequence. Actual attempts and timings vary.</p>
+    </div>
+  </div>
+</section>
+<section class="section" id="features">
+  <div class="container">
+    <div class="section-intro"><span class="eyebrow">THE INFRASTRUCTURE LAYER</span><h2>Everything after <code>POST</code>, handled.</h2><p>Build the experience your users see. Keep delivery reliability in one place.</p></div>
+    <div class="feature-grid">
+      <article class="feature"><span class="feature-symbol">01 /</span><h3>Durable event intake</h3><p>Events are persisted before asynchronous delivery, with idempotency keys to prevent duplicate submissions.</p></article>
+      <article class="feature"><span class="feature-symbol">02 /</span><h3>Automatic retries</h3><p>Transient failures get retry scheduling and recovery. Inspect every attempt and replay terminal events when needed.</p></article>
+      <article class="feature"><span class="feature-symbol">03 /</span><h3>Signed requests</h3><p>HMAC signatures help your receivers verify the authenticity of incoming deliveries.</p></article>
+      <article class="feature"><span class="feature-symbol">04 /</span><h3>Workspace visibility</h3><p>Separate projects, manage API keys, monitor usage, and review delivery history from one dashboard.</p></article>
+    </div>
+  </div>
+</section>
+<section class="section steps-section" id="how-it-works">
+  <div class="container">
+    <div class="section-intro"><span class="eyebrow">GET STARTED</span><h2>From event to endpoint.</h2></div>
+    <div class="steps-grid">
+      <div><span class="step-num">01</span><h3>Create your workspace</h3><p>Verify your email and set up a project.</p></div>
+      <div><span class="step-num">02</span><h3>Connect a destination</h3><p>Add the HTTPS endpoint that receives your events.</p></div>
+      <div><span class="step-num">03</span><h3>Send an event</h3><p>Use the API and inspect delivery attempts in the dashboard.</p></div>
+    </div>
+  </div>
+</section>
+<section class="cta-section">
+  <div class="container cta-inner"><div><span class="eyebrow">READY WHEN YOU ARE</span><h2>Your webhooks deserve a better delivery path.</h2></div><a class="button button-light" href="{% url 'console-register' %}">Start building <span aria-hidden="true">→</span></a></div>
+</section>
+{% endblock %}
