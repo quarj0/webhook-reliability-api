@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 
-from .models import AccountMembership, ControlToken
+from .models import AccountMembership, ControlToken, UserMFA
 from .rapidapi import provision_rapidapi_identity
 
 
@@ -37,7 +37,12 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
         if AccountMembership.objects.filter(
             user=token.user, is_active=True,
             role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists() and token.mfa_verified_at is None:
+        ).exists() and (
+            token.mfa_verified_at is None
+            or not UserMFA.objects.filter(
+                user=token.user, confirmed_at__isnull=False
+            ).exists()
+        ):
             raise AuthenticationFailed("Privileged API access requires an MFA-verified token.")
 
         now = timezone.now()
