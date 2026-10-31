@@ -24,11 +24,12 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from apps.webhooks.models import Event
+from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
 
 from .models import (
+    EndpointDeliveryContract,
     EventRoute,
     IncomingDelivery,
     IncomingMessage,
@@ -40,6 +41,7 @@ from .models import (
 )
 from .routing import resolve_destinations
 from .serializers import (
+    EndpointDeliveryContractSerializer,
     IncomingMessageSerializer,
     IncomingSourceCreateSerializer,
     IncomingSourceSerializer,
@@ -431,3 +433,40 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             "id": str(message.id), "event_type": message.event_type,
             "routed": message.route_count, "duplicate": False,
         }, status=200)
+
+
+class EndpointDeliveryContractView(IngressEnabledMixin, APIView):
+    """Project-scoped destination format/auth contract; never return credentials."""
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses=EndpointDeliveryContractSerializer)
+    def get(self, request, id):
+        endpoint = get_object_or_404(Endpoint, id=id, project=request.auth.project)
+        contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+        contract = contract or EndpointDeliveryContract(endpoint=endpoint)
+        return Response(EndpointDeliveryContractSerializer(contract).data)
+
+    @extend_schema(
+        request=EndpointDeliveryContractSerializer,
+        responses={200: EndpointDeliveryContractSerializer},
+    )
+    def put(self, request, id):
+        with transaction.atomic():
+            endpoint = get_object_or_404(
+                Endpoint.objects.select_for_update(), id=id, project=request.auth.project
+            )
+            contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+            serializer = EndpointDeliveryContractSerializer(
+                instance=contract, data=request.data, partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save(endpoint=endpoint)
+        return Response(EndpointDeliveryContractSerializer(serializer.instance).data)
+
+    @extend_schema(
+        request=EndpointDeliveryContractSerializer,
+        responses={200: EndpointDeliveryContractSerializer},
+    )
+    def patch(self, request, id):
+        return self.put(request, id)
