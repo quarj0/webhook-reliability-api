@@ -22,12 +22,14 @@ from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.ingress.models import (
+    EndpointDeliveryContract,
     EventRoute,
     IncomingSource,
     ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
+from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer
@@ -185,6 +187,16 @@ def _may_write(membership):
 
 def _render_console(request, project, membership, projects, *, secret=None, error=""):
     endpoints = list(Endpoint.objects.filter(project=project).order_by("-created_at")[:40])
+    if settings.WEBHOOK_INGRESS_ENABLED:
+        contracts = {
+            item.endpoint_id: item
+            for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)
+        }
+        for endpoint in endpoints:
+            endpoint.ui_delivery_contract = contracts.get(endpoint.id)
+            endpoint.ui_mapping_json = json.dumps(
+                contracts[endpoint.id].field_map, indent=2
+            ) if endpoint.id in contracts else "{}"
     keys = list(APIKey.objects.filter(project=project).order_by("-created_at")[:20])
     events = list(
         Event.objects.select_related("endpoint")
@@ -640,4 +652,58 @@ def revoke_registration_key(request):
         key.save(update_fields=["is_active"])
         messages.success(request, "Application registration key revoked.")
         return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@sensitive_post_parameters("credential")
+@login_required(login_url="console-login")
+@require_POST
+def configure_destination_delivery(request):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    def action(project, membership, projects):
+        endpoint_id = _incoming_uuid(request.POST.get("endpoint_id"))
+        endpoint = get_object_or_404(
+            Endpoint, pk=endpoint_id, project=project
+        )
+        raw_mapping = request.POST.get("field_map", "{}").strip() or "{}"
+        if len(raw_mapping) > 4096:
+            return _render_console(
+                request, project, membership, projects, error="Field mapping is too large."
+            )
+        try:
+            mapping = json.loads(raw_mapping)
+        except (ValueError, TypeError):
+            return _render_console(
+                request, project, membership, projects, error="Enter a valid JSON mapping."
+            )
+        data = {
+            "payload_format": request.POST.get("payload_format", "envelope"),
+            "field_map": mapping,
+            "auth_mode": request.POST.get("auth_mode", "signed"),
+        }
+        if request.POST.get("credential"):
+            data["credential"] = request.POST["credential"]
+        with transaction.atomic():
+            # Serialize concurrent updates and ensure this tenant owns the destination.
+            endpoint = Endpoint.objects.select_for_update().get(pk=endpoint.id)
+            contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+            serializer = EndpointDeliveryContractSerializer(
+                instance=contract, data=data, partial=True
+            )
+            if not serializer.is_valid():
+                errors = "; ".join(
+                    f"{name}: {', '.join(map(str, values))}"
+                    for name, values in serializer.errors.items()
+                )
+                return _render_console(
+                    request, project, membership, projects,
+                    error=errors[:300] or "Invalid destination settings.",
+                )
+            serializer.save(endpoint=endpoint)
+        messages.success(request, "Destination delivery settings saved.")
+        return redirect(f"/app/?project={project.id}#destinations")
+
     return _console_action(request, action=action)
