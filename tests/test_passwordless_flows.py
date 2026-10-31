@@ -240,6 +240,17 @@ class PasswordlessTestCase(TestCase):
             fetch_redirect_response=False,
         )
 
+    def test_dashboard_brand_links_to_dashboard_not_docs(self):
+        user = verified_user(email="logo-navigation@example.com", workspace_name="Example")
+        self.client.force_login(user)
+        started = self.client.post("/app/mfa/setup/start/", secure=True)
+        code = _totp(started.json()["secret"], int(time.time()) // 30)
+        self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        response = self.client.get("/app/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'aria-label="Hookstride dashboard"')
+        self.assertContains(response, 'class="console-brand" href="/app/"')
+
     def test_mfa_setup_qr_and_recovery_download_controls(self):
         from django.contrib.staticfiles import finders
 
