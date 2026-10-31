@@ -25,6 +25,8 @@ urlpatterns = [
          name="console-team"),
     path("app/workspaces/<uuid:account_id>/team/<uuid:member_id>/",
          workspace_views.update_member, name="console-team-member"),
+    path("app/workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
+         workspace_views.revoke_invite, name="console-invite-revoke"),
     path("app/projects/create/", dashboard.create_project, name="console-create-project"),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
