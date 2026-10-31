@@ -48,7 +48,7 @@ class ConsoleOnboardingTests(TestCase):
         )
         self.assertFalse(User.objects.filter(username=email).exists())
         response = self._verify_code(challenge, code)
-        user = User.objects.get(username=email)
+        self.assertTrue(User.objects.filter(username=email).exists())
         start = self.client.post("/app/mfa/setup/start/", secure=True)
         self.assertEqual(start.status_code, 200)
         code = _totp(start.json()["secret"], int(time.time()) // 30)
