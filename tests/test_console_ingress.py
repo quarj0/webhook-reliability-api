@@ -30,7 +30,7 @@ class DashboardIngressTests(TestCase):
             account=self.account, name="Production", slug="production"
         )
         self.owner = User.objects.create_user(
-            username="owner@sample.test", email="owner@sample.test", password="secret-pass"
+            username="owner@sample.test", email="owner@sample.test", password=None
         )
         AccountMembership.objects.create(
             account=self.account, user=self.owner, role=AccountMembership.Role.OWNER
