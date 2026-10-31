@@ -204,7 +204,7 @@ class ConsoleOnboardingTests(TestCase):
         viewer = User.objects.create_user(
             username="viewer@example.com",
             email="viewer@example.com",
-            password=self.password,
+            password=None,
         )
         AccountMembership.objects.create(
             user=viewer,
@@ -253,7 +253,7 @@ class ConsoleOnboardingTests(TestCase):
         other = User.objects.create_user(
             username="other@example.com",
             email="other@example.com",
-            password=self.password,
+            password=None,
         )
         self.client.force_login(other)
         self.assertEqual(
