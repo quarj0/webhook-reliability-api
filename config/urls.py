@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
-from apps.controlplane import dashboard, auth_views, mfa_views, workspace_views
+from apps.controlplane import dashboard, auth_views, mfa_views, workspace_views, billing
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 
@@ -46,6 +46,12 @@ urlpatterns = [
         name="console-reg-key-revoke",
     ),
     path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
+    path("app/projects/<uuid:project_id>/billing/", billing.billing_page,
+         name="console-billing"),
+    path("app/projects/<uuid:project_id>/billing/checkout/", billing.paystack_checkout,
+         name="console-billing-checkout"),
+    path("billing/webhooks/paystack/", billing.paystack_webhook,
+         name="billing-paystack-webhook"),
     path("admin/", admin.site.urls),
     path("health/", health, name="health"),
     path("ready/", readiness, name="readiness"),
