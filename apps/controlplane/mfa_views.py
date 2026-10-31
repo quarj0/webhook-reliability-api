@@ -12,6 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
+from .models import AccountMembership
 from .mfa import (
     check_code,
     has_mfa,
@@ -115,3 +116,25 @@ def mfa_enrollment_confirm(request):
         return JsonResponse({"recovery_codes": recovery})
     except ValidationError as exc:
         return JsonResponse({"error": str(exc.detail)}, status=400)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_GET
+def mfa_deferred(request):
+    """Restricted onboarding page, never an MFA bypass for privileged actions."""
+    try:
+        require_secure_transport(request)
+    except ValidationError:
+        return redirect("console-mfa-setup")
+    if has_mfa(request.user):
+        return redirect("console")
+    is_privileged = AccountMembership.objects.filter(
+        user=request.user,
+        is_active=True,
+        role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+    ).exists()
+    if not is_privileged:
+        return redirect("console")
+    # Never load workspace data or any credentials on this page.
+    return render(request, "dashboard/mfa_deferred.html")

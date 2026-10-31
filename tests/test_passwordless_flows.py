@@ -240,6 +240,61 @@ class PasswordlessTestCase(TestCase):
             fetch_redirect_response=False,
         )
 
+    def test_mfa_setup_qr_and_recovery_download_controls(self):
+        from django.contrib.staticfiles import finders
+
+        user = verified_user(email="qr@example.com", workspace_name="Example")
+        self.client.force_login(user)
+        response = self.client.get("/app/mfa/setup/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="mfa-qr"')
+        self.assertContains(response, 'id="mfa-secret"')
+        self.assertContains(response, 'id="download-recovery"')
+        self.assertContains(response, "Skip for now")
+        self.assertNotContains(response, "otpauth://")
+        self.assertIsNotNone(finders.find("dashboard/mfa-setup.js"))
+        self.assertIsNotNone(finders.find("vendor/qrcode.mjs"))
+
+    def test_provisioning_uri_contains_identical_manual_secret(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        user = verified_user(email="same@example.com", workspace_name="Example")
+        uri, secret = start_enrollment(user)
+        self.assertEqual(parse_qs(urlsplit(uri).query)["secret"], [secret])
+        self.assertEqual(parse_qs(urlsplit(uri).query)["issuer"], ["Hookstride"])
+        self.assertTrue(uri.startswith("otpauth://totp/Hookstride"))
+
+    def test_deferred_security_page_never_unlocks_owner_workspace(self):
+        user = verified_user(email="pending@example.com", workspace_name="Example")
+        self.client.force_login(user)
+        response = self.client.get("/app/security/pending/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "LIMITED ACCESS")
+        self.assertNotContains(response, "whrctl_")
+        self.assertRedirects(
+            self.client.get("/app/", secure=True),
+            "/app/mfa/setup/",
+            fetch_redirect_response=False,
+        )
+        self.assertRedirects(
+            self.client.post("/app/projects/create/", secure=True),
+            "/app/mfa/setup/",
+            fetch_redirect_response=False,
+        )
+
+    def test_deferred_page_requires_login(self):
+        response = self.client.get("/app/security/pending/", secure=True)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/app/login/", response["Location"])
+
+    def test_viewer_can_use_dashboard_without_mfa(self):
+        user = verified_user(email="viewer@example.com", workspace_name="Example")
+        AccountMembership.objects.filter(user=user).update(
+            role=AccountMembership.Role.VIEWER
+        )
+        self.client.force_login(user)
+        self.assertEqual(self.client.get("/app/", secure=True).status_code, 200)
+
     def test_mfa_enrollment_get_never_returns_secret(self):
         user = verified_user(email="mfaadmin@example.com", workspace_name="Workspace")
         self.client.force_login(user)
