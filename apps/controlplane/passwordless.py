@@ -156,7 +156,10 @@ def _provision_workspace(user, name):
 
 
 @transaction.atomic
-def verified_user(*, email, workspace_name="", google_subject=None, google_name=""):
+def verified_user(
+    *, email, workspace_name="", google_subject=None, google_name="",
+    create_workspace=True
+):
     """Provision after proof of email; keep existing workspaces intact."""
     from .models import OAuthIdentity
 
@@ -183,7 +186,7 @@ def verified_user(*, email, workspace_name="", google_subject=None, google_name=
                 user.save()
         except IntegrityError:
             user = User.objects.get(username__iexact=email)
-        if not AccountMembership.objects.filter(user=user).exists():
+        if create_workspace and not AccountMembership.objects.filter(user=user).exists():
             fallback = google_name.strip() or email.split("@")[0].replace(".", " ").title()
             _provision_workspace(user, workspace_name or fallback)
     elif not AccountMembership.objects.filter(user=user).exists() and workspace_name:
