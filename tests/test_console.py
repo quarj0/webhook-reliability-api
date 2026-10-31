@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase
 from django.urls import reverse
 
-from apps.controlplane.mfa import _totp, check_code, start_enrollment
+from apps.controlplane.mfa import _totp
 from apps.controlplane.models import AccountMembership, EmailChallenge, ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
@@ -49,10 +49,12 @@ class ConsoleOnboardingTests(TestCase):
         self.assertFalse(User.objects.filter(username=email).exists())
         response = self._verify_code(challenge, code)
         user = User.objects.get(username=email)
-        _, secret = start_enrollment(user)
-        self.recovery_codes = check_code(
-            user, _totp(secret, int(time.time()) // 30), enrolling=True
-        )
+        start = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(start.status_code, 200)
+        code = _totp(start.json()["secret"], int(time.time()) // 30)
+        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        self.assertEqual(result.status_code, 200)
+        self.recovery_codes = result.json()["recovery_codes"]
         return response
 
     def test_registration_creates_workspace_and_session(self):

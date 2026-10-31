@@ -263,10 +263,14 @@ class PasswordlessTestCase(TestCase):
                 "currency": "GHS", "monthly_event_quota": 20000,
             }
         }
-        from apps.controlplane.mfa import _totp, check_code, start_enrollment
-        _, secret = start_enrollment(owner)
-        check_code(owner, _totp(secret, int(time.time()) // 30), enrolling=True)
         self.client.force_login(owner)
+        started = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(started.status_code, 200)
+        code = _totp(started.json()["secret"], int(time.time()) // 30)
+        enrolled = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
+        self.assertEqual(enrolled.status_code, 200)
         response = self.client.post(
             f"/app/projects/{project.pk}/billing/checkout/",
             data={"plan_code": "pro"}, secure=True,

@@ -11,7 +11,7 @@ from django.db import IntegrityError
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.controlplane.mfa import _totp, check_code, start_enrollment
+from apps.controlplane.mfa import _totp
 from apps.controlplane.models import (
     AccountMembership,
     ControlToken,
@@ -64,13 +64,15 @@ class ControlPlaneTests(APITestCase):
         return user
 
     def provision_mfa_token(self, user):
-        uri, secret = start_enrollment(user)
-        self.assertIn("otpauth://", uri)
-        recovery = check_code(
-            user, _totp(secret, int(time.time()) // 30), enrolling=True
-        )
-        self.assertEqual(len(recovery), 10)
         self.client.force_login(user)
+        start = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(start.status_code, 200)
+        self.assertIn("otpauth://", start.json()["uri"])
+        code = _totp(start.json()["secret"], int(time.time()) // 30)
+        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        self.assertEqual(result.status_code, 200)
+        self.recovery_codes = result.json()["recovery_codes"]
+        self.assertEqual(len(self.recovery_codes), 10)
         response = self.client.post("/app/tokens/new/", secure=True)
         self.assertEqual(response.status_code, 200)
         token = response.json()["token"]
@@ -118,6 +120,13 @@ class ControlPlaneTests(APITestCase):
         # Email proof alone does not issue another owner token.
         self.assertEqual(self.verify_code(challenge, code).status_code, 403)
         self.client.force_login(user)
+        pending = self.client.get("/app/tokens/new/", secure=True)
+        self.assertEqual(pending.status_code, 302)
+        self.assertIn("/app/mfa/", pending["Location"])
+        verified = self.client.post(
+            "/app/mfa/", {"code": self.recovery_codes[0]}, secure=True
+        )
+        self.assertEqual(verified.status_code, 302)
         second = self.client.post("/app/tokens/new/", secure=True)
         self.assertEqual(second.status_code, 200)
         second_token = second.json()["token"]

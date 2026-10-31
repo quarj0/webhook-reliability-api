@@ -39,10 +39,14 @@ class DashboardIngressTests(TestCase):
             project=self.project, name="Website A", url="https://app.example/hooks"
         )
         _, secret = start_enrollment(self.owner)
-        check_code(
+        codes = check_code(
             self.owner, _totp(secret, int(time.time()) // 30), enrolling=True
         )
         self.client.force_login(self.owner)
+        pending = self.client.get("/app/", secure=True)
+        self.assertEqual(pending.status_code, 302)
+        step_up = self.client.post("/app/mfa/", {"code": codes[0]}, secure=True)
+        self.assertEqual(step_up.status_code, 302)
 
     def test_can_connect_source_and_assign_reference_to_one_destination(self):
         created = self.client.post(reverse("console-source-create"), {
