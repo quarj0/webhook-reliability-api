@@ -16,7 +16,8 @@ class PrivilegedMFAMiddleware:
         path = request.path
         exempt = (
             "/app/login/", "/app/register/", "/app/verify/",
-            "/app/google/", "/app/mfa/", "/app/invitations/accept/",
+            "/app/google/", "/app/mfa/", "/app/security/pending/",
+            "/app/invitations/accept/",
             "/app/logout/",
         )
         if (

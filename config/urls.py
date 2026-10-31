@@ -24,6 +24,7 @@ urlpatterns = [
     path("app/google/callback/", auth_views.google_callback, name="console-google-callback"),
     path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
     path("app/mfa/setup/", mfa_views.mfa_setup, name="console-mfa-setup"),
+    path("app/security/pending/", mfa_views.mfa_deferred, name="console-mfa-deferred"),
     path("app/mfa/setup/start/", mfa_views.mfa_enrollment_start,
          name="console-mfa-start"),
     path("app/mfa/setup/confirm/", mfa_views.mfa_enrollment_confirm,
