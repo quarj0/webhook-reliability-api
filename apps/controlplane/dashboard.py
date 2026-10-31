@@ -411,7 +411,7 @@ def send_test_event(request):
                 event = Event.objects.create(
                     endpoint=endpoint,
                     event_type="webhook.test",
-                    payload={"message": "Hello from Webhook Reliability!"},
+                    payload={"message": "Hello from Hookstride!"},
                 )
                 transaction.on_commit(
                     lambda: deliver_event.delay(str(event.id)), robust=True

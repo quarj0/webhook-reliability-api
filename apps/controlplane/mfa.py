@@ -57,8 +57,8 @@ def start_enrollment(user):
         defaults={"encrypted_secret": _encrypt(secret), "confirmed_at": None,
                   "last_counter": -1, "recovery_digests": []},
     )
-    label = quote(f"Webhook Reliability:{user.email}", safe="")
-    issuer = quote("Webhook Reliability", safe="")
+    label = quote(f"Hookstride:{user.email}", safe="")
+    issuer = quote("Hookstride", safe="")
     uri = (
         f"otpauth://totp/{label}?secret={secret}&issuer={issuer}"
         "&algorithm=SHA1&digits=6&period=30"

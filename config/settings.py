@@ -242,7 +242,7 @@ REST_FRAMEWORK = {
 }
 
 SPECTACULAR_SETTINGS = {
-    "TITLE": "Webhook Reliability API",
+    "TITLE": "Hookstride API",
     "DESCRIPTION": "Durable, signed, retrying webhook delivery for SaaS products.",
     "VERSION": "0.3.0",
     "SERVE_INCLUDE_SCHEMA": False,

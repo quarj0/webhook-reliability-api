@@ -1,9 +1,9 @@
 {% load static %}
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Event details — Webhook Reliability</title><link rel="stylesheet" href="{% static 'dashboard/console.css' %}"></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Event details — Hookstride</title><link rel="stylesheet" href="{% static 'dashboard/console.css' %}"></head>
 <body class="console-page"><main class="event-page">
-  <a class="auth-brand" href="{% url 'console' %}?project={{ project.id }}"><span class="auth-mark">W<span>.</span></span> Webhook Reliability</a>
+  <a class="auth-brand" href="{% url 'console' %}?project={{ project.id }}"><span class="auth-mark">W<span>.</span></span> Hookstride</a>
   <div class="event-back"><a href="{% url 'console' %}?project={{ project.id }}#activity">← Back to activity</a></div>
   <section class="event-detail-card">
     <span class="kicker">EVENT DETAILS</span><div class="event-title-row"><h1>{{ event.event_type }}</h1><span class="activity-status status-{{ event.status }}">{{ event.status }}</span></div>

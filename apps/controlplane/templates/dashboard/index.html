@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#172532">
-  <title>Dashboard — Webhook Reliability</title>
+  <title>Dashboard — Hookstride</title>
   <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
   <script src="{% static 'dashboard/console.js' %}" defer></script>
 </head>
@@ -249,7 +249,7 @@
         <section id="activity" class="content-card activity-card"><div class="card-head"><div><span class="kicker">DELIVERY LOG</span><h2>Recent activity</h2><p>See what happened to each event.</p></div><span class="count">{{ events|length }} recent</span></div>
           <div class="activity-list">{% for event in events %}<a class="activity-row" href="{% url 'console-event' event.id %}?project={{ project.id }}"><span class="activity-status status-{{ event.status }}">{{ event.status }}</span><div class="activity-title"><strong>{{ event.event_type }}</strong><small>{{ event.endpoint.name }}</small></div><span class="activity-date">{{ event.created_at|date:"M j, H:i" }}</span><span class="activity-arrow">↗</span></a>{% empty %}<div class="empty-state">Your first event will appear here.</div>{% endfor %}</div>
         </section>
-        <footer class="console-footer"><span>Webhook Reliability</span><span>Need help? <a href="{% url 'docs' %}">Browse the docs ↗</a></span></footer>
+        <footer class="console-footer"><span>Hookstride</span><span>Need help? <a href="{% url 'docs' %}">Browse the docs ↗</a></span></footer>
       </main>
     </div>
   </div>

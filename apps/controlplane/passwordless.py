@@ -104,7 +104,7 @@ def issue_code(*, email, workspace_name="", request=None):
     try:
         _mail(
             address,
-            "Your Webhook Reliability verification code",
+            "Your Hookstride verification code",
             f"Your one-time sign-in code is {code}. It expires in 10 minutes. "
             "If you did not request this code, ignore this email.",
         )
@@ -224,7 +224,7 @@ def send_invitation(*, account, email, role, invited_by, base_url):
     )
     try:
         _mail(
-            address, f"Invitation to {account.name} on Webhook Reliability",
+            address, f"Invitation to {account.name} on Hookstride",
             f"You've been invited as {role}. Visit "
             f"{base_url.rstrip('/')}/app/invitations/accept/?token={token} "
             "within 7 days. Sign in with this email address to accept.",
