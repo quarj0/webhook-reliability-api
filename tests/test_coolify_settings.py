@@ -84,6 +84,69 @@ class OptionalEnvironmentTests(unittest.TestCase):
     def test_blank_throttle_uses_default(self):
         self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")
 
+    def test_ssl_redirect_defaults_follow_domain_type(self):
+        for hosts, expected_redirect in (
+            ("webhook.167.86.121.75.sslip.io", False),
+            ("hooks.beenasocia.com", True),
+            ("hooks.beenasocia.com,webhook.167.86.121.75.sslip.io", True),
+        ):
+            with self.subTest(hosts=hosts):
+                environment = os.environ.copy()
+                environment.pop("DJANGO_SECURE_SSL_REDIRECT", None)
+                environment.update({
+                    "PYTHON_DOTENV_DISABLED": "1",
+                    "DJANGO_DEBUG": "0",
+                    "DJANGO_ALLOWED_HOSTS": hosts,
+                    "DJANGO_SECRET_KEY": "x" * 64,
+                    "DATABASE_URL": (
+                        "postgresql://user:password@db.example.com/webhooks"
+                        "?sslmode=require"
+                    ),
+                })
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from config.settings import SECURE_SSL_REDIRECT; "
+                        "print(int(SECURE_SSL_REDIRECT))",
+                    ],
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=20,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), str(int(expected_redirect)))
+
+    def test_explicit_secure_redirect_override_remains_supported(self):
+        environment = os.environ.copy()
+        environment.update({
+            "PYTHON_DOTENV_DISABLED": "1",
+            "DJANGO_DEBUG": "0",
+            "DJANGO_ALLOWED_HOSTS": "webhook.167.86.121.75.sslip.io",
+            "DJANGO_SECRET_KEY": "x" * 64,
+            "DATABASE_URL": (
+                "postgresql://user:password@db.example.com/webhooks"
+                "?sslmode=require"
+            ),
+            "DJANGO_SECURE_SSL_REDIRECT": "1",
+        })
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from config.settings import SECURE_SSL_REDIRECT; "
+                "assert SECURE_SSL_REDIRECT is True",
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_production_settings_import_with_blank_optional_values(self):
         environment = os.environ.copy()
         environment.update({

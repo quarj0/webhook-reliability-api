@@ -66,6 +66,8 @@ class DatabaseUrlTests(SimpleTestCase):
         # A fallback placeholder is optional: it does not require users to
         # add another Coolify variable to deploy successfully.
         self.assertEqual(placeholders - required, {"WEBHOOK_MAX_ATTEMPTS:-6"})
+        # The redirect policy belongs to Django settings, not Compose.
+        self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn('WEBHOOK_INGRESS_ENABLED: "0"', compose)
 
