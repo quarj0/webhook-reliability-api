@@ -217,3 +217,27 @@ def google_callback(request):
 def sign_out(request):
     logout(request)
     return redirect("docs")
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_http_methods(["GET", "POST"])
+def control_token(request):
+    """Issue a Control API token only from an HTTPS, MFA-verified dashboard session."""
+    try:
+        require_secure_transport(request)
+    except ValidationError as exc:
+        return render(request, "dashboard/control_token.html", {
+            "token": "", "error": _message(exc),
+        }, status=403)
+    if not has_mfa(request.user):
+        return redirect("console-mfa-setup")
+    if request.method == "GET":
+        return render(request, "dashboard/control_token.html", {
+            "token": "", "error": "",
+        })
+    from .views import _issue_control_token
+    record, secret = _issue_control_token(request.user, name="Dashboard generated token")
+    return render(request, "dashboard/control_token.html", {
+        "token": secret, "error": "",
+    })
