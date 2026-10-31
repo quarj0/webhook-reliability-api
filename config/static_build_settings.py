@@ -5,11 +5,12 @@ load config.settings, production credentials, Neon, or Redis. The API and Celery
 continue using config.settings at runtime.
 """
 
+import secrets
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DEBUG = False
-SECRET_KEY = "static-asset-build-only-not-a-runtime-django-secret"
+SECRET_KEY = secrets.token_urlsafe(48)
 ALLOWED_HOSTS = ["localhost"]
 AUTH_USER_MODEL = "auth.User"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
