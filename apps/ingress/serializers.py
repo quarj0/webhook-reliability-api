@@ -201,6 +201,13 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["endpoint", "credential_configured", "updated_at"]
 
+    def validate_credential(self, value):
+        if value and any(not 33 <= ord(character) <= 126 for character in value):
+            raise serializers.ValidationError(
+                "Use an ASCII token without whitespace or control characters."
+            )
+        return value
+
     def get_credential_configured(self, obj):
         return bool(obj.credential_ciphertext)
 
