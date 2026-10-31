@@ -1,7 +1,6 @@
 from django.urls import path
 
 from .registration import RegistrationKeyListCreateView, RegistrationKeyRevokeView
-
 from .views import (
     BindingDetailView,
     BindingListCreateView,
