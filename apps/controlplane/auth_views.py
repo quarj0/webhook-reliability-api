@@ -234,8 +234,12 @@ def control_token(request):
         start_session_mfa_challenge(request, request.user)
         return redirect("console-mfa-challenge")
     if request.method == "GET":
+        from .dashboard import _select_project
+
+        project, membership, _ = _select_project(request)
         return render(request, "dashboard/control_token.html", {
-            "token": "", "error": "",
+            "token": "", "error": "", "project": project, "membership": membership,
+            "active_page": "token",
         })
     from .views import _issue_control_token
     _, secret = _issue_control_token(

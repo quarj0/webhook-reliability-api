@@ -12,7 +12,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <div class="console-shell">
     <aside class="console-sidebar">
-      <a class="console-brand" href="{% url 'docs' %}"><span class="auth-mark">W<span>.</span></span><strong>WEBHOOK <small>RELIABILITY</small></strong></a>
+      <a class="console-brand" href="{% url 'console' %}" aria-label="Hookstride dashboard"><span class="auth-mark">W<span>.</span></span><strong>HOOKSTRIDE <small>WORKSPACE</small></strong></a>
       <span class="side-label">WORKSPACE</span>
       <div class="sidebar-workspace"><span class="workspace-avatar">{{ project.account.name|slice:":1"|upper }}</span><span>{{ project.account.name }}<small>{{ project.name }}</small></span></div>
       <nav class="console-nav" aria-label="Dashboard"><a href="#overview" class="current">⌂ <span>Overview</span></a><a href="#destinations">↗ <span>Destinations</span></a><a href="#keys">⌘ <span>API keys</span></a>{% if ingress_enabled %}<a href="#connections">⇄ <span>Connections</span></a>{% endif %}<a href="#integration">{ } <span>Integration</span></a><a href="#activity">◴ <span>Activity</span></a><a href="{% url 'docs' %}">▤ <span>Documentation</span></a><a href="{% url 'console-control-token' %}">◎ <span>Control token</span></a>{% if can_manage_projects %}<a href="{% url 'console-team' project.account.id %}">♙ <span>Team</span></a>{% endif %}{% if membership.role == "owner" %}<a href="{% url 'console-billing' project.id %}">▦ <span>Billing</span></a>{% endif %}</nav>
@@ -36,7 +36,7 @@
           {% endif %}
           </div>
         </section>
-        {% if messages %}{% for message in messages %}<div class="toast" role="status">{{ message }}</div>{% endfor %}{% endif %}
+        {% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast" data-auto-toast role="status">{{ message }}<button type="button" class="toast-dismiss" aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}
         {% if error %}<div class="inline-error" role="alert">{{ error }}</div>{% endif %}
         {% if secret %}<section class="secret-panel" aria-label="{{ secret.title }}"><div><span class="chip">CREATED</span><h2>{{ secret.title }}</h2><p>{% if secret.note %}{{ secret.note }} {% endif %}This value is shown once. Copy it now.</p></div><div class="secret-row"><code id="one-time-secret">{{ secret.value }}</code><button type="button" class="copy-btn" data-copy="one-time-secret">Copy</button></div><a href="{% url 'console' %}?project={{ project.id }}" class="dismiss-link">Done →</a></section>{% endif %}
 
@@ -107,12 +107,59 @@
             {% if can_write %}
             <form method="post" action="{% url 'console-create-key' %}" class="card-form">
               {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
-              <label><span>Key name</span><input type="text" name="name" maxlength="120" value="Production API key" required></label>
+              <label><span>Key name</span><input type="text" name="name" maxlength="120" placeholder="Production API key" autocomplete="off" required></label>
+              <label><span>Expires after</span>
+                <select name="expires_days" aria-label="Key lifetime">
+                  <option value="7">7 days</option>
+                  <option value="30">30 days</option>
+                  <option value="90" selected>90 days (recommended)</option>
+                  <option value="180">180 days</option>
+                  <option value="365">1 year</option>
+                  <option value="730">2 years</option>
+                  <option value="1095">3 years</option>
+                  <option value="0">Never expires (higher risk)</option>
+                </select>
+              </label>
+              <p class="key-policy-note">Choose a lifetime for each key. A key can be rotated or deleted at any time.</p>
               <button type="submit" class="action-button">Generate API key <span>→</span></button>
             </form>
             {% endif %}
             <div class="item-list">{% for key in keys %}
-              <div class="list-item"><div class="item-icon key-icon">⌘</div><div class="item-main"><strong>{{ key.name }}</strong><span class="mono">{{ key.masked_key }}</span>{% if key.expires_at %}<small>Expires {{ key.expires_at|date:"M j, Y" }}</small>{% endif %}</div>{% if can_write and key.is_active %}<form method="post" action="{% url 'console-revoke-key' %}" class="revoke-form">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="key_id" value="{{ key.id }}"><button type="submit" aria-label="Revoke {{ key.name }}" onclick="return confirm('Revoke this API key?')">Revoke</button></form>{% else %}<span class="state state-muted">{% if key.is_active %}Read only{% else %}Revoked{% endif %}</span>{% endif %}</div>
+              <div class="list-item key-management-item">
+                <div class="item-icon key-icon">⌘</div>
+                <div class="item-main"><strong>{{ key.name }}</strong><span class="mono">{{ key.masked_key }}</span>
+                <small>{% if key.expires_at %}Expires {{ key.expires_at|date:"M j, Y" }}{% else %}No expiration{% endif %}
+                · {% if key.is_active %}Active{% else %}Revoked{% endif %}</small></div>
+                {% if can_write %}
+                <div class="key-row-actions">
+                  {% if key.is_active %}
+                  <details class="key-rotate-details"><summary>Rotate</summary>
+                    <form method="post" action="{% url 'console-rotate-key' %}" class="key-rotate-form">
+                      {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                      <input type="hidden" name="key_id" value="{{ key.id }}">
+                      <label>Replacement lifetime
+                      <select name="expires_days">
+                        <option value="7">7 days</option><option value="30">30 days</option>
+                        <option value="90" selected>90 days</option><option value="180">180 days</option>
+                        <option value="365">1 year</option><option value="730">2 years</option>
+                        <option value="1095">3 years</option><option value="0">Never expires</option>
+                      </select></label>
+                      <button class="copy-btn" type="submit" data-confirm="Rotate this key? The current key will stop working immediately.">Rotate now</button>
+                    </form>
+                  </details>
+                  <form method="post" action="{% url 'console-revoke-key' %}" class="revoke-form">
+                    {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="key_id" value="{{ key.id }}">
+                    <button type="submit" aria-label="Revoke {{ key.name }}" data-confirm="Revoke this API key?">Revoke</button>
+                  </form>{% endif %}
+                  <form method="post" action="{% url 'console-delete-key' %}" class="revoke-form">
+                    {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="key_id" value="{{ key.id }}">
+                    <button type="submit" class="key-delete" aria-label="Delete {{ key.name }}" data-confirm="Permanently delete this API key? It cannot be recovered.">Delete</button>
+                  </form>
+                </div>
+                {% else %}<span class="state state-muted">Read only</span>{% endif %}
+              </div>
             {% empty %}<div class="empty-state">Generate a key to authorize your app's requests.</div>{% endfor %}</div>
           </section>
         </section>

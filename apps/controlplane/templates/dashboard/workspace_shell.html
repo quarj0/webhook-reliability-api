@@ -1,0 +1,33 @@
+{% load static %}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#172532">
+<title>{% block title %}Workspace{% endblock %} — Hookstride</title>
+<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<link rel="stylesheet" href="{% static 'dashboard/workspace-pages.css' %}">
+<script defer src="{% static 'dashboard/console.js' %}"></script>
+{% block head %}{% endblock %}</head>
+<body class="console-page"><a class="skip" href="#main">Skip to content</a>
+<div class="console-shell">
+<aside class="console-sidebar">
+<a class="console-brand" href="{% url 'console' %}" aria-label="Hookstride dashboard"><span class="auth-mark">W<span>.</span></span><strong>HOOKSTRIDE <small>WORKSPACE</small></strong></a>
+<span class="side-label">WORKSPACE</span>
+<div class="sidebar-workspace"><span class="workspace-avatar">{% if project %}{{ project.account.name|slice:":1"|upper }}{% else %}H{% endif %}</span>
+<span>{% if project %}{{ project.account.name }}<small>{{ project.name }}</small>{% else %}Hookstride<small>Developer console</small>{% endif %}</span></div>
+<nav class="console-nav" aria-label="Workspace navigation">
+<a href="{% url 'console' %}">⌂ <span>Overview</span></a>
+<a href="{% url 'console' %}#destinations">↗ <span>Destinations</span></a>
+<a href="{% url 'console' %}#keys">⌘ <span>API keys</span></a>
+<a href="{% url 'docs' %}">▤ <span>Documentation</span></a>
+<a href="{% url 'console-control-token' %}" {% if active_page == 'token' %}class="current"{% endif %}>◎ <span>Control token</span></a>
+{% if membership.role == 'owner' or membership.role == 'admin' %}
+<a href="{% url 'console-team' membership.account.id %}" {% if active_page == 'team' %}class="current"{% endif %}>♙ <span>Team</span></a>{% endif %}
+{% if membership.role == 'owner' and project %}
+<a href="{% url 'console-billing' project.id %}" {% if active_page == 'billing' %}class="current"{% endif %}>▦ <span>Billing</span></a>{% endif %}
+</nav>
+<div class="console-sidebar-bottom"><span class="account-email">{{ request.user.email }}</span><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out ↗</button></form></div></aside>
+<div class="console-content"><header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{% if project %}{{ project.name }}{% else %}Hookstride{% endif %}</strong></div>
+<div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
+<main id="main" class="console-main workspace-main">
+{% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast" data-auto-toast role="status">{{ message }}<button type="button" class="toast-dismiss" aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}
+{% block content %}{% endblock %}</main></div></div>
+{% block scripts %}{% endblock %}</body></html>

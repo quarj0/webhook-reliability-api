@@ -2,28 +2,53 @@
 {% block title %}{{ page.title }} — Hookstride{% endblock %}
 {% block meta_description %}{{ page.intro }}{% endblock %}
 {% block content %}
-<div class="page-hero"><div class="container narrow"><span class="eyebrow">{{ page.eyebrow }}</span><h1>{{ page.title }}</h1><p>{{ page.intro }}</p><span class="updated">Updated 31 October 2026</span></div></div>
+<div class="page-hero">
+  <div class="container narrow">
+    <span class="eyebrow">{{ page.eyebrow }}</span>
+    <h1>{{ page.title }}</h1>
+    <p>{{ page.intro }}</p>
+    <span class="updated">Updated 31 October 2026</span>
+  </div>
+</div>
 <div class="container page-body">
-  <aside class="page-aside" aria-label="Page contents"><strong>ON THIS PAGE</strong>
-    <nav>{% for section in page.sections %}<a href="#section-{{ forloop.counter }}">{{ section.heading }}</a>{% endfor %}</nav>
+  <aside class="page-aside" aria-label="Page contents">
+    <strong>ON THIS PAGE</strong>
+    <nav>
+      {% for section in page.sections %}
+      <a href="#section-{{ forloop.counter }}">{{ section.heading }}</a>
+      {% endfor %}
+      <a href="#contact">Contact</a>
+    </nav>
   </aside>
   <div class="page-copy">
     {% for section in page.sections %}
-    <section id="section-{{ forloop.counter }}"><h2>{{ section.heading }}</h2>
-      {% for paragraph in section.paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
-      {% if page.eyebrow == "SUPPORT" and forloop.first %}
-      <p><a class="text-link" href="{% url 'docs' %}">Read the API documentation ↗</a> · <a class="text-link" href="https://github.com/quarj0/webhook-reliability-api/issues">Public issue tracker ↗</a></p>
+    <section id="section-{{ forloop.counter }}">
+      <h2>{{ section.heading }}</h2>
+      {% for paragraph in section.paragraphs %}
+      <p>{{ paragraph }}</p>
+      {% endfor %}
+      {% if is_support and forloop.first %}
+      <p>
+        <a class="text-link" href="{% url 'docs' %}">Read the API documentation ↗</a>
+        · <a class="text-link" href="https://github.com/quarj0/webhook-reliability-api/issues">Public issue tracker ↗</a>
+      </p>
       {% endif %}
     </section>
     {% endfor %}
-    <section id="contact"><h2>Contact</h2>
-      {% if support_email %}
-        <p>For private support and questions about these policies, email <a class="text-link" href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
-      {% else %}
-        <p>The private support address has not yet been published. Please do not share account details, secrets, or sensitive personal data in public issue reports.</p>
-      {% endif %}
+    {% if is_support %}
+      {% include "site/contact_form.html" %}
+    {% else %}
+    <section id="contact">
+      <h2>Questions or privacy requests?</h2>
+      <p>
+        Reach the service operator through
+        <a class="text-link" href="{% url 'contact' %}">Contact &amp; Support →</a>.
+        {% if support_email %}
+        Email: <a class="text-link" href="mailto:{{ support_email }}">{{ support_email }}</a>.
+        {% endif %}
+      </p>
     </section>
-    {% if page.eyebrow != "SUPPORT" %}<p class="legal-note">This page is a product policy draft and requires operator and legal review before public launch.</p>{% endif %}
+    {% endif %}
   </div>
 </div>
 {% endblock %}

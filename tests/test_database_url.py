@@ -71,6 +71,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
+                "HOOKSTRIDE_SUPPORT_EMAIL:-",
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",

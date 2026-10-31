@@ -1,31 +1,67 @@
-{% load static %}
-<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Workspace team</title>
-<link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
-<style>main {max-width:950px;margin:40px auto;padding:0 20px}
-table {width:100%;border-collapse:collapse}td,th {padding:12px;border-bottom:1px solid #ddd;text-align:left}
-input,select,button {padding:9px;margin:5px}fieldset {padding:20px;border:1px solid #ddd;border-radius:12px}</style>
-</head><body><main><a href="{% url 'console' %}">← Dashboard</a>
-<h1>Members — {{ membership.account.name }}</h1>
-<p>Invite a teammate and choose what they can access.</p>
-{% if error %}<p role="alert" class="form-error">{{ error }}</p>{% endif %}
-<fieldset><legend>Invite teammate</legend><form method="post">{% csrf_token %}
-{{ form.as_p }}<button type="submit">Send invitation</button></form></fieldset>
-<h2>Members</h2><table><thead><tr><th>Email</th><th>Role</th><th>Actions</th></tr></thead><tbody>
-{% for member in members %}<tr><td>{{ member.user.email }}</td><td>{{ member.get_role_display }}</td>
-<td>{% if member.role != "owner" %}
+{% extends "dashboard/workspace_shell.html" %}
+{% block title %}Team{% endblock %}
+{% block content %}
+<header class="workspace-heading">
+<div><a href="{% url 'console' %}" class="workspace-back">← Overview</a>
+<p class="kicker">WORKSPACE SETTINGS</p><h1>Team &amp; permissions</h1>
+<p>Invite collaborators and control access to {{ membership.account.name }}.</p></div>
+<span class="workspace-badge">Members · {{ members|length }}</span>
+</header>
+{% if error %}<div class="inline-error" role="alert">{{ error }}</div>{% endif %}
+<section class="workspace-card" aria-labelledby="invite-heading">
+<div class="workspace-card-head"><div><h2 id="invite-heading">Invite a teammate</h2>
+<p>Each person receives an invitation to their email address.</p></div>
+<span class="workspace-badge">Secure invitation</span></div>
+<form method="post" action="{% url 'console-team' membership.account.id %}">
+{% csrf_token %}
+<div class="workspace-form-grid">
+<label class="workspace-field"><span>Email address</span>
+<input name="email" type="email" maxlength="150" autocomplete="email" placeholder="teammate@company.com" value="{{ form.email.value|default_if_none:'' }}" required></label>
+<label class="workspace-field"><span>Workspace role</span>
+<select name="role" required>
+<option value="viewer">Viewer — read only</option>
+<option value="contributor">Contributor — test events</option>
+<option value="developer">Developer — manage integrations</option>
+{% if membership.role == 'owner' %}<option value="admin">Admin — manage team</option>{% endif %}
+</select></label>
+</div>
+{% if form.errors %}<p class="inline-error" role="alert">Please check the invite email and role.</p>{% endif %}
+<div class="workspace-actions"><button type="submit" class="workspace-button">Send invitation →</button>
+<span class="workspace-muted">Invitations expire automatically.</span></div>
+</form></section>
+<section class="workspace-card" aria-labelledby="member-heading">
+<div class="workspace-card-head"><div><h2 id="member-heading">Members</h2>
+<p>Role changes take effect immediately.</p></div></div>
+<div class="workspace-scroll"><table class="workspace-table">
+<thead><tr><th>Member</th><th>Current role</th><th>Manage access</th></tr></thead>
+<tbody>{% for member in members %}
+<tr><td><strong>{{ member.user.email }}</strong></td><td><span class="workspace-badge">{{ member.get_role_display }}</span></td>
+<td>{% if member.role == 'owner' %}<span class="workspace-muted">Workspace owner</span>{% else %}
 <form method="post" action="{% url 'console-team-member' membership.account.id member.id %}">
-{% csrf_token %}<select name="role">
-<option value="viewer">Viewer</option><option value="contributor">Contributor</option>
-<option value="developer">Developer</option>
-{% if membership.role == "owner" %}<option value="admin">Admin</option>{% endif %}
-</select><button name="action" value="role">Update role</button>
-<button name="action" value="remove" onclick="return confirm('Remove member?')">Remove</button>
-</form>{% else %}Owner{% endif %}</td></tr>{% empty %}<tr><td colspan="3">No members</td></tr>{% endfor %}
-</tbody></table>
-<h2>Pending invitations</h2><ul>
-{% for invite in invitations %}<li>{{ invite.email }} — {{ invite.role }} (expires {{ invite.expires_at }})
+{% csrf_token %}
+<label class="sr-only" for="role-{{ member.id }}">Role</label>
+<select name="role" id="role-{{ member.id }}">
+<option value="viewer" {% if member.role == 'viewer' %}selected{% endif %}>Viewer</option>
+<option value="contributor" {% if member.role == 'contributor' %}selected{% endif %}>Contributor</option>
+<option value="developer" {% if member.role == 'developer' %}selected{% endif %}>Developer</option>
+{% if membership.role == 'owner' %}<option value="admin" {% if member.role == 'admin' %}selected{% endif %}>Admin</option>{% endif %}
+</select>
+<button class="workspace-button workspace-button-alt" name="action" value="role">Save role</button>
+<button class="workspace-button workspace-button-danger" name="action" value="remove" data-confirm="Remove this teammate's workspace access?">Remove</button>
+</form>{% endif %}</td></tr>
+{% empty %}<tr><td colspan="3">No members yet.</td></tr>{% endfor %}
+</tbody></table></div>
+</section>
+<section class="workspace-card" aria-labelledby="invitations-heading">
+<div class="workspace-card-head"><div><h2 id="invitations-heading">Pending invitations</h2>
+<p>Invitations that haven't been accepted yet.</p></div></div>
+{% if invitations %}<div class="workspace-scroll"><table class="workspace-table">
+<thead><tr><th>Invitee</th><th>Role</th><th>Expires</th><th>Action</th></tr></thead>
+<tbody>{% for invite in invitations %}<tr><td>{{ invite.email }}</td><td>{{ invite.role|title }}</td>
+<td>{{ invite.expires_at|date:"M j, Y" }}</td><td>
 <form method="post" action="{% url 'console-invite-revoke' membership.account.id invite.id %}">
-{% csrf_token %}<button type="submit">Revoke invitation</button></form></li>
-{% empty %}<li>No pending invitations.</li>{% endfor %}
-</ul></main></body></html>
+{% csrf_token %}<button type="submit" class="workspace-button workspace-button-alt" data-confirm="Revoke this invitation?">Revoke invite</button>
+</form></td></tr>{% endfor %}</tbody></table></div>
+{% else %}<div class="workspace-empty">No pending invitations. Your next teammate will appear here.</div>{% endif %}
+</section>
+{% endblock %}

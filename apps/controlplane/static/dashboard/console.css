@@ -41,3 +41,31 @@
 .routing-advanced summary{cursor:pointer;font-weight:700;color:var(--teal)}
 .routing-advanced[open] summary{margin-bottom:13px}
 .routing-advanced p{color:var(--muted);margin:0 0 10px}
+
+/* API key lifecycle controls */
+.key-policy-note{font-size:11px;color:var(--muted);margin:0 0 9px}
+.key-management-item{flex-wrap:wrap;gap:10px}
+.key-row-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%}
+.key-row-actions form{margin:0}
+.key-row-actions .revoke-form button,.key-row-actions .copy-btn{padding:7px 10px;font-size:11px;white-space:nowrap}
+.key-row-actions button.key-delete{background:#fff1ee;color:#a04437;border:1px solid #f2cdc5}
+.key-rotate-details{position:relative}
+.key-rotate-details>summary{list-style:none;cursor:pointer;color:var(--teal);font-size:11px;font-weight:700;padding:7px 10px;border:1px solid #ccdede;border-radius:7px}
+.key-rotate-details>summary::-webkit-details-marker{display:none}
+.key-rotate-details[open]{flex-basis:100%}
+.key-rotate-form{margin-top:10px!important;display:flex;gap:9px;flex-wrap:wrap;align-items:flex-end}
+.key-rotate-form label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:5px}
+.key-rotate-form select{min-width:150px;padding:9px;border:1px solid #cedee3;border-radius:7px;background:white;color:var(--ink)}
+.toast-stack{position:fixed;top:88px;right:22px;z-index:100;display:grid;gap:9px;max-width:min(420px,calc(100vw - 40px))}
+.toast-stack .toast{position:relative;margin:0;box-shadow:0 10px 35px #17253220;padding:14px 40px 14px 15px}
+.toast-dismiss{position:absolute;top:7px;right:8px;border:0;background:transparent;font-size:20px;color:#3e756d;cursor:pointer}
+
+/* Keep workspace navigation usable on small screens rather than hiding it. */
+@media(max-width:900px){
+  .console-sidebar .console-nav{display:flex;gap:5px;overflow-x:auto;padding:6px 12px 13px;
+    scrollbar-width:thin;border-top:1px solid #2a4050}
+  .console-sidebar .console-nav a{display:inline-flex;align-items:center;flex:none;
+    padding:10px 12px;font-size:12px;white-space:nowrap;border-radius:7px}
+  .console-sidebar .console-nav a span{display:inline}
+  .console-sidebar{overflow:visible}
+}

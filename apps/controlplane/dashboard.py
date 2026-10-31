@@ -37,7 +37,7 @@ from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
 from .access import ROLE_LEVEL
-from .models import AccountMembership, ProjectSubscription
+from .models import AccountMembership, ProjectSubscription, WorkspaceAuditEvent
 from .serializers import ProjectCreateSerializer, RegistrationSerializer
 from .services import register_account
 
@@ -343,21 +343,63 @@ def create_project(request):
     return redirect(f"/app/?project={created.id}")
 
 
+
+# An explicit duration allows the operator to choose without exposing an
+# unbounded server-configurable lifetime. Zero means no expiration and is an
+# intentional user selection, never the default.
+KEY_EXPIRY_DAYS = {0, 7, 30, 90, 180, 365, 730, 1095}
+
+
+def _key_expiry(request, *, default=None):
+    submitted = request.POST.get("expires_days")
+    if submitted is None and default is not None:
+        days = default
+    else:
+        try:
+            days = int(submitted if submitted is not None else 90)
+        except (ValueError, TypeError):
+            raise ValueError("Choose a valid key lifetime.") from None
+    if days not in KEY_EXPIRY_DAYS:
+        raise ValueError("Choose a valid key lifetime.")
+    return None if days == 0 else timezone.now() + timedelta(days=days)
+
+
+def _key_audit(project, user, key, action):
+    WorkspaceAuditEvent.objects.create(
+        account=project.account,
+        actor=user,
+        action=action,
+        subject=str(key.pk),
+        metadata={"project_id": str(project.pk), "name": key.name,
+                  "masked_key": key.masked_key},
+    )
+
+
 @never_cache
 @login_required(login_url="console-login")
 @require_POST
 def create_key(request):
     def action(project, membership, projects):
-        name = request.POST.get("name", "Production API key").strip()
-        if not name or len(name) > 120:
+        name = request.POST.get("name", "").strip()
+        if not 1 <= len(name) <= 120:
             return _render_console(
-                request, project, membership, projects, error="Enter a name up to 120 characters."
+                request, project, membership, projects,
+                error="Enter an API key name (up to 120 characters)."
             )
-        key, raw_key = APIKey.issue(project=project, name=name)
-        days = settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS
-        if days > 0:
-            key.expires_at = timezone.now() + timedelta(days=days)
-            key.save(update_fields=["expires_at"])
+        try:
+            expires_at = _key_expiry(
+                request, default=settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS,
+            )
+        except ValueError as exc:
+            return _render_console(
+                request, project, membership, projects, error=str(exc)
+            )
+        with transaction.atomic():
+            key, raw_key = APIKey.issue(project=project, name=name)
+            if expires_at:
+                key.expires_at = expires_at
+                key.save(update_fields=["expires_at"])
+            _key_audit(project, request.user, key, "api_key.created")
         return _render_console(
             request, project, membership, projects,
             secret={"title": "Your API key", "value": raw_key},
@@ -437,6 +479,64 @@ def revoke_key(request):
         if key.is_active:
             key.revoke()
         messages.success(request, "API key revoked.")
+        return redirect(f"/app/?project={project.id}#keys")
+
+    return _console_action(request, action=action)
+
+
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def rotate_key(request):
+    def action(project, membership, projects):
+        try:
+            expiry = _key_expiry(request)
+        except ValueError as exc:
+            return _render_console(request, project, membership, projects, error=str(exc))
+        with transaction.atomic():
+            old_key = get_object_or_404(
+                APIKey.objects.select_for_update(),
+                pk=request.POST.get("key_id"), project=project,
+                is_active=True, revoked_at__isnull=True,
+            )
+            if old_key.expires_at and old_key.expires_at <= timezone.now():
+                return _render_console(
+                    request, project, membership, projects,
+                    error="Expired keys cannot be rotated. Create a new key instead.",
+                )
+            new_key, raw_key = APIKey.issue(project=project, name=old_key.name)
+            new_key.expires_at = expiry
+            new_key.save(update_fields=["expires_at"])
+            old_key.revoke()
+            _key_audit(project, request.user, old_key, "api_key.rotated")
+            _key_audit(project, request.user, new_key, "api_key.created")
+        return _render_console(
+            request, project, membership, projects,
+            secret={
+                "title": "Replacement API key", "value": raw_key,
+                "note": "The previous key was revoked immediately. Update your applications.",
+            },
+        )
+
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def delete_key(request):
+    def action(project, membership, projects):
+        with transaction.atomic():
+            key = get_object_or_404(
+                APIKey.objects.select_for_update(),
+                pk=request.POST.get("key_id"), project=project,
+            )
+            # Preserve the deletion event without keeping an active key record.
+            _key_audit(project, request.user, key, "api_key.deleted")
+            key.delete()
+        messages.success(request, "API key deleted permanently.")
         return redirect(f"/app/?project={project.id}#keys")
 
     return _console_action(request, action=action)
