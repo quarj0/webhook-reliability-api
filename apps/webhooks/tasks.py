@@ -15,6 +15,9 @@ from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
+from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
+
 from .models import DeliveryAttempt, Event
 from .security import validate_public_webhook_url
 from .usage import record_delivery_attempt, record_terminal_event
@@ -184,7 +187,34 @@ def deliver_event(self, event_id: str) -> None:
             return
         else:
             attempt_number = event.attempt_count + 1
-            body = _event_body(event)
+            contract = None
+            snapshot = None
+            if settings.WEBHOOK_INGRESS_ENABLED:
+                contract = EndpointDeliveryContract.objects.filter(
+                    endpoint_id=event.endpoint_id
+                ).first()
+                if contract is not None:
+                    snapshot, _ = EventDeliverySnapshot.objects.get_or_create(
+                        event=event,
+                        defaults={
+                            "payload_format": contract.payload_format,
+                            "field_map": contract.field_map,
+                            "auth_mode": contract.auth_mode,
+                        },
+                    )
+            try:
+                body = (
+                    render_body(event, snapshot.payload_format, snapshot.field_map)
+                    if snapshot is not None else _event_body(event)
+                )
+                credential = ""
+                if snapshot and snapshot.auth_mode != "signed":
+                    credential = contract.get_credential() if contract is not None else ""
+                    if not credential:
+                        raise InvalidDeliveryContract("Destination authentication is missing.")
+            except (InvalidDeliveryContract, ValueError, UnicodeError):
+                _fail_without_delivery(event, "Destination delivery contract is invalid.")
+                return
             timestamp = str(int(time.time()))
             headers = {
                 "Content-Type": "application/json",
@@ -198,6 +228,10 @@ def deliver_event(self, event_id: str) -> None:
                     body,
                 ),
             }
+            if snapshot is not None and snapshot.auth_mode == "bearer":
+                headers["Authorization"] = f"Bearer {credential}"
+            elif snapshot is not None and snapshot.auth_mode == "api_key":
+                headers["X-Api-Key"] = credential
             endpoint_url = event.endpoint.url
             project_id = event.endpoint.project_id
             event.status = Event.Status.DELIVERING
