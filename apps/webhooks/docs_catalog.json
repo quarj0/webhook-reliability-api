@@ -725,6 +725,57 @@
         "reference": "ORDER-APP-123"
       },
       "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Inspect destination delivery format",
+      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "envelope",
+        "field_map": {},
+        "auth_mode": "signed",
+        "credential_configured": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PUT",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Configure destination delivery",
+      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature.",
+      "auth": "project",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential": "DESTINATION_TOKEN"
+      },
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential_configured": true
+      },
+      "status": 200
     }
   ]
 }
