@@ -1,6 +1,9 @@
 """Destination-specific delivery contracts: isolation, encryption, retries and formats."""
 
+import hashlib
+import hmac
 import json
+import time
 from unittest.mock import Mock, patch
 
 from celery.exceptions import Retry
@@ -8,7 +11,12 @@ from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
-from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
+from apps.ingress.models import (
+    EndpointDeliveryContract,
+    EventDeliverySnapshot,
+    EventRoute,
+    IncomingSource,
+)
 from apps.webhooks.models import APIKey, Account, Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 
@@ -204,6 +212,73 @@ class DestinationContractTests(APITestCase):
         )
         with self.assertRaises(InvalidDeliveryContract):
             render_body(event, "mapped", {"status": "payload.not.valid[0]"})
+
+    @patch("apps.ingress.views.deliver_event.delay")
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_one_verified_sender_can_deliver_to_different_application_contracts(
+        self, stream, validate, enqueue
+    ):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Shared sender", provider="custom",
+            routing="rules", signing_secret="shared-source-signing-secret",
+        )
+        EventRoute.objects.create(source=source, endpoint=self.endpoint)
+        EventRoute.objects.create(source=source, endpoint=self.marketlift)
+        self.client.put(
+            self.url(), {
+                "payload_format": "mapped",
+                "field_map": {
+                    "reference": "payload.data.reference",
+                    "event": "event.type",
+                },
+            }, format="json", **self.auth,
+        )
+        self.client.put(
+            self.url(self.marketlift), {"payload_format": "raw"},
+            format="json", **self.auth,
+        )
+        payload = {
+            "id": "sub-renewal-1", "type": "subscription.renewed",
+            "data": {"reference": "sub_123", "status": "active"},
+        }
+        body = json.dumps(payload, separators=(",", ":")).encode()
+        timestamp = str(int(time.time()))
+        signature = hmac.new(
+            source.get_signing_secret().encode(),
+            timestamp.encode() + b"." + body, hashlib.sha256,
+        ).hexdigest()
+        with self.captureOnCommitCallbacks(execute=True):
+            result = self.client.post(
+                f"/ingest/v1/{source.id}/", body, content_type="application/json",
+                HTTP_X_WEBHOOK_TIMESTAMP=timestamp,
+                HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
+            )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data["routed"], 2)
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertEqual(enqueue.call_count, 2)
+
+        def receiver(code):
+            response = Mock(status_code=code, headers={})
+            response.iter_bytes.return_value = [b"ok" if code == 200 else b"error"]
+            stream.return_value.__enter__.return_value = response
+
+        receiver(200)
+        event_a = Event.objects.get(endpoint=self.endpoint)
+        deliver_event.run(str(event_a.id))
+        vote_content = json.loads(stream.call_args.kwargs["content"])
+        self.assertEqual(vote_content, {
+            "reference": "sub_123", "event": "subscription.renewed",
+        })
+        receiver(400)
+        event_b = Event.objects.get(endpoint=self.marketlift)
+        deliver_event.run(str(event_b.id))
+        self.assertEqual(json.loads(stream.call_args.kwargs["content"]), payload)
+        event_a.refresh_from_db()
+        event_b.refresh_from_db()
+        self.assertEqual(event_a.status, Event.Status.DELIVERED)
+        self.assertEqual(event_b.status, Event.Status.FAILED)
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=False)
     def test_feature_off_hides_contract_api(self):
