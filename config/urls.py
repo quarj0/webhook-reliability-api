@@ -2,8 +2,8 @@ from django.contrib import admin
 from django.urls import include, path
 
 from apps.controlplane import dashboard
-from apps.ingress.views import IncomingWebhookView
 from apps.ingress.registration import RegisterReferenceView
+from apps.ingress.views import IncomingWebhookView
 
 from .docs import documentation
 from .health import health, operational_status, readiness
