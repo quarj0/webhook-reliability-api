@@ -125,6 +125,15 @@ def paystack_checkout(request, project_id):
         ProjectSubscription.Provider.MANUAL,
     ):
         return HttpResponseForbidden("Switch billing provider before checkout.")
+    if (
+        project.subscription.status == ProjectSubscription.Status.ACTIVE
+        and project.subscription.current_period_end
+        and project.subscription.current_period_end > timezone.now()
+        and project.subscription.plan_code != plan_code
+    ):
+        return HttpResponseForbidden(
+            "Plan changes are available at the end of the current prepaid period."
+        )
     reference = "whr_" + secrets.token_hex(16)
     record = BillingRecord.objects.create(
         subscription=project.subscription,
@@ -198,7 +207,17 @@ def paystack_webhook(request):
                 or record.currency != plan["currency"]
             ):
                 return HttpResponse(status=400)
-            subscription = record.subscription
+            subscription = ProjectSubscription.objects.select_for_update().get(
+                pk=record.subscription_id
+            )
+            if (
+                subscription.status == ProjectSubscription.Status.ACTIVE
+                and subscription.current_period_end
+                and subscription.current_period_end > timezone.now()
+                and subscription.plan_code != record.plan_code
+            ):
+                logger.error("Prepaid plan mismatch; review this charge for refund.")
+                return HttpResponse(status=409)
             subscription.provider = ProjectSubscription.Provider.DIRECT
             subscription.plan_code = record.plan_code
             subscription.status = ProjectSubscription.Status.ACTIVE
