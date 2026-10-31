@@ -3,6 +3,7 @@
 import hashlib
 import hmac
 import json
+import time
 from unittest.mock import patch
 
 from django.conf import settings
@@ -11,6 +12,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.controlplane.billing import _plan_catalog
+from apps.controlplane.mfa import _totp
 from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.controlplane.passwordless import verified_user
 from apps.webhooks.models import Project
@@ -98,8 +100,6 @@ class PricingAndMeteringTests(TestCase):
         user = verified_user(email="billing@example.com", workspace_name="Billing Test")
         project = Project.objects.get()
         self.client.force_login(user)
-        from apps.controlplane.mfa import _totp
-        import time
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         code = _totp(started.json()["secret"], int(time.time()) // 30)
         self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
@@ -136,9 +136,8 @@ class PricingAndMeteringTests(TestCase):
         subscription.current_period_end = timezone.now() - timezone.timedelta(days=1)
         subscription.save(update_fields=["plan_code", "current_period_end"])
         # The quota is capped at Free even if periodic expiration has not run.
-        from apps.webhooks.usage import EventQuotaExceeded
         from apps.webhooks.models import UsageMonthly
-        from apps.webhooks.usage import current_period_start
+        from apps.webhooks.usage import EventQuotaExceeded, current_period_start
 
         UsageMonthly.objects.create(
             project=project, period_start=current_period_start(),
