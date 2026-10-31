@@ -59,6 +59,9 @@ jobs:
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
         run: docker compose -f docker-compose.coolify.yml config --quiet
 
+      - name: Verify offline static asset collection
+        run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
+
       - name: Verify gevent runtime
         run: uv run python -c "import gevent; print(gevent.__version__)"
 
