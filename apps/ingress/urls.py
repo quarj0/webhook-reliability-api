@@ -5,6 +5,7 @@ from .registration import RegistrationKeyListCreateView, RegistrationKeyRevokeVi
 from .views import (
     BindingDetailView,
     BindingListCreateView,
+    EndpointDeliveryContractView,
     IngressStatsView,
     MessageDetailView,
     MessageListView,
@@ -17,6 +18,11 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "destinations/<uuid:id>/delivery/",
+        EndpointDeliveryContractView.as_view(),
+        name="destination-delivery-contract",
+    ),
     path(
         "reference-registration-keys/",
         RegistrationKeyListCreateView.as_view(),
