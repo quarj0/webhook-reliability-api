@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException
@@ -46,13 +47,14 @@ def consume_event_quota(project: Project) -> UsageMonthly:
     subscription = ProjectSubscription.objects.select_for_update().filter(
         project_id=project.pk
     ).first()
-    is_flex = bool(
-        subscription
-        and subscription.provider == ProjectSubscription.Provider.DIRECT
-        and subscription.plan_code == "flex"
-        and subscription.status == ProjectSubscription.Status.ACTIVE
+    is_direct = bool(
+        subscription and subscription.provider == ProjectSubscription.Provider.DIRECT
     )
+    is_flex = bool(is_direct and subscription.plan_code == "flex")
     if is_flex:
+        # A suspended/cancelled Flex subscription is never an unlimited plan.
+        if subscription.status != ProjectSubscription.Status.ACTIVE:
+            raise EventCreditsExhausted()
         metadata = dict(subscription.metadata or {})
         credits = int(metadata.get("flex_credits", 0))
         if credits <= 0:
@@ -63,6 +65,15 @@ def consume_event_quota(project: Project) -> UsageMonthly:
     )
 
     quota = None if is_flex else project.monthly_event_quota
+    if is_direct and subscription.plan_code != "flex":
+        if (
+            subscription.status != ProjectSubscription.Status.ACTIVE
+            or (
+                subscription.current_period_end
+                and subscription.current_period_end <= timezone.now()
+            )
+        ):
+            quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
     if quota is not None and usage.events_ingested >= quota:
         raise EventQuotaExceeded(quota)
     if is_flex:

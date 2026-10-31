@@ -363,10 +363,10 @@ def support(request):
                 topic = form.cleaned_data["topic"]
                 user_email = form.cleaned_data["email"]
                 body = (
-                    "Hookstride contact request\\n"
-                    f"Name: {form.cleaned_data['name']}\\n"
-                    f"Email: {user_email}\\n"
-                    f"Topic: {topic}\\n\\n"
+                    "Hookstride contact request\n"
+                    f"Name: {form.cleaned_data['name']}\n"
+                    f"Email: {user_email}\n"
+                    f"Topic: {topic}\n\n"
                     f"{form.cleaned_data['message']}"
                 )
                 try:

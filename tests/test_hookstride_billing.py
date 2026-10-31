@@ -11,7 +11,7 @@ from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from apps.controlplane.billing import _plan_catalog
-from apps.controlplane.models import BillingRecord
+from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.controlplane.passwordless import verified_user
 from apps.webhooks.models import Project
 from apps.webhooks.usage import EventCreditsExhausted, consume_event_quota
@@ -163,3 +163,32 @@ class PublicContactTests(SimpleTestCase):
         })
         self.assertEqual(response.status_code, 200)
         mail.assert_not_called()
+
+    def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
+        verified_user(email="suspended@example.com", workspace_name="Suspended")
+        project = Project.objects.get()
+        project.monthly_event_quota = None
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "flex"
+        subscription.status = ProjectSubscription.Status.CANCELLED
+        subscription.metadata = {"flex_credits": 100}
+        subscription.save(update_fields=["plan_code", "status", "metadata"])
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(project)
+
+    def test_expired_team_uses_free_quota_even_before_scheduler(self):
+        verified_user(email="expired@example.com", workspace_name="Expired")
+        project = Project.objects.get()
+        project.monthly_event_quota = 100000
+        project.save(update_fields=["monthly_event_quota"])
+        subscription = project.subscription
+        subscription.plan_code = "team"
+        subscription.current_period_end = timezone.now() - timezone.timedelta(days=1)
+        subscription.save(update_fields=["plan_code", "current_period_end"])
+        # The quota is capped at Free even if periodic expiration has not run.
+        from apps.webhooks.usage import EventQuotaExceeded
+        for _ in range(settings.CONTROL_DEFAULT_EVENT_QUOTA):
+            consume_event_quota(project)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(project)
