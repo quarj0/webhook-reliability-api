@@ -18,6 +18,7 @@
 <a href="{% url 'console' %}#destinations">↗ <span>Destinations</span></a>
 <a href="{% url 'console' %}#keys">⌘ <span>API keys</span></a>
 <a href="{% url 'docs' %}">▤ <span>Documentation</span></a>
+<a href="{% url 'console-mfa-setup' %}" {% if active_page == 'mfa' %}class="current"{% endif %}>◇ <span>Authenticator</span></a>
 <a href="{% url 'console-control-token' %}" {% if active_page == 'token' %}class="current"{% endif %}>◎ <span>Control token</span></a>
 {% if membership.role == 'owner' or membership.role == 'admin' %}
 <a href="{% url 'console-team' membership.account.id %}" {% if active_page == 'team' %}class="current"{% endif %}>♙ <span>Team</span></a>{% endif %}
