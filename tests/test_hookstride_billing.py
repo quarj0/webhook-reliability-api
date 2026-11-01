@@ -213,6 +213,81 @@ class PricingAndMeteringTests(TestCase):
             occurred_at=timezone.now(),
         )
 
+    def test_reference_lookup_locates_payment_in_another_owned_project(self):
+        original = self._setup_paid_checkout_user()
+        other = Project.objects.create(
+            account=original.account, name="Payments", slug="payments"
+        )
+        subscription = ProjectSubscription.objects.create(
+            project=other,
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="free",
+            status=ProjectSubscription.Status.ACTIVE,
+        )
+        reference = "whr_11111111111111111111111111111111"
+        payment = BillingRecord.objects.create(
+            subscription=subscription, provider=BillingRecord.Provider.DIRECT,
+            external_id=reference, plan_code="flex", amount_minor=3000,
+            currency="GHS", status=BillingRecord.Status.FAILED,
+            occurred_at=timezone.now(),
+        )
+        page = self.client.get(
+            f"/app/projects/{original.pk}/billing/", secure=True
+        )
+        self.assertContains(page, "Find a payment across your projects")
+        response = self.client.post(
+            f"/app/projects/{original.pk}/billing/find/",
+            {"reference": reference}, secure=True
+        )
+        self.assertRedirects(
+            response, f"/app/projects/{other.pk}/billing/",
+            fetch_redirect_response=False,
+        )
+        payment.refresh_from_db()
+        subscription.refresh_from_db()
+        self.assertEqual(payment.status, BillingRecord.Status.FAILED)
+        self.assertEqual(subscription.plan_code, "free")
+
+    def test_reference_lookup_cannot_reveal_unowned_payment(self):
+        original = self._setup_paid_checkout_user()
+        outsider = verified_user(
+            email="outside@example.com", workspace_name="Another account"
+        )
+        external_project = Project.objects.get(account__memberships__user=outsider)
+        reference = "whr_22222222222222222222222222222222"
+        BillingRecord.objects.create(
+            subscription=external_project.subscription,
+            provider=BillingRecord.Provider.DIRECT, external_id=reference,
+            plan_code="flex", amount_minor=3000, currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED,
+            occurred_at=timezone.now(),
+        )
+        response = self.client.post(
+            f"/app/projects/{original.pk}/billing/find/",
+            {"reference": reference}, secure=True
+        )
+        self.assertRedirects(
+            response, f"/app/projects/{original.pk}/billing/",
+            fetch_redirect_response=False,
+        )
+        page = self.client.get(
+            f"/app/projects/{original.pk}/billing/", secure=True
+        )
+        self.assertNotContains(page, "Another account")
+        self.assertNotContains(page, reference)
+
+    def test_reference_lookup_rejects_incomplete_reference(self):
+        project = self._setup_paid_checkout_user()
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/find/",
+            {"reference": "whr_ecad"}, secure=True
+        )
+        self.assertRedirects(
+            response, f"/app/projects/{project.pk}/billing/",
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
     def test_failed_local_checkout_can_reconcile_successful_payment(self, verify):
