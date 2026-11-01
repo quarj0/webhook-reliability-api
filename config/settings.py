@@ -98,6 +98,9 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.webhooks",
     "apps.controlplane",
+    "apps.security",
+    "apps.workspaces",
+    "apps.billing",
     "apps.ingress",
 ]
 
