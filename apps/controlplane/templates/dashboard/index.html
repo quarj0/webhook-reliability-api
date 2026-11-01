@@ -22,7 +22,7 @@
       <header class="console-topbar"><div><span class="topbar-eyebrow">YOUR WORKSPACE</span><strong>{{ project.name }}</strong></div><div class="topbar-links"><a href="{% url 'docs' %}">API docs ↗</a><form method="post" action="{% url 'console-logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form></div></header>
       <main id="main" class="console-main">
         <section id="overview" class="console-hero">
-          <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Set up once, then send webhooks from your application with one API request.</p></div>
+          <div><span class="hero-eyebrow">DEVELOPER DASHBOARD</span><h1>Make every event count<span>.</span></h1><p>Send events from any application—booking confirmations, message notifications, task updates, device alerts and more. Hookstride reliably delivers webhooks to your backend services.</p></div>
           <div class="hero-side"><span class="pill"><i></i> {{ project.name }} project</span>{% if projects|length > 1 %}<form method="get" action="{% url 'console' %}"><label for="project-select">Switch project</label><select id="project-select" name="project" onchange="this.form.submit()">{% for item in projects %}<option value="{{ item.id }}"{% if item.id == project.id %} selected{% endif %}>{{ item.account.name }} · {{ item.name }}</option>{% endfor %}</select></form>{% endif %}
           {% if can_manage_projects %}
           <details class="project-create"><summary>+ New project</summary>
@@ -42,7 +42,7 @@
 
         <section class="setup-section">
           <div class="section-line"><div><span class="kicker">GET STARTED</span><h2>Three steps to your first webhook</h2></div><span class="muted">Requires a receiving URL</span></div>
-          <p class="setup-explainer"><strong>New to webhooks?</strong> Hookstride takes an event from your backend and delivers it to another service's POST endpoint. Your destination is a receiving URL, not your website's homepage. <a href="{% url 'how-it-works' %}">What is Hookstride and why use it? →</a> <a href="{% url 'docs' %}#receive-webhooks">How to create a receiver →</a></p>
+          <p class="setup-explainer"><strong>New to webhooks?</strong> Hookstride takes an event from your backend and delivers it to another service's POST endpoint. Your destination is a receiving URL, not your website's homepage. <a href="{% url 'how-it-works' %}">What is Hookstride and why use it? →</a> <a href="{% url 'docs' %}#receive-webhooks">How to create a receiver →</a> <a href="{% url 'docs' %}#event-use-cases">Use cases for different applications →</a></p>
           <div class="setup-grid">
             <a href="#destinations" class="setup-step"><span class="step-index">01</span><div class="step-state">{% if ready_endpoints %}<span class="done-icon">✓</span> Added{% else %}<span class="todo-icon">→</span> Start here{% endif %}</div><h3>Add a destination</h3><p>Enter a public URL that accepts signed HTTP POST requests.</p><span class="step-link">{% if ready_endpoints %}Manage destinations{% else %}Add your URL{% endif %} ↗</span></a>
             <a href="#keys" class="setup-step"><span class="step-index">02</span><div class="step-state">{% if active_keys %}<span class="done-icon">✓</span> Ready{% else %}<span class="todo-icon">→</span> Next step{% endif %}</div><h3>Get your API key</h3><p>Your app uses this key to send events.</p><span class="step-link">{% if active_keys %}Manage keys{% else %}Generate a key{% endif %} ↗</span></a>
@@ -303,7 +303,7 @@
         {% endif %}
 
         <section class="integration-card" id="integration">
-          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Copy this request into your terminal or integrate it into your backend.</p></div>{% if can_send_test and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
+          <div class="integration-head"><div><span class="kicker">STEP 03</span><h2>Send your first event</h2><p>Try a booking confirmation, then adapt the event type and payload to your own application. Hookstride delivers your event; the receiver runs your business logic.</p></div>{% if can_send_test and sample_endpoint %}<form method="post" action="{% url 'console-send-test' %}">{% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}"><input type="hidden" name="endpoint_id" value="{{ sample_endpoint.id }}"><button class="test-button" type="submit">Send test event ↗</button></form>{% endif %}</div>
           {% if command %}
           <div class="example-window"><div class="code-topline"><span><i></i><i></i><i></i> TERMINAL / CURL</span><button type="button" class="copy-code" data-copy="integration-code">Copy code</button></div><pre id="integration-code"><code>{{ command }}</code></pre></div>
           <p class="code-caption">Set <code>API_KEY</code> to the key you created in step two. The endpoint ID is already included.</p>
