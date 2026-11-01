@@ -49,6 +49,8 @@ urlpatterns = [
          name="console-destination-delivery"),
     path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
     path("app/sources/create/", dashboard.create_incoming_source, name="console-source-create"),
+    path("app/sources/secret/", dashboard.configure_incoming_source_secret,
+         name="console-source-secret"),
     path("app/routes/create/", dashboard.create_incoming_route, name="console-route-create"),
     path("app/bindings/create/", dashboard.create_incoming_binding, name="console-binding-create"),
     path(
