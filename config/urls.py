@@ -68,6 +68,8 @@ urlpatterns = [
          name="console-billing"),
     path("app/projects/<uuid:project_id>/billing/checkout/", billing.paystack_checkout,
          name="console-billing-checkout"),
+    path("app/projects/<uuid:project_id>/billing/verify/", billing.paystack_verify_payment,
+         name="console-billing-verify"),
     path("billing/webhooks/paystack/", billing.paystack_webhook,
          name="billing-paystack-webhook"),
     path("admin/", admin.site.urls),
