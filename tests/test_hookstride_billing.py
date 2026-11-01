@@ -140,7 +140,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(BillingRecord.objects.count(), 0)
         self.assertContains(
             self.client.get(url, secure=True),
-            "payment integration has not been configured",
+            "payment integration is not configured",
         )
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_fake")
@@ -159,7 +159,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertContains(
             self.client.get(url, secure=True),
-            "couldn't start the Paystack checkout",
+            "Paystack checkout. No paid plan was activated",
         )
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_fake")
