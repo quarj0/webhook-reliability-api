@@ -33,8 +33,12 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "device.alert")
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertContains(response, "Stripe webhook signing secret")
-        self.assertIn("PayPal is not a native Hookstride incoming source yet", _visible_text(response))
-        self.assertIn("Didit is not a native Hookstride incoming source yet", _visible_text(response))
+        self.assertIn(
+            "PayPal is not a native Hookstride incoming source yet", _visible_text(response)
+        )
+        self.assertIn(
+            "Didit is not a native Hookstride incoming source yet", _visible_text(response)
+        )
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
         self.assertContains(response, "Build the destination that gets the webhook")
@@ -121,8 +125,8 @@ class DocumentationTests(SimpleTestCase):
 
     def test_documentation_templates_do_not_leak_unrendered_variables(self):
         content = self.client.get("/docs/").content.decode("utf-8")
-        self.assertNotRegex(content, r"\\{\\{\\s*endpoint\\.(?:method|title)\\s*\\}\\}")
-        self.assertNotRegex(content, r"\\{\\{\\s*api_version\\s*\\}\\}")
+        self.assertNotRegex(content, r"\{\{\s*endpoint\.(?:method|title)\s*\}\}")
+        self.assertNotRegex(content, r"\{\{\s*api_version\s*\}\}")
         self.assertIn("v1", content)
 
     def test_docs_support_head_but_not_post(self):
