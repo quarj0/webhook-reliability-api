@@ -62,7 +62,56 @@
             </form>
             {% endif %}
             <div class="item-list">{% for endpoint in endpoints %}
-              <div class="list-item"><div class="item-icon">↗</div><div class="item-main"><strong>{{ endpoint.name }}</strong><span title="{{ endpoint.url }}">{{ endpoint.url }}</span><small>ID: <code>{{ endpoint.id }}</code></small></div><span class="state {% if endpoint.is_active %}state-active{% else %}state-muted{% endif %}">{% if endpoint.is_active %}Active{% else %}Paused{% endif %}</span></div>
+              <div class="list-item destination-item">
+                <div class="item-icon">↗</div>
+                <div class="item-main">
+                  <strong>{{ endpoint.name }}</strong>
+                  <span title="{{ endpoint.url }}">{{ endpoint.url }}</span>
+                  <small>Destination ID: <code>{{ endpoint.id }}</code></small>
+                </div>
+                <span class="state {% if endpoint.is_active %}state-active{% else %}state-muted{% endif %}">{% if endpoint.is_active %}Active{% else %}Paused{% endif %}</span>
+              </div>
+              <details class="routing-advanced destination-management">
+                <summary>Manage {{ endpoint.name }} · edit, test, {% if endpoint.is_active %}pause{% else %}enable{% endif %}, delete</summary>
+                <p>The destination ID identifies this receiver within the current project. Use an API key issued for the same project when sending an event.</p>
+                {% if can_write %}
+                <form method="post" action="{% url 'console-update-endpoint' %}" class="card-form destination-edit-form">
+                  {% csrf_token %}
+                  <input type="hidden" name="project_id" value="{{ project.id }}">
+                  <input type="hidden" name="endpoint_id" value="{{ endpoint.id }}">
+                  <label><span>Destination name</span><input name="name" value="{{ endpoint.name }}" maxlength="120" required></label>
+                  <label><span>Receiving URL</span><input name="url" type="url" value="{{ endpoint.url }}" maxlength="500" required></label>
+                  <button class="action-button" type="submit">Save changes <span aria-hidden="true">→</span></button>
+                </form>
+                {% endif %}
+                <div class="destination-actions">
+                  {% if can_send_test and endpoint.is_active %}
+                  <form method="post" action="{% url 'console-send-test' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="endpoint_id" value="{{ endpoint.id }}">
+                    <button type="submit" class="copy-btn">Send test event ↗</button>
+                  </form>
+                  {% endif %}
+                  {% if can_write %}
+                  <form method="post" action="{% url 'console-endpoint-status' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="endpoint_id" value="{{ endpoint.id }}">
+                    <input type="hidden" name="state" value="{% if endpoint.is_active %}paused{% else %}active{% endif %}">
+                    <button type="submit" class="copy-btn">{% if endpoint.is_active %}Pause destination{% else %}Enable destination{% endif %}</button>
+                  </form>
+                  <form method="post" action="{% url 'console-delete-endpoint' %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="project_id" value="{{ project.id }}">
+                    <input type="hidden" name="endpoint_id" value="{{ endpoint.id }}">
+                    <button type="submit" class="copy-btn key-delete"
+                      data-confirm="Delete this unused destination? Destinations with event or routing history cannot be deleted.">Delete destination</button>
+                  </form>
+                  {% endif %}
+                </div>
+                <p class="key-policy-note">Test sends a real signed <code>webhook.test</code> event and counts toward usage. Review its delivery status in Activity. Paused destinations cannot receive new events. Deletion is blocked when event or routing history must be retained.</p>
+              </details>
               {% if ingress_enabled %}
               <details class="routing-advanced destination-settings">
                 <summary>Delivery format &amp; authentication · {% if endpoint.ui_delivery_contract %}{{ endpoint.ui_delivery_contract.get_payload_format_display }}{% else %}Standard webhook{% endif %}</summary>
