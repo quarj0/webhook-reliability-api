@@ -15,6 +15,10 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Every event.")
         self.assertContains(response, "Integrate in three steps")
         self.assertContains(response, "One API key for your app")
+        self.assertContains(response, "Which keys go where?")
+        self.assertContains(response, "Stripe webhook signing secret")
+        self.assertContains(response, "PayPal is not a native Hookstride incoming source yet")
+        self.assertContains(response, "Didit is not a native Hookstride incoming source yet")
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
         self.assertContains(response, "Build the destination that gets the webhook")
@@ -46,7 +50,11 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "What is Hookstride?")
         self.assertContains(response, "Why use it?")
-        self.assertContains(response, "A ticket purchase, step by step")
+        self.assertContains(response, "Where do Stripe, Paystack, PayPal and Didit keys go?")
+        self.assertContains(response, "ABC Store verifies a Stripe payment")
+        self.assertContains(response, "shop.example")
+        self.assertNotContains(response, "VoteEasy")
+        self.assertContains(response, "A Stripe-powered purchase, step by step")
         self.assertContains(response, "not</strong> your homepage")
         self.assertContains(response, "/docs/#receive-webhooks")
         self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
@@ -59,6 +67,21 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, 'envelope.id !== eventId')
         self.assertContains(response, "$envelope['id'] !== $eventId")
         self.assertContains(response, "deduplicate by the verified JSON ID")
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=False)
+    def test_provider_guide_does_not_advertise_disabled_connections(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, "disabled in this deployment")
+        self.assertNotContains(response, "Save secret &amp; activate")
+        self.assertNotContains(response, "voteeasy.net")
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_provider_guide_explains_two_stage_stripe_setup(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, "create the incoming source with the signing secret blank")
+        self.assertContains(response, "Save secret &amp; activate")
+        self.assertContains(response, "whsec_")
+        self.assertContains(response, "high-trust integration")
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)
