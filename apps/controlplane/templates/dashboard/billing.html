@@ -19,7 +19,10 @@ Monthly event quotas reset on the first day of each calendar month.</p>
 </section>
 <section class="workspace-card">
 <div class="workspace-card-head"><div><h2>Choose your plan</h2>
-<p>All prices in Ghanaian cedis (GHS). Paystack checkout is secure and prepaid.</p></div></div>
+<p>All prices in Ghanaian cedis (GHS). Payments are prepaid and processed by Paystack.</p></div></div>
+{% if not checkout_ready %}
+<p class="workspace-note" role="status">Paid checkout is temporarily unavailable because the payment integration is not configured. You can continue using the Free plan. <a href="{% url 'contact' %}?topic=billing#send-message">Contact support →</a></p>
+{% endif %}
 <div class="workspace-plan-grid">
 <article class="workspace-plan">
 <span class="kicker">DEVELOPER</span><h3>Free</h3><strong>GHS 0</strong>
@@ -40,10 +43,12 @@ Monthly event quotas reset on the first day of each calendar month.</p>
 {% if project.subscription.plan_code == "flex" and code != "flex" and flex_credits %}
 <p class="workspace-muted">Use remaining Flex credits before switching.</p>
 {% else %}
+{% if checkout_ready %}
 <form method="post" action="{% url 'console-billing-checkout' project.id %}">
 {% csrf_token %}<input type="hidden" name="plan_code" value="{{ code }}">
 <button type="submit" class="workspace-button" data-confirm="Continue to Paystack for this prepaid purchase?">
 {% if details.billing_kind == "credits" %}Buy 10,000 credits{% else %}Choose Team{% endif %} →</button></form>
+{% else %}<span class="workspace-muted">Checkout temporarily unavailable</span>{% endif %}
 {% endif %}
 </article>
 {% endfor %}
