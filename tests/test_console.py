@@ -180,6 +180,9 @@ class ConsoleOnboardingTests(TestCase):
 
         self.register()
         selected = Project.objects.get()
+        # Registration redirects to the console; visit it once to establish
+        # the initial session selection before testing rejected overrides.
+        self.assertEqual(self.client.get(reverse("console")).status_code, 200)
         second = verified_user(
             email="outsider@example.com", workspace_name="Other workspace"
         )
