@@ -162,22 +162,43 @@ def _projects(user):
     )
 
 
+# The active workspace project belongs to this browser session, not to a global
+# account preference. Always revalidate membership before using a remembered ID.
+SELECTED_PROJECT_SESSION_KEY = "console_selected_project_id"
+
+
 def _select_project(request):
     projects = _projects(request.user)
-    project_id = request.POST.get("project_id") or request.GET.get("project")
-    if project_id:
+    explicit_id = request.POST.get("project_id") or request.GET.get("project")
+    selected_id = explicit_id or request.session.get(SELECTED_PROJECT_SESSION_KEY)
+    project = None
+    if selected_id:
         try:
-            project_id = uuid.UUID(project_id)
+            project_uuid = uuid.UUID(str(selected_id))
         except (ValueError, AttributeError, TypeError) as exc:
-            raise Http404("Project not found.") from exc
-        project = projects.filter(pk=project_id).first()
-    else:
+            if explicit_id:
+                raise Http404("Project not found.") from exc
+        else:
+            project = projects.filter(pk=project_uuid).first()
+            if project is None and explicit_id:
+                # Explicit cross-workspace requests must never silently switch
+                # to a different project or expose its data.
+                raise Http404("Project not found.")
+
+    # A remembered project may have been removed, deactivated or revoked.
+    # Fall back only for stale session state, never an explicit project ID.
+    if project is None:
         project = projects.first()
     if project is None:
+        request.session.pop(SELECTED_PROJECT_SESSION_KEY, None)
         raise Http404("Project not found.")
+
     membership = get_object_or_404(
         AccountMembership, account=project.account, user=request.user, is_active=True
     )
+    current_id = str(project.pk)
+    if request.session.get(SELECTED_PROJECT_SESSION_KEY) != current_id:
+        request.session[SELECTED_PROJECT_SESSION_KEY] = current_id
     return project, membership, projects
 
 
