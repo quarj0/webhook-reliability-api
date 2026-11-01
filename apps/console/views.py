@@ -1,15 +1,17 @@
 """Backwards-compatible console imports; implementations are grouped by feature."""
 
 from apps.console.auth import (
+    SignInForm,
+    SignUpForm,
     _auth_limited,
     _login_page,
     sign_in,
     sign_out,
     sign_up,
-    SignInForm,
-    SignUpForm,
 )
 from apps.console.common import (
+    KEY_EXPIRY_DAYS,
+    SELECTED_PROJECT_SESSION_KEY,
     _console_action,
     _incoming_uuid,
     _key_audit,
@@ -19,8 +21,6 @@ from apps.console.common import (
     _render_console,
     _select_project,
     console,
-    KEY_EXPIRY_DAYS,
-    SELECTED_PROJECT_SESSION_KEY,
 )
 from apps.console.destinations import (
     configure_destination_delivery,
