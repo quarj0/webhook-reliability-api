@@ -60,7 +60,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Integrating payments or identity providers?")
         self.assertContains(response, "booking platform confirms a reservation")
         self.assertContains(response, "reservations.example")
-        self.assertContains(response, "Messaging &amp; notifications")
+        self.assertContains(response, "Chat notification triggers")
         self.assertContains(response, "message.created")
         self.assertContains(response, "When to use webhooks—and when to use WebSockets.")
         self.assertContains(response, "Hookstride does not guarantee immediate delivery")
