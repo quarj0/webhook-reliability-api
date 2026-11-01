@@ -136,7 +136,7 @@ class PricingAndMeteringTests(TestCase):
         response = self.client.post(
             url + "checkout/", {"plan_code": "team"}, secure=True
         )
-        self.assertRedirects(response, url)
+        self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(BillingRecord.objects.count(), 0)
         self.assertContains(
             self.client.get(url, secure=True),
@@ -152,7 +152,7 @@ class PricingAndMeteringTests(TestCase):
         response = self.client.post(
             url + "checkout/", {"plan_code": "flex"}, secure=True
         )
-        self.assertRedirects(response, url)
+        self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(
             BillingRecord.objects.get().status,
             BillingRecord.Status.FAILED,
