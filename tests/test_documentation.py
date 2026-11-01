@@ -100,6 +100,12 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Save secret &amp; activate")
         self.assertContains(response, "whsec_")
         self.assertContains(response, "high-trust integration")
+        self.assertContains(response, "Create an HTTPS destination")
+        self.assertContains(response, "/api/v1/endpoints/")
+        self.assertContains(response, "/api/v1/routes/")
+        self.assertContains(response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"')
+        self.assertContains(response, "routed: 0")
+        self.assertContains(response, "Activate only after the destination, route and signing secret")
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)
