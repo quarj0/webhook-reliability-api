@@ -591,12 +591,19 @@ def create_incoming_source(request):
             return _render_console(
                 request, project, membership, projects, error="Invalid source settings."
             )
-        if provider not in {IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE} and not secret:
+        if (
+            provider not in {IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE}
+            and not secret
+        ):
             return _render_console(
                 request, project, membership, projects,
                 error="Enter the signing secret from the provider."
             )
-        if provider == IncomingSource.Provider.STRIPE and secret and not secret.startswith("whsec_"):
+        if (
+            provider == IncomingSource.Provider.STRIPE
+            and secret
+            and not secret.startswith("whsec_")
+        ):
             return _render_console(
                 request, project, membership, projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
