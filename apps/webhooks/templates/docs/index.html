@@ -134,6 +134,7 @@
             {% else %}
               <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong> section and provider signing-secret field are therefore unavailable. Continue using the standard outgoing API, or maintain a verified provider webhook receiver in your application. This feature requires production security and network-egress review before enabling it.</p>
             {% endif %}
+            {% if ingress_enabled %}
             <details class="guide-framework"><summary>Prefer the API? Two-step Stripe source configuration</summary>
               <p>Use a project API key for each request. First create the inactive source and copy <code>ingest_url</code> from its response. Register that URL in Stripe to obtain the <code>whsec_...</code> signing secret, then set the secret and activate the source.</p>
               <pre class="guide-code"><code># 1. Reserve an inactive Stripe source and receive its ingest_url
@@ -156,6 +157,7 @@ curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
   -d '{"is_active":true}'</code></pre>
               <p class="muted-caption">The HTTP API can register the source and update its secret; the dashboard also offers a single “Save secret &amp; activate” control. The source will not receive provider events until activated.</p>
             </details>
+            {% endif %}
             <div class="guide-grid">
               <div class="info-card"><span class="kicker">STRIPE</span><h3>Use the <code>whsec_...</code> secret</h3><p>Create the Hookstride Stripe source with the signing-secret field blank; it stays inactive. Register its generated URL as a Stripe event destination, choose events, then reveal the <code>whsec_...</code> signing secret in Stripe and return to Hookstride to save it and activate the source. <strong>Never enter your Stripe <code>sk_...</code> API key in this field.</strong></p></div>
               <div class="info-card"><span class="kicker">PAYSTACK</span><h3>Understand the access required</h3><p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source must use that same credential to verify requests. This grants a third-party service sensitive payment API access if compromised, so do not enable this workflow casually. Paste the generated source URL into Paystack's webhook URL settings only after security review.</p></div>
