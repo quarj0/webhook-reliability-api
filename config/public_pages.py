@@ -355,7 +355,7 @@ def support(request):
         if form.cleaned_data["website"]:
             # Silent success for bots using the hidden honeypot field.
             context["contact_sent"] = True
-            return render(request, "site/page.html", context)
+            return render(request, "site/contact.html", context)
         recipient = context["support_email"]
         if not recipient or not settings.RESEND_API_KEY or not settings.AUTH_EMAIL_FROM:
             form.add_error(None, "Support is temporarily unavailable. Please retry later.")
@@ -382,4 +382,4 @@ def support(request):
                 else:
                     context["contact_sent"] = True
                     context["form"] = ContactForm()
-    return render(request, "site/page.html", context)
+    return render(request, "site/contact.html", context)
