@@ -48,6 +48,7 @@ from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializ
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
+
 @never_cache
 @login_required(login_url="console-login")
 @require_POST

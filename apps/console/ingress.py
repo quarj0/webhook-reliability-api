@@ -47,6 +47,7 @@ from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializ
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
+
 @never_cache
 @sensitive_post_parameters("signing_secret")
 @login_required(login_url="console-login")
