@@ -119,6 +119,13 @@ def _paystack(path, *, payload=None):
 @require_GET
 def billing_page(request, project_id):
     project = _project_for_owner(request.user, project_id)
+    # The billing URL identifies the active project explicitly. Keep the
+    # dashboard session in sync when navigating here from a bookmarked link.
+    from .dashboard import SELECTED_PROJECT_SESSION_KEY
+
+    if request.session.get(SELECTED_PROJECT_SESSION_KEY) != str(project.pk):
+        request.session[SELECTED_PROJECT_SESSION_KEY] = str(project.pk)
+
     # Paystack redirects with ?reference=... after checkout. Do not trust this
     # redirect as proof of payment: confirm the transaction server-to-server.
     callback_reference = request.GET.get("reference") or request.GET.get("trxref")
@@ -126,7 +133,7 @@ def billing_page(request, project_id):
         _verify_project_payment(request, project, callback_reference)
         return redirect("console-billing", project_id=project.pk)
     records = BillingRecord.objects.filter(
-        subscription=project.subscription
+        subscription__project=project
     ).order_by("-created_at")[:30]
     from apps.webhooks.usage import get_current_usage
 
@@ -144,6 +151,9 @@ def billing_page(request, project_id):
         "records": records,
         "active_page": "billing",
         "checkout_ready": bool(settings.PAYSTACK_SECRET_KEY.strip()),
+        "billing_projects": Project.objects.filter(
+            account=project.account, is_active=True
+        ).order_by("name"),
     })
 
 
