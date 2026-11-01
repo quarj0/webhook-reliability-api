@@ -1,0 +1,93 @@
+"""Public passwordless Control API; no password-based account endpoints."""
+
+from django.core.exceptions import ImproperlyConfigured
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.security.mfa import has_mfa
+from apps.controlplane.models import AccountMembership
+from .passwordless import consume_code, issue_code, require_secure_transport, verified_user
+from apps.controlplane.serializers import (
+    AuthTokenResponseSerializer,
+    EmailCodeStartResponseSerializer,
+    EmailCodeStartSerializer,
+    EmailCodeVerifySerializer,
+)
+from apps.controlplane.views import _auth_payload, _issue_control_token
+
+
+class EmailCodeStartView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    serializer_class = EmailCodeStartSerializer
+    throttle_scope = "control_auth"
+
+    @extend_schema(
+        request=EmailCodeStartSerializer,
+        responses={
+            200: EmailCodeStartResponseSerializer,
+            400: OpenApiTypes.OBJECT,
+            503: OpenApiTypes.OBJECT,
+        },
+        description="Send a short-lived, single-use email verification code.",
+    )
+    def post(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            challenge = issue_code(
+                email=serializer.validated_data["email"],
+                workspace_name=serializer.validated_data.get("workspace_name", ""),
+                request=request._request,
+            )
+        except ImproperlyConfigured:
+            return Response(
+                {"detail": "Email verification is not configured."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"challenge": str(challenge.pk), "expires_in": 600})
+
+
+class EmailCodeVerifyView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    serializer_class = EmailCodeVerifySerializer
+    throttle_scope = "control_auth"
+
+    @extend_schema(
+        request=EmailCodeVerifySerializer,
+        responses={
+            200: AuthTokenResponseSerializer,
+            400: OpenApiTypes.OBJECT,
+            403: OpenApiTypes.OBJECT,
+        },
+        description=(
+            "Verify a one-time email code. Owners/admins must finish "
+            "MFA in the secure browser dashboard before receiving API tokens."
+        ),
+    )
+    def post(self, request):
+        serializer = self.serializer_class(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        require_secure_transport(request._request)
+        challenge = consume_code(
+            challenge_id=serializer.validated_data["challenge"],
+            code=serializer.validated_data["code"].upper(),
+        )
+        user = verified_user(email=challenge.email, workspace_name=challenge.workspace_name)
+        # Never bypass privileged MFA by issuing a long-lived API token from
+        # proof of email alone. Privileged members must enroll/verify in browser.
+        if has_mfa(user) or AccountMembership.objects.filter(
+            user=user, is_active=True,
+            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+        ).exists():
+            return Response(
+                {"detail": "Complete MFA through the secure dashboard."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        token, raw = _issue_control_token(user)
+        return Response(_auth_payload(user, token, raw))
