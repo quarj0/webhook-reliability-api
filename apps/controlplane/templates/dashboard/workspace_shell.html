@@ -10,10 +10,11 @@
 <div class="console-shell">
 <aside class="console-sidebar">
 <a class="console-brand" href="{% url 'console' %}" aria-label="Hookstride dashboard"><span class="auth-mark">W<span>.</span></span><strong>HOOKSTRIDE <small>WORKSPACE</small></strong></a>
+<button class="console-mobile-menu" type="button" aria-controls="workspace-navigation" aria-expanded="false" aria-label="Open workspace menu"><span aria-hidden="true">☰</span><span class="mobile-menu-text">Menu</span></button>
 <span class="side-label">WORKSPACE</span>
 <div class="sidebar-workspace"><span class="workspace-avatar">{% if project %}{{ project.account.name|slice:":1"|upper }}{% else %}H{% endif %}</span>
 <span>{% if project %}{{ project.account.name }}<small>{{ project.name }}</small>{% else %}Hookstride<small>Developer console</small>{% endif %}</span></div>
-<nav class="console-nav" aria-label="Workspace navigation">
+<nav class="console-nav" aria-label="Workspace navigation" id="workspace-navigation">
 <a href="{% url 'console' %}">⌂ <span>Overview</span></a>
 <a href="{% url 'console' %}#destinations">↗ <span>Destinations</span></a>
 <a href="{% url 'console' %}#keys">⌘ <span>API keys</span></a>
