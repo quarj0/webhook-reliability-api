@@ -14,9 +14,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from rest_framework.exceptions import ValidationError
 
+from apps.controlplane.models import AccountMembership, OAuthIdentity
 from apps.security.google_oidc import finish_google, start_google
 from apps.security.mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
-from apps.controlplane.models import AccountMembership, OAuthIdentity
 from apps.security.passwordless import (
     accept_invitation,
     consume_code,
@@ -25,6 +25,7 @@ from apps.security.passwordless import (
     require_secure_transport,
     verified_user,
 )
+
 
 logger = logging.getLogger(__name__)
 

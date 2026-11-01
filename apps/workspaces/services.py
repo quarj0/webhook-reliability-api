@@ -8,9 +8,8 @@ from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
-from apps.webhooks.models import Account, Project
-
 from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.webhooks.models import Account, Project
 
 
 @transaction.atomic
