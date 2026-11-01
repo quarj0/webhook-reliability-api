@@ -135,7 +135,7 @@ Celery Beat
       +--> periodically re-enqueues due events and stale delivery leases
 ```
 
-Delivery is intentionally **at least once**. Receivers should deduplicate with `X-Webhook-Id`.
+Delivery is intentionally **at least once**. Receivers must verify the HMAC over the raw body, confirm the signed JSON envelope's `id` matches `X-Webhook-Id`, and deduplicate using the **verified envelope ID** (not an unsigned header alone).
 
 ## Local setup
 
