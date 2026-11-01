@@ -17,8 +17,6 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
-from apps.webhooks.models import Account, Project
-
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
@@ -26,6 +24,7 @@ from apps.controlplane.models import (
     WorkspaceAuditEvent,
     WorkspaceInvitation,
 )
+from apps.webhooks.models import Account, Project
 
 logger = logging.getLogger(__name__)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"

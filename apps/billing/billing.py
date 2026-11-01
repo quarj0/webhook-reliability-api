@@ -26,11 +26,14 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from apps.webhooks.models import Project
-
-from apps.security.mfa import has_mfa
-from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 from apps.accounts.passwordless import require_secure_transport
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    ProjectSubscription,
+)
+from apps.security.mfa import has_mfa
+from apps.webhooks.models import Project
 
 logger = logging.getLogger(__name__)
 

@@ -8,9 +8,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.security.mfa import has_mfa
 from apps.controlplane.models import AccountMembership
-from .passwordless import consume_code, issue_code, require_secure_transport, verified_user
 from apps.controlplane.serializers import (
     AuthTokenResponseSerializer,
     EmailCodeStartResponseSerializer,
@@ -18,7 +16,14 @@ from apps.controlplane.serializers import (
     EmailCodeVerifySerializer,
 )
 from apps.controlplane.views import _auth_payload, _issue_control_token
+from apps.security.mfa import has_mfa
 
+from .passwordless import (
+    consume_code,
+    issue_code,
+    require_secure_transport,
+    verified_user,
+)
 
 class EmailCodeStartView(APIView):
     authentication_classes = []
