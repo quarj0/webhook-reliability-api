@@ -113,6 +113,7 @@ class PricingAndMeteringTests(TestCase):
 
 
 
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     def test_billing_history_has_accessible_mobile_labels(self):
         from django.contrib.staticfiles import finders
 
