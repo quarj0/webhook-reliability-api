@@ -1,6 +1,7 @@
-"""Compatibility alias for the accounts application."""
+"""Compatibility alias to the modular accounts application."""
 
 import sys as _sys
+
 from apps.accounts import auth_views as _implementation
 
 _sys.modules[__name__] = _implementation
