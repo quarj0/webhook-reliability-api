@@ -221,6 +221,55 @@ class ConsoleOnboardingTests(TestCase):
         deliver.assert_called_once_with(str(event.id))
         self.assertContains(self.client.get(reverse("console")), "webhook.test")
 
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_destination_management_edit_pause_ping_and_delete(self, validate_url):
+        self.register()
+        project = Project.objects.get()
+        endpoint = Endpoint.objects.create(
+            project=project, name="Initial", url="https://receiver.example/old"
+        )
+        action = reverse("console-manage-endpoint")
+        base = {"project_id": str(project.id), "endpoint_id": str(endpoint.id)}
+        response = self.client.post(
+            action,
+            {**base, "operation": "update", "name": "Updated",
+             "url": "https://receiver.example/new"},
+        )
+        self.assertEqual(response.status_code, 302)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.name, "Updated")
+        self.assertEqual(endpoint.url, "https://receiver.example/new")
+        response = self.client.post(action, {**base, "operation": "disable"})
+        self.assertEqual(response.status_code, 302)
+        endpoint.refresh_from_db()
+        self.assertFalse(endpoint.is_active)
+        blocked = self.client.post(action, {**base, "operation": "ping"})
+        self.assertEqual(blocked.status_code, 200)
+        self.assertEqual(Event.objects.count(), 0)
+        response = self.client.post(action, {**base, "operation": "enable"})
+        self.assertEqual(response.status_code, 302)
+        with (
+            patch("apps.controlplane.dashboard.deliver_event.delay") as deliver,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.post(action, {**base, "operation": "ping"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Event.objects.count(), 1)
+        deliver.assert_called_once()
+        response = self.client.post(action, {**base, "operation": "delete"})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(Endpoint.objects.filter(pk=endpoint.pk).exists())
+        self.assertIn("Pause it instead", response.content.decode())
+        unused = Endpoint.objects.create(
+            project=project, name="Unused", url="https://receiver.example/unused"
+        )
+        response = self.client.post(
+            action, {"project_id": str(project.id),
+                     "endpoint_id": str(unused.pk), "operation": "delete"}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(Endpoint.objects.filter(pk=unused.pk).exists())
+
     def test_invalid_project_ids_return_not_found(self):
         self.register()
         self.assertEqual(
