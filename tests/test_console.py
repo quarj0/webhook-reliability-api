@@ -122,6 +122,52 @@ class ConsoleOnboardingTests(TestCase):
         self.assertEqual(created.subscription.plan_code, "free")
         self.assertIn(str(created.id), response["Location"])
 
+    def test_selected_project_survives_refresh_and_navigation(self):
+        self.register()
+        default = Project.objects.get()
+        second = Project.objects.create(
+            account=default.account, name="Staging", slug="staging"
+        )
+        # Use the real create-project flow for the associated subscription.
+        self.assertContains(
+            self.client.get(reverse("console"), {"project": str(second.pk)}),
+            "Staging project",
+        )
+        refreshed = self.client.get(reverse("console"))
+        self.assertContains(refreshed, "Staging project")
+        self.assertContains(
+            refreshed,
+            f'<option value="{second.pk}" selected>',
+        )
+        billing = self.client.get(
+            reverse("console-billing", args=[second.pk]), secure=True
+        )
+        self.assertEqual(billing.status_code, 200)
+        refreshed_again = self.client.get(reverse("console"))
+        self.assertContains(refreshed_again, "Staging project")
+        self.assertNotContains(refreshed_again, "Production project")
+
+    def test_stale_or_unauthorized_selected_project_falls_back_safely(self):
+        self.register()
+        original = Project.objects.get()
+        other = Project.objects.create(
+            account=Account.objects.create(name="Other workspace", slug="other"),
+            name="Private", slug="private",
+        )
+        session = self.client.session
+        session["hookstride_selected_project"] = str(other.pk)
+        session.save()
+        page = self.client.get(reverse("console"))
+        self.assertContains(page, f"{original.name} project")
+        self.assertEqual(
+            self.client.session["hookstride_selected_project"], str(original.pk)
+        )
+        missing = self.client.get(reverse("console"), {"project": str(other.pk)})
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(
+            self.client.session["hookstride_selected_project"], str(original.pk)
+        )
+
     def test_create_key_shows_secret_once_and_stores_hash(self):
         self.register()
         project = Project.objects.get()
