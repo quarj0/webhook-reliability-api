@@ -17,7 +17,7 @@ from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
@@ -572,11 +572,14 @@ def _incoming_uuid(value):
 
 
 @never_cache
+@sensitive_post_parameters("signing_secret")
 @login_required(login_url="console-login")
 @require_POST
 def create_incoming_source(request):
     if not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
+
+    @sensitive_variables("secret")
     def action(project, membership, projects):
         provider = request.POST.get("provider", "custom")
         routing = request.POST.get("routing", "rules")
@@ -642,6 +645,7 @@ def create_incoming_source(request):
 
 
 @never_cache
+@sensitive_post_parameters("signing_secret")
 @login_required(login_url="console-login")
 @require_POST
 def configure_incoming_source_secret(request):
@@ -649,6 +653,7 @@ def configure_incoming_source_secret(request):
     if not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
 
+    @sensitive_variables("secret")
     def action(project, membership, projects):
         source = get_object_or_404(
             IncomingSource,
