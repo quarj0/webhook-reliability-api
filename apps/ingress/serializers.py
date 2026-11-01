@@ -53,6 +53,12 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
             raise serializers.ValidationError(
                 {"signing_secret": "A provider signing secret is required."}
             )
+        if (attrs["provider"] == IncomingSource.Provider.STRIPE
+                and attrs.get("signing_secret")
+                and not attrs["signing_secret"].startswith("whsec_")):
+            raise serializers.ValidationError(
+                {"signing_secret": "Stripe webhook signing secrets start with whsec_."}
+            )
         return attrs
 
     def create(self, validated_data):
