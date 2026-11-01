@@ -113,6 +113,76 @@ class PricingAndMeteringTests(TestCase):
 
 
 
+    def _setup_paid_checkout_user(self):
+        user = verified_user(email="checkout@example.com", workspace_name="Example")
+        project = Project.objects.get()
+        self.client.force_login(user)
+        started = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(started.status_code, 200)
+        code = _totp(started.json()["secret"], int(time.time()) // 30)
+        confirmed = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        return project
+
+    @override_settings(PAYSTACK_SECRET_KEY="")
+    def test_unconfigured_paystack_disables_checkout_without_pending_charge(self):
+        project = self._setup_paid_checkout_user()
+        url = f"/app/projects/{project.pk}/billing/"
+        page = self.client.get(url, secure=True)
+        self.assertContains(page, "Checkout temporarily unavailable")
+        self.assertNotContains(page, f'action="{url}checkout/"')
+        response = self.client.post(
+            url + "checkout/", {"plan_code": "team"}, secure=True
+        )
+        self.assertRedirects(response, url)
+        self.assertEqual(BillingRecord.objects.count(), 0)
+        self.assertContains(
+            self.client.get(url, secure=True),
+            "payment integration has not been configured",
+        )
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_fake")
+    @patch("apps.controlplane.billing._paystack")
+    def test_paystack_initialization_error_returns_to_billing(self, provider):
+        project = self._setup_paid_checkout_user()
+        provider.side_effect = ValueError("Payment provider unavailable.")
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.post(
+            url + "checkout/", {"plan_code": "flex"}, secure=True
+        )
+        self.assertRedirects(response, url)
+        self.assertEqual(
+            BillingRecord.objects.get().status,
+            BillingRecord.Status.FAILED,
+        )
+        self.assertContains(
+            self.client.get(url, secure=True),
+            "couldn't start the Paystack checkout",
+        )
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_fake")
+    @patch("apps.controlplane.billing._paystack")
+    def test_valid_paystack_checkout_redirects_to_trusted_provider(self, provider):
+        project = self._setup_paid_checkout_user()
+        provider.return_value = {
+            "authorization_url": "https://checkout.paystack.com/mock-checkout"
+        }
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/checkout/",
+            {"plan_code": "team"},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"], "https://checkout.paystack.com/mock-checkout"
+        )
+        self.assertEqual(
+            BillingRecord.objects.get().status,
+            BillingRecord.Status.PENDING,
+        )
+
     def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
         verified_user(email="suspended@example.com", workspace_name="Suspended")
         project = Project.objects.get()
