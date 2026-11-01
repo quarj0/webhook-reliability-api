@@ -17,7 +17,12 @@ from apps.controlplane.serializers import (
 )
 from apps.controlplane.views import _auth_payload, _issue_control_token
 from apps.security.mfa import has_mfa
-from apps.security.passwordless import consume_code, issue_code, require_secure_transport, verified_user
+from apps.security.passwordless import (
+    consume_code,
+    issue_code,
+    require_secure_transport,
+    verified_user,
+)
 
 
 class EmailCodeStartView(APIView):
