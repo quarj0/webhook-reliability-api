@@ -349,7 +349,12 @@ def terms(request):
 @require_http_methods(["GET", "HEAD", "POST"])
 def support(request):
     context = _context("support")
-    context["form"] = form = ContactForm(request.POST or None)
+    requested_topic = request.GET.get("topic", "")
+    if requested_topic == "mfa-recovery":
+        requested_topic = "account"
+    allowed_topics = {choice[0] for choice in ContactForm.base_fields["topic"].choices}
+    initial = {"topic": requested_topic} if requested_topic in allowed_topics else {}
+    context["form"] = form = ContactForm(request.POST or None, initial=initial)
     context["contact_sent"] = False
     if request.method == "POST" and form.is_valid():
         if form.cleaned_data["website"]:
