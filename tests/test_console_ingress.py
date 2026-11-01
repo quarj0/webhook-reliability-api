@@ -81,7 +81,9 @@ class DashboardIngressTests(TestCase):
         source = IncomingSource.objects.get()
         self.assertFalse(source.is_active)
         self.assertTrue(source.signing_secret.startswith("enc:v1:"))
-        self.assertTrue(EventRoute.objects.filter(source=source, endpoint=self.destination).exists())
+        self.assertTrue(
+            EventRoute.objects.filter(source=source, endpoint=self.destination).exists()
+        )
         dashboard = self.client.get(reverse("console"))
         self.assertContains(dashboard, str(source.id))
         self.assertContains(dashboard, "Finish setup: enter provider signing secret")
