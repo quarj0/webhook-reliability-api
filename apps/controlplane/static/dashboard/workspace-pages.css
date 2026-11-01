@@ -98,3 +98,20 @@
   .billing-history-table td::before{flex-basis:66px}
   .billing-history-table td code{max-width:calc(100% - 72px)}
 }
+
+/* Project billing deliberately stays scoped to one project at a time. */
+.billing-project-switch{display:flex;align-items:center;flex-wrap:wrap;gap:12px;
+  padding:12px 16px;margin:0 0 20px;border:1px solid #dce9e4;
+  border-radius:12px;background:#f4f9f6}
+.billing-project-switch>span{font-size:11px;color:#516c72;font-weight:800;
+  letter-spacing:.05em;text-transform:uppercase}
+.billing-project-links{display:flex;flex-wrap:wrap;gap:8px}
+.billing-project-links a{display:inline-flex;align-items:center;min-height:40px;
+  padding:9px 13px;border-radius:8px;border:1px solid #cbded8;
+  color:#256b63;background:#fff;font-size:12px;font-weight:700}
+.billing-project-links a[aria-current="page"]{background:#183848;border-color:#183848;color:#fff}
+.billing-project-links a:focus-visible{outline:3px solid #e2865a;outline-offset:2px}
+@media(max-width:650px){.billing-project-switch{align-items:stretch;
+  flex-direction:column;padding:12px}.billing-project-links{display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}.billing-project-links a{
+    justify-content:center;text-align:center;overflow-wrap:anywhere}}
