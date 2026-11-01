@@ -101,6 +101,8 @@ INSTALLED_APPS = [
     "apps.security",
     "apps.workspaces",
     "apps.console",
+    "apps.projects",
+    "apps.api_keys",
     "apps.billing",
     "apps.ingress",
 ]

@@ -1,0 +1,121 @@
+"""projects API controllers for the Hookstride Control API."""
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.controlplane.serializers import (
+    ControlProjectSerializer,
+    ProjectCreateSerializer,
+    ProjectSubscriptionSerializer,
+    ProjectUsageResponseSerializer,
+)
+from apps.webhooks.models import Project, UsageMonthly
+from apps.webhooks.serializers import UsageMonthlySerializer
+from apps.webhooks.usage import get_current_usage
+
+
+class ProjectListCreateView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=ControlProjectSerializer(many=True))
+    def get(self, request):
+        memberships = AccountMembership.objects.filter(
+            user=request.user,
+            is_active=True,
+            account__is_active=True,
+        )
+        role_map = {str(item.account_id): item.role for item in memberships}
+        projects = (
+            Project.objects.select_related("account", "subscription")
+            .filter(account_id__in=role_map, is_active=True)
+            .order_by("account__name", "name")
+        )
+        return Response(
+            ControlProjectSerializer(
+                projects,
+                many=True,
+                context={"role_map": role_map},
+            ).data
+        )
+
+    @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
+    def post(self, request):
+        serializer = ProjectCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        membership = get_object_or_404(
+            AccountMembership.objects.select_related("account"),
+            account_id=data["account_id"],
+            user=request.user,
+            is_active=True,
+            account__is_active=True,
+        )
+        require_role(membership, AccountMembership.Role.ADMIN)
+
+        if Project.objects.filter(account=membership.account, slug=data["slug"]).exists():
+            raise ValidationError({"slug": "A project with this slug already exists."})
+
+        with transaction.atomic():
+            try:
+                with transaction.atomic():
+                    project = Project.objects.create(
+                        account=membership.account,
+                        name=data["name"],
+                        slug=data["slug"],
+                        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
+                    )
+            except IntegrityError as exc:
+                raise ValidationError(
+                    {"slug": "A project with this slug already exists."}
+                ) from exc
+
+            ProjectSubscription.objects.create(
+                project=project,
+                provider=ProjectSubscription.Provider.DIRECT,
+                plan_code="free",
+                status=ProjectSubscription.Status.ACTIVE,
+            )
+
+        return Response(
+            ControlProjectSerializer(
+                project,
+                context={"role_map": {str(project.account_id): membership.role}},
+            ).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProjectDetailView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=ControlProjectSerializer)
+    def get(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        return Response(
+            ControlProjectSerializer(
+                project,
+                context={"role_map": {str(project.account_id): membership.role}},
+            ).data
+        )
+
+
+class ProjectUsageView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses=ProjectUsageResponseSerializer)
+    def get(self, request, project_id):
+        project, _ = get_project_membership(request.user, project_id)
+        current = get_current_usage(project)
+        history = UsageMonthly.objects.filter(project=project).order_by("-period_start")[:12]
+        subscription = getattr(project, "subscription", None)
+        return Response(
+            {
+                "current": UsageMonthlySerializer(current).data,
+                "history": UsageMonthlySerializer(history, many=True).data,
+                "subscription": (
+                    ProjectSubscriptionSerializer(subscription).data if subscription else None
+                ),
+            }
+        )
