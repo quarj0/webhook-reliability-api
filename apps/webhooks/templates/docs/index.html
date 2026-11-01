@@ -419,26 +419,38 @@ return response()->json(['received' => true]);</code></pre>
             {% endif %}
             {% if ingress_enabled %}
             <details class="guide-framework"><summary>Prefer the API? Two-step Stripe source configuration</summary>
-              <p>Use a project API key for each request. First create the inactive source and copy <code>ingest_url</code> from its response. Register that URL in Stripe to obtain the <code>whsec_...</code> signing secret, then set the secret and activate the source.</p>
-              <pre class="guide-code"><code># 1. Reserve an inactive Stripe source and receive its ingest_url
+              <p>Use a project API key for each request. <strong>First create a receiving destination</strong> (or reuse its UUID), then create an inactive Stripe source and an <strong>event route</strong> connecting that source to your destination. Register the generated <code>ingest_url</code> in Stripe to obtain its <code>whsec_...</code> signing secret, then save the secret and activate the source. <strong>Without an active route to a destination, a valid incoming event can be acknowledged with <code>routed: 0</code> and will not be forwarded.</strong></p>
+              <pre class="guide-code"><code># 1. Create an HTTPS destination; copy its id as DESTINATION_UUID
+curl -X POST '{{ base_url }}/api/v1/endpoints/' \
+  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Orders backend","url":"https://api.shop.example/webhooks/hookstride/"}'
+
+# 2. Reserve an inactive Stripe source; copy id and ingest_url as SOURCE_UUID / URL
 curl -X POST '{{ base_url }}/api/v1/sources/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"name":"Stripe payments","provider":"stripe","routing":"rules"}'
 
-# 2. Add the returned ingest_url in Stripe and copy its whsec_... secret
-# 3. Supply that secret to the same source (substitute SOURCE_UUID)
+# 3. Create an active route BEFORE activation; replace both UUID placeholders
+curl -X POST '{{ base_url }}/api/v1/routes/' \
+  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID","event_pattern":"*"}'
+
+# 4. Register ingest_url in Stripe, select events, and reveal whsec_...
+# 5. Save the Stripe endpoint signing secret for the source
 curl -X POST '{{ base_url }}/api/v1/sources/SOURCE_UUID/rotate-secret/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"signing_secret":"whsec_FROM_STRIPE"}'
 
-# 4. Activate after the verification secret has been saved
+# 6. Activate only after the destination, route and signing secret are set
 curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"is_active":true}'</code></pre>
-              <p class="muted-caption">The HTTP API can register the source and update its secret; the dashboard also offers a single “Save secret &amp; activate” control. The source will not receive provider events until activated.</p>
+              <p class="muted-caption">The HTTP API requires an explicit route; the dashboard can create a catch-all route when you choose a default destination. After activation, send a Stripe test event and confirm that it was routed to your backend. The sample <code>api.shop.example</code> URL is illustrative: you must implement the receiver yourself.</p>
             </details>
             {% endif %}
             <div class="guide-grid">
