@@ -214,6 +214,136 @@ class PricingAndMeteringTests(TestCase):
         )
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    def test_production_and_staging_billing_remain_separate_for_same_account(self):
+        production = self._setup_paid_checkout_user()
+        staging = Project.objects.create(
+            account=production.account,
+            name="Staging",
+            slug="staging",
+            monthly_event_quota=None,
+        )
+        staging_subscription = ProjectSubscription.objects.create(
+            project=staging,
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="flex",
+            status=ProjectSubscription.Status.ACTIVE,
+            metadata={"flex_credits": 10000},
+        )
+        production_record = self._create_direct_charge(production, status="failed")
+        staging_reference = "whr_staging_success_001"
+        BillingRecord.objects.create(
+            subscription=staging_subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id=staging_reference,
+            plan_code="flex",
+            amount_minor=3000,
+            currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED,
+            occurred_at=timezone.now(),
+        )
+
+        staging_page = self.client.get(
+            f"/app/projects/{staging.pk}/billing/", secure=True
+        )
+        self.assertContains(staging_page, "Billing for Staging")
+        self.assertContains(staging_page, "Current plan: Flex")
+        self.assertContains(staging_page, "10000 event credits remaining")
+        self.assertContains(staging_page, staging_reference)
+        self.assertNotContains(staging_page, production_record.external_id)
+        self.assertContains(staging_page, 'aria-current="page"')
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(staging.pk)
+        )
+        overview = self.client.get("/app/", secure=True)
+        self.assertEqual(overview.context["project"].pk, staging.pk)
+
+        production_page = self.client.get(
+            f"/app/projects/{production.pk}/billing/", secure=True
+        )
+        self.assertContains(production_page, "Billing for Production")
+        self.assertContains(production_page, "Current plan: Free")
+        self.assertContains(production_page, production_record.external_id)
+        self.assertNotContains(production_page, staging_reference)
+        self.assertNotContains(production_page, "10000 event credits remaining")
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(production.pk)
+        )
+        overview = self.client.get("/app/", secure=True)
+        self.assertEqual(overview.context["project"].pk, production.pk)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_staging_purchase_cannot_be_verified_or_applied_from_production(
+        self, paystack
+    ):
+        production = self._setup_paid_checkout_user()
+        staging = Project.objects.create(
+            account=production.account, name="Staging", slug="staging"
+        )
+        staging_subscription = ProjectSubscription.objects.create(
+            project=staging,
+            provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="free",
+            status=ProjectSubscription.Status.ACTIVE,
+        )
+        staging_reference = "whr_staging_charge_001"
+        staging_record = BillingRecord.objects.create(
+            subscription=staging_subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id=staging_reference,
+            plan_code="flex",
+            amount_minor=3000,
+            currency="GHS",
+            status=BillingRecord.Status.PENDING,
+            occurred_at=timezone.now(),
+        )
+
+        production_url = f"/app/projects/{production.pk}/billing/"
+        staging_url = f"/app/projects/{staging.pk}/billing/"
+        wrong_project = self.client.post(
+            production_url + "verify/",
+            {"reference": staging_reference},
+            secure=True,
+        )
+        self.assertRedirects(
+            wrong_project, production_url, fetch_redirect_response=False
+        )
+        paystack.assert_not_called()
+        staging_record.refresh_from_db()
+        self.assertEqual(staging_record.status, BillingRecord.Status.PENDING)
+        production.subscription.refresh_from_db()
+        self.assertEqual(production.subscription.plan_code, "free")
+        self.assertEqual(
+            production.subscription.metadata.get("flex_credits", 0), 0
+        )
+
+        paystack.return_value = {
+            "status": "success",
+            "reference": staging_reference,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        correct_project = self.client.post(
+            staging_url + "verify/",
+            {"reference": staging_reference},
+            secure=True,
+        )
+        self.assertRedirects(
+            correct_project, staging_url, fetch_redirect_response=False
+        )
+        self.assertEqual(paystack.call_count, 1)
+        staging_record.refresh_from_db()
+        staging_subscription.refresh_from_db()
+        production.subscription.refresh_from_db()
+        self.assertEqual(staging_record.status, BillingRecord.Status.SUCCEEDED)
+        self.assertEqual(staging_subscription.plan_code, "flex")
+        self.assertEqual(staging_subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(production.subscription.plan_code, "free")
+        self.assertEqual(
+            production.subscription.metadata.get("flex_credits", 0), 0
+        )
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
     def test_failed_local_checkout_can_reconcile_successful_payment(self, verify):
         project = self._setup_paid_checkout_user()
