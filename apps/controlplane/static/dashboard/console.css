@@ -170,3 +170,27 @@
   .topbar-links{font-size:11px}
   .topbar-links a{display:none}
 }
+
+
+/* Destination management is explicit and stays readable on small screens. */
+.destination-item{align-items:flex-start}
+.destination-item .item-main{min-width:0}
+.destination-item .item-main span{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.destination-management{margin:0 0 18px;padding:12px 14px;background:#f8fbf9;
+  border:1px solid #d9e9e2;border-radius:10px}
+.destination-management>summary{font-weight:700;color:#267e72;font-size:12px}
+.destination-management[open]>summary{margin-bottom:13px}
+.destination-management .destination-edit-form{display:grid;gap:10px;margin:10px 0 13px}
+.destination-management .destination-edit-form label{min-width:0}
+.destination-management .destination-edit-form input{width:100%;max-width:100%}
+.destination-management .destination-edit-form .action-button{min-height:44px}
+.destination-actions{display:flex;flex-wrap:wrap;align-items:center;gap:9px;margin:12px 0}
+.destination-actions form{margin:0;min-width:0}
+.destination-actions button{min-height:42px;white-space:normal}
+.destination-actions .key-delete{border-color:#edc6bc;background:#fff0ec;color:#a4463a}
+.destination-management .key-policy-note{line-height:1.65;margin:10px 0 0}
+@media(max-width:560px){
+  .destination-management{padding:12px}
+  .destination-actions{display:grid;grid-template-columns:1fr}
+  .destination-actions form,.destination-actions button{width:100%}
+}
