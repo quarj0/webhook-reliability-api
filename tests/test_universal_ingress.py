@@ -135,6 +135,36 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(added.status_code, 201)
         self.assertNotIn("signing_secret", added.data)
 
+    def test_stripe_source_without_secret_starts_disabled_even_if_requested_active(self):
+        response = self.client.post(
+            "/api/v1/sources/",
+            {"name": "Stripe webhook", "provider": "stripe", "is_active": True},
+            format="json", **self.auth,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["is_active"])
+        self.assertNotIn("signing_secret", response.data)
+        source = IncomingSource.objects.get(id=response.data["id"])
+        self.assertFalse(source.is_active)
+        self.assertTrue(source.signing_secret.startswith("enc:v1:"))
+        self.assertEqual(self.ingest(source, {"type": "checkout.session.completed"}).status_code, 404)
+
+        configured = self.client.post(
+            f"/api/v1/sources/{source.id}/rotate-secret/",
+            {"signing_secret": "whsec_example"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(configured.status_code, 200)
+        enabled = self.client.patch(
+            f"/api/v1/sources/{source.id}/",
+            {"is_active": True},
+            format="json", **self.auth,
+        )
+        self.assertEqual(enabled.status_code, 200)
+        source.refresh_from_db()
+        self.assertTrue(source.is_active)
+        self.assertEqual(source.get_signing_secret(), "whsec_example")
+
     def test_cross_tenant_routes_and_bindings_rejected(self):
         source = self.make_source()
         route = self.client.post(
