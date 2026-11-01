@@ -9,6 +9,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 from datetime import timedelta
 from urllib.parse import quote, urlsplit
@@ -369,6 +370,60 @@ def _verify_project_payment(request, project, reference):
             request,
             "Payment details did not match this charge. Contact billing support.",
         )
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def find_paystack_payment(request, project_id):
+    """Locate a checkout in projects owned by the signed-in user.
+
+    Searching the local ledger does NOT verify payment with Paystack or grant
+    credits. Do not reveal the existence of another customer's reference.
+    """
+    require_secure_transport(request)
+    project = _project_for_owner(request.user, project_id)
+    reference = request.POST.get("reference", "").strip()
+    if not re.fullmatch(r"whr_[0-9a-f]{32}", reference):
+        messages.error(request, "Enter the complete Paystack reference (whr_...).")
+        return redirect("console-billing", project_id=project.pk)
+
+    record = (
+        BillingRecord.objects.select_related("subscription__project__account")
+        .filter(
+            provider=BillingRecord.Provider.DIRECT,
+            external_id=reference,
+            subscription__project__is_active=True,
+            subscription__project__account__is_active=True,
+            subscription__project__account__memberships__user=request.user,
+            subscription__project__account__memberships__is_active=True,
+            subscription__project__account__memberships__role=AccountMembership.Role.OWNER,
+        )
+        .first()
+    )
+    if record is None:
+        messages.warning(
+            request,
+            "No payment with that reference was found in projects you own. "
+            "Check the complete reference in Paystack Test or Live Mode. "
+            "If Paystack confirms a payment, contact billing support.",
+        )
+        return redirect("console-billing", project_id=project.pk)
+
+    payment_project = record.subscription.project
+    if payment_project.pk != project.pk:
+        messages.info(
+            request,
+            "That payment belongs to a different project: "
+            f"{payment_project.account.name} / {payment_project.name}. "
+            "Its payment history is shown below.",
+        )
+    else:
+        messages.info(
+            request, "Payment located in this project. "
+            "Use Verify with Paystack if the status is Pending or Failed.",
+        )
+    return redirect("console-billing", project_id=payment_project.pk)
 
 
 @never_cache
