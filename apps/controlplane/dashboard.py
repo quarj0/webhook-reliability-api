@@ -469,7 +469,7 @@ def update_endpoint(request):
 
     def action(project, membership, projects):
         endpoint = get_object_or_404(
-            Endpoint, pk=request.POST.get("endpoint_id"), project=project
+            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project
         )
         serializer = EndpointSerializer(
             endpoint,
@@ -506,7 +506,7 @@ def set_endpoint_status(request):
         if state not in ("active", "paused"):
             return HttpResponseForbidden("Invalid destination state.")
         endpoint = get_object_or_404(
-            Endpoint, pk=request.POST.get("endpoint_id"), project=project
+            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project
         )
         endpoint.is_active = state == "active"
         endpoint.save(update_fields=["is_active", "updated_at"])
@@ -529,7 +529,7 @@ def delete_endpoint(request):
         with transaction.atomic():
             endpoint = get_object_or_404(
                 Endpoint.objects.select_for_update(),
-                pk=request.POST.get("endpoint_id"), project=project,
+                pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project,
             )
             try:
                 endpoint.delete()
