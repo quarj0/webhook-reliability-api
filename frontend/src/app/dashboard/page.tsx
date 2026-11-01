@@ -11,12 +11,14 @@ export default async function DashboardPage() {
   if (!token) redirect("/login");
   let projects: Project[] = [];
   let loadError = false;
+  let unauthorized = false;
   try {
     const response = await djangoFetch("/control/v1/projects/", {}, token);
-    if (response.status === 401) redirect("/login");
+    unauthorized = response.status === 401;
     if (!response.ok) loadError = true;
     else projects = (await response.json()) as Project[];
   } catch { loadError = true; }
+  if (unauthorized) redirect("/login");
 
   return <main>
     <div className="mb-9 flex flex-wrap items-end justify-between gap-4">
