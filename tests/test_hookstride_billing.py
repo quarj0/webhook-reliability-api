@@ -113,6 +113,23 @@ class PricingAndMeteringTests(TestCase):
 
 
 
+    def test_billing_history_has_accessible_mobile_labels(self):
+        from django.contrib.staticfiles import finders
+
+        project = self._setup_paid_checkout_user()
+        self._create_direct_charge(project)
+        response = self.client.get(
+            f"/app/projects/{project.pk}/billing/", secure=True
+        )
+        self.assertContains(response, 'class="workspace-table billing-history-table"')
+        self.assertContains(response, 'data-label="Reference"')
+        self.assertContains(response, 'data-label="Status"')
+        self.assertContains(response, 'data-label="Action"')
+        self.assertContains(response, "Verify with Paystack")
+        self.assertContains(response, 'aria-controls="workspace-navigation"')
+        self.assertIsNotNone(finders.find("dashboard/console.js"))
+        self.assertIsNotNone(finders.find("dashboard/workspace-pages.css"))
+
     def _setup_paid_checkout_user(self):
         user = verified_user(email="checkout@example.com", workspace_name="Example")
         project = Project.objects.get()
