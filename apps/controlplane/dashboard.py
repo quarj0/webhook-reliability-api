@@ -12,6 +12,7 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.db.models import Q
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
@@ -32,7 +33,7 @@ from apps.ingress.models import (
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
-from apps.webhooks.serializers import EndpointCreateSerializer
+from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
@@ -449,6 +450,86 @@ def create_endpoint(request):
             },
         )
 
+    return _console_action(request, action=action)
+
+
+@never_cache
+@login_required(login_url="console-login")
+@require_POST
+def manage_endpoint(request):
+    """Update, pause, ping, or remove a destination within the selected project."""
+    def action(project, membership, projects):
+        endpoint = get_object_or_404(
+            Endpoint, pk=request.POST.get("endpoint_id"), project=project
+        )
+        operation = request.POST.get("operation")
+        if operation == "update":
+            serializer = EndpointSerializer(
+                endpoint, data={
+                    "name": request.POST.get("name", "").strip(),
+                    "url": request.POST.get("url", "").strip(),
+                }, partial=True
+            )
+            if not serializer.is_valid():
+                return _render_console(
+                    request, project, membership, projects,
+                    error=" ".join(
+                        str(detail)
+                        for errors in serializer.errors.values() for detail in errors
+                    ),
+                )
+            serializer.save()
+            messages.success(request, "Destination updated.")
+        elif operation in ("enable", "disable"):
+            endpoint.is_active = operation == "enable"
+            endpoint.save(update_fields=["is_active", "updated_at"])
+            messages.success(
+                request, "Destination enabled." if endpoint.is_active
+                else "Destination paused. No new events can target it."
+            )
+        elif operation == "ping":
+            if not endpoint.is_active:
+                return _render_console(
+                    request, project, membership, projects,
+                    error="Enable the destination before sending a test.",
+                )
+            try:
+                with transaction.atomic():
+                    consume_event_quota(project)
+                    event = Event.objects.create(
+                        endpoint=endpoint, event_type="webhook.test",
+                        payload={"message": "Hello from Hookstride!"},
+                    )
+                    transaction.on_commit(
+                        lambda: deliver_event.delay(str(event.pk)), robust=True
+                    )
+            except EventQuotaExceeded:
+                return _render_console(
+                    request, project, membership, projects,
+                    error="Event quota or credits exhausted.",
+                )
+            messages.success(request, "Test event queued. Check Activity for delivery.")
+        elif operation == "delete":
+            # Keep historical delivery events and their endpoint relationship intact.
+            if endpoint.events.exists() or EventRoute.objects.filter(
+                endpoint=endpoint
+            ).exists():
+                return _render_console(
+                    request, project, membership, projects,
+                    error="This destination has delivery history or routes. "
+                    "Pause it instead to preserve audit history.",
+                )
+            try:
+                endpoint.delete()
+            except ProtectedError:
+                return _render_console(
+                    request, project, membership, projects,
+                    error="This destination is in use. Pause it instead.",
+                )
+            messages.success(request, "Unused destination deleted.")
+        else:
+            return HttpResponseForbidden("Unsupported destination action.")
+        return redirect(f"/app/?project={project.pk}#destinations")
     return _console_action(request, action=action)
 
 
