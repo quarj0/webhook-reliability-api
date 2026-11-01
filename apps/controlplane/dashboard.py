@@ -215,8 +215,8 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         payload = json.dumps(
             {
                 "endpoint": str(sample_endpoint.id),
-                "event_type": "order.created",
-                "payload": {"order_id": "ord_123", "total": 250},
+                "event_type": "booking.confirmed",
+                "payload": {"booking_id": "BK-1042", "status": "confirmed"},
             },
             separators=(",", ":"),
         )
