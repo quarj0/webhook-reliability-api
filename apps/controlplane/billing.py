@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from django.conf import settings
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import HttpResponse, HttpResponseForbidden, JsonResponse
@@ -97,8 +98,18 @@ def _paystack(path, *, payload=None):
         if reply.get("status") is not True:
             raise ValueError("Paystack request was not accepted.")
         return reply["data"]
-    except (httpx.HTTPError, KeyError, ValueError, TypeError):
-        logger.warning("Paystack API request failed without exposing credentials.")
+    except httpx.HTTPStatusError as exc:
+        # Never record the provider response body or Authorization header.
+        logger.warning(
+            "Paystack API rejected a billing request (HTTP %s).",
+            exc.response.status_code,
+        )
+        raise ValueError("Payment provider unavailable. Try again later.") from None
+    except (httpx.RequestError, KeyError, ValueError, TypeError) as exc:
+        logger.warning(
+            "Paystack billing request failed (%s), without logging credentials.",
+            type(exc).__name__,
+        )
         raise ValueError("Payment provider unavailable. Try again later.") from None
 
 
@@ -125,6 +136,7 @@ def billing_page(request, project_id):
         "plans": _plan_catalog(),
         "records": records,
         "active_page": "billing",
+        "checkout_ready": bool(settings.PAYSTACK_SECRET_KEY.strip()),
     })
 
 
@@ -162,6 +174,15 @@ def paystack_checkout(request, project_id):
         return HttpResponseForbidden(
             "Plan changes are available at the end of the current prepaid period."
         )
+    if not settings.PAYSTACK_SECRET_KEY.strip():
+        logger.error("Checkout configuration missing: PAYSTACK_SECRET_KEY is not set.")
+        messages.error(
+            request,
+            "Paid checkout is temporarily unavailable. The payment integration "
+            "has not been configured. Please contact support.",
+        )
+        return redirect("console-billing", project_id=project.pk)
+
     reference = "whr_" + secrets.token_hex(16)
     record = BillingRecord.objects.create(
         subscription=project.subscription,
@@ -186,11 +207,17 @@ def paystack_checkout(request, project_id):
         if urlsplit(url).scheme != "https" or not (
             hostname == "paystack.com" or hostname.endswith(".paystack.com")
         ):
+            logger.error("Paystack returned an invalid checkout destination.")
             raise ValueError("Unexpected checkout destination.")
     except (ValueError, KeyError):
         record.status = BillingRecord.Status.FAILED
         record.save(update_fields=["status"])
-        return HttpResponse("Checkout unavailable.", status=503)
+        messages.error(
+            request,
+            "We couldn't start the Paystack checkout. No paid plan was activated. "
+            "Please try again or contact support if the problem continues.",
+        )
+        return redirect("console-billing", project_id=project.pk)
     return redirect(url)
 
 
