@@ -22,6 +22,16 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
+from apps.accounts.services import register_account
+from apps.controlplane.models import (
+    AccountMembership,
+    ProjectSubscription,
+    WorkspaceAuditEvent,
+)
+from apps.controlplane.serializers import (
+    ProjectCreateSerializer,
+    RegistrationSerializer,
+)
 from apps.ingress.models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -35,13 +45,12 @@ from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import APIKey, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 from apps.webhooks.tasks import deliver_event
-from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
-
+from apps.webhooks.usage import (
+    EventQuotaExceeded,
+    consume_event_quota,
+    get_current_usage,
+)
 from apps.workspaces.access import ROLE_LEVEL
-from apps.controlplane.models import AccountMembership, ProjectSubscription, WorkspaceAuditEvent
-from apps.controlplane.serializers import ProjectCreateSerializer, RegistrationSerializer
-from apps.accounts.services import register_account
-
 
 class SignUpForm(forms.Form):
     email = forms.EmailField(max_length=150)

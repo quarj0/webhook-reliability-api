@@ -1,9 +1,9 @@
+
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import PermissionDenied
 
-from apps.webhooks.models import Project
-
 from apps.controlplane.models import AccountMembership
+from apps.webhooks.models import Project
 
 ROLE_LEVEL = {
     AccountMembership.Role.VIEWER: 0,

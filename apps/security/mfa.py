@@ -15,9 +15,8 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from apps.controlplane.models import UserMFA
 from apps.accounts.passwordless import digest
-
+from apps.controlplane.models import UserMFA
 
 def _encryption_key():
     return hashlib.sha256(

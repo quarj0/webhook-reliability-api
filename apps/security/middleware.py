@@ -2,9 +2,9 @@
 
 from django.shortcuts import redirect
 
-from .mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from apps.controlplane.models import AccountMembership
 
+from .mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 
 class PrivilegedMFAMiddleware:
     """Owners/admins enroll MFA before they can use the workspace dashboard."""

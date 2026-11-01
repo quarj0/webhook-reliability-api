@@ -12,15 +12,15 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
+from apps.accounts.passwordless import require_secure_transport
+from apps.controlplane.models import AccountMembership
+
 from .mfa import (
     check_code,
     has_mfa,
     mark_session_mfa_verified,
     start_enrollment,
 )
-from apps.controlplane.models import AccountMembership
-from apps.accounts.passwordless import require_secure_transport
-
 
 class CodeForm(forms.Form):
     code = forms.CharField(max_length=32, strip=True)
