@@ -241,6 +241,8 @@ def _reconcile_verified_payment(reference):
         return "unknown"
     if record.status == BillingRecord.Status.SUCCEEDED:
         return "already"
+    if record.status == BillingRecord.Status.REFUNDED:
+        return "conflict"
 
     payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
     with transaction.atomic():
@@ -253,6 +255,10 @@ def _reconcile_verified_payment(reference):
             return "unknown"
         if record.status == BillingRecord.Status.SUCCEEDED:
             return "already"
+        if record.status == BillingRecord.Status.REFUNDED:
+            return "conflict"
+        if not isinstance(payment, dict):
+            return "mismatch"
         if payment.get("status") != "success":
             return "unpaid"
         if not (
@@ -389,6 +395,8 @@ def paystack_webhook(request):
         return HttpResponse(status=401)
     try:
         body = json.loads(request.body)
+        if not isinstance(body, dict):
+            return HttpResponse(status=400)
         if body.get("event") != "charge.success":
             return JsonResponse({"ok": True})
         reference = body["data"]["reference"]
