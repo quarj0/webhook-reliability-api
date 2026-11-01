@@ -26,7 +26,6 @@ from apps.security.passwordless import (
     verified_user,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
