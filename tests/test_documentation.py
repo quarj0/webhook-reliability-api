@@ -63,7 +63,9 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "reservations.example")
         self.assertContains(response, "Chat notification triggers")
         self.assertContains(response, "message.created")
-        self.assertContains(response, "Choose Hookstride when your services need dependable event delivery.")
+        self.assertContains(
+            response, "Choose Hookstride when your services need dependable event delivery."
+        )
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertNotContains(response, "WebSockets")
         self.assertNotContains(response, "VoteEasy")
