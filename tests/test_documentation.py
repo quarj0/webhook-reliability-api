@@ -1,10 +1,18 @@
 """Regression coverage for the native documentation, without Swagger UI."""
 
+from html import unescape
+
 from django.contrib.staticfiles import finders
 from django.test import SimpleTestCase, override_settings
 from django.urls import resolve
+from django.utils.html import strip_tags
 
 from config.docs import get_catalog
+
+
+def _visible_text(response):
+    """Compare browser-visible copy independently of HTML line wrapping."""
+    return " ".join(unescape(strip_tags(response.content.decode("utf-8"))).split())
 
 
 class DocumentationTests(SimpleTestCase):
@@ -25,8 +33,12 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "device.alert")
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertContains(response, "Stripe webhook signing secret")
-        self.assertContains(response, "PayPal is not a native Hookstride incoming source yet")
-        self.assertContains(response, "Didit is not a native Hookstride incoming source yet")
+        self.assertIn(
+            "PayPal is not a native Hookstride incoming source yet", _visible_text(response)
+        )
+        self.assertIn(
+            "Didit is not a native Hookstride incoming source yet", _visible_text(response)
+        )
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
         self.assertContains(response, "Build the destination that gets the webhook")
@@ -94,14 +106,14 @@ class DocumentationTests(SimpleTestCase):
     def test_provider_guide_does_not_advertise_disabled_connections(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "disabled in this deployment")
-        self.assertNotContains(response, "Save secret &amp; activate")
+        self.assertNotIn("Save secret & activate", _visible_text(response))
         self.assertNotContains(response, "voteeasy.net")
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_provider_guide_explains_two_stage_stripe_setup(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "create the incoming source with the signing secret blank")
-        self.assertContains(response, "Save secret &amp; activate")
+        self.assertIn("Save secret & activate", _visible_text(response))
         self.assertContains(response, "whsec_")
         self.assertContains(response, "high-trust integration")
         self.assertContains(response, "Create an HTTPS destination")
@@ -110,6 +122,12 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"')
         self.assertContains(response, "routed: 0")
         self.assertContains(response, "Activate only after the destination, route")
+
+    def test_documentation_templates_do_not_leak_unrendered_variables(self):
+        content = self.client.get("/docs/").content.decode("utf-8")
+        self.assertNotRegex(content, r"\{\{\s*endpoint\.(?:method|title)\s*\}\}")
+        self.assertNotRegex(content, r"\{\{\s*api_version\s*\}\}")
+        self.assertIn("v1", content)
 
     def test_docs_support_head_but_not_post(self):
         self.assertEqual(self.client.head("/docs/").status_code, 200)

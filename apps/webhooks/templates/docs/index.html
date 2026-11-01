@@ -42,8 +42,7 @@
         <a class="nav-link nav-heading" href="#{{ group.id }}">{{ group.title }}</a>
         {% for endpoint in endpoints %}
         {% if endpoint.group == group.id %}
-        <a href="#{{ endpoint.anchor }}" class="nav-endpoint"><span class="nav-method {{ endpoint.method|lower }}">{{
-            endpoint.method }}</span><span>{{ endpoint.title }}</span></a>
+        <a href="#{{ endpoint.anchor }}" class="nav-endpoint"><span class="nav-method {{ endpoint.method|lower }}">{{ endpoint.method }}</span><span>{{ endpoint.title }}</span></a>
         {% endif %}
         {% endfor %}
         {% endfor %}
@@ -854,8 +853,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
               <details class="endpoint-card" id="{{ endpoint.anchor }}" data-endpoint-card
                 data-search="{{ endpoint.method }} {{ endpoint.path }} {{ endpoint.title }} {{ endpoint.description }}">
                 <summary><span class="method method-{{ endpoint.method|lower }}">{{ endpoint.method }}</span><span
-                    class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title
-                      }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
+                    class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
                 <div class="endpoint-detail">
                   <div class="endpoint-overview">
                     <div><span class="tag">{{ endpoint.status }} response</span>
@@ -958,8 +956,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
               paginated.</p>
           </section>
 
-          <footer class="page-footer"><span><strong>W.</strong> Hookstride</span><span>Built for dependable systems · {{
-              api_version }}</span><a href="{% url 'privacy' %}">Privacy</a><a href="{% url 'terms' %}">Terms</a><a
+          <footer class="page-footer"><span><strong>W.</strong> Hookstride</span><span>Built for dependable systems · {{ api_version }}</span><a href="{% url 'privacy' %}">Privacy</a><a href="{% url 'terms' %}">Terms</a><a
               href="{% url 'support' %}">Support</a><a href="#overview">Back to top ↑</a></footer>
         </div>
       </main>
