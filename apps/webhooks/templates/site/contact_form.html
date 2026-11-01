@@ -1,5 +1,5 @@
-<section id="contact" class="contact-panel">
-  <h2>Send a message</h2>
+<section id="contact-form" class="contact-panel">
+  <h2>Send us a message</h2>
   <p>Use this form for technical help, account recovery, security reports, billing and privacy requests.
     Do not include passwords, active API keys or sensitive event payloads.</p>
   {% if contact_sent %}
@@ -27,12 +27,12 @@
     </div>
     <label>What can we help with?
       <select name="topic" required>
-        <option value="integration">API &amp; integrations</option>
-        <option value="billing">Payments &amp; billing</option>
-        <option value="account">Account access</option>
-        <option value="security">Report a security concern</option>
-        <option value="privacy">Privacy &amp; data requests</option>
-        <option value="other">Other question</option>
+        <option value="integration"{% if form.topic.value == "integration" %} selected{% endif %}>API &amp; integrations</option>
+        <option value="billing"{% if form.topic.value == "billing" %} selected{% endif %}>Payments &amp; billing</option>
+        <option value="account"{% if form.topic.value == "account" %} selected{% endif %}>Account access</option>
+        <option value="security"{% if form.topic.value == "security" %} selected{% endif %}>Report a security concern</option>
+        <option value="privacy"{% if form.topic.value == "privacy" %} selected{% endif %}>Privacy &amp; data requests</option>
+        <option value="other"{% if form.topic.value == "other" %} selected{% endif %}>Other question</option>
       </select>
     </label>
     <label>Message
@@ -43,7 +43,7 @@
     <div class="contact-honeypot" aria-hidden="true">
       <label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
     </div>
-    <button class="button button-dark" type="submit">Send message →</button>
+    <button class="button button-dark" type="submit">Send message <span aria-hidden="true">↗</span></button>
   </form>
   <p class="contact-alt">
     Prefer email? Write to
