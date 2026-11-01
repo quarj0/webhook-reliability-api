@@ -121,7 +121,7 @@ def billing_page(request, project_id):
     project = _project_for_owner(request.user, project_id)
     # Paystack redirects with ?reference=... after checkout. Do not trust this
     # redirect as proof of payment: confirm the transaction server-to-server.
-    callback_reference = request.GET.get("reference")
+    callback_reference = request.GET.get("reference") or request.GET.get("trxref")
     if callback_reference:
         _verify_project_payment(request, project, callback_reference)
         return redirect("console-billing", project_id=project.pk)
