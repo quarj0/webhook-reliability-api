@@ -69,6 +69,71 @@ class DashboardIngressTests(TestCase):
             ReferenceBinding.objects.get(source=source).endpoint_id, self.destination.id
         )
 
+    def test_stripe_source_can_be_created_disabled_before_whsec_exists(self):
+        response = self.client.post(reverse("console-source-create"), {
+            "project_id": str(self.project.id),
+            "name": "Stripe checkout",
+            "provider": "stripe",
+            "routing": "rules",
+            "default_destination": str(self.destination.id),
+        })
+        self.assertEqual(response.status_code, 302)
+        source = IncomingSource.objects.get()
+        self.assertFalse(source.is_active)
+        self.assertTrue(source.signing_secret.startswith("enc:v1:"))
+        self.assertTrue(EventRoute.objects.filter(source=source, endpoint=self.destination).exists())
+        dashboard = self.client.get(reverse("console"))
+        self.assertContains(dashboard, str(source.id))
+        self.assertContains(dashboard, "Finish setup: enter provider signing secret")
+        self.assertNotContains(dashboard, source.get_signing_secret())
+
+        activated = self.client.post(reverse("console-source-secret"), {
+            "project_id": str(self.project.id),
+            "source_id": str(source.id),
+            "signing_secret": "whsec_test_endpoint_secret",
+        })
+        self.assertEqual(activated.status_code, 302)
+        source.refresh_from_db()
+        self.assertTrue(source.is_active)
+        self.assertEqual(source.get_signing_secret(), "whsec_test_endpoint_secret")
+        self.assertNotIn("whsec_test_endpoint_secret", self.client.get(
+            reverse("console")
+        ).content.decode())
+
+    def test_source_secret_rejects_invalid_values_and_other_projects(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="Stripe incoming", provider="stripe",
+            routing="rules", signing_secret="placeholder", is_active=False,
+        )
+        bad = self.client.post(reverse("console-source-secret"), {
+            "project_id": str(self.project.id),
+            "source_id": str(source.id),
+            "signing_secret": "sk_test_not_a_webhook_secret",
+        })
+        self.assertEqual(bad.status_code, 200)
+        source.refresh_from_db()
+        self.assertFalse(source.is_active)
+        self.assertEqual(source.get_signing_secret(), "placeholder")
+        self.assertContains(bad, "starts with whsec_")
+
+        account_b = Account.objects.create(name="Other owner", slug="other-owner-b")
+        other_project = Project.objects.create(
+            account=account_b, name="Staging", slug="staging-b"
+        )
+        other_source = IncomingSource.objects.create(
+            project=other_project, name="Another tenant", provider="stripe",
+            signing_secret="another-secret", is_active=False,
+        )
+        forbidden = self.client.post(reverse("console-source-secret"), {
+            "project_id": str(self.project.id),
+            "source_id": str(other_source.id),
+            "signing_secret": "whsec_new",
+        })
+        self.assertEqual(forbidden.status_code, 404)
+        other_source.refresh_from_db()
+        self.assertEqual(other_source.get_signing_secret(), "another-secret")
+        self.assertFalse(other_source.is_active)
+
     def test_basic_setup_creates_catchall_route_in_one_submit(self):
         response = self.client.post(reverse("console-source-create"), {
             "project_id": str(self.project.id),
