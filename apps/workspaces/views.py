@@ -12,10 +12,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from rest_framework.exceptions import ValidationError
 
-from apps.webhooks.models import Project
-
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent, WorkspaceInvitation
 from apps.security.passwordless import accept_invitation, require_secure_transport, send_invitation
+from apps.webhooks.models import Project
 
 
 class InviteForm(forms.Form):
