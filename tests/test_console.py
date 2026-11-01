@@ -122,6 +122,88 @@ class ConsoleOnboardingTests(TestCase):
         self.assertEqual(created.subscription.plan_code, "free")
         self.assertIn(str(created.id), response["Location"])
 
+    def test_selected_project_persists_across_refresh_and_dashboard_links(self):
+        self.register()
+        original = Project.objects.get()
+        response = self.client.post(
+            reverse("console-create-project"),
+            {"project_id": str(original.id), "name": "Development"},
+        )
+        self.assertEqual(response.status_code, 302)
+        selected = Project.objects.get(slug="development")
+
+        # The selector uses ?project=..., but subsequent sidebar navigation
+        # returns to /app/ without that query parameter.
+        switched = self.client.get(
+            reverse("console"), {"project": str(selected.id)}
+        )
+        self.assertContains(switched, "Development project")
+        self.assertContains(switched, 'name="project"')
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(selected.id)
+        )
+        refreshed = self.client.get(reverse("console"))
+        self.assertContains(refreshed, "Development project")
+        self.assertContains(refreshed, "Development")
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(selected.id)
+        )
+
+        # Returning to the automatically created project also persists.
+        self.client.get(reverse("console"), {"project": str(original.id)})
+        self.assertContains(
+            self.client.get(reverse("console")), "Production project"
+        )
+
+    def test_stale_session_project_falls_back_to_accessible_project(self):
+        self.register()
+        original = Project.objects.get()
+        created = Project.objects.create(
+            account=original.account, name="Staging", slug="staging"
+        )
+        self.client.get(reverse("console"), {"project": str(created.id)})
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(created.id)
+        )
+        created.is_active = False
+        created.save(update_fields=["is_active"])
+
+        fallback = self.client.get(reverse("console"))
+        self.assertEqual(fallback.status_code, 200)
+        self.assertContains(fallback, "Production project")
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(original.id)
+        )
+
+    def test_explicit_unauthorized_or_invalid_project_does_not_replace_selection(self):
+        from apps.controlplane.passwordless import verified_user
+
+        self.register()
+        selected = Project.objects.get()
+        second = verified_user(
+            email="outsider@example.com", workspace_name="Other workspace"
+        )
+        outsider_project = Project.objects.get(account__memberships__user=second)
+
+        self.assertEqual(
+            self.client.get(
+                reverse("console"), {"project": str(outsider_project.id)}
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("console"), {"project": "invalid-id"}
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.session["console_selected_project_id"], str(selected.id)
+        )
+        self.assertContains(
+            self.client.get(reverse("console")), "Production project"
+        )
+
     def test_create_key_shows_secret_once_and_stores_hash(self):
         self.register()
         project = Project.objects.get()
