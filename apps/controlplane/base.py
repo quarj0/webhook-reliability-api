@@ -12,7 +12,6 @@ from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import ControlToken
 from apps.controlplane.serializers import UserSerializer
 
-
 User = get_user_model()
 
 
