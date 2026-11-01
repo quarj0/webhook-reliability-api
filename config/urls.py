@@ -45,6 +45,7 @@ urlpatterns = [
     path("app/keys/rotate/", dashboard.rotate_key, name="console-rotate-key"),
     path("app/keys/delete/", dashboard.delete_key, name="console-delete-key"),
     path("app/endpoints/create/", dashboard.create_endpoint, name="console-create-endpoint"),
+    path("app/endpoints/manage/", dashboard.manage_endpoint, name="console-manage-endpoint"),
     path("app/destinations/delivery/", dashboard.configure_destination_delivery,
          name="console-destination-delivery"),
     path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
