@@ -58,7 +58,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "What is Hookstride?")
         self.assertContains(response, "Why use it?")
         self.assertContains(response, "Integrating payments or identity providers?")
-        self.assertContains(response, "booking platform confirms a reservation")
+        self.assertContains(response, "confirms a room reservation")
         self.assertContains(response, "reservations.example")
         self.assertContains(response, "Chat notification triggers")
         self.assertContains(response, "message.created")
