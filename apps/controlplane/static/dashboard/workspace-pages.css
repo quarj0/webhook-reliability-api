@@ -98,3 +98,19 @@
   .billing-history-table td::before{flex-basis:66px}
   .billing-history-table td code{max-width:calc(100% - 72px)}
 }
+
+/* Look up a Paystack reference without mixing transactions across projects. */
+.billing-reference-lookup{border:1px solid #d9e8e4;border-radius:12px;background:#f3f9f6;
+  padding:20px 22px;margin:5px 0 22px}
+.billing-reference-lookup h3{font-size:17px;margin:0 0 6px}
+.billing-reference-lookup p{font-size:12px;line-height:1.7;color:#516b73}
+.billing-reference-lookup form{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.billing-reference-lookup label{font-size:12px;font-weight:700}
+.billing-reference-lookup input{flex:1 1 230px;min-width:0;min-height:44px;padding:10px 13px;
+  border:1px solid #b9d3cd;border-radius:8px;background:#fff;font:inherit;font-size:13px}
+.billing-reference-lookup button{flex:none}
+@media(max-width:650px){
+  .billing-reference-lookup{padding:16px}
+  .billing-reference-lookup form{display:grid;grid-template-columns:1fr}
+  .billing-reference-lookup button{width:100%}
+}
