@@ -160,7 +160,7 @@ class PublicContactTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'name="message"')
         self.assertContains(response, 'name="csrfmiddlewaretoken"')
-        self.assertContains(response, "Read the API documentation")
+        self.assertContains(response, "Explore API docs")
         self.assertNotContains(response, "Questions or privacy requests?")
 
     @override_settings(
