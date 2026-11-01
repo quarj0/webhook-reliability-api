@@ -168,7 +168,7 @@
         {% if ingress_enabled %}
         <section class="connections-section" id="connections">
           <div class="section-line"><div><span class="kicker">INBOUND GATEWAY</span><h2>Connect a source. Route to your apps.</h2></div></div>
-          <p class="connection-intro">Use one incoming webhook URL and decide which of your destinations receives each event.</p>
+          <p class="connection-intro">Use a generated Hookstride URL to receive verified provider events and route them to your application. This is optional and separate from sending events with a Hookstride API key. <a href="{% url 'docs' %}#provider-credentials">Which keys go where? →</a></p>
           <div class="connections-grid">
             <section class="content-card">
               <div class="card-head"><div><span class="kicker">01 / SOURCE</span><h2>Incoming sources</h2><p>Connect an external service or your own backend.</p></div></div>
@@ -182,7 +182,11 @@
                     <option value="">Choose a destination later</option>
                     {% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}
                   </select></label>
-                <label><span>Signing secret (provided by the sender; blank for custom)</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Signing secret"></label>
+                <label><span>Incoming webhook verification secret</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Stripe whsec_…, Paystack sk_…, or a GitHub webhook secret">
+                  <small>Stripe: leave blank initially, create the source, register its URL in Stripe, then add its <code>whsec_</code> secret below. Paystack: requires your full-access <code>sk_</code> key to verify signatures. GitHub: enter the webhook secret you configured. Custom: leave blank to generate a signing secret.</small></label>
+                <details class="routing-advanced"><summary>Which provider keys belong here?</summary>
+                  <p><strong>Do not enter publishable/frontend keys.</strong> Stripe requires its endpoint's <code>whsec_</code> signing secret (not <code>sk_</code>). Paystack signs with its full-access secret API key; using a third-party relay is a sensitive trust decision. PayPal and Didit are not native incoming providers yet. <a href="{% url 'docs' %}#provider-credentials">Full credential guide →</a></p>
+                </details>
                 <details class="routing-advanced"><summary>Advanced routing</summary>
                   <label><span>How should events be routed?</span>
                     <select name="routing">
@@ -200,8 +204,21 @@
               <div class="item-list">{% for source in sources %}
                 <div class="list-item connection-item">
                   <span class="item-icon">⇄</span>
-                  <div class="item-main"><strong>{{ source.name }}</strong><span>{{ source.provider }} · {{ source.routing }}</span>
+                  <div class="item-main"><strong>{{ source.name }}</strong><span>{{ source.provider }} · {{ source.routing }} · {% if source.is_active %}Active{% else %}Inactive — setup required or paused{% endif %}</span>
                     <code id="source-url-{{ source.id }}">{{ base_url }}/ingest/v1/{{ source.id }}/</code>
+                    {% if can_write and source.provider != "custom" %}
+                    <details class="routing-advanced">
+                      <summary>{% if source.is_active %}Replace provider signing secret{% else %}Finish setup: enter provider signing secret{% endif %}</summary>
+                      <form method="post" action="{% url 'console-source-secret' %}" class="card-form">
+                        {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
+                        <input type="hidden" name="source_id" value="{{ source.id }}">
+                        <label><span>{% if source.provider == "stripe" %}Stripe webhook endpoint secret (whsec_…){% elif source.provider == "paystack" %}Paystack full-access secret key{% else %}Provider webhook verification secret{% endif %}</span>
+                          <input name="signing_secret" type="password" autocomplete="off" maxlength="255" placeholder="Paste provider secret" required>
+                        </label>
+                        <button type="submit" class="action-button">Save secret &amp; activate →</button>
+                      </form>
+                    </details>
+                    {% endif %}
                   </div>
                   <button class="copy-btn" data-copy="source-url-{{ source.id }}" type="button">Copy URL</button>
                 </div>
@@ -262,7 +279,7 @@
                 </select></label>
               </div>
               <label><span>Key name</span><input name="name" maxlength="120"
-                placeholder="VoteEasy production / Marketlift / Idovra" required></label>
+                placeholder="Shop backend production" required></label>
               <button class="action-button" type="submit">Create limited key <span>→</span></button>
             </form>
             {% for key in reference_keys %}
