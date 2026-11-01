@@ -164,17 +164,30 @@ def _projects(user):
 
 def _select_project(request):
     projects = _projects(request.user)
-    project_id = request.POST.get("project_id") or request.GET.get("project")
-    if project_id:
+    requested_id = request.POST.get("project_id") or request.GET.get("project")
+    if requested_id:
         try:
-            project_id = uuid.UUID(project_id)
+            project_id = uuid.UUID(requested_id)
         except (ValueError, AttributeError, TypeError) as exc:
             raise Http404("Project not found.") from exc
         project = projects.filter(pk=project_id).first()
+        if project is None:
+            raise Http404("Project not found.")
     else:
-        project = projects.first()
+        project = None
+        selected_id = request.session.get("hookstride_selected_project")
+        if selected_id:
+            try:
+                project = projects.filter(pk=uuid.UUID(selected_id)).first()
+            except (ValueError, AttributeError, TypeError):
+                pass
+        if project is None:
+            project = projects.first()
     if project is None:
         raise Http404("Project not found.")
+    # A server-side session preference survives refreshes and remains scoped
+    # to projects the signed-in user can currently access.
+    request.session["hookstride_selected_project"] = str(project.pk)
     membership = get_object_or_404(
         AccountMembership, account=project.account, user=request.user, is_active=True
     )
