@@ -149,7 +149,7 @@ class DashboardKeyLifecycleTests(TestCase):
             f"/app/projects/{self.project.pk}/billing/", secure=True
         )
         self.assertEqual(billing.status_code, 200)
-        self.assertContains(billing, "Simple, transparent pricing.")
+        self.assertContains(billing, "Billing for Production")
         control = self.client.get("/app/tokens/new/", secure=True)
         self.assertEqual(control.status_code, 200)
         self.assertContains(control, "Generate a management token")
