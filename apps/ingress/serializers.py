@@ -45,15 +45,28 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate(self, attrs):
-        if attrs["provider"] != IncomingSource.Provider.CUSTOM and not attrs.get("signing_secret"):
+        # Stripe creates a whsec_ signing secret only after the destination
+        # URL is registered. Permit a disabled source to reserve its URL first.
+        if attrs["provider"] not in {
+            IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE
+        } and not attrs.get("signing_secret"):
             raise serializers.ValidationError(
                 {"signing_secret": "A provider signing secret is required."}
+            )
+        if (attrs["provider"] == IncomingSource.Provider.STRIPE
+                and attrs.get("signing_secret")
+                and not attrs["signing_secret"].startswith("whsec_")):
+            raise serializers.ValidationError(
+                {"signing_secret": "Stripe webhook signing secrets start with whsec_."}
             )
         return attrs
 
     def create(self, validated_data):
         project = self.context["request"].auth.project
         secret = validated_data.pop("signing_secret", None)
+        if validated_data["provider"] == IncomingSource.Provider.STRIPE and not secret:
+            # An unconfigured Stripe source must never accept inbound events.
+            validated_data["is_active"] = False
         return IncomingSource.objects.create(
             project=project,
             signing_secret=secret or new_source_secret(),

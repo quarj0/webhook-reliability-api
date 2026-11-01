@@ -17,7 +17,7 @@ from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
-from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
@@ -215,8 +215,8 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         payload = json.dumps(
             {
                 "endpoint": str(sample_endpoint.id),
-                "event_type": "order.created",
-                "payload": {"order_id": "ord_123", "total": 250},
+                "event_type": "booking.confirmed",
+                "payload": {"booking_id": "BK-1042", "status": "confirmed"},
             },
             separators=(",", ":"),
         )
@@ -572,11 +572,14 @@ def _incoming_uuid(value):
 
 
 @never_cache
+@sensitive_post_parameters("signing_secret")
 @login_required(login_url="console-login")
 @require_POST
 def create_incoming_source(request):
     if not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
+
+    @sensitive_variables("secret")
     def action(project, membership, projects):
         provider = request.POST.get("provider", "custom")
         routing = request.POST.get("routing", "rules")
@@ -591,10 +594,22 @@ def create_incoming_source(request):
             return _render_console(
                 request, project, membership, projects, error="Invalid source settings."
             )
-        if provider != IncomingSource.Provider.CUSTOM and not secret:
+        if (
+            provider not in {IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE}
+            and not secret
+        ):
             return _render_console(
                 request, project, membership, projects,
                 error="Enter the signing secret from the provider."
+            )
+        if (
+            provider == IncomingSource.Provider.STRIPE
+            and secret
+            and not secret.startswith("whsec_")
+        ):
+            return _render_console(
+                request, project, membership, projects,
+                error="Stripe's endpoint signing secret starts with whsec_.",
             )
         destination_id = request.POST.get("default_destination", "").strip()
         destination = None
@@ -607,12 +622,17 @@ def create_incoming_source(request):
                 project=project, name=name, provider=provider, routing=routing,
                 signing_secret=secret or new_source_secret(),
                 reference_path=reference_path,
+                # Stripe supplies whsec_ only after the generated URL is known.
+                is_active=not (provider == IncomingSource.Provider.STRIPE and not secret),
             )
             if destination and routing == IncomingSource.Routing.RULES:
                 EventRoute.objects.create(
                     source=source, endpoint=destination, event_pattern="*"
                 )
-        message = "Connected. Your sender can now use its gateway URL."
+        message = ("Stripe source created but inactive. Copy its URL into Stripe, "
+                   "then paste the whsec_ signing secret here to activate it.") if (
+                       provider == IncomingSource.Provider.STRIPE and not secret
+                   ) else "Connected. Your sender can now use its gateway URL."
         if provider == IncomingSource.Provider.CUSTOM:
             return _render_console(
                 request, project, membership, projects,
@@ -621,6 +641,44 @@ def create_incoming_source(request):
             )
         messages.success(request, message)
         return redirect(f"/app/?project={project.id}#connections")
+    return _console_action(request, action=action)
+
+
+@never_cache
+@sensitive_post_parameters("signing_secret")
+@login_required(login_url="console-login")
+@require_POST
+def configure_incoming_source_secret(request):
+    """Set a provider verification secret after its source URL exists."""
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+
+    @sensitive_variables("secret")
+    def action(project, membership, projects):
+        source = get_object_or_404(
+            IncomingSource,
+            pk=_incoming_uuid(request.POST.get("source_id")),
+            project=project,
+        )
+        secret = request.POST.get("signing_secret", "")
+        if (source.provider == IncomingSource.Provider.CUSTOM
+                or not secret or len(secret) > 255):
+            return _render_console(
+                request, project, membership, projects,
+                error="Enter the provider's webhook verification secret.",
+            )
+        if (source.provider == IncomingSource.Provider.STRIPE
+                and not secret.startswith("whsec_")):
+            return _render_console(
+                request, project, membership, projects,
+                error="Stripe's endpoint signing secret starts with whsec_.",
+            )
+        source.signing_secret = secret
+        source.is_active = True
+        source.save(update_fields=["signing_secret", "is_active", "updated_at"])
+        messages.success(request, "Provider secret saved. Incoming source is active.")
+        return redirect(f"/app/?project={project.id}#connections")
+
     return _console_action(request, action=action)
 
 

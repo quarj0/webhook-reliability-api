@@ -1,13 +1,13 @@
 # Hookstride API
 
-Reliable, project-isolated webhook delivery infrastructure for developers and SaaS products.
+Reliable, project-isolated event delivery infrastructure for applications, services, and developer platforms.
 
 The service accepts an event, persists it before delivery, meters usage, queues delivery through Celery, signs outbound requests, retries transient failures, records every attempt, self-recovers stale/due deliveries, and supports manual replay of terminal events.
 
 ## What is Hookstride, and why would you use it?
 
 Hookstride is a developer-facing **webhook delivery service**. Your backend
-creates a business event, such as `ticket.purchased`, and submits it to
+creates a business event, such as `booking.confirmed`, and submits it to
 `POST /api/v1/events/` with a project API key and destination UUID.
 Hookstride stores the event, sends signed HTTP POST requests to the configured
 receiver, retries supported transient failures, and records delivery attempts.
@@ -26,6 +26,37 @@ destination per event**. The optional inbound gateway is disabled by default.
 For a beginner-friendly explanation visit `/how-it-works/`. For code samples
 and signature verification visit `/docs/#send-events` and
 `/docs/#receive-webhooks`.
+
+## Applications and event types
+
+Hookstride is **general-purpose reliable event delivery**—not a payment webhook
+product. Your application chooses the event types and sends them to a configured
+destination. Examples:
+
+| Application | Event | Example receiver |
+| --- | --- | --- |
+| Messaging & notifications | `message.created` | Notification-processing backend |
+| Booking & logistics | `booking.confirmed` | Scheduling or fulfillment service |
+| SaaS & collaboration | `task.updated` | Integration or audit service |
+| Commerce & fintech | `order.paid` | Order-processing backend |
+| Identity workflows | `verification.completed` | Customer's identity approval handler |
+| Devices & operations | `device.alert` | Incident or monitoring service |
+
+These are **examples**, not hard-coded event names or automatic provider
+integrations. Hookstride does not create bookings, send messages or push
+notifications, verify users, process payments, or execute your business logic.
+The sending backend decides that an event is true; the receiver processes it.
+
+**Webhooks vs WebSockets:** Hookstride delivers signed HTTP webhooks
+asynchronously, with at-least-once semantics, retries, and an audit trail.
+It **does not** provide WebSocket sessions, chat rooms, presence, live typing
+indicators, or continuous streaming. Use an appropriate real-time transport
+for interactive user-facing communications; use Hookstride to notify other
+backends once the underlying event is committed. Near-real-time delivery is
+possible, but latency and immediate arrival are not guaranteed.
+
+The standard outgoing API targets one destination per event. Optional inbound
+routing has additional security controls and remains disabled by default.
 
 ## Current capabilities
 
@@ -104,7 +135,7 @@ Celery Beat
       +--> periodically re-enqueues due events and stale delivery leases
 ```
 
-Delivery is intentionally **at least once**. Receivers should deduplicate with `X-Webhook-Id`.
+Delivery is intentionally **at least once**. Receivers must verify the HMAC over the raw body, confirm the signed JSON envelope's `id` matches `X-Webhook-Id`, and deduplicate using the **verified envelope ID** (not an unsigned header alone).
 
 ## Local setup
 
