@@ -11,7 +11,7 @@ class PublicSiteTests(SimpleTestCase):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Hookstride")
-        self.assertContains(response, "Signed webhook delivery")
+        self.assertContains(response, "signed webhooks")
         self.assertContains(response, "New to Hookstride? Start here.")
         self.assertContains(response, "Any application. Any meaningful event.")
         self.assertContains(response, "message.created")
