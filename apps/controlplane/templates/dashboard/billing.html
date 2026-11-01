@@ -60,12 +60,12 @@ carry forward until consumed, unless the account is closed or the balance is for
 </section>
 <section class="workspace-card"><div class="workspace-card-head"><div><h2>Payment history</h2>
 <p>Payment attempts for {{ project.name }}. A checkout error does not always mean Paystack declined the transaction.</p></div></div>
-{% if records %}<div class="workspace-scroll"><table class="workspace-table">
+{% if records %}<div class="workspace-scroll billing-history-scroll"><table class="workspace-table billing-history-table">
 <thead><tr><th>Date</th><th>Plan</th><th>Reference</th><th>Provider</th><th>Status</th><th>Action</th></tr></thead>
 <tbody>{% for payment in records %}
-<tr><td>{{ payment.occurred_at|date:"M j, Y" }}</td><td>{{ payment.plan_code|title }}</td>
-<td><code>{{ payment.external_id }}</code></td><td>{{ payment.provider|title }}</td><td>{{ payment.get_status_display }}</td>
-<td>{% if payment.provider == "direct" and payment.status == "pending" or payment.provider == "direct" and payment.status == "failed" %}
+<tr><td data-label="Date">{{ payment.occurred_at|date:"M j, Y" }}</td><td data-label="Plan">{{ payment.plan_code|title }}</td>
+<td data-label="Reference"><code>{{ payment.external_id }}</code></td><td data-label="Provider">{{ payment.provider|title }}</td><td data-label="Status"><span class="billing-status billing-status-{{ payment.status }}">{{ payment.get_status_display }}</span></td>
+<td data-label="Action">{% if payment.provider == "direct" and payment.status == "pending" or payment.provider == "direct" and payment.status == "failed" %}
 {% if checkout_ready %}
 <form method="post" action="{% url 'console-billing-verify' project.id %}">
 {% csrf_token %}<input type="hidden" name="reference" value="{{ payment.external_id }}">
