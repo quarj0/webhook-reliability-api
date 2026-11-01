@@ -10,11 +10,40 @@ system. The platform is **not** specific to payments.
 1. Create your workspace at `/app/register/`.
 2. In **Destinations**, add the HTTPS endpoint on your application that receives
    webhook POST requests, e.g. `https://myapp.example/webhooks/`.
-3. In **Connections**, add a source, select the sender and your destination,
-   and enter its signing secret if it has one. Click **Connect source**.
-4. Copy the source's generated **gateway URL** and paste it into the sender's
-   webhook configuration. The built-in event route forwards all verified
+3. In **Connections**, select the sender and your destination.
+   - **Stripe:** leave the signing-secret field blank at first. Click
+     **Connect source** to create an **inactive** source and copy its generated
+     gateway URL. Register that URL in Stripe's event destinations, select
+     events, and reveal Stripe's **`whsec_...` webhook signing secret**.
+     Return to Hookstride, expand the source's **Finish setup** form, paste
+     the `whsec_...` secret, then click **Save secret & activate**.
+   - **Paystack:** its `sk_...` secret API key also signs webhook messages.
+     This is a full-access credential, so evaluate the risk of sharing it
+     with a third-party relay before production use. Enter this key at source
+     creation, then copy the generated URL into Paystack's webhook settings.
+   - **Custom/GitHub:** configure the documented signing secret and register
+     the generated URL with the sender.
+4. Once the source is configured and **active**, send a signed test webhook and
+   confirm delivery to your destination. Stripe sources without a signing
+   secret remain inactive and reject incoming events. The built-in event route forwards all verified
    incoming events to your chosen destination.
+
+**Where credentials belong:** Provider publishable keys belong only in the
+customer's frontend where required, provider API secret keys belong to the
+customer's backend, and Hookstride's outgoing project API key belongs in the
+sending backend. For **Stripe**, its endpoint-scoped `whsec_...` signing
+secret is used by the optional Hookstride Stripe source; its `sk_...` API
+key is **not** needed there. For **Paystack**, the full-access `sk_...`
+key is required for native webhook signature validation. Each receiving
+application stores the independent **Hookstride destination signing secret**
+to verify Hookstride's outbound delivery. PayPal and Didit require their
+own native webhook-verification adapters, which this gateway does **not**
+currently implement. Never select Custom to bypass verification of a provider.
+
+**No inbound gateway required:** A server can verify provider messages itself,
+then submit its own `order.paid` or `verification.completed` event using
+`POST /api/v1/events/`. That outgoing workflow requires no provider secrets
+inside Hookstride.
 
 Each source gets its own public ingress URL:
 
