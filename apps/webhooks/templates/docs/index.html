@@ -25,6 +25,7 @@
         <a href="#overview" class="nav-link">Overview</a>
         <a href="#concepts" class="nav-link">What &amp; why</a>
         <a href="#quickstart" class="nav-link">Quickstart</a>
+        <a href="#provider-credentials" class="nav-link">Keys &amp; provider setup</a>
         <a href="#send-events" class="nav-link">Send events</a>
         <a href="#receive-webhooks" class="nav-link">Receive webhooks</a>
         <a href="#authentication" class="nav-link">Authentication</a>
@@ -107,6 +108,47 @@
           </section>
 
 
+
+          <section class="doc-section" id="provider-credentials">
+            <div class="section-heading"><div><span class="section-overline">CREDENTIALS &amp; PROVIDERS</span><h2>Which keys go where?</h2><p>Do not mix API authentication keys, provider webhook verification secrets, and Hookstride's own keys. Here is where each value belongs.</p></div></div>
+            <div class="error-table-wrap"><table class="error-table"><thead><tr><th>Value</th><th>Use and storage location</th></tr></thead><tbody>
+              <tr><td>Hookstride project API key <code>whrk_...</code></td><td>Generate in <a class="guide-link" href="/app/#keys">Dashboard → API keys</a>. Store in the <strong>sending backend</strong> as <code>HOOKSTRIDE_API_KEY</code>, used in the <code>Authorization: Bearer</code> header for <code>POST /api/v1/events/</code>.</td></tr>
+              <tr><td>Hookstride destination signing secret</td><td>Shown once when you <a class="guide-link" href="/app/#destinations">create a destination</a>. Store in the <strong>receiving backend</strong> as <code>HOOKSTRIDE_SIGNING_SECRET</code>. It verifies requests signed by Hookstride, not by Stripe or Paystack.</td></tr>
+              <tr><td>Stripe publishable key <code>pk_...</code> and secret API key <code>sk_...</code></td><td>Publishable key: your <strong>checkout frontend</strong>. Secret API key: your <strong>backend's secret store</strong>. Neither is required to submit an outgoing Hookstride event.</td></tr>
+              <tr><td>Stripe webhook signing secret <code>whsec_...</code></td><td>Created per Stripe webhook destination. Enter it under <strong>Dashboard → Connections → Stripe → Signing secret</strong> if the optional inbound gateway is enabled; otherwise keep it on your backend's Stripe receiver.</td></tr>
+              <tr><td>Paystack public key <code>pk_...</code> and secret key <code>sk_...</code></td><td>Public key: your <strong>checkout frontend</strong>. Secret key: your <strong>backend</strong>. Paystack also signs webhooks with its <em>full-access API secret key</em>; its optional Hookstride incoming source requires that key for signature checking. Only configure this high-trust connection after a security review.</td></tr>
+              <tr><td>PayPal client ID, client secret and webhook ID</td><td>Client ID for approved client integrations, client secret on your backend; webhook ID identifies the PayPal listener for signature verification. <strong>PayPal is not a native Hookstride incoming source yet.</strong></td></tr>
+              <tr><td>Didit API key and webhook signing secret</td><td>Didit API key: your <strong>backend</strong>. Its separate webhook signing secret: the verified Didit receiver. <strong>Didit is not a native Hookstride incoming source yet.</strong></td></tr>
+            </tbody></table></div>
+            <div class="info-card"><h3>Using Hookstride to send your own events (available now)</h3>
+              <p><strong>Example:</strong> ABC Store at <code>shop.example</code> accepts payments using Stripe. The store keeps its Stripe API key on its own backend and verifies the payment. The backend then submits <code>order.paid</code> to Hookstride using only its <strong>Hookstride project API key</strong>. Hookstride delivers the event to the store's fulfillment endpoint, which verifies the <strong>Hookstride destination signing secret</strong>.</p>
+              <p><strong>No Stripe, PayPal, Didit or Paystack key is entered into Hookstride for this outgoing workflow.</strong> See <a class="guide-link" href="#send-events">sending events</a> and <a class="guide-link" href="#receive-webhooks">receiving deliveries</a>.</p>
+            </div>
+            <h3 class="guide-subheading">Optional: forwarding external Stripe or Paystack webhooks</h3>
+            {% if ingress_enabled %}
+              <p>The inbound gateway is enabled in this deployment. Open <a class="guide-link" href="/app/#connections">Dashboard → Connections</a>, create a <strong>Stripe</strong> or <strong>Paystack</strong> source, and choose an existing destination. Paste the correct provider verification credential into the source's <strong>Signing secret</strong> field, then copy the generated <code>/ingest/v1/SOURCE_UUID/</code> URL into the <strong>provider's webhook destination settings</strong>.</p>
+            {% else %}
+              <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong> section and provider signing-secret field are therefore unavailable. Continue using the standard outgoing API, or maintain a verified provider webhook receiver in your application. This feature requires production security and network-egress review before enabling it.</p>
+            {% endif %}
+            <div class="guide-grid">
+              <div class="info-card"><span class="kicker">STRIPE</span><h3>Use the <code>whsec_...</code> secret</h3><p>In Stripe, register the Hookstride source's generated gateway URL as an event destination and select the events to receive. Reveal that destination's signing secret <code>whsec_...</code> and enter it in Hookstride's Stripe incoming source. <strong>Never enter your Stripe <code>sk_...</code> API key in this field.</strong></p></div>
+              <div class="info-card"><span class="kicker">PAYSTACK</span><h3>Understand the access required</h3><p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source must use that same credential to verify requests. This grants a third-party service sensitive payment API access if compromised, so do not enable this workflow casually. Paste the generated source URL into Paystack's webhook URL settings only after security review.</p></div>
+            </div>
+            <div class="info-card"><h3>What about PayPal or Didit?</h3><p>The current Hookstride inbound verifier implements <strong>Stripe, Paystack, GitHub and custom HMAC</strong> only. PayPal requires verification using its webhook ID and signed transmission data; Didit has its own webhook signing contract. <strong>Do not select “Custom” to bypass their native signature verification.</strong> Until verified adapters exist, receive and authenticate those events in your own backend, then submit a new event to Hookstride's outgoing API.</p></div>
+            <h3 class="guide-subheading">Example: environment variables in your application</h3>
+            <pre class="guide-code"><code># Your application backend: set actual values in your secret manager
+STRIPE_SECRET_KEY=&lt;your-stripe-secret-key&gt;
+HOOKSTRIDE_API_KEY=&lt;your-hookstride-project-api-key&gt;
+HOOKSTRIDE_ENDPOINT_ID=&lt;registered-destination-uuid&gt;
+
+# Your receiving backend (may be a different service)
+HOOKSTRIDE_SIGNING_SECRET=&lt;destination-signing-secret&gt;
+
+# Only if YOUR backend receives Stripe webhooks directly
+STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
+            <p class="muted-caption">The example values above are placeholders, not usable credentials. Keep test/sandbox and production keys separate. Never commit secrets, expose them in a browser, or include them in a webhook payload. The optional incoming source credential is stored encrypted by Hookstride and is not exposed in normal API reads; the database encryption key must be configured through deployment secrets.</p>
+          </section>
+
           <section class="doc-section" id="send-events">
             <div class="section-heading"><div><span class="section-overline">SENDING</span><h2>Send an event from your backend</h2><p>Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser and mobile app.</p></div></div>
             <div class="info-card">
@@ -114,7 +156,7 @@
               <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys" class="guide-link">API keys</a>.</p>
               <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is different from your API key.</p>
             </div>
-            <h3 class="guide-subheading">cURL: send a ticket purchase <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send a ticket purchase example">Copy</button></h3>
+            <h3 class="guide-subheading">cURL: send an order-paid event <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send a ticket purchase example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
@@ -175,8 +217,8 @@ console.log(await response.json());</code></pre>
           <section class="doc-section" id="receive-webhooks">
             <div class="section-heading"><div><span class="section-overline">RECEIVING</span><h2>Build the destination that gets the webhook</h2><p>Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving route—not your homepage or Hookstride's API.</p></div></div>
             <div class="info-card">
-              <h3>Example: a VoteEasy receiver</h3>
-              <p>If your website is <code>voteeasy.net</code>, you might implement <code>https://api.voteeasy.net/api/v1/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
+              <h3>Example: an online store receiver</h3>
+              <p>If your website is <code>shop.example</code>, you might implement <code>https://api.shop.example/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
               <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
             </div>
             <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" class="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy 1. Django model: durable, duplicate-safe receipt example">Copy</button></h3>
