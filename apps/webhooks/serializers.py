@@ -148,6 +148,18 @@ class EventSerializer(serializers.ModelSerializer):
 
 
 class EventCreateSerializer(serializers.ModelSerializer):
+    endpoint = serializers.PrimaryKeyRelatedField(
+        queryset=Endpoint.objects.none(),
+        error_messages={
+            "does_not_exist": (
+                "Destination not found or unavailable for this API key's project. "
+                "Check the destination UUID, ensure the API key belongs to the "
+                "same project, and confirm the destination is enabled."
+            ),
+            "incorrect_type": "Enter a valid destination UUID.",
+        },
+    )
+
     class Meta:
         model = Event
         fields = ["endpoint", "event_type", "payload"]
