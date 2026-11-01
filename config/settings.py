@@ -100,6 +100,7 @@ INSTALLED_APPS = [
     "apps.controlplane",
     "apps.security",
     "apps.workspaces",
+    "apps.console",
     "apps.billing",
     "apps.ingress",
 ]
