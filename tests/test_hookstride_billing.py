@@ -183,6 +183,164 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.PENDING,
         )
 
+    def _create_direct_charge(self, project, *, status="pending"):
+        return BillingRecord.objects.create(
+            subscription=project.subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id="whr_0123456789abcdef0123456789abcdef",
+            plan_code="flex",
+            amount_minor=3000,
+            currency="GHS",
+            status=status,
+            occurred_at=timezone.now(),
+        )
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_failed_local_checkout_can_reconcile_successful_payment(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project, status="failed")
+        verify.return_value = {
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.get(url, secure=True)
+        self.assertContains(response, "Verify with Paystack")
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        project.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
+        self.assertEqual(project.subscription.plan_code, "flex")
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertIsNone(project.monthly_event_quota)
+        self.assertEqual(verify.call_count, 1)
+
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        project.subscription.refresh_from_db()
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(verify.call_count, 1)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_paystack_callback_verifies_without_double_credit(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        base_url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.get(
+            base_url, {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, base_url, fetch_redirect_response=False)
+        signed_body = json.dumps({
+            "event": "charge.success", "data": {"reference": record.external_id}
+        }).encode()
+        sig = hmac.new(b"sk_test_mock", signed_body, hashlib.sha512).hexdigest()
+        webhook = self.client.post(
+            "/billing/webhooks/paystack/",
+            signed_body,
+            content_type="application/json",
+            HTTP_X_PAYSTACK_SIGNATURE=sig,
+        )
+        self.assertEqual(webhook.status_code, 200)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(verify.call_count, 1)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_mismatched_payment_cannot_activate_plan(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 2999,
+            "currency": "GHS",
+        }
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/verify/",
+            {"reference": record.external_id},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_manual_verification_cannot_access_another_workspaces_charge(self, verify):
+        owner = verified_user(email="first@example.com", workspace_name="First")
+        first = Project.objects.get(account__memberships__user=owner)
+        verified_user(email="second@example.com", workspace_name="Second")
+        second = Project.objects.exclude(pk=first.pk).first()
+        record = self._create_direct_charge(second)
+        self.client.force_login(owner)
+        started = self.client.post("/app/mfa/setup/start/", secure=True)
+        code = _totp(started.json()["secret"], int(time.time()) // 30)
+        self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        response = self.client.post(
+            f"/app/projects/{first.pk}/billing/verify/",
+            {"reference": record.external_id},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(verify.called)
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_paystack_webhook_provider_unavailable_retries(self, verify):
+        verified_user(email="retry@example.com", workspace_name="Retry")
+        project = Project.objects.get()
+        record = self._create_direct_charge(project)
+        body = json.dumps({
+            "event": "charge.success", "data": {"reference": record.external_id}
+        }).encode()
+        sig = hmac.new(b"sk_test_mock", body, hashlib.sha512).hexdigest()
+        verify.side_effect = ValueError("provider unavailable")
+        response = self.client.post(
+            "/billing/webhooks/paystack/", body,
+            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+        )
+        self.assertEqual(response.status_code, 503)
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        verify.side_effect = None
+        verify.return_value = {
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        response = self.client.post(
+            "/billing/webhooks/paystack/", body,
+            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+        )
+        self.assertEqual(response.status_code, 200)
+        project.subscription.refresh_from_db()
+        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+
     def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
         verified_user(email="suspended@example.com", workspace_name="Suspended")
         project = Project.objects.get()
