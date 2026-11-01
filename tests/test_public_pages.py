@@ -41,7 +41,12 @@ class PublicSiteTests(SimpleTestCase):
             with self.subTest(name=name):
                 response = self.client.get(reverse(name))
                 self.assertEqual(response.status_code, 200)
-                self.assertContains(response, escape(title))
+                if name == "support":
+                    self.assertContains(response, "Contact Hookstride")
+                    self.assertNotContains(response, "Updated 31 October 2026")
+                    self.assertNotContains(response, "ON THIS PAGE")
+                else:
+                    self.assertContains(response, escape(title))
                 self.assertContains(response, "Hookstride")
                 self.assertEqual(self.client.head(reverse(name)).status_code, 200)
                 if name != "support":
@@ -61,6 +66,10 @@ class PublicSiteTests(SimpleTestCase):
 
     def test_contact_alias_and_policy_without_draft_warning(self):
         self.assertEqual(self.client.get("/contact/").status_code, 200)
+        response = self.client.get("/contact/")
+        self.assertContains(response, "How can we help?")
+        self.assertContains(response, "Send us a message")
+        self.assertNotContains(response, "Updated 31 October 2026")
         for name in ("privacy", "terms"):
             response = self.client.get(reverse(name))
             self.assertNotContains(response, "product policy draft")
