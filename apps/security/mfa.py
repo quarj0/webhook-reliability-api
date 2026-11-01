@@ -18,6 +18,7 @@ from rest_framework.exceptions import ValidationError
 from apps.accounts.passwordless import digest
 from apps.controlplane.models import UserMFA
 
+
 def _encryption_key():
     return hashlib.sha256(
         b"webhook-controlplane-mfa-v1:" + settings.SECRET_KEY.encode()

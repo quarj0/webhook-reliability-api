@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.webhooks.models import Account, Project
 
+
 @transaction.atomic
 def register_account(data):
     """Create a customer, an initial project, and an active free subscription."""

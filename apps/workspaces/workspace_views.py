@@ -24,6 +24,7 @@ from apps.controlplane.models import (
 )
 from apps.webhooks.models import Project
 
+
 class InviteForm(forms.Form):
     email = forms.EmailField(max_length=150)
     role = forms.ChoiceField(choices=[

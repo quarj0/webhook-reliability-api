@@ -22,6 +22,7 @@ from .mfa import (
     start_enrollment,
 )
 
+
 class CodeForm(forms.Form):
     code = forms.CharField(max_length=32, strip=True)
 

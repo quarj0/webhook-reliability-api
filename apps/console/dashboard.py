@@ -52,6 +52,7 @@ from apps.webhooks.usage import (
 )
 from apps.workspaces.access import ROLE_LEVEL
 
+
 class SignUpForm(forms.Form):
     email = forms.EmailField(max_length=150)
     password = forms.CharField(widget=forms.PasswordInput, strip=False)

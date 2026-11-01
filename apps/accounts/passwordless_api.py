@@ -25,6 +25,7 @@ from .passwordless import (
     verified_user,
 )
 
+
 class EmailCodeStartView(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
