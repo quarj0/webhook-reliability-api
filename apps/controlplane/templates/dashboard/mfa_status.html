@@ -1,0 +1,31 @@
+{% extends "dashboard/workspace_shell.html" %}
+{% block title %}Authenticator &amp; security{% endblock %}
+{% block content %}
+<header class="workspace-heading">
+  <div>
+    <a href="{% url 'console' %}?project={{ project.id }}" class="workspace-back">← Overview</a>
+    <p class="kicker">ACCOUNT SECURITY</p>
+    <h1>Authenticator</h1>
+    <p>Keep your workspace protected with an authenticator app and single-use recovery codes.</p>
+  </div>
+  <span class="workspace-badge">MFA enabled</span>
+</header>
+<section class="workspace-card">
+  <div class="workspace-card-head">
+    <div><h2>Your authenticator is active</h2><p>Two-step verification is enabled for {{ request.user.email }}.</p></div>
+    <span class="workspace-badge">✓ Protected</span>
+  </div>
+  <p class="workspace-note">For security, Hookstride never displays your enrolled authenticator secret after setup. You'll use your authenticator or an unused recovery code when a new privileged sign-in needs verification.</p>
+</section>
+<section class="workspace-card">
+  <div class="workspace-card-head">
+    <div><h2>Recovery and account access</h2><p>Recovery codes were shown once during setup and cannot be retrieved here.</p></div>
+  </div>
+  <p>If you saved your recovery codes, keep them in a trusted password manager or another secure location. If your device and recovery codes are unavailable, contact support for an identity review. Email login by itself cannot reset MFA.</p>
+  <a class="workspace-button" href="{% url 'contact' %}?topic=account#send-message">Contact account support →</a>
+</section>
+<section class="workspace-card">
+  <div class="workspace-card-head"><div><h2>Security guidance</h2><p>Keep your recovery codes private and never paste them into a support message.</p></div></div>
+  <p>Authenticator replacement and self-service MFA reset are not available in this dashboard. Your account protection remains active until an authorised recovery process is completed.</p>
+</section>
+{% endblock %}
