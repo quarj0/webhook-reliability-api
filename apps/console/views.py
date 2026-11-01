@@ -22,6 +22,10 @@ from django.views.decorators.debug import sensitive_post_parameters, sensitive_v
 from django.views.decorators.http import require_http_methods, require_POST
 from rest_framework.exceptions import ValidationError
 
+from apps.controlplane.access import ROLE_LEVEL
+from apps.controlplane.models import AccountMembership, ProjectSubscription, WorkspaceAuditEvent
+from apps.controlplane.serializers import ProjectCreateSerializer, RegistrationSerializer
+from apps.controlplane.services import register_account
 from apps.ingress.models import (
     EndpointDeliveryContract,
     EventRoute,
@@ -37,10 +41,6 @@ from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializ
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota, get_current_usage
 
-from apps.controlplane.access import ROLE_LEVEL
-from apps.controlplane.models import AccountMembership, ProjectSubscription, WorkspaceAuditEvent
-from apps.controlplane.serializers import ProjectCreateSerializer, RegistrationSerializer
-from apps.controlplane.services import register_account
 
 
 class SignUpForm(forms.Form):
