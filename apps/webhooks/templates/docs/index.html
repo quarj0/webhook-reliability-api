@@ -137,57 +137,57 @@
               <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys" class="guide-link">API keys</a>.</p>
               <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is different from your API key.</p>
             </div>
-            <h3 class="guide-subheading">cURL: send an order-paid event <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send an order-paid event example">Copy</button></h3>
+            <h3 class="guide-subheading">cURL: send an booking-confirmed event <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send an booking-confirmed event example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: order-98231-paid' \
+  -H 'Idempotency-Key: booking-BK-1042-confirmed' \
   -d '{
     "endpoint": "DESTINATION_UUID",
-    "event_type": "order.paid",
+    "event_type": "booking.confirmed",
     "payload": {
-      "order_id": "98231",
-      "amount_minor": 5000,
-      "currency": "USD"
+      "booking_id": "BK-1042",
+      "property_id": "PROP-21",
+      "status": "confirmed"
     }
   }'</code></pre>
             <h3 class="guide-subheading">Python / Django backend <button type="button" class="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-python">import os
 import requests
 
-def notify_order_paid(order):
+def notify_booking_confirmed(booking):
     response = requests.post(
         "{{ base_url }}/api/v1/events/",
         headers={
             "Authorization": "Bearer " + os.environ["HOOKSTRIDE_API_KEY"],
-            "Idempotency-Key": f"order-{order.pk}-paid",
+            "Idempotency-Key": f"booking-{booking.pk}-confirmed",
         },
         json={
             "endpoint": os.environ["HOOKSTRIDE_ENDPOINT_ID"],
-            "event_type": "order.paid",
+            "event_type": "booking.confirmed",
             "payload": {
-                "order_id": str(order.pk),
-                "amount_minor": int(order.amount_minor),
-                "currency": order.currency,
+                "booking_id": str(booking.pk),
+                "property_id": str(booking.property_id),
+                "status": "confirmed",
             },
         },
         timeout=10,
     )
     response.raise_for_status()
     return response.json()</code></pre>
-            <p class="muted-caption">Call this only after the order payment is verified and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
+            <p class="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
             <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v1/events/", {
   method: "POST",
   headers: {
     Authorization: "Bearer " + process.env.HOOKSTRIDE_API_KEY,
     "Content-Type": "application/json",
-    "Idempotency-Key": "order-98231-paid",
+    "Idempotency-Key": "booking-BK-1042-confirmed",
   },
   body: JSON.stringify({
     endpoint: process.env.HOOKSTRIDE_ENDPOINT_ID,
-    event_type: "order.paid",
-    payload: { order_id: "98231", amount_minor: 5000, currency: "USD" },
+    event_type: "booking.confirmed",
+    payload: { booking_id: "BK-1042", property_id: "PROP-21", status: "confirmed" },
   }),
 });
 if (!response.ok) throw new Error("Hookstride rejected the event");
