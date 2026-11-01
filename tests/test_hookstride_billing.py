@@ -341,6 +341,45 @@ class PricingAndMeteringTests(TestCase):
         project.subscription.refresh_from_db()
         self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
 
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_refunded_transaction_cannot_be_recredited(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project, status="refunded")
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/verify/",
+            {"reference": record.external_id},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        project.subscription.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.REFUNDED)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertFalse(verify.called)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_unpaid_transaction_remains_pending_on_callback(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "pending",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.get(
+            url, {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        project.subscription.refresh_from_db()
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
+
     def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
         verified_user(email="suspended@example.com", workspace_name="Suspended")
         project = Project.objects.get()
