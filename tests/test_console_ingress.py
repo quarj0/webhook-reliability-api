@@ -102,6 +102,45 @@ class DashboardIngressTests(TestCase):
             reverse("console")
         ).content.decode())
 
+    @override_settings(DEBUG=False)
+    def test_provider_secret_is_redacted_from_exception_request_data(self):
+        from unittest.mock import patch
+
+        from django.core.signals import got_request_exception
+        from django.views.debug import SafeExceptionReporterFilter
+
+        source = IncomingSource.objects.create(
+            project=self.project,
+            name="Stripe incoming",
+            provider="stripe",
+            signing_secret="placeholder",
+            is_active=False,
+        )
+        captured_requests = []
+
+        def capture_request(sender, request, **kwargs):
+            captured_requests.append(request)
+
+        got_request_exception.connect(capture_request, weak=False)
+        prior_setting = self.client.raise_request_exception
+        self.client.raise_request_exception = False
+        try:
+            with patch.object(IncomingSource, "save", side_effect=RuntimeError("db failure")):
+                response = self.client.post(reverse("console-source-secret"), {
+                    "project_id": str(self.project.id),
+                    "source_id": str(source.id),
+                    "signing_secret": "whsec_super_private_example",
+                })
+        finally:
+            self.client.raise_request_exception = prior_setting
+            got_request_exception.disconnect(capture_request)
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(len(captured_requests), 1)
+        request = captured_requests[0]
+        self.assertEqual(request.sensitive_post_parameters, ("signing_secret",))
+        visible = str(SafeExceptionReporterFilter().get_post_parameters(request))
+        self.assertNotIn("whsec_super_private_example", visible)
+
     def test_source_secret_rejects_invalid_values_and_other_projects(self):
         source = IncomingSource.objects.create(
             project=self.project, name="Stripe incoming", provider="stripe",
