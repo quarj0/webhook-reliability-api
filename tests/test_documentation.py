@@ -25,7 +25,10 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "device.alert")
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertContains(response, "Stripe webhook signing secret")
-        self.assertContains(response, "PayPal is not a native Hookstride incoming source yet")
+        self.assertRegex(
+            response.content.decode(),
+            r"PayPal is not a native Hookstride incoming\s+source yet",
+        )
         self.assertContains(response, "Didit is not a native Hookstride incoming source yet")
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
@@ -101,7 +104,7 @@ class DocumentationTests(SimpleTestCase):
     def test_provider_guide_explains_two_stage_stripe_setup(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "create the incoming source with the signing secret blank")
-        self.assertContains(response, "Save secret &amp; activate")
+        self.assertRegex(response.content.decode(), r"Save secret &amp;\s+activate")
         self.assertContains(response, "whsec_")
         self.assertContains(response, "high-trust integration")
         self.assertContains(response, "Create an HTTPS destination")
