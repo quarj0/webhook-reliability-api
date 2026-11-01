@@ -15,15 +15,15 @@
 </section>
 <div class="container explainer-body">
   <nav class="explainer-jump" aria-label="How Hookstride works sections">
-    <a href="#what">What it is</a><a href="#why">Why it matters</a><a href="#flow">The event journey</a><a href="#responsibilities">What you build</a><a href="#credentials">Where keys go</a><a href="#setup">Get started</a><a href="#questions">Common questions</a>
+    <a href="#what">What it is</a><a href="#why">Why it matters</a><a href="#use-cases">Use cases</a><a href="#flow">The event journey</a><a href="#realtime">Webhooks vs WebSockets</a><a href="#responsibilities">What you build</a><a href="#credentials">Where keys go</a><a href="#setup">Get started</a><a href="#questions">Common questions</a>
   </nav>
   <section class="explainer-section" id="what">
     <span class="eyebrow">01 / UNDERSTAND THE PRODUCT</span>
     <h2>Webhooks connect applications. Hookstride makes delivery reliable.</h2>
-    <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a ticketing app might notify its notification service when a customer buys a ticket.</p>
+    <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a booking platform can notify its scheduling service when a reservation is confirmed, while a messaging app can notify its push-notification service after a message is saved.</p>
     <p>Without a delivery layer, the app must manage failures, timeouts, retry schedules, signatures, and delivery logs. <strong>Hookstride accepts your event, stores it, and delivers a signed HTTP POST to your chosen receiving URL.</strong> It tracks attempts and retries transient failures.</p>
     <div class="explainer-flow" role="img" aria-label="Your backend sends an event to Hookstride, which delivers it to your receiving application">
-      <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Payment confirmed</span></div>
+      <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Booking confirmed</span></div>
       <b aria-hidden="true">→</b>
       <div class="flow-focus"><small>DELIVERY INFRASTRUCTURE</small><strong>Hookstride</strong><span>Queue · Sign · Retry · Track</span></div>
       <b aria-hidden="true">→</b>
@@ -34,32 +34,52 @@
   <section class="explainer-section" id="why">
     <span class="eyebrow">02 / WHY DEVELOPERS USE IT</span>
     <h2>What if the destination is down?</h2>
-    <p>Imagine a small online store at <code>shop.example</code> uses Stripe to collect payment for an order. After confirming the payment, the store sends an event through Hookstride to its fulfillment service. The fulfillment service returns <code>503 Service Unavailable</code>. Without a reliable delivery system, that notification could be lost unless you build and operate your own queue, retries, and monitoring.</p>
+    <p>Imagine a booking platform at <code>reservations.example</code> confirms a room reservation. Its backend sends <code>booking.confirmed</code> through Hookstride to a scheduling service, but the receiver returns <code>503 Service Unavailable</code>. Without a reliable delivery layer, the scheduling update could be lost unless you build your own queue, retries, and monitoring.</p>
     <div class="explainer-cards">
       <article><span class="eyebrow">WITHOUT HOOKSTRIDE</span><h3>Build every delivery concern</h3><p>Persist events, schedule retries, handle duplicate sends, secure each request, and troubleshoot errors across services.</p></article>
       <article><span class="eyebrow">WITH HOOKSTRIDE</span><h3>Focus on the business event</h3><p>Send one authenticated API request. Inspect delivery history; Hookstride retries supported transient failures and signs each delivery.</p></article>
     </div>
     <p>Delivery is <strong>at least once</strong>, not exactly once. Your receiver must safely handle the same event more than once, and an accepted event does not guarantee immediate downstream processing.</p>
   </section>
+  <section class="explainer-section" id="use-cases">
+    <span class="eyebrow">03 / USE CASES</span>
+    <h2>Hookstride works wherever applications need to react to events.</h2>
+    <div class="explainer-cards">
+      <article><span class="eyebrow">COMMUNICATION WORKFLOWS</span><h3>Chat notification triggers</h3><p>After a messaging app saves a message, <code>message.created</code> can trigger a separate email or push notification backend. Hookstride does not send the message or push itself.</p></article>
+      <article><span class="eyebrow">BOOKINGS &amp; LOGISTICS</span><h3>Confirmed bookings</h3><p><code>booking.confirmed</code> can notify scheduling, CRM or operations services when a reservation changes state.</p></article>
+      <article><span class="eyebrow">SAAS &amp; COLLABORATION</span><h3>Workflow updates</h3><p><code>task.updated</code> can inform another application's audit trail, integration or automation worker.</p></article>
+      <article><span class="eyebrow">COMMERCE, IDENTITY &amp; IOT</span><h3>Business and device events</h3><p><code>order.paid</code>, <code>verification.completed</code>, and <code>device.alert</code> can reach their intended services using the same delivery API.</p></article>
+    </div>
+    <p>These are examples of <strong>custom event types</strong> your application defines and submits. Hookstride does not automatically detect payments, save chat messages, monitor devices, or execute business workflows for you.</p>
+  </section>
   <section class="explainer-section" id="flow">
     <span class="eyebrow">03 / FOLLOW ONE EVENT</span>
-    <h2>A Stripe-powered purchase, step by step</h2>
+    <h2>A confirmed booking, step by step</h2>
     <ol class="explainer-list">
-      <li><strong>ABC Store verifies a Stripe payment.</strong> Its backend records the order as paid, after receiving and validating Stripe's payment result.</li>
-      <li><strong>ABC Store sends an event.</strong> Its backend submits <code>order.paid</code> to <code>POST /api/v1/events/</code>, using its Hookstride project API key and a destination UUID.</li>
+      <li><strong>The booking platform confirms a reservation.</strong> Its backend commits booking <code>BK-1042</code> as confirmed.</li>
+      <li><strong>The platform sends an event.</strong> It submits <code>booking.confirmed</code> to <code>POST /api/v1/events/</code>, authenticated with a Hookstride project API key and targeting a scheduling destination UUID.</li>
       <li><strong>Hookstride accepts the event.</strong> It persists the event, checks the project's quota, and queues a delivery.</li>
       <li><strong>Hookstride calls the destination.</strong> It sends signed JSON to the HTTPS URL the developer registered.</li>
       <li><strong>The receiver checks and processes it.</strong> It verifies the signature and timestamp, prevents duplicate processing, safely records work, and returns HTTP 2xx.</li>
       <li><strong>Hookstride records the result.</strong> Failed transient attempts are retried according to policy. The developer can inspect status and attempts, or replay a terminal event.</li>
     </ol>
   </section>
+  <section class="explainer-section" id="realtime">
+    <span class="eyebrow">05 / REAL-TIME VS RELIABLE DELIVERY</span>
+    <h2>When to use webhooks—and when to use WebSockets.</h2>
+    <div class="explainer-cards">
+      <article><span class="eyebrow">USE WEBHOOKS / HOOKSTRIDE</span><h3>Backend event handoffs</h3><p>Notify external services when a reservation is confirmed, an order is paid, a task changes, or a message should trigger a push-notification workflow. Delivery is asynchronous and at least once.</p></article>
+      <article><span class="eyebrow">USE WEBSOCKETS / REAL-TIME TRANSPORT</span><h3>Continuous, interactive connections</h3><p>Live chat message streams, typing indicators, presence, collaborative cursors, and game position updates need a persistent, low-latency connection. Hookstride does not supply one.</p></article>
+    </div>
+    <p><strong>They can work together.</strong> A chat server can send a new message to connected clients using WebSockets and also submit <code>message.created</code> to Hookstride for background notifications. Hookstride does not guarantee immediate delivery or replace the chat transport.</p>
+  </section>
   <section class="explainer-section" id="responsibilities">
-    <span class="eyebrow">04 / WHO DOES WHAT?</span>
+    <span class="eyebrow">06 / WHO DOES WHAT?</span>
     <h2>You define the event and receiver. We handle transport.</h2>
     <div class="explainer-table-wrap"><table class="explainer-table">
       <thead><tr><th>Task</th><th>Your application</th><th>Hookstride</th></tr></thead>
       <tbody>
-        <tr><td>Decide when a payment or ticket event happened</td><td>Yes</td><td>No</td></tr>
+        <tr><td>Decide when a booking, message, or workflow event happened</td><td>Yes</td><td>No</td></tr>
         <tr><td>Send the event using a project API key</td><td>Yes</td><td>Accept it</td></tr>
         <tr><td>Provide an HTTPS receiving endpoint</td><td>Yes, or use an existing receiver</td><td>Store the destination URL</td></tr>
         <tr><td>Sign, queue, and retry webhook delivery</td><td>No</td><td>Yes</td></tr>
@@ -68,13 +88,13 @@
         <tr><td>Track delivery attempts and manual replay</td><td>Use dashboard/API</td><td>Yes</td></tr>
       </tbody>
     </table></div>
-    <p class="explainer-note">A destination is <strong>not</strong> your homepage. For example, <code>shop.example</code> might implement <code>https://api.shop.example/webhooks/hookstride/</code>. That sample receiving endpoint must be created by the application owner; Hookstride does not create it automatically.</p>
+    <p class="explainer-note">A destination is <strong>not</strong> your homepage. For example, <code>reservations.example</code> might implement <code>https://api.reservations.example/webhooks/hookstride/</code>. That sample receiving endpoint must be created by the application owner; Hookstride does not create it automatically.</p>
   </section>
 
   <section class="explainer-section" id="credentials">
-    <span class="eyebrow">05 / CREDENTIALS EXPLAINED</span>
-    <h2>Where do Stripe, Paystack, PayPal and Didit keys go?</h2>
-    <p><strong>API credentials</strong> let your application call a provider. <strong>Webhook signing credentials</strong> let a receiver verify an incoming notification. <strong>Hookstride project keys</strong> let your backend send events to Hookstride. These are different credentials and are not interchangeable.</p>
+    <span class="eyebrow">07 / OPTIONAL PROVIDER CREDENTIALS</span>
+    <h2>Integrating payments or identity providers? Keep the keys separate.</h2>
+    <p>Provider integrations are optional; you can send booking, messaging, logistics, or SaaS events without connecting Stripe, Paystack, PayPal, or Didit. <strong>API credentials</strong> let your application call a provider. <strong>Webhook signing credentials</strong> let a receiver verify an incoming notification. <strong>Hookstride project keys</strong> let your backend send events to Hookstride. These are different credentials and are not interchangeable.</p>
     <div class="explainer-table-wrap"><table class="explainer-table">
       <thead><tr><th>Credential</th><th>Where to store or configure it</th></tr></thead>
       <tbody>
@@ -94,7 +114,7 @@
   </section>
 
   <section class="explainer-section" id="setup">
-    <span class="eyebrow">06 / HOOKSTRIDE YOUR APPLICATION</span>
+    <span class="eyebrow">08 / HOOKSTRIDE YOUR APPLICATION</span>
     <h2>From dashboard to your first delivery</h2>
     <ol class="explainer-list">
       <li><strong>Build or choose a receiver.</strong> Create an HTTP POST route in Django, FastAPI, Express, Laravel, or use a supported external webhook listener. Respond with 2xx only when the event is safely accepted.</li>
@@ -106,9 +126,10 @@
     <div class="explainer-actions"><a class="button button-dark" href="{% url 'docs' %}#send-events">See sending examples →</a><a class="button button-outline" href="{% url 'docs' %}#receive-webhooks">Build a receiver →</a></div>
   </section>
   <section class="explainer-section" id="questions">
-    <span class="eyebrow">07 / COMMON QUESTIONS</span>
+    <span class="eyebrow">09 / COMMON QUESTIONS</span>
     <h2>Questions developers ask first</h2>
     <div class="explainer-faq">
+      <details><summary>Can Hookstride deliver notification events from a chat app?</summary><p>Yes. After the chat server stores a message, it can send <code>message.created</code> to Hookstride to notify a separate notifications backend. For instant messages between connected users, keep using your chat server and WebSockets. Hookstride does not send SMS, email, or push notifications directly.</p></details>
       <details><summary>Do I need to build an entire webhook system?</summary><p>No. You implement your business event and a receiver (or use a receiver that already exists). Hookstride provides the queueing, signed delivery, retries, logging, and replay infrastructure.</p></details>
       <details><summary>Can I put my website's homepage as the destination?</summary><p>Usually not. The destination needs to accept POST requests, verify Hookstride's signature, record and process events, and respond with 2xx. A normal homepage typically does none of those.</p></details>
       <details><summary>Do recipients need a Hookstride account?</summary><p>No. Only the sending project needs Hookstride credentials. A receiving service only needs the signed request format and the destination's signing secret.</p></details>
