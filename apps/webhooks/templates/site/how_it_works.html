@@ -15,7 +15,7 @@
 </section>
 <div class="container explainer-body">
   <nav class="explainer-jump" aria-label="How Hookstride works sections">
-    <a href="#what">What it is</a><a href="#why">Why it matters</a><a href="#use-cases">Use cases</a><a href="#flow">The event journey</a><a href="#realtime">Webhooks vs WebSockets</a><a href="#responsibilities">What you build</a><a href="#credentials">Where keys go</a><a href="#setup">Get started</a><a href="#questions">Common questions</a>
+    <a href="#what">What it is</a><a href="#why">Why it matters</a><a href="#use-cases">Use cases</a><a href="#flow">The event journey</a><a href="#realtime">When to use Hookstride</a><a href="#responsibilities">What you build</a><a href="#credentials">Where keys go</a><a href="#setup">Get started</a><a href="#questions">Common questions</a>
   </nav>
   <section class="explainer-section" id="what">
     <span class="eyebrow">01 / UNDERSTAND THE PRODUCT</span>
@@ -65,13 +65,14 @@
     </ol>
   </section>
   <section class="explainer-section" id="realtime">
-    <span class="eyebrow">05 / REAL-TIME VS RELIABLE DELIVERY</span>
-    <h2>When to use webhooks—and when to use WebSockets.</h2>
+    <span class="eyebrow">05 / WHEN TO USE HOOKSTRIDE</span>
+    <h2>Choose Hookstride when your services need dependable event delivery.</h2>
+    <p>Use Hookstride after a business action has been confirmed and another backend needs to respond. It makes delivery observable and recoverable even when the destination temporarily fails.</p>
     <div class="explainer-cards">
-      <article><span class="eyebrow">USE WEBHOOKS / HOOKSTRIDE</span><h3>Backend event handoffs</h3><p>Notify external services when a reservation is confirmed, an order is paid, a task changes, or a message should trigger a push-notification workflow. Delivery is asynchronous and at least once.</p></article>
-      <article><span class="eyebrow">USE WEBSOCKETS / REAL-TIME TRANSPORT</span><h3>Continuous, interactive connections</h3><p>Live chat message streams, typing indicators, presence, collaborative cursors, and game position updates need a persistent, low-latency connection. Hookstride does not supply one.</p></article>
+      <article><span class="eyebrow">WHEN AN EVENT MATTERS</span><h3>Keep dependent services informed</h3><p>Forward <code>booking.confirmed</code>, <code>task.updated</code> or <code>verification.completed</code> to the service responsible for the next action.</p></article>
+      <article><span class="eyebrow">WHEN DELIVERY CAN FAIL</span><h3>Retry without rebuilding infrastructure</h3><p>Hookstride queues events, signs requests, retries supported failures, and records delivery attempts for troubleshooting.</p></article>
     </div>
-    <p><strong>They can work together.</strong> A chat server can send a new message to connected clients using WebSockets and also submit <code>message.created</code> to Hookstride for background notifications. Hookstride does not guarantee immediate delivery or replace the chat transport.</p>
+    <p><strong>What you still own:</strong> your application decides when an event happens, and the receiving service verifies and processes it. Delivery is asynchronous and at least once; receivers must support duplicates.</p>
   </section>
   <section class="explainer-section" id="responsibilities">
     <span class="eyebrow">06 / WHO DOES WHAT?</span>
