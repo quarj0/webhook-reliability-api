@@ -12,8 +12,8 @@ from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models.deletion import ProtectedError
 from django.db.models import Q
+from django.db.models.deletion import ProtectedError
 from django.http import Http404, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -181,7 +181,7 @@ def _select_project(request):
             try:
                 project = projects.filter(pk=uuid.UUID(selected_id)).first()
             except (ValueError, AttributeError, TypeError):
-                pass
+                project = None
         if project is None:
             project = projects.first()
     if project is None:
