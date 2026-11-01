@@ -1,13 +1,14 @@
+
 from django.contrib import admin
 from django.urls import include, path
 
 from apps.accounts import auth_views
 from apps.billing import billing
 from apps.console import dashboard
-from apps.security import mfa_views
-from apps.workspaces import workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
+from apps.security import mfa_views
+from apps.workspaces import workspace_views
 
 from .docs import documentation
 from .health import health, operational_status, readiness
