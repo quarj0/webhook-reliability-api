@@ -1,16 +1,19 @@
 {% load static %}
 <!doctype html>
 <html lang="en" data-theme="light">
+
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172532">
-  <meta name="description" content="Hookstride docs for reliable, signed event delivery across SaaS, messaging workflows, commerce, bookings, logistics, and more.">
+  <meta name="description"
+    content="Hookstride docs for reliable, signed event delivery across SaaS, messaging workflows, commerce, bookings, logistics, and more.">
   <title>Developer Docs — Hookstride</title>
   <link rel="icon" type="image/svg+xml" href="{% static 'site/mark.svg' %}">
   <link rel="stylesheet" href="{% static 'docs/docs.css' %}">
   <script src="{% static 'docs/docs.js' %}" defer></script>
 </head>
+
 <body>
   <a class="skip-link" href="#main">Skip to main content</a>
   <div class="app-shell">
@@ -19,7 +22,8 @@
         <span class="brand-mark" aria-hidden="true">W<span>.</span></span>
         <span><strong>HOOKSTRIDE</strong><small>WEBHOOK INFRASTRUCTURE</small></span>
       </a>
-      <div class="sidebar-meta"><span class="live-dot" aria-hidden="true"></span> Developer documentation <span class="version-pill">{{ api_version }}</span></div>
+      <div class="sidebar-meta"><span class="live-dot" aria-hidden="true"></span> Developer documentation <span
+          class="version-pill">{{ api_version }}</span></div>
       <nav class="side-nav" aria-label="On this page">
         <div class="nav-caption">Start here</div>
         <a href="#overview" class="nav-link">Overview</a>
@@ -35,30 +39,34 @@
         <a href="#webhook-security" class="nav-link">Signing &amp; retries</a>
         <div class="nav-caption space-above">API reference</div>
         {% for group in groups %}
-          <a class="nav-link nav-heading" href="#{{ group.id }}">{{ group.title }}</a>
-          {% for endpoint in endpoints %}
-            {% if endpoint.group == group.id %}
-              <a href="#{{ endpoint.anchor }}" class="nav-endpoint"><span class="nav-method {{ endpoint.method|lower }}">{{ endpoint.method }}</span><span>{{ endpoint.title }}</span></a>
-            {% endif %}
-          {% endfor %}
+        <a class="nav-link nav-heading" href="#{{ group.id }}">{{ group.title }}</a>
+        {% for endpoint in endpoints %}
+        {% if endpoint.group == group.id %}
+        <a href="#{{ endpoint.anchor }}" class="nav-endpoint"><span class="nav-method {{ endpoint.method|lower }}">{{
+            endpoint.method }}</span><span>{{ endpoint.title }}</span></a>
+        {% endif %}
+        {% endfor %}
         {% endfor %}
         <div class="nav-caption space-above">Resources</div>
         <a href="#errors" class="nav-link">Errors &amp; limits</a>
         <a href="{% url 'how-it-works' %}" class="nav-link">How Hookstride works ↗</a>
         <a href="/app/" class="nav-link">Dashboard ↗</a>
       </nav>
-      <div class="sidebar-footer"><span class="footer-icon">↗</span><span>Built for reliable delivery.<br><strong>Durable by design.</strong></span></div>
+      <div class="sidebar-footer"><span class="footer-icon">↗</span><span>Built for reliable
+          delivery.<br><strong>Durable by design.</strong></span></div>
     </aside>
 
     <div class="content-shell">
       <header class="topbar">
-        <button class="icon-btn mobile-menu" id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation">
+        <button class="icon-btn mobile-menu" id="nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false"
+          aria-label="Toggle navigation">
           <span aria-hidden="true">☰</span>
         </button>
         <div class="breadcrumbs">Documentation <span>/</span> <strong>API Reference</strong></div>
         <div class="topbar-actions">
           <a class="topbar-link" href="/app/">Dashboard <span aria-hidden="true">↗</span></a>
-          <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode"><span aria-hidden="true">◐</span></button>
+          <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode"
+            title="Toggle dark mode"><span aria-hidden="true">◐</span></button>
         </div>
       </header>
 
@@ -67,76 +75,176 @@
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-line"></span> BUILD WITHOUT THE DELIVERY HEADACHE</div>
             <h1>Every event.<br><em>Accounted for.</em></h1>
-            <p>From chat notification triggers to booking confirmations and SaaS workflows: send an event with one API request. We handle signing, retries, delivery history, and recovery in the background.</p>
+            <p>From chat notification triggers to booking confirmations and SaaS workflows: send an event with one API
+              request. We handle signing, retries, delivery history, and recovery in the background.</p>
             <div class="hero-actions">
               <a class="btn-primary" href="/app/register/">Create free account <span aria-hidden="true">→</span></a>
-              <a class="btn-outline" href="{% url 'how-it-works' %}">What is Hookstride? <span aria-hidden="true">↗</span></a>
+              <a class="btn-outline" href="{% url 'how-it-works' %}">What is Hookstride? <span
+                  aria-hidden="true">↗</span></a>
             </div>
-            <div class="hero-features"><span><b>✓</b> HMAC signing</span><span><b>✓</b> Automatic retries</span><span><b>✓</b> Event replay</span></div>
+            <div class="hero-features"><span><b>✓</b> HMAC signing</span><span><b>✓</b> Automatic
+                retries</span><span><b>✓</b> Event replay</span></div>
           </div>
           <div class="hero-art" aria-hidden="true">
-            <div class="art-orbit orbit-one"></div><div class="art-orbit orbit-two"></div>
-            <div class="art-card art-event"><span class="art-kicker">01 / EVENT ACCEPTED</span><span class="art-event-name">booking.confirmed</span><span class="art-mini">POST /api/v1/events/</span></div>
+            <div class="art-orbit orbit-one"></div>
+            <div class="art-orbit orbit-two"></div>
+            <div class="art-card art-event"><span class="art-kicker">01 / EVENT ACCEPTED</span><span
+                class="art-event-name">booking.confirmed</span><span class="art-mini">POST /api/v1/events/</span></div>
             <div class="art-connector"><i></i><i></i><i></i></div>
-            <div class="art-card art-delivered"><span class="art-success">● 200 OK</span><span>Webhook delivered</span><small>Signed · Attempt 1 · 110 ms</small></div>
+            <div class="art-card art-delivered"><span class="art-success">● 200 OK</span><span>Webhook
+                delivered</span><small>Signed · Attempt 1 · 110 ms</small></div>
             <span class="art-plus plus-one">+</span><span class="art-plus plus-two">+</span>
           </div>
         </section>
 
         <div class="main-inner">
           <section class="intro-strip" aria-label="Service details">
-            <div><span class="strip-label">BASE URL</span><code id="base-url">{{ base_url }}</code><button type="button" class="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button></div>
-            
+            <div><span class="strip-label">BASE URL</span><code id="base-url">{{ base_url }}</code><button type="button"
+                class="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button></div>
+
           </section>
 
 
           <section class="doc-section" id="concepts">
-            <div class="section-heading"><div><span class="section-overline">BEFORE YOU BUILD</span><h2>What is Hookstride, and when should you use it?</h2><p>One transport and retry layer for application events—not a product tied to payments, framework, or industry.</p></div></div>
-            <div class="guide-grid">
-              <article class="info-card"><span class="kicker">WHAT</span><h3>Webhook delivery infrastructure</h3><p>Hookstride accepts custom events such as booking.confirmed, message.created or task.updated, stores them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are retried and attempts are recorded.</p></article>
-              <article class="info-card"><span class="kicker">WHY</span><h3>Receivers are not always available</h3><p>When a downstream service times out or returns a transient error, you should not need to build your own queue, retry scheduler, and delivery dashboard.</p></article>
+            <div class="section-heading">
+              <div><span class="section-overline">BEFORE YOU BUILD</span>
+                <h2>What is Hookstride, and when should you use it?</h2>
+                <p>One transport and retry layer for application events—not a product tied to payments, framework, or
+                  industry.</p>
+              </div>
             </div>
-            <div class="guide-flow" aria-label="Webhook event flow"><span><strong>Your backend</strong><small>Creates the event</small></span><b aria-hidden="true">→</b><span><strong>Hookstride</strong><small>Persists, signs and retries</small></span><b aria-hidden="true">→</b><span><strong>Receiver</strong><small>Verifies and processes</small></span></div>
-            <p class="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride's responsibility:</strong> reliably attempt delivery and show you the outcome. <a href="{% url 'how-it-works' %}" class="guide-link">Read the plain-English explanation →</a></p>
+            <div class="guide-grid">
+              <article class="info-card"><span class="kicker">WHAT</span>
+                <h3>Webhook delivery infrastructure</h3>
+                <p>Hookstride accepts custom events such as booking.confirmed, message.created or task.updated, stores
+                  them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are
+                  retried and attempts are recorded.</p>
+              </article>
+              <article class="info-card"><span class="kicker">WHY</span>
+                <h3>Receivers are not always available</h3>
+                <p>When a downstream service times out or returns a transient error, you should not need to build your
+                  own queue, retry scheduler, and delivery dashboard.</p>
+              </article>
+            </div>
+            <div class="guide-flow" aria-label="Webhook event flow"><span><strong>Your backend</strong><small>Creates
+                  the event</small></span><b aria-hidden="true">→</b><span><strong>Hookstride</strong><small>Persists,
+                  signs and retries</small></span><b
+                aria-hidden="true">→</b><span><strong>Receiver</strong><small>Verifies and processes</small></span>
+            </div>
+            <p class="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose
+              receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride's
+                responsibility:</strong> reliably attempt delivery and show you the outcome. <a
+                href="{% url 'how-it-works' %}" class="guide-link">Read the plain-English explanation →</a></p>
           </section>
 
           <section class="doc-section" id="event-use-cases">
-            <div class="section-heading"><div><span class="section-overline">APPLICATIONS</span><h2>Use Hookstride for any backend event</h2><p>The event type is a string chosen by your application. Hookstride delivers it; it does not invent events or perform their business actions.</p></div></div>
-            <div class="guide-grid">
-              <article class="info-card"><span class="kicker">MESSAGING &amp; NOTIFICATIONS</span><h3><code>message.created</code></h3><p>A messaging backend saves the message, then notifies a separate push or email service through Hookstride. Hookstride delivers the event to the notification backend, which handles the requested follow-up.</p></article>
-              <article class="info-card"><span class="kicker">BOOKING &amp; LOGISTICS</span><h3><code>booking.confirmed</code></h3><p>After committing a reservation, notify scheduling, property management, or fulfillment services.</p></article>
-              <article class="info-card"><span class="kicker">SAAS &amp; COLLABORATION</span><h3><code>task.updated</code></h3><p>Send a workflow change to audit logging, automation, or third-party integration backends.</p></article>
-              <article class="info-card"><span class="kicker">OTHER INDUSTRIES</span><h3><code>device.alert</code> &amp; more</h3><p>Device alerts, identity verification decisions, order and transfer updates all use the same signed webhook delivery infrastructure.</p></article>
+            <div class="section-heading">
+              <div><span class="section-overline">APPLICATIONS</span>
+                <h2>Use Hookstride for any backend event</h2>
+                <p>The event type is a string chosen by your application. Hookstride delivers it; it does not invent
+                  events or perform their business actions.</p>
+              </div>
             </div>
-            <p class="muted-caption">The standard outgoing API delivers each event to one selected destination UUID. Submit separate events for multiple destinations, or use the optional inbound gateway's configured routing when enabled. Successful API acceptance is not proof of downstream processing.</p>
+            <div class="guide-grid">
+              <article class="info-card"><span class="kicker">MESSAGING &amp; NOTIFICATIONS</span>
+                <h3><code>message.created</code></h3>
+                <p>A messaging backend saves the message, then notifies a separate push or email service through
+                  Hookstride. Hookstride delivers the event to the notification backend, which handles the requested
+                  follow-up.</p>
+              </article>
+              <article class="info-card"><span class="kicker">BOOKING &amp; LOGISTICS</span>
+                <h3><code>booking.confirmed</code></h3>
+                <p>After committing a reservation, notify scheduling, property management, or fulfillment services.</p>
+              </article>
+              <article class="info-card"><span class="kicker">SAAS &amp; COLLABORATION</span>
+                <h3><code>task.updated</code></h3>
+                <p>Send a workflow change to audit logging, automation, or third-party integration backends.</p>
+              </article>
+              <article class="info-card"><span class="kicker">OTHER INDUSTRIES</span>
+                <h3><code>device.alert</code> &amp; more</h3>
+                <p>Device alerts, identity verification decisions, order and transfer updates all use the same signed
+                  webhook delivery infrastructure.</p>
+              </article>
+            </div>
+            <p class="muted-caption">The standard outgoing API delivers each event to one selected destination UUID.
+              Submit separate events for multiple destinations, or use the optional inbound gateway's configured routing
+              when enabled. Successful API acceptance is not proof of downstream processing.</p>
           </section>
           <section class="doc-section" id="realtime-boundary">
-            <div class="section-heading"><div><span class="section-overline">WHEN TO USE HOOKSTRIDE</span><h2>Reliable events between backend services</h2><p>Choose Hookstride when your application needs signed delivery, automatic retries and a searchable history of webhook attempts.</p></div></div>
-            <div class="guide-grid">
-              <article class="info-card"><span class="kicker">YOUR APPLICATION</span><h3>Publish after a confirmed action</h3><p>After a booking, task, message or verification state is committed, your backend submits an event to Hookstride with its project key and destination UUID.</p></article>
-              <article class="info-card"><span class="kicker">HOOKSTRIDE</span><h3>Deliver, retry and report</h3><p>We store the event, send a signed HTTP POST to your receiver, retry eligible failures, and record each attempt. Delivery is asynchronous and at least once.</p></article>
+            <div class="section-heading">
+              <div><span class="section-overline">WHEN TO USE HOOKSTRIDE</span>
+                <h2>Reliable events between backend services</h2>
+                <p>Choose Hookstride when your application needs signed delivery, automatic retries and a searchable
+                  history of webhook attempts.</p>
+              </div>
             </div>
-            <p class="muted-caption">Hookstride delivers events to your receiving services; those services decide what to do next. Always verify the signature, confirm the signed event ID and make processing idempotent. A successful event submission does not guarantee instant downstream processing.</p>
+            <div class="guide-grid">
+              <article class="info-card"><span class="kicker">YOUR APPLICATION</span>
+                <h3>Publish after a confirmed action</h3>
+                <p>After a booking, task, message or verification state is committed, your backend submits an event to
+                  Hookstride with its project key and destination UUID.</p>
+              </article>
+              <article class="info-card"><span class="kicker">HOOKSTRIDE</span>
+                <h3>Deliver, retry and report</h3>
+                <p>We store the event, send a signed HTTP POST to your receiver, retry eligible failures, and record
+                  each attempt. Delivery is asynchronous and at least once.</p>
+              </article>
+            </div>
+            <p class="muted-caption">Hookstride delivers events to your receiving services; those services decide what
+              to do next. Always verify the signature, confirm the signed event ID and make processing idempotent. A
+              successful event submission does not guarantee instant downstream processing.</p>
           </section>
           <section class="doc-section" id="quickstart">
-            <div class="section-heading"><div><span class="section-overline">GET STARTED</span><h2>Integrate in three steps</h2><p>Everything you need to send your first webhook.</p></div></div>
+            <div class="section-heading">
+              <div><span class="section-overline">GET STARTED</span>
+                <h2>Integrate in three steps</h2>
+                <p>Everything you need to send your first webhook.</p>
+              </div>
+            </div>
             <div class="steps">
-              <article class="step"><span class="step-number">01</span><div class="step-icon">◎</div><h3>Create an account</h3><p>We create your project automatically.</p><a href="/app/register/">Create your workspace <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">02</span><div class="step-icon">↗</div><h3>Add a destination</h3><p>Create or choose a POST receiver (not your homepage), then enter its public URL.</p><a href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">03</span><div class="step-icon">⌘</div><h3>Generate a key &amp; send</h3><p>Copy your API key, then send your first event with one request.</p><a href="/app/#keys">Get your key <span aria-hidden="true">→</span></a></article>
+              <article class="step"><span class="step-number">01</span>
+                <div class="step-icon">◎</div>
+                <h3>Create an account</h3>
+                <p>We create your project automatically.</p><a href="/app/register/">Create your workspace <span
+                    aria-hidden="true">→</span></a>
+              </article>
+              <article class="step"><span class="step-number">02</span>
+                <div class="step-icon">↗</div>
+                <h3>Add a destination</h3>
+                <p>Create or choose a POST receiver (not your homepage), then enter its public URL.</p><a
+                  href="/app/#destinations">Add your URL <span aria-hidden="true">→</span></a>
+              </article>
+              <article class="step"><span class="step-number">03</span>
+                <div class="step-icon">⌘</div>
+                <h3>Generate a key &amp; send</h3>
+                <p>Copy your API key, then send your first event with one request.</p><a href="/app/#keys">Get your key
+                  <span aria-hidden="true">→</span></a>
+              </article>
             </div>
           </section>
 
 
 
           <section class="doc-section" id="send-events">
-            <div class="section-heading"><div><span class="section-overline">SENDING</span><h2>Send an event from your backend</h2><p>Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser and mobile app.</p></div></div>
+            <div class="section-heading">
+              <div><span class="section-overline">SENDING</span>
+                <h2>Send an event from your backend</h2>
+                <p>Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser
+                  and mobile app.</p>
+              </div>
+            </div>
             <div class="info-card">
               <h3>Before you send</h3>
-              <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys" class="guide-link">API keys</a>.</p>
-              <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is different from your API key.</p>
+              <p>Create a destination under <a href="/app/#destinations" class="guide-link">Destinations</a>. Save the
+                returned endpoint UUID and signing secret. Then create an API key under <a href="/app/#keys"
+                  class="guide-link">API keys</a>.</p>
+              <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server's
+                environment. The endpoint UUID identifies <em>which destination</em> receives this event; it is
+                different from your API key.</p>
             </div>
-            <h3 class="guide-subheading">cURL: send an booking-confirmed event <button type="button" class="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy cURL: send an booking-confirmed event example">Copy</button></h3>
+            <h3 class="guide-subheading">cURL: send an booking-confirmed event <button type="button" class="mini-copy"
+                data-copy-target="guide-send-curl"
+                aria-label="Copy cURL: send an booking-confirmed event example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-curl">curl -X POST '{{ base_url }}/api/v1/events/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
@@ -150,7 +258,9 @@
       "status": "confirmed"
     }
   }'</code></pre>
-            <h3 class="guide-subheading">Python / Django backend <button type="button" class="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+            <h3 class="guide-subheading">Python / Django backend <button type="button" class="mini-copy"
+                data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button>
+            </h3>
             <pre class="guide-code"><code id="guide-send-python">import os
 import requests
 
@@ -174,8 +284,12 @@ def notify_booking_confirmed(booking):
     )
     response.raise_for_status()
     return response.json()</code></pre>
-            <p class="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
-            <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
+            <p class="muted-caption">Call this only after the booking is confirmed and committed. For critical events,
+              use a durable outbox in your own database so a temporary network failure while calling Hookstride can be
+              retried safely.</p>
+            <h3 class="guide-subheading">JavaScript / Node.js backend <button type="button" class="mini-copy"
+                data-copy-target="guide-send-javascript"
+                aria-label="Copy JavaScript / Node.js backend example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-send-javascript">const response = await fetch("{{ base_url }}/api/v1/events/", {
   method: "POST",
   headers: {
@@ -191,17 +305,35 @@ def notify_booking_confirmed(booking):
 });
 if (!response.ok) throw new Error("Hookstride rejected the event");
 console.log(await response.json());</code></pre>
-            <div class="info-card"><h3>What happens next?</h3><p>A new event normally returns <code>201 Created</code> with a pending event. The receiver has <strong>not necessarily received it yet</strong>. Inspect the event in the dashboard or API. An identical retry with the same <code>Idempotency-Key</code>, endpoint and body returns the existing event with <code>200 OK</code>; reusing the key with different data returns <code>409 Conflict</code>.</p></div>
+            <div class="info-card">
+              <h3>What happens next?</h3>
+              <p>A new event normally returns <code>201 Created</code> with a pending event. The receiver has
+                <strong>not necessarily received it yet</strong>. Inspect the event in the dashboard or API. An
+                identical retry with the same <code>Idempotency-Key</code>, endpoint and body returns the existing event
+                with <code>200 OK</code>; reusing the key with different data returns <code>409 Conflict</code>.</p>
+            </div>
           </section>
 
           <section class="doc-section" id="receive-webhooks">
-            <div class="section-heading"><div><span class="section-overline">RECEIVING</span><h2>Build the destination that gets the webhook</h2><p>Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving route—not your homepage or Hookstride's API.</p></div></div>
+            <div class="section-heading">
+              <div><span class="section-overline">RECEIVING</span>
+                <h2>Build the destination that gets the webhook</h2>
+                <p>Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving
+                  route—not your homepage or Hookstride's API.</p>
+              </div>
+            </div>
             <div class="info-card">
               <h3>Example: an online store receiver</h3>
-              <p>If your website is <code>shop.example</code>, you might implement <code>https://api.shop.example/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
-              <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
+              <p>If your website is <code>shop.example</code>, you might implement
+                <code>https://api.shop.example/webhooks/hookstride/</code> in your backend. This is an illustrative URL:
+                Hookstride cannot create the route in your application.</p>
+              <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving
+                server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API
+                key.</p>
             </div>
-            <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" class="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy 1. Django model: durable, duplicate-safe receipt example">Copy</button></h3>
+            <h3 class="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button"
+                class="mini-copy" data-copy-target="guide-receive-django-model"
+                aria-label="Copy 1. Django model: durable, duplicate-safe receipt example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-receive-django-model"># models.py — run makemigrations and migrate after adding
 from django.db import models
 
@@ -211,7 +343,9 @@ class HookstrideReceipt(models.Model):
     envelope = models.JSONField()
     processed = models.BooleanField(default=False)
     received_at = models.DateTimeField(auto_now_add=True)</code></pre>
-            <h3 class="guide-subheading">2. Django view: verify before accepting <button type="button" class="mini-copy" data-copy-target="guide-receive-django-view" aria-label="Copy 2. Django view: verify before accepting example">Copy</button></h3>
+            <h3 class="guide-subheading">2. Django view: verify before accepting <button type="button" class="mini-copy"
+                data-copy-target="guide-receive-django-view"
+                aria-label="Copy 2. Django view: verify before accepting example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-receive-django-view"># views.py
 import hashlib
 import hmac
@@ -263,7 +397,8 @@ def receive_hookstride(request):
         return HttpResponse(status=400)
     # A separate worker should process unprocessed receipts idempotently.
     return JsonResponse({"received": True})</code></pre>
-            <h3 class="guide-subheading">3. Django URL <button type="button" class="mini-copy" data-copy-target="guide-receive-django-url" aria-label="Copy 3. Django URL example">Copy</button></h3>
+            <h3 class="guide-subheading">3. Django URL <button type="button" class="mini-copy"
+                data-copy-target="guide-receive-django-url" aria-label="Copy 3. Django URL example">Copy</button></h3>
             <pre class="guide-code"><code id="guide-receive-django-url"># urls.py
 from django.urls import path
 from .views import receive_hookstride
@@ -271,11 +406,18 @@ from .views import receive_hookstride
 urlpatterns = [
     path("api/v1/webhooks/hookstride/", receive_hookstride),
 ]</code></pre>
-            <p class="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP 5xx when you cannot safely persist the event.</p>
+            <p class="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send
+              tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your
+              business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP
+              5xx when you cannot safely persist the event.</p>
 
-            <details class="guide-framework"><summary>FastAPI / Python receiver example</summary>
-              <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
-              <button type="button" class="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI / Python receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-fastapi">import hashlib
+            <details class="guide-framework">
+              <summary>FastAPI / Python receiver example</summary>
+              <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor
+                before production use.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-fastapi"
+                aria-label="Copy FastAPI / Python receiver example">Copy</button>
+              <pre class="guide-code"><code id="guide-receive-fastapi">import hashlib
 import hmac
 import json
 import os
@@ -314,9 +456,13 @@ async def hookstride_receiver(request: Request):
     # and process pending receipts idempotently with your worker.
     return {"received": True}</code></pre>
             </details>
-            <details class="guide-framework"><summary>Express / Node.js receiver example</summary>
-              <p>Register <code>express.raw()</code> on this route <strong>before</strong> any global JSON body parser. Persist and deduplicate before returning 2xx.</p>
-              <button type="button" class="mini-copy" data-copy-target="guide-receive-express" aria-label="Copy Express / Node.js receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-express">import express from "express";
+            <details class="guide-framework">
+              <summary>Express / Node.js receiver example</summary>
+              <p>Register <code>express.raw()</code> on this route <strong>before</strong> any global JSON body parser.
+                Persist and deduplicate before returning 2xx.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-express"
+                aria-label="Copy Express / Node.js receiver example">Copy</button>
+              <pre class="guide-code"><code id="guide-receive-express">import express from "express";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 const app = express();
@@ -354,9 +500,13 @@ app.post("/webhooks/hookstride",
   }
 );</code></pre>
             </details>
-            <details class="guide-framework"><summary>Laravel / PHP receiver example</summary>
-              <p>Exclude this webhook route from browser CSRF protection, verify its HMAC, then persist a unique receipt before acknowledging.</p>
-              <button type="button" class="mini-copy" data-copy-target="guide-receive-laravel" aria-label="Copy Laravel / PHP receiver example">Copy</button><pre class="guide-code"><code id="guide-receive-laravel">// Laravel route handler (inside your controller)
+            <details class="guide-framework">
+              <summary>Laravel / PHP receiver example</summary>
+              <p>Exclude this webhook route from browser CSRF protection, verify its HMAC, then persist a unique receipt
+                before acknowledging.</p>
+              <button type="button" class="mini-copy" data-copy-target="guide-receive-laravel"
+                aria-label="Copy Laravel / PHP receiver example">Copy</button>
+              <pre class="guide-code"><code id="guide-receive-laravel">// Laravel route handler (inside your controller)
 $raw = $request->getContent();
 $timestamp = $request->header('X-Webhook-Timestamp', '');
 $provided = $request->header('X-Webhook-Signature', '');
@@ -385,40 +535,133 @@ return response()->json(['received' => true]);</code></pre>
             </details>
 
             <div class="guide-grid">
-              <div class="info-card"><span class="kicker">SECURITY</span><h3>Verify the exact bytes</h3><p>Hookstride signs <code>timestamp + "." + raw_request_body</code> using HMAC-SHA256 and a destination-specific secret. Validate the timestamp, compare signatures in constant time, and keep the original raw body until verification is complete.</p></div>
-              <div class="info-card"><span class="kicker">RELIABILITY</span><h3>Handle duplicate delivery</h3><p>Hookstride intentionally delivers at least once. Check that the ID in the verified, signed JSON body matches <code>X-Webhook-Id</code>. Make that verified ID unique in your database and ensure downstream side effects are idempotent. Return 2xx only when the event has been safely accepted.</p></div>
+              <div class="info-card"><span class="kicker">SECURITY</span>
+                <h3>Verify the exact bytes</h3>
+                <p>Hookstride signs <code>timestamp + "." + raw_request_body</code> using HMAC-SHA256 and a
+                  destination-specific secret. Validate the timestamp, compare signatures in constant time, and keep the
+                  original raw body until verification is complete.</p>
+              </div>
+              <div class="info-card"><span class="kicker">RELIABILITY</span>
+                <h3>Handle duplicate delivery</h3>
+                <p>Hookstride intentionally delivers at least once. Check that the ID in the verified, signed JSON body
+                  matches <code>X-Webhook-Id</code>. Make that verified ID unique in your database and ensure downstream
+                  side effects are idempotent. Return 2xx only when the event has been safely accepted.</p>
+              </div>
             </div>
-            <div class="info-card"><h3>Using FastAPI, Express, Laravel, or an automation tool?</h3><p>The same contract applies regardless of framework: accept a POST, verify <code>X-Webhook-Signature</code> against the raw bytes and timestamp, check that the signed JSON <code>id</code> matches <code>X-Webhook-Id</code>, deduplicate by the verified JSON ID, safely process, then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API reference for the event body and headers.</p><p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p></div>
+            <div class="info-card">
+              <h3>Using FastAPI, Express, Laravel, or an automation tool?</h3>
+              <p>The same contract applies regardless of framework: accept a POST, verify
+                <code>X-Webhook-Signature</code> against the raw bytes and timestamp, check that the signed JSON
+                <code>id</code> matches <code>X-Webhook-Id</code>, deduplicate by the verified JSON ID, safely process,
+                then return 2xx. Use the expandable FastAPI, Express, and Laravel examples above, and see the API
+                reference for the event body and headers.</p>
+              <p><a class="guide-link" href="#webhook-security">Review signing and retries →</a></p>
+            </div>
           </section>
 
           <section class="doc-section" id="provider-credentials">
-            <div class="section-heading"><div><span class="section-overline">CREDENTIALS &amp; PROVIDERS</span><h2>Which keys go where?</h2><p>Do not mix API authentication keys, provider webhook verification secrets, and Hookstride's own keys. Here is where each value belongs.</p></div></div>
-            <div class="error-table-wrap"><table class="error-table"><thead><tr><th>Value</th><th>Use and storage location</th></tr></thead><tbody>
-              <tr><td>Hookstride project API key <code>whrk_...</code></td><td>Generate in <a class="guide-link" href="/app/#keys">Dashboard → API keys</a>. Store in the <strong>sending backend</strong> as <code>HOOKSTRIDE_API_KEY</code>, used in the <code>Authorization: Bearer</code> header for <code>POST /api/v1/events/</code>.</td></tr>
-              <tr><td>Hookstride destination signing secret</td><td>Shown once when you <a class="guide-link" href="/app/#destinations">create a destination</a>. Store in the <strong>receiving backend</strong> as <code>HOOKSTRIDE_SIGNING_SECRET</code>. It verifies requests signed by Hookstride, not by Stripe or Paystack.</td></tr>
-              <tr><td>Stripe publishable key <code>pk_...</code> and secret API key <code>sk_...</code></td><td>Publishable key: your <strong>checkout frontend</strong>. Secret API key: your <strong>backend's secret store</strong>. Neither is required to submit an outgoing Hookstride event.</td></tr>
-              <tr><td>Stripe webhook signing secret <code>whsec_...</code></td><td>Created per Stripe webhook destination. Enter it under <strong>Dashboard → Connections → Stripe → Signing secret</strong> if the optional inbound gateway is enabled; otherwise keep it on your backend's Stripe receiver.</td></tr>
-              <tr><td>Paystack public key <code>pk_...</code> and secret key <code>sk_...</code></td><td>Public key: your <strong>checkout frontend</strong>. Secret key: your <strong>backend</strong>. Paystack also signs webhooks with its <em>full-access API secret key</em>; its optional Hookstride incoming source requires that key for signature checking. Only configure this high-trust connection after a security review.</td></tr>
-              <tr><td>PayPal client ID, client secret and webhook ID</td><td>Client ID for approved client integrations, client secret on your backend; webhook ID identifies the PayPal listener for signature verification. <strong>PayPal is not a native Hookstride incoming source yet.</strong></td></tr>
-              <tr><td>Didit API key and webhook signing secret</td><td>Didit API key: your <strong>backend</strong>. Its separate webhook signing secret: the verified Didit receiver. <strong>Didit is not a native Hookstride incoming source yet.</strong></td></tr>
-            </tbody></table></div>
-            <div class="info-card"><h3>Using Hookstride to send your own events (available now)</h3>
-              <p><strong>Example:</strong> ABC Store at <code>shop.example</code> accepts payments using Stripe. The store keeps its Stripe API key on its own backend and verifies the payment. The backend then submits <code>order.paid</code> to Hookstride using only its <strong>Hookstride project API key</strong>. Hookstride delivers the event to the store's fulfillment endpoint, which verifies the <strong>Hookstride destination signing secret</strong>.</p>
-              <p><strong>No Stripe, PayPal, Didit or Paystack key is entered into Hookstride for this outgoing workflow.</strong> See <a class="guide-link" href="#send-events">sending events</a> and <a class="guide-link" href="#receive-webhooks">receiving deliveries</a>.</p>
+            <div class="section-heading">
+              <div><span class="section-overline">CREDENTIALS &amp; PROVIDERS</span>
+                <h2>Which keys go where?</h2>
+                <p>Do not mix API authentication keys, provider webhook verification secrets, and Hookstride's own keys.
+                  Here is where each value belongs.</p>
+              </div>
+            </div>
+            <div class="error-table-wrap">
+              <table class="error-table">
+                <thead>
+                  <tr>
+                    <th>Value</th>
+                    <th>Use and storage location</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Hookstride project API key <code>whrk_...</code></td>
+                    <td>Generate in <a class="guide-link" href="/app/#keys">Dashboard → API keys</a>. Store in the
+                      <strong>sending backend</strong> as <code>HOOKSTRIDE_API_KEY</code>, used in the
+                      <code>Authorization: Bearer</code> header for <code>POST /api/v1/events/</code>.</td>
+                  </tr>
+                  <tr>
+                    <td>Hookstride destination signing secret</td>
+                    <td>Shown once when you <a class="guide-link" href="/app/#destinations">create a destination</a>.
+                      Store in the <strong>receiving backend</strong> as <code>HOOKSTRIDE_SIGNING_SECRET</code>. It
+                      verifies requests signed by Hookstride, not by Stripe or Paystack.</td>
+                  </tr>
+                  <tr>
+                    <td>Stripe publishable key <code>pk_...</code> and secret API key <code>sk_...</code></td>
+                    <td>Publishable key: your <strong>checkout frontend</strong>. Secret API key: your <strong>backend's
+                        secret store</strong>. Neither is required to submit an outgoing Hookstride event.</td>
+                  </tr>
+                  <tr>
+                    <td>Stripe webhook signing secret <code>whsec_...</code></td>
+                    <td>Created per Stripe webhook destination. Enter it under <strong>Dashboard → Connections → Stripe
+                        → Signing secret</strong> if the optional inbound gateway is enabled; otherwise keep it on your
+                      backend's Stripe receiver.</td>
+                  </tr>
+                  <tr>
+                    <td>Paystack public key <code>pk_...</code> and secret key <code>sk_...</code></td>
+                    <td>Public key: your <strong>checkout frontend</strong>. Secret key: your <strong>backend</strong>.
+                      Paystack also signs webhooks with its <em>full-access API secret key</em>; its optional Hookstride
+                      incoming source requires that key for signature checking. Only configure this high-trust
+                      connection after a security review.</td>
+                  </tr>
+                  <tr>
+                    <td>PayPal client ID, client secret and webhook ID</td>
+                    <td>Client ID for approved client integrations, client secret on your backend; webhook ID identifies
+                      the PayPal listener for signature verification. <strong>PayPal is not a native Hookstride incoming
+                        source yet.</strong></td>
+                  </tr>
+                  <tr>
+                    <td>Didit API key and webhook signing secret</td>
+                    <td>Didit API key: your <strong>backend</strong>. Its separate webhook signing secret: the verified
+                      Didit receiver. <strong>Didit is not a native Hookstride incoming source yet.</strong></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="info-card">
+              <h3>Using Hookstride to send your own events (available now)</h3>
+              <p><strong>Example:</strong> ABC Store at <code>shop.example</code> accepts payments using Stripe. The
+                store keeps its Stripe API key on its own backend and verifies the payment. The backend then submits
+                <code>order.paid</code> to Hookstride using only its <strong>Hookstride project API key</strong>.
+                Hookstride delivers the event to the store's fulfillment endpoint, which verifies the <strong>Hookstride
+                  destination signing secret</strong>.</p>
+              <p><strong>No Stripe, PayPal, Didit or Paystack key is entered into Hookstride for this outgoing
+                  workflow.</strong> See <a class="guide-link" href="#send-events">sending events</a> and <a
+                  class="guide-link" href="#receive-webhooks">receiving deliveries</a>.</p>
             </div>
             <h3 class="guide-subheading">Optional: forwarding external Stripe or Paystack webhooks</h3>
             {% if ingress_enabled %}
-              <p>The inbound gateway is enabled in this deployment. Open <a class="guide-link" href="/app/#connections">Dashboard → Connections</a> and choose a provider and a receiving destination:</p>
-              <ol class="guide-ordered">
-                <li><strong>Stripe:</strong> create the incoming source with the signing secret blank. Hookstride creates an <strong>inactive</strong> source and shows its <code>/ingest/v1/SOURCE_UUID/</code> URL. Register that URL under Stripe's webhook/event destinations, select your event types, and reveal the <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp; activate</strong>. Until activated, Hookstride rejects incoming events.</li>
-                <li><strong>Paystack:</strong> obtain your <code>sk_...</code> API secret from Paystack's settings first. Configure a Hookstride Paystack source with that full-access credential, then paste its generated URL into Paystack's webhook settings. This is a high-trust integration, requiring security review.</li>
-              </ol>
+            <p>The inbound gateway is enabled in this deployment. Open <a class="guide-link"
+                href="/app/#connections">Dashboard → Connections</a> and choose a provider and a receiving destination:
+            </p>
+            <ol class="guide-ordered">
+              <li><strong>Stripe:</strong> create the incoming source with the signing secret blank. Hookstride creates
+                an <strong>inactive</strong> source and shows its <code>/ingest/v1/SOURCE_UUID/</code> URL. Register
+                that URL under Stripe's webhook/event destinations, select your event types, and reveal the
+                <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider
+                  signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp;
+                  activate</strong>. Until activated, Hookstride rejects incoming events.</li>
+              <li><strong>Paystack:</strong> obtain your <code>sk_...</code> API secret from Paystack's settings first.
+                Configure a Hookstride Paystack source with that full-access credential, then paste its generated URL
+                into Paystack's webhook settings. This is a high-trust integration, requiring security review.</li>
+            </ol>
             {% else %}
-              <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong> section and provider signing-secret field are therefore unavailable. Continue using the standard outgoing API, or maintain a verified provider webhook receiver in your application. This feature requires production security and network-egress review before enabling it.</p>
+            <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong>
+              section and provider signing-secret field are therefore unavailable. Continue using the standard outgoing
+              API, or maintain a verified provider webhook receiver in your application. This feature requires
+              production security and network-egress review before enabling it.</p>
             {% endif %}
             {% if ingress_enabled %}
-            <details class="guide-framework"><summary>Prefer the API? Two-step Stripe source configuration</summary>
-              <p>Use a project API key for each request. <strong>First create a receiving destination</strong> (or reuse its UUID), then create an inactive Stripe source and an <strong>event route</strong> connecting that source to your destination. Register the generated <code>ingest_url</code> in Stripe to obtain its <code>whsec_...</code> signing secret, then save the secret and activate the source. <strong>Without an active route to a destination, a valid incoming event can be acknowledged with <code>routed: 0</code> and will not be forwarded.</strong></p>
+            <details class="guide-framework">
+              <summary>Prefer the API? Two-step Stripe source configuration</summary>
+              <p>Use a project API key for each request. <strong>First create a receiving destination</strong> (or reuse
+                its UUID), then create an inactive Stripe source and an <strong>event route</strong> connecting that
+                source to your destination. Register the generated <code>ingest_url</code> in Stripe to obtain its
+                <code>whsec_...</code> signing secret, then save the secret and activate the source. <strong>Without an
+                  active route to a destination, a valid incoming event can be acknowledged with <code>routed: 0</code>
+                  and will not be forwarded.</strong></p>
               <pre class="guide-code"><code># 1. Create an HTTPS destination; copy its id as DESTINATION_UUID
 curl -X POST '{{ base_url }}/api/v1/endpoints/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
@@ -449,14 +692,36 @@ curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"is_active":true}'</code></pre>
-              <p class="muted-caption">The HTTP API requires an explicit route; the dashboard can create a catch-all route when you choose a default destination. After activation, send a Stripe test event and confirm that it was routed to your backend. The sample <code>api.shop.example</code> URL is illustrative: you must implement the receiver yourself.</p>
+              <p class="muted-caption">The HTTP API requires an explicit route; the dashboard can create a catch-all
+                route when you choose a default destination. After activation, send a Stripe test event and confirm that
+                it was routed to your backend. The sample <code>api.shop.example</code> URL is illustrative: you must
+                implement the receiver yourself.</p>
             </details>
             {% endif %}
             <div class="guide-grid">
-              <div class="info-card"><span class="kicker">STRIPE</span><h3>Use the <code>whsec_...</code> secret</h3><p>Create the Hookstride Stripe source with the signing-secret field blank; it stays inactive. Register its generated URL as a Stripe event destination, choose events, then reveal the <code>whsec_...</code> signing secret in Stripe and return to Hookstride to save it and activate the source. <strong>Never enter your Stripe <code>sk_...</code> API key in this field.</strong></p></div>
-              <div class="info-card"><span class="kicker">PAYSTACK</span><h3>Understand the access required</h3><p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source must use that same credential to verify requests. This grants a third-party service sensitive payment API access if compromised, so do not enable this workflow casually. Paste the generated source URL into Paystack's webhook URL settings only after security review.</p></div>
+              <div class="info-card"><span class="kicker">STRIPE</span>
+                <h3>Use the <code>whsec_...</code> secret</h3>
+                <p>Create the Hookstride Stripe source with the signing-secret field blank; it stays inactive. Register
+                  its generated URL as a Stripe event destination, choose events, then reveal the <code>whsec_...</code>
+                  signing secret in Stripe and return to Hookstride to save it and activate the source. <strong>Never
+                    enter your Stripe <code>sk_...</code> API key in this field.</strong></p>
+              </div>
+              <div class="info-card"><span class="kicker">PAYSTACK</span>
+                <h3>Understand the access required</h3>
+                <p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source
+                  must use that same credential to verify requests. This grants a third-party service sensitive payment
+                  API access if compromised, so do not enable this workflow casually. Paste the generated source URL
+                  into Paystack's webhook URL settings only after security review.</p>
+              </div>
             </div>
-            <div class="info-card"><h3>What about PayPal or Didit?</h3><p>The current Hookstride inbound verifier implements <strong>Stripe, Paystack, GitHub and custom HMAC</strong> only. PayPal requires verification using its webhook ID and signed transmission data; Didit has its own webhook signing contract. <strong>Do not select “Custom” to bypass their native signature verification.</strong> Until verified adapters exist, receive and authenticate those events in your own backend, then submit a new event to Hookstride's outgoing API.</p></div>
+            <div class="info-card">
+              <h3>What about PayPal or Didit?</h3>
+              <p>The current Hookstride inbound verifier implements <strong>Stripe, Paystack, GitHub and custom
+                  HMAC</strong> only. PayPal requires verification using its webhook ID and signed transmission data;
+                Didit has its own webhook signing contract. <strong>Do not select “Custom” to bypass their native
+                  signature verification.</strong> Until verified adapters exist, receive and authenticate those events
+                in your own backend, then submit a new event to Hookstride's outgoing API.</p>
+            </div>
             <h3 class="guide-subheading">Example: environment variables in your application</h3>
             <pre class="guide-code"><code># Your application backend: set actual values in your secret manager
 STRIPE_SECRET_KEY=&lt;your-stripe-secret-key&gt;
@@ -468,90 +733,238 @@ HOOKSTRIDE_SIGNING_SECRET=&lt;destination-signing-secret&gt;
 
 # Only if YOUR backend receives Stripe webhooks directly
 STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
-            <p class="muted-caption">The example values above are placeholders, not usable credentials. Keep test/sandbox and production keys separate. Never commit secrets, expose them in a browser, or include them in a webhook payload. The optional incoming source credential is stored encrypted by Hookstride and is not exposed in normal API reads; the database encryption key must be configured through deployment secrets.</p>
+            <p class="muted-caption">The example values above are placeholders, not usable credentials. Keep
+              test/sandbox and production keys separate. Never commit secrets, expose them in a browser, or include them
+              in a webhook payload. The optional incoming source credential is stored encrypted by Hookstride and is not
+              exposed in normal API reads; the database encryption key must be configured through deployment secrets.
+            </p>
           </section>
 
           <section class="doc-section" id="authentication">
-            <div class="section-heading"><div><span class="section-overline">AUTHENTICATION</span><h2>One API key for your app</h2><p>Generate a project key in your dashboard and pass it with each request.</p></div></div>
-            <div class="info-card"><h3>Authorization header</h3><div class="inline-code">Authorization: Bearer $API_KEY</div><p class="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend only needs this key to send events.</p></div>
+            <div class="section-heading">
+              <div><span class="section-overline">AUTHENTICATION</span>
+                <h2>One API key for your app</h2>
+                <p>Generate a project key in your dashboard and pass it with each request.</p>
+              </div>
+            </div>
+            <div class="info-card">
+              <h3>Authorization header</h3>
+              <div class="inline-code">Authorization: Bearer $API_KEY</div>
+              <p class="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend
+                only needs this key to send events.</p>
+            </div>
           </section>
 
           {% if ingress_enabled %}
           <section class="doc-section" id="inbound-routing">
-            <div class="section-heading"><div><span class="section-overline">INBOUND GATEWAY</span><h2>One URL. Multiple destinations.</h2><p>Receive signed events from external services and route them to the right application.</p></div></div>
-            <div class="steps">
-              <article class="step"><span class="step-number">01</span><h3>Connect your sender</h3><p>Create a source in the dashboard and copy its gateway URL into the sender's webhook settings.</p><a href="/app/#connections">Connect a source <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">02</span><h3>Choose destinations</h3><p>Add any number of destinations. You can route by event type, JSON field, or a reference registered by your backend.</p><a href="/app/#destinations">Manage destinations <span aria-hidden="true">→</span></a></article>
-              <article class="step"><span class="step-number">03</span><h3>Let delivery run</h3><p>Each matching destination receives a signed event with automatic retries, history, and replay.</p><a href="#ingress">Explore inbound endpoints <span aria-hidden="true">→</span></a></article>
+            <div class="section-heading">
+              <div><span class="section-overline">INBOUND GATEWAY</span>
+                <h2>One URL. Multiple destinations.</h2>
+                <p>Receive signed events from external services and route them to the right application.</p>
+              </div>
             </div>
-            <div class="info-card"><h3>Gateway URL format</h3><div class="inline-code multi-line">{{ base_url }}/ingest/v1/SOURCE_UUID/</div><p class="muted-caption">Custom HMAC, GitHub, Stripe and Paystack verifiers are available. For other senders, add an adapter that validates their signed payload.</p></div>
-            <div class="info-card"><h3>Trusted reference routing</h3><p>Sharing one sender account across several applications? Register each operation's reference from its owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only to the destination bound to that reference—not to every application.</p><p class="muted-caption">Use a project API key or a limited registration key (REGISTRATION_KEY) for the trusted registration request. An untrusted application ID in a webhook payload cannot select the destination.</p><a href="#post-ingest-v1-register-reference">Register an application reference <span aria-hidden="true">→</span></a></div>
+            <div class="steps">
+              <article class="step"><span class="step-number">01</span>
+                <h3>Connect your sender</h3>
+                <p>Create a source in the dashboard and copy its gateway URL into the sender's webhook settings.</p><a
+                  href="/app/#connections">Connect a source <span aria-hidden="true">→</span></a>
+              </article>
+              <article class="step"><span class="step-number">02</span>
+                <h3>Choose destinations</h3>
+                <p>Add any number of destinations. You can route by event type, JSON field, or a reference registered by
+                  your backend.</p><a href="/app/#destinations">Manage destinations <span
+                    aria-hidden="true">→</span></a>
+              </article>
+              <article class="step"><span class="step-number">03</span>
+                <h3>Let delivery run</h3>
+                <p>Each matching destination receives a signed event with automatic retries, history, and replay.</p><a
+                  href="#ingress">Explore inbound endpoints <span aria-hidden="true">→</span></a>
+              </article>
+            </div>
+            <div class="info-card">
+              <h3>Gateway URL format</h3>
+              <div class="inline-code multi-line">{{ base_url }}/ingest/v1/SOURCE_UUID/</div>
+              <p class="muted-caption">Custom HMAC, GitHub, Stripe and Paystack verifiers are available. For other
+                senders, add an adapter that validates their signed payload.</p>
+            </div>
+            <div class="info-card">
+              <h3>Trusted reference routing</h3>
+              <p>Sharing one sender account across several applications? Register each operation's reference from its
+                owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only
+                to the destination bound to that reference—not to every application.</p>
+              <p class="muted-caption">Use a project API key or a limited registration key (REGISTRATION_KEY) for the
+                trusted registration request. An untrusted application ID in a webhook payload cannot select the
+                destination.</p><a href="#post-ingest-v1-register-reference">Register an application reference <span
+                  aria-hidden="true">→</span></a>
+            </div>
           </section>
           {% endif %}
 
           <section class="doc-section" id="webhook-security">
-            <div class="section-heading"><div><span class="section-overline">RELIABILITY</span><h2>Delivery &amp; security</h2><p>Every event is persisted before async delivery, with a signed request and audit trail.</p></div></div>
+            <div class="section-heading">
+              <div><span class="section-overline">RELIABILITY</span>
+                <h2>Delivery &amp; security</h2>
+                <p>Every event is persisted before async delivery, with a signed request and audit trail.</p>
+              </div>
+            </div>
             <div class="security-grid">
-              <div class="info-card"><span class="kicker">AUTHENTICITY</span><h3>Verify every payload</h3><p>Outbound requests include <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>.</p><div class="inline-code multi-line">v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)</div><p class="muted-caption">Use the exact raw request body and compare signatures in constant time. Check timestamp tolerance and deduplicate by webhook ID.</p></div>
-              <div class="info-card"><span class="kicker">RECOVERY</span><h3>Automatic backoff</h3><p>Network failures and transient HTTP responses are retried. The default retry schedule follows increasing delays:</p><div class="retry-pills"><span>30s</span><span>2m</span><span>10m</span><span>1h</span><span>6h</span><span>Failed</span></div><p class="muted-caption">Events are delivered at least once. Your receiver should be idempotent.</p></div>
+              <div class="info-card"><span class="kicker">AUTHENTICITY</span>
+                <h3>Verify every payload</h3>
+                <p>Outbound requests include <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>,
+                  <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>.</p>
+                <div class="inline-code multi-line">v1 = HMAC_SHA256(secret, timestamp + "." + raw_body)</div>
+                <p class="muted-caption">Use the exact raw request body and compare signatures in constant time. Check
+                  timestamp tolerance and deduplicate by webhook ID.</p>
+              </div>
+              <div class="info-card"><span class="kicker">RECOVERY</span>
+                <h3>Automatic backoff</h3>
+                <p>Network failures and transient HTTP responses are retried. The default retry schedule follows
+                  increasing delays:</p>
+                <div class="retry-pills">
+                  <span>30s</span><span>2m</span><span>10m</span><span>1h</span><span>6h</span><span>Failed</span></div>
+                <p class="muted-caption">Events are delivered at least once. Your receiver should be idempotent.</p>
+              </div>
             </div>
           </section>
 
           <section class="doc-section reference" id="reference">
-            <div class="section-heading"><div><span class="section-overline">API REFERENCE</span><h2>The API reference</h2><p>Everything you need to integrate, manage, and troubleshoot.</p></div></div>
+            <div class="section-heading">
+              <div><span class="section-overline">API REFERENCE</span>
+                <h2>The API reference</h2>
+                <p>Everything you need to integrate, manage, and troubleshoot.</p>
+              </div>
+            </div>
             <div class="reference-toolbar">
-              <label class="search-box"><span aria-hidden="true">⌕</span><input id="endpoint-search" type="search" placeholder="Find an endpoint..." autocomplete="off" aria-label="Search API endpoints"><kbd>/</kbd></label>
-              <span class="endpoint-count" id="endpoint-count" aria-live="polite">{{ endpoints|length }} endpoints</span>
+              <label class="search-box"><span aria-hidden="true">⌕</span><input id="endpoint-search" type="search"
+                  placeholder="Find an endpoint..." autocomplete="off"
+                  aria-label="Search API endpoints"><kbd>/</kbd></label>
+              <span class="endpoint-count" id="endpoint-count" aria-live="polite">{{ endpoints|length }}
+                endpoints</span>
             </div>
             {% for group in groups %}
-              <div class="endpoint-group" id="{{ group.id }}" data-endpoint-group>
-                <div class="group-header"><div><h3>{{ group.title }}</h3><p>{{ group.subtitle }}</p></div><span class="group-rule"></span></div>
-                {% for endpoint in endpoints %}
-                  {% if endpoint.group == group.id %}
-                    <details class="endpoint-card" id="{{ endpoint.anchor }}" data-endpoint-card data-search="{{ endpoint.method }} {{ endpoint.path }} {{ endpoint.title }} {{ endpoint.description }}">
-                      <summary><span class="method method-{{ endpoint.method|lower }}">{{ endpoint.method }}</span><span class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
-                      <div class="endpoint-detail">
-                        <div class="endpoint-overview"><div><span class="tag">{{ endpoint.status }} response</span><h4>{{ endpoint.title }}</h4><p>{{ endpoint.description }}</p></div><div class="auth-badge">{% if endpoint.auth == "none" %}Public{% elif endpoint.auth == "control" %}Control token{% else %}Project key{% endif %}</div></div>
-                        <div class="endpoint-columns">
-                          <div>
-                            {% if endpoint.request_json %}<div class="code-header"><span>Request body</span></div><pre class="json-preview"><code>{{ endpoint.request_json }}</code></pre>{% else %}<div class="no-body">No JSON request body required.</div>{% endif %}
-                            <div class="code-header response-head"><span>Example response <b>{{ endpoint.status }}</b></span></div>
-                            <pre class="json-preview"><code>{{ endpoint.response_json }}</code></pre>
-                          </div>
-                          <div>
-                            <div class="snippet-head"><div class="snippet-tabs" role="group" aria-label="Code language"><button type="button" class="snippet-tab active" data-snippet-tab="curl" aria-pressed="true">cURL</button><button type="button" class="snippet-tab" data-snippet-tab="javascript" aria-pressed="false">JavaScript</button><button type="button" class="snippet-tab" data-snippet-tab="python" aria-pressed="false">Python</button></div><button type="button" class="mini-copy copy-snippet" data-copy-snippet>Copy</button></div>
-                            <pre class="snippet-preview" data-snippet="curl"><code>{{ endpoint.snippets.curl }}</code></pre>
-                            <pre class="snippet-preview" data-snippet="javascript" hidden><code>{{ endpoint.snippets.javascript }}</code></pre>
-                            <pre class="snippet-preview" data-snippet="python" hidden><code>{{ endpoint.snippets.python }}</code></pre>
-                            {% if endpoint.path == "/api/v1/events/" and endpoint.method == "POST" %}<p class="snippet-tip">Tip: identical idempotency keys and payloads return the original event with HTTP 200; conflicting data returns HTTP 409.</p>{% endif %}
-                          </div>
-                        </div>
-                      </div>
-                    </details>
-                  {% endif %}
-                {% endfor %}
+            <div class="endpoint-group" id="{{ group.id }}" data-endpoint-group>
+              <div class="group-header">
+                <div>
+                  <h3>{{ group.title }}</h3>
+                  <p>{{ group.subtitle }}</p>
+                </div><span class="group-rule"></span>
               </div>
+              {% for endpoint in endpoints %}
+              {% if endpoint.group == group.id %}
+              <details class="endpoint-card" id="{{ endpoint.anchor }}" data-endpoint-card
+                data-search="{{ endpoint.method }} {{ endpoint.path }} {{ endpoint.title }} {{ endpoint.description }}">
+                <summary><span class="method method-{{ endpoint.method|lower }}">{{ endpoint.method }}</span><span
+                    class="endpoint-summary"><strong>{{ endpoint.path }}</strong><small>{{ endpoint.title
+                      }}</small></span><span class="endpoint-chevron" aria-hidden="true">⌄</span></summary>
+                <div class="endpoint-detail">
+                  <div class="endpoint-overview">
+                    <div><span class="tag">{{ endpoint.status }} response</span>
+                      <h4>{{ endpoint.title }}</h4>
+                      <p>{{ endpoint.description }}</p>
+                    </div>
+                    <div class="auth-badge">{% if endpoint.auth == "none" %}Public{% elif endpoint.auth == "control"
+                      %}Control token{% else %}Project key{% endif %}</div>
+                  </div>
+                  <div class="endpoint-columns">
+                    <div>
+                      {% if endpoint.request_json %}<div class="code-header"><span>Request body</span></div>
+                      <pre class="json-preview"><code>{{ endpoint.request_json }}</code></pre>{% else %}<div
+                        class="no-body">No JSON request body required.</div>{% endif %}
+                      <div class="code-header response-head"><span>Example response <b>{{ endpoint.status }}</b></span>
+                      </div>
+                      <pre class="json-preview"><code>{{ endpoint.response_json }}</code></pre>
+                    </div>
+                    <div>
+                      <div class="snippet-head">
+                        <div class="snippet-tabs" role="group" aria-label="Code language"><button type="button"
+                            class="snippet-tab active" data-snippet-tab="curl" aria-pressed="true">cURL</button><button
+                            type="button" class="snippet-tab" data-snippet-tab="javascript"
+                            aria-pressed="false">JavaScript</button><button type="button" class="snippet-tab"
+                            data-snippet-tab="python" aria-pressed="false">Python</button></div><button type="button"
+                          class="mini-copy copy-snippet" data-copy-snippet>Copy</button>
+                      </div>
+                      <pre class="snippet-preview" data-snippet="curl"><code>{{ endpoint.snippets.curl }}</code></pre>
+                      <pre class="snippet-preview" data-snippet="javascript"
+                        hidden><code>{{ endpoint.snippets.javascript }}</code></pre>
+                      <pre class="snippet-preview" data-snippet="python"
+                        hidden><code>{{ endpoint.snippets.python }}</code></pre>
+                      {% if endpoint.path == "/api/v1/events/" and endpoint.method == "POST" %}<p class="snippet-tip">
+                        Tip: identical idempotency keys and payloads return the original event with HTTP 200;
+                        conflicting data returns HTTP 409.</p>{% endif %}
+                    </div>
+                  </div>
+                </div>
+              </details>
+              {% endif %}
+              {% endfor %}
+            </div>
             {% endfor %}
-            <p class="no-results" id="no-results" hidden>No matching endpoints. Try a different method, path, or keyword.</p>
+            <p class="no-results" id="no-results" hidden>No matching endpoints. Try a different method, path, or
+              keyword.</p>
           </section>
 
           <section class="doc-section" id="errors">
-            <div class="section-heading"><div><span class="section-overline">ERRORS</span><h2>Errors &amp; limits</h2><p>Predictable HTTP responses let your integration recover gracefully.</p></div></div>
-            <div class="error-table-wrap"><table class="error-table"><thead><tr><th>Status</th><th>Meaning</th><th>Action</th></tr></thead><tbody>
-              <tr><td><span class="status status-400">400</span></td><td>Invalid request or parameters</td><td>Correct the body, filter, or URL.</td></tr>
-              <tr><td><span class="status status-401">401</span></td><td>Invalid or expired credentials</td><td>Check your bearer token or API key.</td></tr>
-              <tr><td><span class="status status-403">403</span></td><td>Insufficient account permissions</td><td>Use an appropriately authorized role.</td></tr>
-              <tr><td><span class="status status-404">404</span></td><td>Unknown or inaccessible resource</td><td>Check the resource ID and project scope.</td></tr>
-              <tr><td><span class="status status-409">409</span></td><td>Idempotency conflict / non-replayable event</td><td>Use new idempotency data, or replay a terminal event.</td></tr>
-              <tr><td><span class="status status-429">429</span></td><td>Quota or rate limit exceeded</td><td>Wait for the limit to reset or review plan usage.</td></tr>
-            </tbody></table></div>
-            <p class="muted-caption">Event listings support <code>?status=delivered</code>, <code>?event_type=payment.completed</code>, and <code>?endpoint=UUID</code>. Endpoint and event lists are paginated.</p>
+            <div class="section-heading">
+              <div><span class="section-overline">ERRORS</span>
+                <h2>Errors &amp; limits</h2>
+                <p>Predictable HTTP responses let your integration recover gracefully.</p>
+              </div>
+            </div>
+            <div class="error-table-wrap">
+              <table class="error-table">
+                <thead>
+                  <tr>
+                    <th>Status</th>
+                    <th>Meaning</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><span class="status status-400">400</span></td>
+                    <td>Invalid request or parameters</td>
+                    <td>Correct the body, filter, or URL.</td>
+                  </tr>
+                  <tr>
+                    <td><span class="status status-401">401</span></td>
+                    <td>Invalid or expired credentials</td>
+                    <td>Check your bearer token or API key.</td>
+                  </tr>
+                  <tr>
+                    <td><span class="status status-403">403</span></td>
+                    <td>Insufficient account permissions</td>
+                    <td>Use an appropriately authorized role.</td>
+                  </tr>
+                  <tr>
+                    <td><span class="status status-404">404</span></td>
+                    <td>Unknown or inaccessible resource</td>
+                    <td>Check the resource ID and project scope.</td>
+                  </tr>
+                  <tr>
+                    <td><span class="status status-409">409</span></td>
+                    <td>Idempotency conflict / non-replayable event</td>
+                    <td>Use new idempotency data, or replay a terminal event.</td>
+                  </tr>
+                  <tr>
+                    <td><span class="status status-429">429</span></td>
+                    <td>Quota or rate limit exceeded</td>
+                    <td>Wait for the limit to reset or review plan usage.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="muted-caption">Event listings support <code>?status=delivered</code>,
+              <code>?event_type=payment.completed</code>, and <code>?endpoint=UUID</code>. Endpoint and event lists are
+              paginated.</p>
           </section>
 
-          <footer class="page-footer"><span><strong>W.</strong> Hookstride</span><span>Built for dependable systems · {{ api_version }}</span><a href="{% url 'privacy' %}">Privacy</a><a href="{% url 'terms' %}">Terms</a><a href="{% url 'support' %}">Support</a><a href="#overview">Back to top ↑</a></footer>
+          <footer class="page-footer"><span><strong>W.</strong> Hookstride</span><span>Built for dependable systems · {{
+              api_version }}</span><a href="{% url 'privacy' %}">Privacy</a><a href="{% url 'terms' %}">Terms</a><a
+              href="{% url 'support' %}">Support</a><a href="#overview">Back to top ↑</a></footer>
         </div>
       </main>
     </div>
   </div>
 </body>
+
 </html>
