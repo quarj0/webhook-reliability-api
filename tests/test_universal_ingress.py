@@ -165,6 +165,19 @@ class UniversalIngressAPITests(APITestCase):
         self.assertTrue(source.is_active)
         self.assertEqual(source.get_signing_secret(), "whsec_example")
 
+    def test_stripe_source_rejects_payment_api_key_as_webhook_secret(self):
+        wrong = self.client.post(
+            "/api/v1/sources/",
+            {
+                "name": "Stripe",
+                "provider": "stripe",
+                "signing_secret": "sk_test_example",
+            },
+            format="json", **self.auth,
+        )
+        self.assertEqual(wrong.status_code, 400)
+        self.assertIn("signing_secret", wrong.data)
+
     def test_cross_tenant_routes_and_bindings_rejected(self):
         source = self.make_source()
         route = self.client.post(
