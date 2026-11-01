@@ -147,7 +147,9 @@ class UniversalIngressAPITests(APITestCase):
         source = IncomingSource.objects.get(id=response.data["id"])
         self.assertFalse(source.is_active)
         self.assertTrue(source.signing_secret.startswith("enc:v1:"))
-        self.assertEqual(self.ingest(source, {"type": "checkout.session.completed"}).status_code, 404)
+        self.assertEqual(
+            self.ingest(source, {"type": "checkout.session.completed"}).status_code, 404
+        )
 
         configured = self.client.post(
             f"/api/v1/sources/{source.id}/rotate-secret/",
