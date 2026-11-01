@@ -212,6 +212,41 @@ class WebhookAPITests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(Event.objects.count(), 0)
 
+    def test_missing_or_inactive_destination_error_is_actionable_and_scoped(self):
+        for endpoint_id in (str(self.other_endpoint.id), str(uuid.uuid4())):
+            response = self.client.post(
+                "/api/v1/events/",
+                {
+                    "endpoint": endpoint_id,
+                    "event_type": "booking.confirmed",
+                    "payload": {"booking_id": "BK-1042"},
+                },
+                format="json",
+                **self.auth,
+            )
+            self.assertEqual(response.status_code, 400)
+            self.assertIn("endpoint", response.data)
+            explanation = str(response.data["endpoint"][0])
+            self.assertIn("Destination not found or inactive", explanation)
+            self.assertIn("same project", explanation)
+            self.assertNotIn("Invalid pk", explanation)
+
+        self.endpoint.is_active = False
+        self.endpoint.save(update_fields=["is_active"])
+        response = self.client.post(
+            "/api/v1/events/",
+            {
+                "endpoint": str(self.endpoint.id),
+                "event_type": "booking.confirmed",
+                "payload": {},
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Destination not found or inactive", str(response.data))
+        self.assertEqual(Event.objects.count(), 0)
+
     @override_settings(WEBHOOK_MAX_PAYLOAD_BYTES=16)
     def test_event_payload_size_limit(self):
         response = self.client.post(
