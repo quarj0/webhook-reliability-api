@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
+from apps.accounts.passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
     LogoutView,
     MeView,
