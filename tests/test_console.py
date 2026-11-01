@@ -125,10 +125,12 @@ class ConsoleOnboardingTests(TestCase):
     def test_selected_project_survives_refresh_and_navigation(self):
         self.register()
         default = Project.objects.get()
-        second = Project.objects.create(
-            account=default.account, name="Staging", slug="staging"
+        created = self.client.post(
+            reverse("console-create-project"),
+            {"project_id": str(default.pk), "name": "Staging"},
         )
-        # Use the real create-project flow for the associated subscription.
+        self.assertEqual(created.status_code, 302)
+        second = Project.objects.get(slug="staging")
         self.assertContains(
             self.client.get(reverse("console"), {"project": str(second.pk)}),
             "Staging project",
