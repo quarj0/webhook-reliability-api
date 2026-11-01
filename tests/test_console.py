@@ -69,6 +69,9 @@ class ConsoleOnboardingTests(TestCase):
         response = self.client.get(reverse("console"))
         self.assertContains(response, "Three steps to your first webhook")
         self.assertContains(response, "Add destination")
+        self.assertContains(response, "booking.confirmed")
+        self.assertContains(response, "message notifications")
+        self.assertContains(response, "#event-use-cases")
 
     def test_console_requires_sign_in(self):
         response = self.client.get(reverse("console"))
