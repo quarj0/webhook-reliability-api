@@ -25,7 +25,7 @@
         <a href="#overview" class="nav-link">Overview</a>
         <a href="#concepts" class="nav-link">What &amp; why</a>
         <a href="#event-use-cases" class="nav-link">Use cases</a>
-        <a href="#realtime-boundary" class="nav-link">Webhooks vs WebSockets</a>
+        <a href="#realtime-boundary" class="nav-link">When to use Hookstride</a>
         <a href="#quickstart" class="nav-link">Quickstart</a>
         <a href="#send-events" class="nav-link">Send events</a>
         <a href="#receive-webhooks" class="nav-link">Receive webhooks</a>
@@ -111,14 +111,13 @@
             <p class="muted-caption">The standard outgoing API delivers each event to one selected destination UUID. Submit separate events for multiple destinations, or use the optional inbound gateway's configured routing when enabled. Successful API acceptance is not proof of downstream processing.</p>
           </section>
           <section class="doc-section" id="realtime-boundary">
-            <div class="section-heading"><div><span class="section-overline">ARCHITECTURE</span><h2>Webhooks are not WebSockets</h2><p>Use the right transport for the interaction.</p></div></div>
+            <div class="section-heading"><div><span class="section-overline">WHEN TO USE HOOKSTRIDE</span><h2>Reliable events between backend services</h2><p>Choose Hookstride when your application needs signed delivery, automatic retries and a searchable history of webhook attempts.</p></div></div>
             <div class="guide-grid">
-              <article class="info-card"><span class="kicker">HOOKSTRIDE / WEBHOOKS</span><h3>Reliable backend notifications</h3><p>Use for independently delivered events: notifications triggered after messages, confirmed bookings, completed verifications, workflow changes and device alerts. Delivery is asynchronous and at least once; your receiver must handle duplicates.</p></article>
-              <article class="info-card"><span class="kicker">WEBSOCKETS / STREAMING</span><h3>Low-latency ongoing interaction</h3><p>Use for live messages, typing indicators, online presence, collaborative cursors, and frequent game updates. Hookstride does not provide persistent socket connections or guarantee millisecond delivery.</p></article>
+              <article class="info-card"><span class="kicker">YOUR APPLICATION</span><h3>Publish after a confirmed action</h3><p>After a booking, task, message or verification state is committed, your backend submits an event to Hookstride with its project key and destination UUID.</p></article>
+              <article class="info-card"><span class="kicker">HOOKSTRIDE</span><h3>Deliver, retry and report</h3><p>We store the event, send a signed HTTP POST to your receiver, retry eligible failures, and record each attempt. Delivery is asynchronous and at least once.</p></article>
             </div>
-            <p class="muted-caption"><strong>Example:</strong> a chat server sends the actual message over its existing real-time transport, then submits <code>message.created</code> to Hookstride for a separate notification backend. Hookstride itself does not send email, SMS, WhatsApp, or mobile push notifications.</p>
+            <p class="muted-caption">Hookstride delivers events to your receiving services; those services decide what to do next. Always verify the signature, confirm the signed event ID and make processing idempotent. A successful event submission does not guarantee instant downstream processing.</p>
           </section>
-
           <section class="doc-section" id="quickstart">
             <div class="section-heading"><div><span class="section-overline">GET STARTED</span><h2>Integrate in three steps</h2><p>Everything you need to send your first webhook.</p></div></div>
             <div class="steps">
