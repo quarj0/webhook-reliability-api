@@ -98,6 +98,11 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.webhooks",
     "apps.controlplane",
+    "apps.accounts",
+    "apps.security",
+    "apps.billing",
+    "apps.workspaces",
+    "apps.console",
     "apps.ingress",
 ]
 
@@ -108,7 +113,7 @@ MIDDLEWARE = [
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
-    "apps.controlplane.middleware.PrivilegedMFAMiddleware",
+    "apps.security.middleware.PrivilegedMFAMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

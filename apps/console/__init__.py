@@ -1,0 +1,1 @@
+"""Hookstride console Django application."""

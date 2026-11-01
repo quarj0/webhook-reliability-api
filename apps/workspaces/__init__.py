@@ -1,0 +1,1 @@
+"""Hookstride workspaces Django application."""
