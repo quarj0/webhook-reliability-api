@@ -79,7 +79,14 @@ def mfa_setup(request):
     except ValidationError as exc:
         return _page(request, heading="Set up your authenticator", error=str(exc.detail))
     if has_mfa(request.user):
-        return redirect("console")
+        from .dashboard import _select_project
+
+        project, membership, _ = _select_project(request)
+        return render(
+            request,
+            "dashboard/mfa_status.html",
+            {"project": project, "membership": membership, "active_page": "mfa"},
+        )
     # No credentials are generated or placed in the GET/template response.
     return _page(request, heading="Set up two-step verification", enrollment=True)
 

@@ -277,6 +277,27 @@ class PasswordlessTestCase(TestCase):
         self.assertIsNotNone(finders.find("dashboard/mfa-setup.js"))
         self.assertIsNotNone(finders.find("vendor/qrcode.mjs"))
 
+    def test_enrolled_authenticator_link_opens_security_status_page(self):
+        user = verified_user(email="secured@example.com", workspace_name="Example")
+        self.client.force_login(user)
+        issued = self.client.post("/app/mfa/setup/start/", secure=True)
+        self.assertEqual(issued.status_code, 200)
+        token = _totp(issued.json()["secret"], int(time.time()) // 30)
+        confirmed = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": token}, secure=True
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        response = self.client.get("/app/mfa/setup/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Your authenticator is active")
+        self.assertContains(response, "Recovery codes were shown once")
+        self.assertContains(response, "Contact account support")
+        self.assertContains(response, "Authenticator")
+        self.assertNotContains(response, issued.json()["secret"])
+        self.assertNotContains(response, 'id="generate"')
+        dashboard = self.client.get("/app/", secure=True)
+        self.assertContains(dashboard, 'href="/app/mfa/setup/"')
+
     def test_provisioning_uri_contains_identical_manual_secret(self):
         from urllib.parse import parse_qs, urlsplit
 

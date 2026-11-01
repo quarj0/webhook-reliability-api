@@ -75,3 +75,98 @@
 .setup-explainer strong{color:#223642}
 .setup-explainer a{display:inline-block;color:#227f73;font-weight:700;text-decoration:underline;text-underline-offset:3px;margin-left:7px}
 .setup-explainer a:hover{color:#c86948}
+
+
+/* Usable workspace navigation on phones and compact tablets. */
+.console-content{min-width:0}
+.console-mobile-menu{display:none}
+@media (max-width:900px){
+  .console-shell{display:block;min-width:0}
+  .console-sidebar{
+    position:relative;top:auto;height:auto;min-height:64px;display:grid;
+    grid-template-columns:minmax(0,1fr) auto;align-items:center;overflow:visible
+  }
+  .console-brand{padding:12px 18px;border-bottom:0;min-width:0}
+  .console-mobile-menu{
+    display:inline-flex;align-items:center;gap:8px;margin:0 16px 0 6px;
+    min-height:44px;padding:9px 13px;background:#2a4353;color:#f5faf9;
+    border:1px solid #466273;border-radius:9px;font-weight:700;font-size:12px
+  }
+  .console-mobile-menu:focus-visible{outline:3px solid var(--coral);outline-offset:3px}
+  .console-sidebar .side-label{display:none}
+  .console-sidebar .sidebar-workspace{display:none}
+  .console-sidebar .console-nav{
+    grid-column:1 / -1;display:none;grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:6px;overflow:visible;padding:10px 13px 13px;border-top:1px solid #2a4050
+  }
+  .console-sidebar.nav-open .console-nav{display:grid}
+  .console-sidebar .console-nav a{
+    display:flex;min-width:0;white-space:normal;min-height:46px;
+    font-size:12px;padding:10px 11px;line-height:1.4
+  }
+  .console-sidebar.nav-open .sidebar-workspace{
+    grid-column:1 / -1;display:flex;margin:6px 13px 12px;min-width:0
+  }
+  .console-sidebar.nav-open .console-sidebar-bottom{
+    display:block;grid-column:1 / -1;padding:10px 20px 15px
+  }
+  .console-topbar{
+    height:auto;min-height:64px;position:relative;top:auto;
+    padding:12px 18px;gap:12px
+  }
+  .console-topbar>div:first-child{min-width:0;overflow-wrap:anywhere}
+  .topbar-links{gap:10px;flex:none}
+  .console-main{min-width:0;width:100%;padding:24px 18px 54px}
+  .console-hero{padding:22px;gap:20px}
+  .console-hero h1{font-size:clamp(27px,6vw,38px)}
+  .hero-side{max-width:100%}
+  .setup-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stats-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .connections-grid,.dashboard-two-col{grid-template-columns:1fr}
+  .content-card,.integration-card{padding:20px}
+  .console-footer{gap:14px;flex-wrap:wrap}
+}
+@media (max-width:580px){
+  .console-brand{padding:11px 13px;font-size:13px;gap:8px}
+  .console-brand strong{font-size:11px}
+  .console-brand small{font-size:8px}
+  .auth-mark{width:34px;height:34px;font-size:23px}
+  .console-mobile-menu{margin-right:12px;padding:9px 11px}
+  .mobile-menu-text{display:none}
+  .console-main{padding:17px 12px 48px}
+  .console-hero{padding:20px 17px;border-radius:12px}
+  .console-hero p{font-size:13px;line-height:1.65}
+  .hero-side{width:100%;align-items:flex-start}
+  .hero-side form{max-width:100%;width:100%}
+  .setup-grid{grid-template-columns:1fr}
+  .setup-section{margin-top:30px}
+  .section-line{align-items:flex-start}
+  .section-line h2{font-size:21px}
+  .card-head{align-items:flex-start;flex-wrap:wrap}
+  .content-card,.integration-card{padding:17px 15px}
+  .integration-head{display:flex;flex-wrap:wrap}
+  .integration-head form,.integration-head .test-button{width:100%}
+  .example-window pre{padding:14px;font-size:11px}
+  .code-topline{padding:11px 12px}
+  .stats-row{gap:9px}
+  .stats-row>div{padding:14px 12px}
+  .stats-row strong{font-size:22px;overflow-wrap:anywhere}
+  .stats-row span{font-size:9px}
+  .activity-row{gap:9px;padding:13px 1px}
+  .activity-title strong{overflow-wrap:anywhere}
+  .activity-status{min-width:0;padding:5px 7px;font-size:9px}
+  .list-item{flex-wrap:wrap}
+  .list-item>.copy-btn{margin-left:auto}
+  .key-row-actions{width:100%}
+  .key-rotate-form label,.key-rotate-form select{width:100%}
+  .connection-fields,.routing-forms{grid-template-columns:1fr}
+  .card-form{padding:14px 12px}
+  .toast-stack{top:12px;left:12px;right:12px;max-width:none}
+  .auth-intro h1{font-size:36px}
+  .auth-card{padding:22px 18px}
+}
+@media (max-width:360px){
+  .console-sidebar .console-nav{grid-template-columns:1fr}
+  .topbar-links{font-size:11px}
+  .topbar-links a{display:none}
+}

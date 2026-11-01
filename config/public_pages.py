@@ -349,13 +349,18 @@ def terms(request):
 @require_http_methods(["GET", "HEAD", "POST"])
 def support(request):
     context = _context("support")
-    context["form"] = form = ContactForm(request.POST or None)
+    requested_topic = request.GET.get("topic", "")
+    if requested_topic == "mfa-recovery":
+        requested_topic = "account"
+    allowed_topics = {choice[0] for choice in ContactForm.base_fields["topic"].choices}
+    initial = {"topic": requested_topic} if requested_topic in allowed_topics else {}
+    context["form"] = form = ContactForm(request.POST or None, initial=initial)
     context["contact_sent"] = False
     if request.method == "POST" and form.is_valid():
         if form.cleaned_data["website"]:
             # Silent success for bots using the hidden honeypot field.
             context["contact_sent"] = True
-            return render(request, "site/page.html", context)
+            return render(request, "site/contact.html", context)
         recipient = context["support_email"]
         if not recipient or not settings.RESEND_API_KEY or not settings.AUTH_EMAIL_FROM:
             form.add_error(None, "Support is temporarily unavailable. Please retry later.")
@@ -382,4 +387,4 @@ def support(request):
                 else:
                     context["contact_sent"] = True
                     context["form"] = ContactForm()
-    return render(request, "site/page.html", context)
+    return render(request, "site/contact.html", context)

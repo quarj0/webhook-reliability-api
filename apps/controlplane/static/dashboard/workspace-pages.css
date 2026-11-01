@@ -35,3 +35,66 @@
 @media(max-width:760px){.workspace-main{padding:22px 16px 60px}.workspace-form-grid{grid-template-columns:1fr}.workspace-card{padding:20px}}
 
 .workspace-muted{font-size:12px;color:var(--muted)}
+
+
+/* Billing clarity and touch-friendly controls. */
+.workspace-button{display:inline-flex;align-items:center;justify-content:center;
+  min-height:44px;line-height:1.4;text-align:center}
+.workspace-button:focus-visible{outline:3px solid var(--coral);outline-offset:3px}
+.workspace-plan{display:flex;flex-direction:column;min-width:0;gap:6px}
+.workspace-plan>form{margin-top:auto}
+.workspace-plan>form .workspace-button{width:100%}
+.billing-history-table td{overflow-wrap:anywhere}
+.billing-history-table td code{font-size:11px;overflow-wrap:anywhere;word-break:break-word}
+.billing-history-table .workspace-button{padding:10px 12px;white-space:normal}
+.billing-status{display:inline-block;font-weight:700;font-size:11px;border-radius:20px;padding:5px 10px}
+.billing-status-succeeded{background:#e7f6ec;color:#11744e}
+.billing-status-failed{background:#ffefeb;color:#ab4238}
+.billing-status-pending{background:#fff3db;color:#815b12}
+.billing-status-refunded{background:#e9eef2;color:#536b79}
+@media(max-width:900px){
+  .workspace-main{max-width:100%;padding:25px 18px 65px}
+  .workspace-heading{align-items:flex-start}
+  .workspace-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:650px){
+  .workspace-main{padding:20px 12px 56px}
+  .workspace-heading{gap:10px;margin-bottom:18px}
+  .workspace-heading h1{font-size:30px;line-height:1.15}
+  .workspace-card{padding:19px 15px;margin-bottom:15px;border-radius:12px}
+  .workspace-card h2{font-size:21px}
+  .workspace-card-head{align-items:flex-start}
+  .workspace-plan-grid{grid-template-columns:1fr;gap:12px}
+  .workspace-plan{padding:18px 16px}
+  .workspace-plan strong{font-size:24px}
+  .workspace-plan p{line-height:1.7}
+  .workspace-button{width:100%;min-height:46px;overflow-wrap:anywhere}
+  .workspace-actions .workspace-button{width:auto;flex:1 1 140px}
+  .workspace-note{font-size:12px;line-height:1.7}
+  /* Present each transaction as a readable vertical card on small screens. */
+  .billing-history-scroll{overflow:visible}
+  .billing-history-table,.billing-history-table tbody,
+  .billing-history-table tr,.billing-history-table td{display:block;width:100%;min-width:0}
+  .billing-history-table thead{display:none}
+  .billing-history-table tr{
+    padding:12px 14px;margin-bottom:13px;border:1px solid var(--line);
+    background:#fff;border-radius:11px
+  }
+  .billing-history-table tr:last-child{margin-bottom:0}
+  .billing-history-table td{
+    display:flex;justify-content:space-between;align-items:flex-start;
+    gap:14px;text-align:right;padding:10px 0;border-bottom:1px solid var(--line)
+  }
+  .billing-history-table td::before{
+    content:attr(data-label);display:block;flex:0 0 90px;text-align:left;
+    color:var(--muted);font-size:11px;font-weight:700
+  }
+  .billing-history-table td:last-child{border-bottom:0}
+  .billing-history-table td code{max-width:calc(100% - 95px);text-align:right}
+  .billing-history-table td form{margin:0;min-width:0;flex:1}
+  .billing-history-table td .workspace-button{font-size:11px;min-height:42px}
+}
+@media(max-width:350px){
+  .billing-history-table td::before{flex-basis:66px}
+  .billing-history-table td code{max-width:calc(100% - 72px)}
+}
