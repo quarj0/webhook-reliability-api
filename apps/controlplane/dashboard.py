@@ -596,6 +596,11 @@ def create_incoming_source(request):
                 request, project, membership, projects,
                 error="Enter the signing secret from the provider."
             )
+        if provider == IncomingSource.Provider.STRIPE and secret and not secret.startswith("whsec_"):
+            return _render_console(
+                request, project, membership, projects,
+                error="Stripe's endpoint signing secret starts with whsec_.",
+            )
         destination_id = request.POST.get("default_destination", "").strip()
         destination = None
         if destination_id:
