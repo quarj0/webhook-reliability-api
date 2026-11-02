@@ -73,3 +73,15 @@ color:#172532;margin:18px 0}
   .explainer-flow>b{transform:rotate(90deg);line-height:1}
   .explainer-flow>div{width:100%}
 }
+
+
+/* Keep Django's header and typography, but prevent navigation overflow on narrow screens. */
+@media (max-width:750px) {
+  .public-site .site-nav { flex-wrap:wrap; column-gap:15px; row-gap:7px; }
+  .public-site .site-nav a { display:inline-flex; min-height:36px; align-items:center; }
+  .public-site .header-inner { align-items:center; }
+}
+@media (max-width:420px) {
+  .public-site .site-nav { column-gap:10px; }
+  .public-site .site-nav a { font-size:11px; }
+}
