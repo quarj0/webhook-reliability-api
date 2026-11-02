@@ -5,13 +5,13 @@ from apps.destinations.api_views import (
     DestinationListView,
     DestinationRotateSecretView,
 )
-from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectEventDetailView,
     ProjectEventReplayView,
     ProjectEventsView,
 )
+from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
