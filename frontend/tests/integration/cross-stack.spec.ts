@@ -66,7 +66,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Destinations" }).click();
+  await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
@@ -81,12 +81,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Staging" }).click();
-  await page.getByRole("link", { name: "Billing" }).click();
+  await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
 
   await page.getByRole("link", { name: "Staging" }).click();
-  await page.getByRole("link", { name: "Team" }).click();
+  await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
 });
 
