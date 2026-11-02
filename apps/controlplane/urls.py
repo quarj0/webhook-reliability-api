@@ -13,6 +13,14 @@ from apps.destinations.api_views import (
     DestinationListView,
     DestinationRotateSecretView,
 )
+from apps.ingress.control_api import (
+    IncomingBindingsView,
+    IncomingRegistrationKeysView,
+    IncomingRegistrationRevokeView,
+    IncomingRoutesView,
+    IncomingSourceSecretView,
+    IncomingSourcesView,
+)
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectEventDetailView,
@@ -43,6 +51,18 @@ urlpatterns = [
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path("projects/<uuid:project_id>/incoming/sources/", IncomingSourcesView.as_view(),
+         name="control-incoming-sources"),
+    path("projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
+         IncomingSourceSecretView.as_view(), name="control-incoming-source-secret"),
+    path("projects/<uuid:project_id>/incoming/routes/", IncomingRoutesView.as_view(),
+         name="control-incoming-routes"),
+    path("projects/<uuid:project_id>/incoming/bindings/", IncomingBindingsView.as_view(),
+         name="control-incoming-bindings"),
+    path("projects/<uuid:project_id>/incoming/registration-keys/",
+         IncomingRegistrationKeysView.as_view(), name="control-incoming-registration-keys"),
+    path("projects/<uuid:project_id>/incoming/registration-keys/<uuid:key_id>/revoke/",
+         IncomingRegistrationRevokeView.as_view(), name="control-incoming-registration-revoke"),
     path("workspaces/invitations/accept/", WorkspaceAcceptInvitationView.as_view(),
          name="control-workspace-accept"),
     path("workspaces/<uuid:account_id>/team/", WorkspaceTeamView.as_view(),
