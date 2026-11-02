@@ -280,3 +280,29 @@ class DashboardResourceContractTests(TestCase):
             {}, format="json",
         )
         self.assertEqual(revoked.status_code, 200, revoked.data)
+
+    def test_destination_delivery_contract_hides_credential_and_scopes_project(self):
+        url = self.url(f"destinations/{self.endpoint.pk}/delivery/")
+        defaults = self.client.get(url)
+        self.assertEqual(defaults.status_code, 200, defaults.data)
+        self.assertEqual(defaults.data["payload_format"], "envelope")
+        self.assertFalse(defaults.data["credential_configured"])
+        updated = self.client.post(
+            url, {
+                "payload_format": "raw", "field_map": {},
+                "auth_mode": "bearer", "credential": "receiver-test-token",
+            }, format="json",
+        )
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertTrue(updated.data["credential_configured"])
+        self.assertNotIn("receiver-test-token", str(updated.data))
+        fetched = self.client.get(url)
+        self.assertEqual(fetched.status_code, 200, fetched.data)
+        self.assertNotIn("receiver-test-token", str(fetched.data))
+        other = self.url(f"destinations/{self.staging_endpoint.pk}/delivery/")
+        self.assertEqual(self.client.get(other).status_code, 404)
+        self.as_user(self.viewer)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.post(url, {
+            "payload_format": "raw", "auth_mode": "signed",
+        }, format="json").status_code, 403)
