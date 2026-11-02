@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
 
 import { KeyManager } from "@/components/key-manager";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { DestinationManager } from "@/components/destination-manager";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
@@ -53,7 +54,19 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     '  -d \'{"endpoint":"' + sampleDestination.id +
       '","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}\'',
   ].join("\n") : "";
-  const current = usage.current;
+  const destinationResponse = await djangoFetch(root + "destinations/", {}, token).catch(() => null);
+  const destinations: Destination[] = destinationResponse?.ok
+    ? ((await destinationResponse.json()) as PageResult<Destination>).results : [];
+  const canManage = ["owner", "admin", "developer"].includes(project.role ?? "");
+  const sample = destinations.find(item=>item.is_active);
+  const baseUrl = await docsApiBaseUrl();
+  const command = sample ? [
+    "curl -X POST '" + baseUrl + "/api/v1/events/' \\\\",
+    '  -H "Authorization: Bearer $API_KEY" \\\\',
+    "  -H 'Content-Type: application/json' \\\\",
+    "  -d '" + JSON.stringify({endpoint:sample.id,event_type:"booking.confirmed",payload:{booking_id:"BK-1042",status:"confirmed"}}) + "'",
+  ].join("\\n") : "";
+    const current = usage.current;
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
@@ -111,6 +124,47 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
           <p className="code-caption">Set <code>HOOKSTRIDE_API_KEY</code> in your backend environment. The destination ID is already included.</p></>
         : <div className="empty-code">Add an active destination and your example request will appear here.</div>}
     </section>
+    <section className="dashboard-two-col" aria-label="Project integrations">
+      <section id="destinations" className="content-card">
+        <div className="card-head"><div><span className="kicker">STEP 01</span>
+          <h2>Webhook destinations</h2><p>Your application's receiving URLs.</p></div>
+          <span className="count">{destinations.length}</span>
+        </div>
+        <div className="item-list">
+          {destinations.slice(0,6).map(destination=><div className="list-item destination-item" key={destination.id}>
+            <span className="item-icon">↗</span>
+            <div className="item-main"><strong>{destination.name}</strong>
+              <span title={destination.url}>{destination.url}</span>
+              <small>Destination ID: <code>{destination.id}</code></small></div>
+            <span className={"state "+(destination.is_active ? "state-active" : "state-muted")}>{destination.is_active ? "Active" : "Paused"}</span>
+          </div>)}
+          {destinations.length===0&&<div className="empty-state">Your destinations will appear here.</div>}
+        </div>
+        <div className="workspace-actions dashboard-panel-actions">
+          <Link className="workspace-button workspace-button-alt" href={"/dashboard/projects/"+projectId+"/destinations"}>{canManage ? "Manage destinations ↗" : "View destinations ↗"}</Link>
+          {destinations.length>6 && <span className="workspace-muted">Showing 6 recent destinations</span>}
+        </div>
+      </section>
+      <KeyManager projectId={projectId} initialKeys={keys} canManage={canManage}/>
+    </section>
+    <section className="integration-card" id="integration">
+      <div className="integration-head"><div><span className="kicker">STEP 03</span><h2>Send your first event</h2>
+        <p>Try a booking confirmation (<code>booking.confirmed</code>), then adapt the event type and payload to your own application. Hookstride delivers your event; your receiver handles the business logic.</p></div>
+        <Link href="/docs#send-events" className="workspace-button workspace-button-alt">Integration guide ↗</Link>
+      </div>
+      {command ? <><div className="example-window"><div className="code-topline">
+        <span><i/><i/><i/> TERMINAL / CURL</span>
+        <button type="button" className="copy-code" data-copy="integration-code">Copy code</button>
+      </div><pre id="integration-code"><code>{command}</code></pre></div>
+      <p className="code-caption">Set <code>API_KEY</code> to a key created in step two. The destination ID is already included.</p>
+      </> : <div className="empty-code">Add an active destination and your example request will appear here.</div>}
+    </section>
+    <section className="connections-section" id="connections">
+      <div className="section-line"><div><span className="kicker">INBOUND GATEWAY</span>
+        <h2>Connect a source. Route to your apps.</h2></div></div>
+      <p className="connection-intro">Use a generated Hookstride URL to receive verified provider events and route them to your application. This is optional and separate from sending events with a Hookstride API key. <Link href="/docs#provider-credentials">Which keys go where? →</Link></p>
+      <Link className="workspace-button workspace-button-alt" href={"/dashboard/projects/"+projectId+"/incoming"}>Manage incoming connections ↗</Link>
+    </section>
     <section className="stats-row" aria-label="Delivery usage">
       <div><span>EVENTS THIS MONTH</span><strong>{total.toLocaleString()}</strong></div>
       <div><span>DELIVERED</span><strong>{delivered.toLocaleString()}</strong></div>
@@ -137,8 +191,5 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
         {activity.length===0&&<div className="empty-state">Your first event will appear here.</div>}
       </div>
     </section>
-    <div id="keys" className="setup-section"><div className="section-line"><div><span className="kicker">STEP 02</span><h2>API keys</h2></div></div>
-      <KeyManager projectId={projectId} initialKeys={keys}/>
-    </div>
   </div>;
 }
