@@ -3,6 +3,7 @@
 @import "../styles/legacy-site.css";
 @import "../styles/legacy-contact.css";
 @import "../styles/legacy-console.css";
+@import "../styles/legacy-workspace-pages.css";
 @import "../styles/legacy-docs.css";
 
 /* Bridge existing React controls to the production Django visual system. */
