@@ -22,14 +22,18 @@ export function IncomingManager({ projectId, canManage, destinations,
   const [bindings, setBindings] = useState(initialBindings);
   const [keys, setKeys] = useState(initialKeys);
   const [sourceName, setSourceName] = useState("");
+  const [referencePath, setReferencePath] = useState("");
   const [provider, setProvider] = useState<string>("custom");
   const [routing, setRouting] = useState<string>("rules");
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
   const [destinationId, setDestinationId] = useState("");
   const [pattern, setPattern] = useState("*");
+  const [matchPath, setMatchPath] = useState("");
+  const [matchValue, setMatchValue] = useState("");
   const [reference, setReference] = useState("");
   const [keyName, setKeyName] = useState("");
+  const [expiresDays, setExpiresDays] = useState("90");
   const [newCredential, setNewCredential] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -50,14 +54,15 @@ export function IncomingManager({ projectId, canManage, destinations,
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setNotice(""); setNewCredential("");
     try {
-      const payload = { name: sourceName, provider, routing, signing_secret: secret };
+      const payload = { name: sourceName, provider, routing, signing_secret: secret,
+        reference_path: referencePath };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
       setSources(old=>[{ id: response.id!, name: sourceName, provider, routing,
         reference_path: "", is_active: provider !== "stripe" || Boolean(secret),
         created_at: new Date().toISOString() }, ...old]);
       setNewCredential(response.signing_secret ?? "");
-      setSourceName(""); setSecret("");
+      setSourceName(""); setSecret(""); setReferencePath("");
       setNotice(provider === "stripe" && !secret
         ? "Source created inactive. Set the provider secret after registering its ingest URL."
         : "Incoming source created.");
@@ -80,11 +85,13 @@ export function IncomingManager({ projectId, canManage, destinations,
     try {
       const result = await act("routes", {
         source: sourceId, endpoint: destinationId, event_pattern: pattern,
+        match_path: matchPath, match_value: matchValue,
       });
       if (!result.id) throw new Error("No route was returned.");
       setRoutes(old => [...old, { id: result.id!, source: sourceId, endpoint: destinationId,
-        event_pattern: pattern, match_path: "", match_value: "", is_active: true }]);
-      setNotice("Event route created.");
+        event_pattern: pattern, match_path: matchPath, match_value: matchValue,
+        is_active: true }]);
+      setMatchPath(""); setMatchValue(""); setNotice("Event route created.");
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
@@ -105,13 +112,14 @@ export function IncomingManager({ projectId, canManage, destinations,
     event.preventDefault(); setBusy(true); setError(""); setNotice(""); setNewCredential("");
     try {
       const result = await act("registration-keys", {
-        source: sourceId, endpoint: destinationId, name: keyName, expires_days: 90,
+        source: sourceId, endpoint: destinationId, name: keyName,
+        expires_days: Number(expiresDays),
       });
       if (!result.id || !result.key) throw new Error("No credential was returned.");
       setNewCredential(result.key);
       setKeys(old=>[...old,{ id: result.id!, source: sourceId, endpoint: destinationId,
         name: keyName, masked_key: "Issued (shown above once)", is_active: true,
-        expires_at: new Date(Date.now()+90*86400000).toISOString() }]);
+        expires_at: new Date(Date.now()+Number(expiresDays)*86400000).toISOString() }]);
       setKeyName(""); setNotice("Registration credential issued.");
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
@@ -148,6 +156,8 @@ export function IncomingManager({ projectId, canManage, destinations,
             <option value="rules">Event rules</option><option value="reference">Reference binding</option></select></label>
         <label><span className="mb-2 block text-sm">Provider signing secret {provider==="stripe"?"(can be added later)":""}</span>
           <input className="field" type="password" value={secret} onChange={e=>setSecret(e.target.value)} placeholder="Paste the secret from your provider"/></label>
+        <label className="md:col-span-2"><span className="mb-2 block text-sm">Reference JSON field (optional)</span>
+          <input className="field" maxLength={160} value={referencePath} onChange={e=>setReferencePath(e.target.value)} placeholder="data.reference"/></label>
         <button className="btn md:col-span-2" disabled={busy}>Create incoming source</button>
       </form>}
       <div className="mt-7 overflow-x-auto"><table className="table"><thead><tr><th>Source</th><th>Provider</th><th>Ingest URL path</th><th>Status</th></tr></thead><tbody>
@@ -173,7 +183,11 @@ export function IncomingManager({ projectId, canManage, destinations,
       {selected?.routing==="rules" && <form onSubmit={createRoute} className="mt-5 flex flex-wrap items-end gap-3">
         <label className="min-w-56 flex-1"><span className="mb-2 block text-sm">Event pattern</span>
           <input className="field" required maxLength={160} value={pattern} onChange={e=>setPattern(e.target.value)} placeholder="payment.*"/></label>
-        <button disabled={busy || !destinationId} className="btn">Add event route</button>
+        <label className="min-w-40 flex-1"><span className="mb-2 block text-sm">Match JSON path (optional)</span>
+          <input className="field" value={matchPath} maxLength={160} onChange={e=>setMatchPath(e.target.value)} placeholder="data.state"/></label>
+        <label className="min-w-36 flex-1"><span className="mb-2 block text-sm">Match value</span>
+          <input className="field" value={matchValue} maxLength={255} onChange={e=>setMatchValue(e.target.value)} placeholder="confirmed"/></label>
+        <button disabled={busy || !destinationId || Boolean(matchPath)!==Boolean(matchValue)} className="btn">Add event route</button>
       </form>}
       {selected?.routing==="reference" && <div className="mt-5 space-y-5">
         <form onSubmit={createBinding} className="flex flex-wrap items-end gap-3">
@@ -184,6 +198,9 @@ export function IncomingManager({ projectId, canManage, destinations,
         <form onSubmit={issueKey} className="flex flex-wrap items-end gap-3">
           <label className="min-w-56 flex-1"><span className="mb-2 block text-sm">Registration key name</span>
             <input className="field" required maxLength={120} value={keyName} onChange={e=>setKeyName(e.target.value)} placeholder="Booking application"/></label>
+          <label><span className="mb-2 block text-sm">Expiry (days)</span>
+            <input type="number" min={1} max={365} className="field w-28" required
+              value={expiresDays} onChange={e=>setExpiresDays(e.target.value)}/></label>
           <button className="btn secondary" disabled={busy || !destinationId}>Issue reference registration key</button>
         </form>
       </div>}
