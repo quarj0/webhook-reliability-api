@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
 
 type StartResponse = { challenge?: string; detail?: string };
-type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean };
+type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
+  requires_mfa?: boolean; enrollment_required?: boolean };
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 
 export default function LoginPage() {
@@ -35,7 +36,10 @@ export default function LoginPage() {
       if (step === "email") {
         if (!data.challenge) { setError("The server did not create a verification challenge."); return; }
         setChallenge(data.challenge); setStep("verify");
-      } else { router.replace("/dashboard"); router.refresh(); }
+      } else {
+        router.replace(data.requires_mfa ? "/mfa" : "/dashboard");
+        router.refresh();
+      }
     } catch { setError("Could not connect to the authentication service."); }
     finally { setBusy(false); }
   }
@@ -57,7 +61,7 @@ export default function LoginPage() {
         </form>
         {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="mt-5 text-sm muted hover:text-white">Use a different email</button>}
       </div>
-      <p className="muted mt-6 text-center text-xs">Privileged workspaces retain the existing MFA-protected sign-in until the new console supports it.</p>
+      <p className="muted mt-6 text-center text-xs">Owners and admins must complete MFA before their dashboard session is issued.</p>
     </div>
   </main>;
 }

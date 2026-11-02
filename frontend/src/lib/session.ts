@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { cookies } from "next/headers";
 
 export const SESSION_COOKIE = "hookstride_web_session";
+export const MFA_COOKIE = "hookstride_mfa_pending";
 
 function key(): Buffer {
   const secret = process.env.HOOKSTRIDE_SESSION_SECRET;
@@ -58,4 +59,21 @@ export function cookieOptions(expiresAt?: string) {
 export function validRequestOrigin(request: Request): boolean {
   const value = request.headers.get("origin");
   return !value || value === new URL(request.url).origin;
+}
+
+export type MFAProof = { challenge: string; enrollmentRequired: boolean };
+
+export async function pendingMfaProof(): Promise<MFAProof | null> {
+  const store = await cookies();
+  const ciphertext = store.get(MFA_COOKIE)?.value;
+  if (!ciphertext) return null;
+  const value = unsealToken(ciphertext);
+  if (!value) return null;
+  try {
+    const data = JSON.parse(value) as MFAProof;
+    return typeof data.challenge === "string" && data.challenge.length >= 32 &&
+      typeof data.enrollmentRequired === "boolean" ? data : null;
+  } catch {
+    return null;
+  }
 }

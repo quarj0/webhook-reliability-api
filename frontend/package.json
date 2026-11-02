@@ -13,7 +13,8 @@
     "next": "^16.0.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "lucide-react": "^0.468.0"
+    "lucide-react": "^0.468.0",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
@@ -24,6 +25,7 @@
     "@tailwindcss/postcss": "^4.0.0",
     "postcss": "^8.4.0",
     "eslint": "^9.0.0",
-    "eslint-config-next": "^16.0.0"
+    "eslint-config-next": "^16.0.0",
+    "@types/qrcode": "^1.5.5"
   }
 }

@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
-import { cookieOptions, sealToken, SESSION_COOKIE, validRequestOrigin } from "@/lib/session";
+import { cookieOptions, MFA_COOKIE, sealToken, SESSION_COOKIE, validRequestOrigin } from "@/lib/session";
 
-type Verified = { token?: string; expires_at?: string; user?: unknown; detail?: string };
+type Verified = { token?: string; expires_at?: string; user?: unknown; detail?: string;
+  requires_mfa?: boolean; enrollment_required?: boolean; challenge?: string };
 
 export async function POST(request: NextRequest) {
   if (!validRequestOrigin(request)) return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
@@ -17,11 +18,27 @@ export async function POST(request: NextRequest) {
   try {
     const response = await djangoFetch("/control/v1/auth/email/verify/", {
       method: "POST",
+      headers: { "X-Hookstride-MFA-Flow": "next" },
       body: JSON.stringify({ challenge: body.challenge, code: body.code }),
     });
     const data = (await readResponse(response)) as Verified;
     if (!response.ok) {
       return NextResponse.json({ detail: data.detail || "Verification failed.", requires_legacy_mfa: response.status === 403 }, { status: response.status });
+    }
+    if (response.status === 202 && data.requires_mfa && data.challenge) {
+      const result = NextResponse.json({
+        requires_mfa: true,
+        enrollment_required: Boolean(data.enrollment_required),
+      });
+      result.cookies.set(
+        MFA_COOKIE,
+        sealToken(JSON.stringify({
+          challenge: data.challenge,
+          enrollmentRequired: Boolean(data.enrollment_required),
+        })),
+        cookieOptions(new Date(Date.now() + 600_000).toISOString()),
+      );
+      return result;
     }
     if (typeof data.token !== "string" || !data.expires_at) {
       return NextResponse.json({ detail: "Invalid authentication response." }, { status: 502 });
