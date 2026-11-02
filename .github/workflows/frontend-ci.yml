@@ -18,6 +18,8 @@ jobs:
           node-version: '22'
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
+      - name: Check Django workspace styles match main template source
+        run: cmp ../apps/controlplane/static/dashboard/workspace-pages.css src/styles/legacy-workspace-pages.css
       - name: Check browser-loadable Django styles are in sync
         run: node scripts/sync-django-styles.mjs --check
       - name: Check documentation catalog sync
