@@ -1069,3 +1069,56 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
   .console-shell .workspace-main .grid-cards {grid-template-columns:1fr;}
 }
 
+/* Workspace parity additions; the canonical layout lives in legacy-workspace-pages.css. */
+.console-shell .workspace-panels {display:grid;gap:0;min-width:0;}
+.console-shell .workspace-main {max-width:1220px;margin:0 auto;width:100%;}
+.console-shell .workspace-full {grid-column:1 / -1;}
+.console-shell .workspace-url {overflow-wrap:anywhere;word-break:break-word;max-width:420px;}
+.console-shell .workspace-actions.workspace-row-actions {margin-top:0;}
+.console-shell .dashboard-panel-actions {padding:12px 23px 23px;}
+.console-shell .dashboard-two-col > :is(.dashboard-destinations,.hs-project-keys) {min-width:0;}
+.console-shell .dashboard-destinations .workspace-card {margin:0 0 20px;}
+.console-shell .hs-project-keys {align-self:start;}
+.console-shell .workspace-filter {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;}
+.console-shell .workspace-filter-link {
+  display:inline-flex;padding:9px 14px;border:1px solid var(--line);border-radius:8px;
+  font-size:12px;font-weight:700;color:var(--muted);
+}
+.console-shell .workspace-filter-link.is-current {background:var(--soft);color:var(--teal);border-color:var(--teal);}
+.console-shell .workspace-pagination {display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:23px;}
+.console-shell .workspace-metering-note {margin-top:20px;}
+.console-shell .incoming-secret-editor {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:7px 0;}
+.console-shell .incoming-secret-editor input {min-width:190px;max-width:260px;width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;}
+.console-shell .workspace-secret {max-width:100%;overflow-wrap:anywhere;}
+.console-shell .workspace-table td {overflow-wrap:anywhere;}
+.console-shell .workspace-card .workspace-button {text-decoration:none;}
+@media(max-width:1050px) {
+  .console-shell .dashboard-two-col {grid-template-columns:1fr;}
+  .console-shell .dashboard-destinations .workspace-card {margin-bottom:18px;}
+}
+@media(max-width:650px) {
+  .console-shell .workspace-filter {gap:5px;}
+  .console-shell .workspace-filter-link {padding:7px 10px;}
+  .console-shell .workspace-pagination {flex-wrap:wrap;}
+  .console-shell .workspace-actions.workspace-row-actions {flex-direction:column;align-items:stretch;}
+}
+/* Keep original Django cards readable in global dark mode without changing their geometry. */
+html[data-theme="dark"] .console-shell :is(
+  .workspace-card,.workspace-plan,.workspace-empty,.workspace-filter-link,
+  .workspace-table select
+) {background:#1b2d3d;color:#e1eff2;border-color:#405969;}
+html[data-theme="dark"] .console-shell :is(.workspace-field input,.workspace-field select,.incoming-secret-editor input) {
+  background:#132636;border-color:#527081;color:#e7f3f5;
+}
+html[data-theme="dark"] .console-shell :is(.workspace-card p,.workspace-muted,.workspace-heading p) {color:#aac0ca;}
+html[data-theme="dark"] .console-shell .workspace-note {background:#233e45;color:#bcebdc;}
+html[data-theme="dark"] .console-shell .workspace-badge {background:#24473f;color:#9be3cc;}
+html[data-theme="dark"] .console-shell .workspace-secret {background:#163440;color:#d2f7e9;}
+html[data-theme="dark"] .console-shell .workspace-table td,
+html[data-theme="dark"] .console-shell .workspace-table th {border-color:#3c5564;}
+html[data-theme="dark"] .console-shell .workspace-button {background:#305267;color:#f2f8fa;}
+html[data-theme="dark"] .console-shell .workspace-button-alt {background:#234050;color:#d6ebef;border:1px solid #537181;}
+html[data-theme="dark"] .console-shell .workspace-button-danger {background:#533337;color:#ffd3ca;border:1px solid #8d5760;}
+html[data-theme="dark"] .console-shell .workspace-plan strong {color:#eef7f8;}
+html[data-theme="dark"] .console-shell .billing-status {background:#294655;color:#d3f1ee;}
+
