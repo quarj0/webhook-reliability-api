@@ -50,14 +50,41 @@ export default function ReferencePage() {
                   <div className="code-header response-head"><span>Example response <b>{endpoint.status}</b></span></div>
                   <pre className="json-preview"><code>{endpoint.response===null?"204 No Content":JSON.stringify(endpoint.response,null,2)}</code></pre>
                 </div>
-                <div><div className="snippet-head"><span>cURL example</span>
-                  <button type="button" data-copy-target={endpointId(endpoint.method,endpoint.path)+"-curl"} className="mini-copy">Copy</button></div>
-                  <pre className="json-preview"><code id={endpointId(endpoint.method,endpoint.path)+"-curl"}>{[
+                <div><div className="snippet-head"><div className="snippet-tabs" role="group" aria-label="Code language">
+                    <button type="button" className="snippet-tab active" data-snippet-tab="curl" aria-pressed="true">cURL</button>
+                    <button type="button" className="snippet-tab" data-snippet-tab="javascript" aria-pressed="false">JavaScript</button>
+                    <button type="button" className="snippet-tab" data-snippet-tab="python" aria-pressed="false">Python</button></div>
+                  <button type="button" data-copy-snippet="true" className="mini-copy">Copy</button></div>
+                  <pre className="json-preview" data-snippet="curl"><code id={endpointId(endpoint.method,endpoint.path)+"-curl"}>{[
                     "curl -X "+endpoint.method+" 'https://api.example.com"+endpoint.path+"'",
                     endpoint.auth==="none"?"":'  -H "Authorization: Bearer $'+(endpoint.auth==="project"?"HOOKSTRIDE_API_KEY":"HOOKSTRIDE_CONTROL_TOKEN")+'"',
                     endpoint.body===null?"":'  -H "Content-Type: application/json"',
                     endpoint.body===null?"":"  -d '"+JSON.stringify(endpoint.body)+"'",
                   ].filter(Boolean).join(" \\\n")}</code></pre>
+                  <pre className="json-preview" data-snippet="javascript" hidden><code>{[
+                    'const response = await fetch("https://api.example.com'+endpoint.path+'", {',
+                    '  method: "'+endpoint.method+'",',
+                    '  headers: '+JSON.stringify(endpoint.auth==="none"?{}:{
+                      Authorization:"Bearer "+(endpoint.auth==="project"?"YOUR_PROJECT_API_KEY":"YOUR_CONTROL_TOKEN"),
+                      ...(endpoint.body===null?{}:{"Content-Type":"application/json"}),
+                    })+',',
+                    ...(endpoint.body===null?[]:['  body: JSON.stringify('+JSON.stringify(endpoint.body)+'),']),
+                    '});',
+                    'if (!response.ok) throw new Error("Request failed: "+response.status);',
+                  ].join("\n")}</code></pre>
+                  <pre className="json-preview" data-snippet="python" hidden><code>{[
+                    'import requests',
+                    '',
+                    'response = requests.request(',
+                    '    "'+endpoint.method+'", "https://api.example.com'+endpoint.path+'",',
+                    '    headers='+JSON.stringify(endpoint.auth==="none"?{}:{
+                      Authorization:"Bearer "+(endpoint.auth==="project"?"YOUR_PROJECT_API_KEY":"YOUR_CONTROL_TOKEN"),
+                    })+',',
+                    ...(endpoint.body===null?[]:['    json='+JSON.stringify(endpoint.body)+',']),
+                    '    timeout=20,',
+                    ')',
+                    'response.raise_for_status()',
+                  ].join("\n")}</code></pre>
                 </div>
               </div>
             </div>
