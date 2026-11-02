@@ -30,7 +30,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
   ]);
 
 
-  return <main>
+  return <div>
     <section className="console-hero">
       <div><span className="hero-eyebrow">YOUR WORKSPACE · {project.account_name}</span>
         <h1>{project.name}<span>.</span></h1>
@@ -48,7 +48,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
       {project.role==="owner" && <Link href={"/dashboard/projects/"+projectId+"/billing"}>Billing ↗</Link>}
     </nav>
     <section className="setup-section"><div className="section-line">
-      <div><span className="eyebrow">GET STARTED</span><h2>Three steps to your first webhook</h2></div>
+      <div><span className="kicker">GET STARTED</span><h2>Three steps to your first webhook</h2></div>
       <span className="muted">Requires a receiving URL</span>
     </div>
     <p className="muted mt-3">Hookstride delivers signed events to another service&apos;s HTTP endpoint. Your destination is a receiving URL, not your website&apos;s homepage. <Link className="step-link" href="/how-it-works">What is Hookstride and why use it? →</Link></p>
@@ -57,19 +57,18 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
       <a className="setup-step" href="#keys"><span className="step-index">02</span><span className="step-state">API access</span><h3>Get your API key</h3><p>Your application uses this key to send events.</p><span className="step-link">Manage keys ↗</span></a>
       <Link className="setup-step" href="/docs"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See example ↗</span></Link>
     </div></section>
-    <section className="console-subhead"><span className="eyebrow">PROJECT HEALTH</span><h2>Usage &amp; subscription</h2><p className="muted">Live values from this project, not other workspaces.</p></section>
+    <section className="console-subhead"><span className="kicker">PROJECT HEALTH</span><h2>Usage &amp; subscription</h2><p className="muted">Live values from this project, not other workspaces.</p></section>
     <div className="stats-row">
       <div><span>MONTHLY QUOTA</span><strong>{project.monthly_event_quota?.toLocaleString() ?? "Usage-based"}</strong></div>
       <div><span>SUBSCRIPTION</span><strong>{project.subscription?.plan_code || "Free"}</strong></div>
       <div><span>STATUS</span><strong>{project.is_active ? "Active" : "Disabled"}</strong></div>
       <div><span>API KEYS</span><strong>{keys.length}</strong></div>
     </div>
-    <section className="content-card activity-card"><div className="card-head"><div><span className="eyebrow">CURRENT USAGE</span><h2>Event consumption</h2><p>Reported by the Django backend for this project.</p></div></div>
+    <section className="content-card activity-card"><div className="card-head"><div><span className="kicker">CURRENT USAGE</span><h2>Event consumption</h2><p>Reported by the Django backend for this project.</p></div></div>
       <pre className="event-json">{JSON.stringify(usage.current,null,2)}</pre>
     </section>
-    <div id="keys" className="setup-section"><div className="section-line"><div><span className="eyebrow">STEP 02</span><h2>API keys</h2></div></div>
+    <div id="keys" className="setup-section"><div className="section-line"><div><span className="kicker">STEP 02</span><h2>API keys</h2></div></div>
       <KeyManager projectId={projectId} initialKeys={keys}/>
     </div>
-    <div className="console-footer"><span>Hookstride</span><Link href="/docs">Need help? Browse the docs ↗</Link></div>
-  </main>;
+  </div>;
 }
