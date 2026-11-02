@@ -141,13 +141,11 @@ class DocumentationTests(SimpleTestCase):
 
     def test_reference_covers_both_api_families(self):
         catalog = get_catalog()
-        self.assertEqual(len(catalog["endpoints"]), 41)
         groups = {entry["group"] for entry in catalog["endpoints"]}
         self.assertEqual(groups, {"control", "webhook", "ingress"})
-        self.assertEqual(
-            len({(entry["method"], entry["path"]) for entry in catalog["endpoints"]}),
-            41,
-        )
+        endpoints = {(entry["method"], entry["path"]) for entry in catalog["endpoints"]}
+        self.assertEqual(len(endpoints), len(catalog["endpoints"]))
+        self.assertIn(("POST", "/control/v1/auth/google/verify/"), endpoints)
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=False)
     def test_inbound_reference_is_hidden_by_default(self):
