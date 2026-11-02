@@ -8,5 +8,12 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en">
+    <head>
+      {/* A static fallback for Vite/Cloudflare RSC CSS delivery; generated from the
+          same Django styles as globals.css, and harmless under the Next.js dev server. */}
+      <link rel="stylesheet" href="/styles/hookstride-django.css" />
+    </head>
+    <body>{children}</body>
+  </html>;
 }
