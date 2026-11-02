@@ -270,6 +270,7 @@ test("Cloudflare/Vinext CSS fallback serves original Django styles as a real sty
   await page.goto("/");
   await expect(page.locator('link[rel="stylesheet"][href="/styles/hookstride-django.css"]')).toHaveCount(1);
   await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
-  await expect(page.locator(".site-header")).toHaveCSS("position", "sticky");
+  const headerPosition = (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
+  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
   await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
 });
