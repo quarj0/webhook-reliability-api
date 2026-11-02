@@ -1,0 +1,62 @@
+name: One-time development branch cleanup
+on:
+  push:
+    branches: [dev]
+    paths: [.github/workflows/branch-cleanup-once.yml]
+permissions:
+  contents: write
+jobs:
+  cleanup:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prune reviewed superseded branches, preserving main/dev/backend-dev
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const branches = {
+              "ci/coolify-production-deployment": "dd44504a7a71a297620dc389bbfddc0f77b59230",
+              "docs/explain-hookstride-integration": "183ced0c69c26b3c742f783db60c4a7735e1230d",
+              "feat/coolify-production-readiness": "ea72975ee1faf1bec6e9ee4a020aca366a76833f",
+              "feat/custom-api-docs-no-swagger": "ec4deebd7a8c07fbea1e88914fc9630aa604df59",
+              "feat/frictionless-developer-onboarding": "942415dfff4eeaca76c8dd11895c7eb8058ceddb",
+              "feat/hookstride-dashboard-key-management": "e001835d83a4b95e6395be9eaf5dfa020213e6bc",
+              "feat/hookstride-public-site": "3a16d925329e4ea5de1bb3202786a552d74a5868",
+              "feat/mfa-qr-recovery-onboarding": "ed44e4dc6690f09d1247105fd5b385801b54dae9",
+              "feat/passwordless-workspaces-mfa-billing": "d91902d18044893ec7413153793edaffd092a426",
+              "feat/provider-neutral-inbound-gateway": "277532aebb7fc95d05e0854a028ebecd9d7342b6",
+              "fix/billing-project-payment-lookup": "0ccde7b85fdc238f3bdb288b8b8cdbf18541d988",
+              "fix/checkout-mfa-contact-product-guidance": "3eaa547c90439faf1e7ab1b0cca37e420536b9a2",
+              "fix/coolify-compose-port-binding": "91cdcb028df93b4ec31708864593f9b071ae51c2",
+              "fix/coolify-empty-optional-envs": "4e54e7ae91c394173068cb1dec3ed095a3bb2733",
+              "fix/dev-pnpm11-vinext-deploy": "fe5b8c76292b0edbcc849da326156bfd956a06dc",
+              "fix/docs-rendering-and-whitespace-tests": "95b256ddd267ba3667781dcd7864b5fff2e27478",
+              "fix/docs-whitespace-regression-assertions": "143add5841114dd8b60f3363921a5770e7532665",
+              "fix/hookstride-console-registration-lint": "b0163582af76d81e8c6f0434e925791d1ae1316d",
+              "fix/nextjs-django-ui-parity": "8ad0590f227972a6695173de31f9289d002fd146",
+              "fix/optional-http-preview-for-sslip": "185afe070ec6d2f187c9808cc3e59c47e3f84933",
+              "fix/persist-dashboard-selected-project": "a5725370fb00685b9de82c98dfbac4e02ade70d3",
+              "fix/persist-selected-project": "10ed165e5d7f57700ebc62695b4cae4fdf4e3e6e",
+              "refactor/modular-backend-nextjs-staging": "659dd6012e05509b28eab4ec322b39f29cf1deda",
+              "refactor/modular-django-backend": "0e96db49fc52b865ac6630b48d938e654ab03afd"
+            };
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+            const protectedNames = new Set(['main', 'dev', 'backend-dev']);
+            const failures = [];
+            for (const [branch, expectedSha] of Object.entries(branches)) {
+              if (protectedNames.has(branch)) throw new Error('Protected branch included: ' + branch);
+              try {
+                const response = await github.rest.repos.getBranch({owner, repo, branch});
+                if (response.data.commit.sha !== expectedSha) {
+                  failures.push(branch + ': changed since review; left intact');
+                  continue;
+                }
+                await github.rest.git.deleteRef({owner, repo, ref: 'heads/' + branch});
+                core.info('Deleted ' + branch);
+              } catch (e) {
+                failures.push(branch + ': ' + String(e.message || e));
+              }
+            }
+            if (failures.length) core.setFailed(failures.join('\n'));
+            else core.info('Cleanup complete. Only main, dev and backend-dev should remain.');
