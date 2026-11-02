@@ -18,6 +18,8 @@ jobs:
           node-version: '22'
       - name: Install frontend dependencies
         run: npm ci --no-audit --no-fund
+      - name: Check documentation catalog sync
+        run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
       - name: TypeScript
         run: npm run typecheck
       - name: Build

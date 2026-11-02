@@ -96,6 +96,7 @@ export default function DocsPage() {
           The dashboard handles this challenge securely.</p>
       </section>
       <div className="mt-14 flex flex-wrap gap-3">
+        <Link href="/docs/reference" className="btn secondary">Complete API reference</Link>
         <Link href="/dashboard" className="btn">Open dashboard</Link>
         <Link href="/support" className="btn secondary">Get support</Link></div>
     </main>

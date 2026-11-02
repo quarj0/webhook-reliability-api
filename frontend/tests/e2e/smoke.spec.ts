@@ -95,3 +95,10 @@ test("public terms and privacy pages are accessible", async ({ page }) => {
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
 });
+
+test("full API reference includes both credential families", async ({ page }) => {
+  await page.goto("/docs/reference");
+  await expect(page.getByRole("heading", { name: "Endpoints and request formats" })).toBeVisible();
+  await expect(page.getByText("/api/v1/events/", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("/control/v1/auth/email/start/", { exact: true })).toBeVisible();
+});

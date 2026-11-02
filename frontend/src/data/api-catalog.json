@@ -1,0 +1,773 @@
+{
+  "version": "v1",
+  "groups": [
+    {
+      "id": "webhook",
+      "title": "Webhook API",
+      "subtitle": "Send events and inspect deliveries"
+    },
+    {
+      "id": "ingress",
+      "title": "Inbound gateway",
+      "subtitle": "Receive once and route to one or many apps"
+    },
+    {
+      "id": "control",
+      "title": "Account API (advanced)",
+      "subtitle": "Automate workspace setup if needed"
+    }
+  ],
+  "endpoints": [
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/email/start/",
+      "title": "Request an email sign-in code",
+      "description": "Send a single-use, 10-minute code. Optionally set a workspace name when registering; passwords are not supported.",
+      "auth": "none",
+      "body": {
+        "email": "dev@example.com",
+        "workspace_name": "Acme"
+      },
+      "response": {
+        "challenge": "EMAIL_CHALLENGE_UUID",
+        "expires_in": 600
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/email/verify/",
+      "title": "Verify a one-time email code",
+      "description": "Complete email verification. Privileged members must additionally complete MFA; the Next.js flow receives a 202 challenge, never a privileged token from email verification alone.",
+      "auth": "none",
+      "body": {
+        "challenge": "EMAIL_CHALLENGE_UUID",
+        "code": "ABCD2345"
+      },
+      "response": {
+        "requires_mfa": true,
+        "enrollment_required": true,
+        "challenge": "MFA_CHALLENGE",
+        "expires_in": 600
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/auth/logout/",
+      "title": "Sign out",
+      "description": "Revoke the current control token. Returns no response body.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/me/",
+      "title": "Your profile",
+      "description": "Retrieve the authenticated user and their account memberships.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "user": {
+          "id": 1,
+          "email": "dev@example.com"
+        },
+        "memberships": [
+          {
+            "account_name": "Acme",
+            "role": "owner"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/",
+      "title": "List projects",
+      "description": "List projects accessible to your account.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "PROJECT_UUID",
+          "name": "Production",
+          "role": "owner",
+          "monthly_event_quota": 1000
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/",
+      "title": "Create project",
+      "description": "Create an additional project within an account where you have admin access.",
+      "auth": "control",
+      "body": {
+        "account_id": "ACCOUNT_UUID",
+        "name": "Staging",
+        "slug": "staging"
+      },
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Staging",
+        "slug": "staging",
+        "role": "owner"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/",
+      "title": "Project details",
+      "description": "Read the project configuration and subscription summary.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "monthly_event_quota": 1000,
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/usage/",
+      "title": "Project usage history",
+      "description": "Get current usage, up to 12 months of history, and subscription details.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "current": {
+          "events_ingested": 125,
+          "event_quota": 1000
+        },
+        "history": [],
+        "subscription": {
+          "plan_code": "free",
+          "status": "active"
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/subscription/",
+      "title": "Subscription details",
+      "description": "Read the project's current subscription status.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "provider": "direct",
+        "plan_code": "free",
+        "status": "active"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "title": "List API keys",
+      "description": "List masked keys for a project. The raw secret is never returned again.",
+      "auth": "control",
+      "body": null,
+      "response": [
+        {
+          "id": "KEY_UUID",
+          "name": "Production server",
+          "masked_key": "whrk_••••",
+          "is_active": true
+        }
+      ],
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/api-keys/",
+      "title": "Issue API key",
+      "description": "Create a project-scoped key. Store the raw key securely: it is shown only at issuance.",
+      "auth": "control",
+      "body": {
+        "name": "Production server",
+        "expires_days": 90
+      },
+      "response": {
+        "api_key": {
+          "id": "KEY_UUID",
+          "name": "Production server"
+        },
+        "key": "whrk_••••"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v1/projects/{project_id}/api-keys/{key_id}/",
+      "title": "Revoke API key",
+      "description": "Immediately revoke a key. Revoked credentials cannot access the data API.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/project/",
+      "title": "Project",
+      "description": "Get the project associated with your project API key.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "PROJECT_UUID",
+        "name": "Production",
+        "slug": "production",
+        "monthly_event_quota": 1000
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/usage/",
+      "title": "Usage",
+      "description": "Return this month's event quota and delivery counters.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "period_start": "2026-10-01",
+        "events_ingested": 125,
+        "delivery_attempts": 142,
+        "events_delivered": 120,
+        "events_failed": 3,
+        "event_quota": 1000,
+        "events_remaining": 875
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/",
+      "title": "List endpoints",
+      "description": "List paginated delivery destinations for the current project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "ENDPOINT_UUID",
+            "name": "Production receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/",
+      "title": "Create endpoint",
+      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response.",
+      "auth": "project",
+      "body": {
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks"
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true,
+        "signing_secret": "SECRET_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Endpoint details",
+      "description": "Inspect one destination belonging to the authenticated project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Production receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "PATCH",
+      "path": "/api/v1/endpoints/{id}/",
+      "title": "Update endpoint",
+      "description": "Change a destination's name, URL, or active status.",
+      "auth": "project",
+      "body": {
+        "name": "Updated receiver",
+        "is_active": true
+      },
+      "response": {
+        "id": "ENDPOINT_UUID",
+        "name": "Updated receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/endpoints/{id}/rotate-secret/",
+      "title": "Rotate signing secret",
+      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "ENDPOINT_UUID",
+        "signing_secret": "NEW_SECRET_SAVE_ONCE"
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/",
+      "title": "List events",
+      "description": "List paginated events. Filter by status, event_type, or endpoint UUID.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "EVENT_UUID",
+            "event_type": "payment.completed",
+            "status": "delivered",
+            "attempt_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/",
+      "title": "Send an event",
+      "description": "Persist and enqueue a signed webhook. Send an optional Idempotency-Key header to prevent duplicates.",
+      "auth": "project",
+      "body": {
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "payload": {
+          "payment_id": "pay_123",
+          "amount": 250,
+          "currency": "GHS"
+        }
+      },
+      "response": {
+        "id": "EVENT_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "event_type": "payment.completed",
+        "status": "pending",
+        "attempt_count": 0,
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/events/{id}/",
+      "title": "Event details",
+      "description": "Retrieve an event with delivery attempts, errors, and timing information.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "EVENT_UUID",
+        "event_type": "payment.completed",
+        "status": "delivered",
+        "attempt_count": 1,
+        "attempts": [
+          {
+            "attempt_number": 1,
+            "status_code": 200,
+            "duration_ms": 110
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
+      "path": "/api/v1/events/{id}/replay/",
+      "title": "Replay event",
+      "description": "Requeue a delivered or permanently failed event as a new event linked to its original.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "NEW_EVENT_UUID",
+        "replayed_from": "EVENT_UUID",
+        "status": "pending",
+        "attempts": []
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/stats/",
+      "title": "Delivery statistics",
+      "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 100,
+          "delivered": 92,
+          "failed": 3,
+          "pending": 5,
+          "success_rate": 92
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/sources/",
+      "title": "List connected sources",
+      "description": "Retrieve your project's external and custom webhook sources.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "SOURCE_UUID",
+            "name": "Shared provider",
+            "provider": "custom",
+            "routing": "rules"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/",
+      "title": "Connect a webhook source",
+      "description": "Register a signed sender. Copy the returned ingress URL into its webhook settings.",
+      "auth": "project",
+      "body": {
+        "name": "Shared sender",
+        "provider": "custom",
+        "routing": "rules"
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "ingest_url": "https://example.com/ingest/v1/SOURCE_UUID/",
+        "signing_secret": "ONE_TIME_SECRET"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/api/v1/sources/{id}/",
+      "title": "Update source",
+      "description": "Pause or rename an existing incoming source.",
+      "auth": "project",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "SOURCE_UUID",
+        "name": "Shared sender",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/sources/{id}/rotate-secret/",
+      "title": "Rotate source secret",
+      "description": "Replace the stored source signing secret; sender updates must be coordinated.",
+      "auth": "project",
+      "body": {},
+      "response": {
+        "id": "SOURCE_UUID",
+        "rotated": true,
+        "signing_secret": "ONE_TIME_SECRET_FOR_CUSTOM"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/routes/",
+      "title": "Create event routing rule",
+      "description": "Forward signed events to a project-owned destination matching an event type and optional field.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "event_pattern": "order.*"
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/",
+      "title": "List event routing rules",
+      "description": "Review subscriptions controlling inbound fan-out.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-bindings/",
+      "title": "Register trusted reference",
+      "description": "Bind an external reference to one destination before the external event is created.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "ENDPOINT_UUID",
+        "reference": "ORDER-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-123"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/",
+      "title": "List trusted references",
+      "description": "View pre-registered event ownership bindings.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": []
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/",
+      "title": "Incoming event history",
+      "description": "Inspect accepted upstream events without exposing their payload by default.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "MESSAGE_UUID",
+            "event_type": "order.created",
+            "route_count": 1
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/inbound-events/{id}/redispatch/",
+      "title": "Redispatch an incoming event",
+      "description": "Send a stored upstream event to newly matching destinations without duplicating prior deliveries.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "routed": 1,
+        "duplicate": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/ingress-stats/",
+      "title": "Incoming event statistics",
+      "description": "Monitor received, unmatched and delivered events in your project.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "sources": 1,
+        "received": 120,
+        "unrouted": 2,
+        "outbound_deliveries": 118
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "Create a limited registration key",
+      "description": "Issue a one-time key for exactly one external source and one destination. Store it only on that app's backend.",
+      "auth": "project",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "name": "Voting app"
+      },
+      "response": {
+        "id": "KEY_UUID",
+        "masked_key": "whrr_...abcd",
+        "token": "ONE_TIME_RESTRICTED_KEY",
+        "expires_at": "2027-01-28T00:00:00Z"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-registration-keys/",
+      "title": "List limited registration keys",
+      "description": "View masked, expiring credentials for each app without exposing token values.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "results": [
+          {
+            "id": "KEY_UUID",
+            "name": "Voting app",
+            "masked_key": "whrr_...abcd"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/api/v1/reference-registration-keys/{id}/revoke/",
+      "title": "Revoke a limited registration key",
+      "description": "Immediately disable one app's registration access without affecting other destinations.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "KEY_UUID",
+        "is_active": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "POST",
+      "path": "/ingest/v1/register-reference/",
+      "title": "Register an application reference",
+      "description": "Use the app's limited token to claim its own order, transaction or subscription reference before the provider emits an event. No source or destination ID needed.",
+      "auth": "registration",
+      "body": {
+        "reference": "ORDER-APP-123"
+      },
+      "response": {
+        "id": "BINDING_UUID",
+        "reference": "ORDER-APP-123"
+      },
+      "status": 201
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Inspect destination delivery format",
+      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "envelope",
+        "field_map": {},
+        "auth_mode": "signed",
+        "credential_configured": false
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PUT",
+      "path": "/api/v1/destinations/{id}/delivery/",
+      "title": "Configure destination delivery",
+      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature.",
+      "auth": "project",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential": "DESTINATION_TOKEN"
+      },
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "payload_format": "mapped",
+        "field_map": {
+          "transaction.reference": "payload.data.reference",
+          "transaction.event": "event.type",
+          "app": {
+            "const": "my-application"
+          }
+        },
+        "auth_mode": "bearer",
+        "credential_configured": true
+      },
+      "status": 200
+    }
+  ]
+}
