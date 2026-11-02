@@ -20,6 +20,14 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
+      // Public development endpoints are source-controlled bindings so each
+      // Cloudflare Git deployment targets the isolated backend, not production.
+      HOOKSTRIDE_BACKEND_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
+      HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
+      NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
+      // Store this in Cloudflare as a secret (32+ random characters), never in Git.
+      // Explicit declaration protects it from being omitted during cf deploys.
+      HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
     },
   }),
 });
