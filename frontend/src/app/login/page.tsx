@@ -9,7 +9,7 @@ type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
   requires_mfa?: boolean; enrollment_required?: boolean };
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
-const googleLoginUrl = process.env.NEXT_PUBLIC_HOOKSTRIDE_GOOGLE_SIGN_IN_URL;
+const googleLoginUrl = "/api/auth/google/start";
 
 function redirectAfterLogin(): string {
   const candidate = new URLSearchParams(window.location.search).get("next");
@@ -21,6 +21,7 @@ function LoginContent() {
   const router = useRouter();
   const params = useSearchParams();
   const signup = params.get("signup") === "1";
+  const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
   const [workspaceName, setWorkspaceName] = useState("");
@@ -36,7 +37,7 @@ function LoginContent() {
       const response = await fetch(step === "email" ? "/api/auth/start" : "/api/auth/verify", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify(step === "email" ? {
-          email, ...(signup && workspaceName.trim() ? { workspace_name: workspaceName.trim() } : {}),
+          email, ...(signup ? { workspace_name: workspaceName.trim() } : {}),
         } : { challenge, code }),
       });
       const data = (await response.json()) as StartResponse & VerifyResponse;
@@ -76,14 +77,14 @@ function LoginContent() {
             <div className="field"><label htmlFor="auth-email">Email</label>
               <input id="auth-email" aria-label="Email address" required type="email" autoComplete="email"
                 value={email} onChange={event=>setEmail(event.target.value)}/></div>
-            {signup && <div className="field"><label htmlFor="auth-workspace">Workspace name (optional)</label>
-              <input id="auth-workspace" type="text" maxLength={120} autoComplete="organization" value={workspaceName}
+            {signup && <div className="field"><label htmlFor="auth-workspace">Workspace name</label>
+              <input id="auth-workspace" type="text" required maxLength={120} autoComplete="organization" value={workspaceName}
                 onChange={event=>setWorkspaceName(event.target.value)}/></div>}
           </> : <div className="field"><label htmlFor="auth-code">Verification code</label>
             <input id="auth-code" aria-label="Verification code" required minLength={8} maxLength={8}
               autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value.toUpperCase())}
               placeholder="XXXXXXXX"/></div>}
-          {error && <div role="alert" className="form-error">{error}</div>}
+          {(error || googleError) && <div role="alert" className="form-error">{error || googleError}</div>}
           {requiresMfa && <a className="button button-outline" href={legacyUrl}>Complete secure MFA <ArrowRight size={14}/></a>}
           <button className="primary-action" disabled={busy} type="submit"
             aria-label={step === "email" ? "Send sign-in code" : "Verify and continue"}>
@@ -91,7 +92,7 @@ function LoginContent() {
             <span aria-hidden="true">→</span>
           </button>
         </form>
-        {step === "email" && googleLoginUrl && !signup && <>
+        {step === "email" && <>
           <div className="auth-divider">or</div>
           <a className="oauth-button" href={googleLoginUrl}>Continue with Google</a>
         </>}
