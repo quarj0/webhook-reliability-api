@@ -88,3 +88,10 @@ test("native documentation pages are available without a session", async ({ page
   await page.goto("/support");
   await expect(page.getByRole("heading", { name: "Help with Hookstride" })).toBeVisible();
 });
+
+test("public terms and privacy pages are accessible", async ({ page }) => {
+  await page.goto("/terms");
+  await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+});
