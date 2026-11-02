@@ -1,3 +1,4 @@
+import { DocsShell } from "@/components/docs-shell";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -12,11 +13,8 @@ const groups = [
 ];
 
 export default function ReferencePage() {
-  return <div><header className="wrap flex flex-wrap items-center gap-5 py-7">
-    <Link href="/" className="brand mr-auto">HOOKSTRIDE<span>.</span></Link>
-    <Link href="/docs" className="text-sm">Quickstart</Link>
-    <Link href="/dashboard" className="btn secondary">Dashboard</Link>
-  </header><main className="wrap pb-24">
+  return <DocsShell reference>
+<main className="wrap pb-24">
     <p className="mt-12 text-sm uppercase tracking-widest text-emerald-300">API reference · {catalog.version}</p>
     <h1 className="mt-4 text-4xl font-bold">Endpoints and request formats</h1>
     <p className="muted mt-5 max-w-3xl leading-8">Explore the versioned Django API contracts.
@@ -50,5 +48,5 @@ export default function ReferencePage() {
     </section>)}
     <p className="muted mt-12 text-sm">Examples are illustrative, not live credentials.
       Signature validation and retry behavior are explained in the <Link className="underline" href="/docs">quickstart</Link>.</p>
-  </main></div>;
+  </main></DocsShell>;
 }
