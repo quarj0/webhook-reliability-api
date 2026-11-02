@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import type { ApiKey } from "@/lib/types";
 
-export function KeyManager({ projectId, initialKeys }: { projectId: string; initialKeys: ApiKey[] }) {
+export function KeyManager({ projectId, initialKeys, canManage = true }: { projectId: string; initialKeys: ApiKey[]; canManage?: boolean }) {
   const [keys, setKeys] = useState(initialKeys);
   const [name, setName] = useState("");
   const [days, setDays] = useState("90");
@@ -69,24 +69,48 @@ export function KeyManager({ projectId, initialKeys }: { projectId: string; init
     finally { setBusy(false); }
   }
 
-  return <section className="mt-8">
-    <h2 className="mb-4 text-2xl font-bold">API keys</h2>
-    {secret && <div className="success mb-5" role="status"><p className="font-semibold">New key issued. Copy it now; it will not be shown again.</p>
-      <div className="mt-3 flex flex-wrap gap-3"><code className="break-all text-sm">{secret}</code><button className="underline" onClick={()=>navigator.clipboard.writeText(secret)}>Copy</button></div></div>}
-    {error && <p className="error mb-5" role="alert">{error}</p>}
-    {notice && <p className="success mb-5" role="status">{notice}</p>}
-    <form onSubmit={create} className="panel mb-5 flex flex-wrap items-end gap-3 p-5">
-      <label className="min-w-[180px] flex-1"><span className="mb-2 block text-sm muted">Key name</span><input className="field" required maxLength={120} placeholder="Production integration" value={name} onChange={e=>setName(e.target.value)}/></label>
-      <label><span className="mb-2 block text-sm muted">Expiry (days, 1–3650)</span><input className="field w-36" type="number" min={1} max={3650} required value={days} onChange={e=>setDays(e.target.value)}/></label>
-      <button className="btn" disabled={busy} type="submit">Create key</button>
-    </form>
-    <div className="panel overflow-x-auto"><table className="table"><thead><tr><th>Name</th><th>Key</th><th>Status</th><th>Action</th></tr></thead><tbody>
-      {keys.map(key=><tr key={key.id}><td>{key.name}</td><td><code className="text-sm">{key.masked_key}</code></td><td>{key.is_active?"Active":"Revoked"}</td><td className="whitespace-nowrap">{key.is_active && <>
-        <button className="mr-3 text-sm underline" disabled={busy} onClick={()=>void rotate(key.id)}>Rotate</button>
-        <button className="mr-3 text-sm text-amber-300 underline" disabled={busy} onClick={()=>void revoke(key.id)}>Revoke</button>
-      </>}
-      <button className="text-sm text-rose-300 underline" disabled={busy} onClick={()=>void remove(key.id)}>Delete</button></td></tr>)}
-      {keys.length===0&&<tr><td colSpan={4} className="muted">No API keys issued.</td></tr>}
-    </tbody></table></div>
+  return <section className="content-card hs-project-keys" id="keys">
+    <div className="card-head"><div><span className="kicker">STEP 02</span>
+      <h2>API keys</h2><p>Connect your application securely.</p></div>
+      <span className="count">{keys.filter(k=>k.is_active).length} active</span>
+    </div>
+    {secret && <div className="secret-panel" role="status" aria-label="New API key">
+      <div><strong>Save your new key now.</strong><p>It is shown only once. Put it in your backend secrets manager.</p></div>
+      <div className="secret-row"><code id="issued-project-api-key">{secret}</code>
+        <button type="button" className="copy-btn" data-copy="issued-project-api-key">Copy key</button></div>
+    </div>}
+    {error && <p role="alert" className="inline-error">{error}</p>}
+    {notice && <p role="status" className="toast">{notice}</p>}
+    {canManage && <form onSubmit={create} className="card-form">
+      <label><span>Key name</span>
+        <input required maxLength={120} autoComplete="off" placeholder="Production API key" value={name} onChange={e=>setName(e.target.value)}/></label>
+      <label><span>Expires after</span>
+        <select aria-label="Key lifetime" required value={days} onChange={e=>setDays(e.target.value)}>
+          <option value="7">7 days</option><option value="30">30 days</option>
+          <option value="90">90 days (recommended)</option><option value="180">180 days</option>
+          <option value="365">1 year</option><option value="730">2 years</option>
+          <option value="1095">3 years</option><option value="3650">Up to 10 years (higher risk)</option>
+        </select></label>
+      <p className="key-policy-note">Choose a lifetime per key. Active keys can be rotated or deleted at any time.</p>
+      <button className="action-button" type="submit" disabled={busy}>{busy ? "Generating…" : "Generate API key →"}</button>
+    </form>}
+    <div className="item-list">
+      {keys.map(key=><div className="list-item key-management-item" key={key.id}>
+        <span className="item-icon key-icon">⌘</span>
+        <div className="item-main"><strong>{key.name}</strong>
+          <span className="mono">{key.masked_key}</span>
+          <small>{key.expires_at ? "Expires " + new Date(key.expires_at).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}) : "No expiration"}
+            {" · "}{key.is_active ? "Active" : "Revoked"}</small>
+        </div>
+        {canManage && <div className="key-row-actions">
+          {key.is_active && <>
+            <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>void rotate(key.id)}>Rotate</button>
+            <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>void revoke(key.id)}>Revoke</button>
+          </>}
+          <button type="button" className="workspace-button workspace-button-danger" disabled={busy} onClick={()=>void remove(key.id)}>Delete</button>
+        </div>}
+      </div>)}
+      {keys.length===0 && <div className="empty-state">Generate an API key to authorize your application's requests.</div>}
+    </div>
   </section>;
 }
