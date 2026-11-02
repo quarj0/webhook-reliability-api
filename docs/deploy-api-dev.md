@@ -36,7 +36,7 @@ Copy the values privately into **only the beta** Coolify application's environme
 
 **Do not set `DATABASE_URL`** in the beta app; `HOOKSTRIDE_API_DEV=1` requires a private Compose PostgreSQL service and actively rejects any external database URL. The Compose file supplies `POSTGRES_HOST=postgres`, `POSTGRES_USER=hookstride_dev`, `POSTGRES_DB=hookstride_dev`, `HOOKSTRIDE_API_DEV=1`, `DJANGO_DEBUG=0`, and the internal Redis addresses automatically.
 
-Optional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion and RapidAPI are disabled by default.
+The beta frontend is **`https://hookstride-dev.quarjoba.workers.dev`**. The Compose stack defaults `HOOKSTRIDE_FRONTEND_ORIGIN` to this exact HTTPS origin, which is used for Paystack checkout callbacks. You can set it explicitly in Coolify if preferred. **Do not include this frontend host in `DJANGO_ALLOWED_HOSTS`**: that setting must contain only the backend API's hostname. Next.js calls the Django API server-side, so CORS is not needed for that connection.\n\nOptional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion and RapidAPI are disabled by default.
 
 ## Stack services
 
@@ -61,7 +61,7 @@ HOOKSTRIDE_PUBLIC_API_ORIGIN=https://api-dev.hookstride.voteeasy.net
 NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://api-dev.hookstride.voteeasy.net
 ```
 
-Also configure `HOOKSTRIDE_SESSION_SECRET` as a long, independent Worker secret. Google OAuth must use a redirect URI on the Cloudflare frontend (e.g. `https://hookstride-dev.<your-subdomain>.workers.dev/api/auth/google/callback`) registered in Google Cloud, with matching app credentials.
+Also configure `HOOKSTRIDE_SESSION_SECRET` as a long, independent Worker secret. Google OAuth must use a redirect URI on the Cloudflare frontend (`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`) registered in Google Cloud, with matching app credentials.
 
 **Do not point the beta Worker at the production API.** Otherwise testing can modify production users, projects, billing, and events.
 
