@@ -15,6 +15,7 @@ const files = [
   "src/styles/legacy-site.css",
   "src/styles/legacy-contact.css",
   "src/styles/legacy-console.css",
+  "src/styles/legacy-workspace-pages.css",
   "src/styles/legacy-docs.css",
 ];
 const global = readFileSync(resolve(root, "src/app/globals.css"), "utf8");
