@@ -2,8 +2,6 @@ import { PublicShell } from "@/components/public-shell";
 
 export default function HomePage() {
   return <PublicShell><main id="main">
-Hookstride — Reliable event delivery for every application
-
 <section className="hero">
   <div className="container hero-grid">
     <div className="hero-copy">
