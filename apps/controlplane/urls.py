@@ -66,6 +66,16 @@ urlpatterns = [
         name="control-project-subscription",
     ),
     path(
+        "projects/<uuid:project_id>/api-keys/<uuid:key_id>/rotate/",
+        ProjectAPIKeyRotateView.as_view(),
+        name="control-project-api-key-rotate",
+    ),
+    path(
+        "projects/<uuid:project_id>/api-keys/<uuid:key_id>/delete/",
+        ProjectAPIKeyDeleteView.as_view(),
+        name="control-project-api-key-delete",
+    ),
+    path(
         "projects/<uuid:project_id>/api-keys/",
         ProjectAPIKeyListCreateView.as_view(),
         name="control-project-api-keys",
