@@ -1,14 +1,15 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
   requires_mfa?: boolean; enrollment_required?: boolean };
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
+const googleLoginUrl = process.env.NEXT_PUBLIC_HOOKSTRIDE_GOOGLE_SIGN_IN_URL;
 
 function redirectAfterLogin(): string {
   const candidate = new URLSearchParams(window.location.search).get("next");
@@ -16,10 +17,13 @@ function redirectAfterLogin(): string {
     ? candidate : "/dashboard";
 }
 
-export default function LoginPage() {
+function LoginContent() {
   const router = useRouter();
+  const params = useSearchParams();
+  const signup = params.get("signup") === "1";
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
+  const [workspaceName, setWorkspaceName] = useState("");
   const [challenge, setChallenge] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
@@ -31,7 +35,9 @@ export default function LoginPage() {
     try {
       const response = await fetch(step === "email" ? "/api/auth/start" : "/api/auth/verify", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(step === "email" ? { email } : { challenge, code }),
+        body: JSON.stringify(step === "email" ? {
+          email, ...(signup && workspaceName.trim() ? { workspace_name: workspaceName.trim() } : {}),
+        } : { challenge, code }),
       });
       const data = (await response.json()) as StartResponse & VerifyResponse;
       if (!response.ok) {
@@ -52,30 +58,53 @@ export default function LoginPage() {
     finally { setBusy(false); }
   }
 
-
   return <div className="auth-page">
-    <Link href="/" className="auth-brand"><span className="auth-mark">W<span>.</span></span> HOOKSTRIDE</Link>
+    <Link href="/" className="auth-brand"><span className="auth-mark">W<span>.</span></span> Hookstride</Link>
     <main className="auth-layout">
-      <div className="auth-intro">
-        <span className="eyebrow">RELIABLE EVENT INFRASTRUCTURE</span>
+      <section className="auth-intro">
+        <div className="eyebrow">RELIABLE EVENT INFRASTRUCTURE</div>
         <h1>Ship the event.<br/><em>We&apos;ll deliver it.</em></h1>
-        <p>Signed webhooks, retries and delivery intelligence—without guesswork. Secure access to your workspace starts here.</p>
-        <div className="auth-points"><span>✓ Verified sign-in</span><span>✓ One-time email codes</span><span>✓ Authenticator protection</span></div>
-      </div>
+        <p>Signed webhooks, retries and delivery intelligence — without passwords.</p>
+        <div className="auth-points"><span>✓ Verified sign-in</span><span>✓ Role-based access</span><span>✓ Automatic retries</span></div>
+      </section>
       <section className="auth-card">
-        <span className="eyebrow">ACCOUNT ACCESS</span>
-        <h2>{step === "email" ? "Sign in to your workspace" : "Verify your email"}</h2>
-        <p className="subtext">{step === "email" ? "We'll email a one-time sign-in code. No password required." : "Enter the eight-character code sent to " + email + "."}</p>
+        <div className="small-kicker">{signup ? "CREATE YOUR WORKSPACE" : "WELCOME BACK"}</div>
+        <h2>{step === "verify" ? "Verify your email" : signup ? "Start sending webhooks" : "Sign in to your workspace"}</h2>
+        <p className="subtext">{step === "email" ? "We'll email you a one-time eight-character code. No password required." : "Enter the eight-character code sent to " + email + "."}</p>
         <form onSubmit={submit}>
-          {step === "email" ? <label className="auth-field"><span>Email address</span><input className="auth-input" required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
-            : <label className="auth-field"><span>Verification code</span><input className="auth-input" required minLength={8} maxLength={8} autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="XXXXXXXX"/></label>}
-          {error && <div role="alert" className="error mt-4">{error}</div>}
-          {requiresMfa && <a className="btn secondary mt-4" href={legacyUrl}>Complete secure MFA <ArrowRight size={14}/></a>}
-          <button className="primary-action auth-submit" disabled={busy} type="submit">{busy ? "Working..." : step === "email" ? "Send sign-in code" : "Verify and continue"}<span aria-hidden="true">→</span></button>
+          {step === "email" ? <>
+            <div className="field"><label htmlFor="auth-email">Email</label>
+              <input id="auth-email" aria-label="Email address" required type="email" autoComplete="email"
+                value={email} onChange={event=>setEmail(event.target.value)}/></div>
+            {signup && <div className="field"><label htmlFor="auth-workspace">Workspace name (optional)</label>
+              <input id="auth-workspace" type="text" maxLength={120} autoComplete="organization" value={workspaceName}
+                onChange={event=>setWorkspaceName(event.target.value)}/></div>}
+          </> : <div className="field"><label htmlFor="auth-code">Verification code</label>
+            <input id="auth-code" aria-label="Verification code" required minLength={8} maxLength={8}
+              autoComplete="one-time-code" value={code} onChange={event=>setCode(event.target.value.toUpperCase())}
+              placeholder="XXXXXXXX"/></div>}
+          {error && <div role="alert" className="form-error">{error}</div>}
+          {requiresMfa && <a className="button button-outline" href={legacyUrl}>Complete secure MFA <ArrowRight size={14}/></a>}
+          <button className="primary-action" disabled={busy} type="submit"
+            aria-label={step === "email" ? "Send sign-in code" : "Verify and continue"}>
+            {busy ? "Working..." : step === "email" ? "Send verification code" : "Verify and continue"}
+            <span aria-hidden="true">→</span>
+          </button>
         </form>
-        {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="auth-switch">Use a different email</button>}
-        <Link href="/" className="back-link">← Back to Hookstride</Link>
+        {step === "email" && googleLoginUrl && !signup && <>
+          <div className="auth-divider">or</div>
+          <a className="oauth-button" href={googleLoginUrl}>Continue with Google</a>
+        </>}
+        {step === "verify" ? <button type="button" className="auth-switch auth-switch-button"
+          onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}}>Use a different email</button>
+        : <p className="auth-switch">{signup ? <>Already have an account? <Link href="/login">Sign in</Link></>
+          : <>New here? <Link href="/login?signup=1">Create a workspace</Link></>}</p>}
+        <Link href="/docs" className="back-link">← Documentation</Link>
       </section>
     </main>
   </div>;
+}
+
+export default function LoginPage() {
+  return <Suspense fallback={<div className="auth-page" aria-busy="true"/>}><LoginContent/></Suspense>;
 }
