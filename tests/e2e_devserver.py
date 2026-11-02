@@ -13,8 +13,6 @@ import django
 
 # Executing tests/e2e_devserver.py sets sys.path[0] to tests/, not the repo root.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 if os.getenv("DJANGO_DEBUG") != "1" or os.getenv("HOOKSTRIDE_E2E_MODE") != "1":
     raise RuntimeError("Test server requires explicit debug-only CI environment.")
