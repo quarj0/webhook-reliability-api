@@ -40,7 +40,11 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
   }, []);
   useEffect(() => {
     if (!themeReady) return;
+    // The Django docs set data-theme on <html>. Keep that contract as well
+    // as the docs-scoped attribute so route changes and existing CSS work.
+    document.documentElement.dataset.theme = theme;
     try { localStorage.setItem("webhook-docs-theme", theme); } catch { /* optional preference */ }
+    return () => { document.documentElement.removeAttribute("data-theme"); };
   }, [theme, themeReady]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -163,6 +167,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
             <Link className="topbar-link" href="/dashboard">Dashboard <span aria-hidden="true">↗</span></Link>
             <button className="icon-btn theme-toggle" type="button"
               aria-label={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
+              aria-pressed={theme==="dark"}
               title={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
               onClick={()=>setTheme(value=>value==="light" ? "dark" : "light")}>◐</button>
           </div>
