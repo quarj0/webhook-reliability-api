@@ -34,5 +34,7 @@ jobs:
           git add frontend/package-lock.json
           if ! git diff --cached --quiet; then
             git commit -m "build(frontend): lock exact npm dependency versions"
+            git fetch origin refactor/modular-backend-nextjs-staging
+            git rebase origin/refactor/modular-backend-nextjs-staging
             git push origin HEAD:refactor/modular-backend-nextjs-staging
           fi
