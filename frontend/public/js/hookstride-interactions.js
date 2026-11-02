@@ -166,6 +166,25 @@
       });
       return;
     }
+    const workspaceCopy = target.closest(".console-shell [data-copy], .console-shell [data-hs-copy]");
+    if (workspaceCopy) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const sourceId = workspaceCopy.dataset.copy || workspaceCopy.dataset.hsCopy;
+      const source = sourceId ? document.getElementById(sourceId) : null;
+      if (!source) return;
+      const original = workspaceCopy.textContent;
+      void copyText((source.textContent || "").trim()).then(() => {
+        workspaceCopy.textContent = "Copied!";
+      }).catch(() => {
+        workspaceCopy.textContent = "Select and copy";
+      }).finally(() => {
+        window.setTimeout(() => {
+          if (workspaceCopy.isConnected) workspaceCopy.textContent = original;
+        }, 1500);
+      });
+      return;
+    }
     const copyButton = target.closest(".docs-app [data-copy-target], .docs-app [data-copy-snippet]");
     if (copyButton) {
       event.preventDefault();
