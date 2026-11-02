@@ -1,0 +1,25 @@
+name: Complete frontend-dev branch rename
+on:
+  push:
+    branches: [frontend-dev]
+    paths: [.github/workflows/rename-frontend-dev-once.yml]
+permissions:
+  contents: write
+jobs:
+  retire-old-dev:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/frontend-dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify replacement and delete obsolete dev branch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner, repo = context.repo.repo;
+            const oldHead = '2efbfb0b28f6617b2fdbd59f9859c45a303948aa';
+            const old = await github.rest.repos.getBranch({owner, repo, branch: 'dev'});
+            if (old.data.commit.sha !== oldHead) throw new Error('dev changed during rename; refusing to delete');
+            const replacement = await github.rest.repos.getBranch({owner, repo, branch: 'frontend-dev'});
+            const cmp = await github.rest.repos.compareCommits({owner, repo, base: oldHead, head: replacement.data.commit.sha});
+            if (cmp.data.behind_by !== 0) throw new Error('frontend-dev does not contain all original dev commits');
+            await github.rest.git.deleteRef({owner, repo, ref: 'heads/dev'});
+            core.info('Retired dev after verifying frontend-dev retains its full history');
