@@ -114,3 +114,52 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
  .docs-topbar { padding:0 16px; }
  .docs-actions { gap:9px; }
 }
+
+
+/* Browser-default heading weights are stripped by Tailwind Preflight.
+   Django renders headings bold; restore that explicit original weight on every surface. */
+.public-site h1, .public-site h2, .public-site h3,
+.auth-page h1, .auth-page h2, .auth-page h3,
+.docs-app h1, .docs-app h2, .docs-app h3,
+.console-shell h1, .console-shell h2, .console-shell h3 {font-weight:700;}
+
+/* Keep the original Django passwordless card's DOM/CSS contract.
+   The generic .field control style above is for dashboard controls, not auth labels. */
+.auth-page .auth-card .field {
+  display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;
+  margin:14px 0;padding:0;min-height:0;border:0;border-radius:0;
+  background:transparent;box-shadow:none;
+}
+.auth-page .auth-card .field input {
+  display:block;width:100%;height:auto;min-height:44px;
+  padding:12px 14px;border:1px solid #aabac4;border-radius:9px;
+  background:#fff;color:#172532;font:inherit;font-weight:400;box-sizing:border-box;
+}
+.auth-page .auth-card .field input:focus {outline:none;border-color:#238e83;box-shadow:0 0 0 3px #dbf0e9;}
+.auth-page .auth-card .auth-divider {
+  display:flex;align-items:center;gap:12px;margin:18px 0;color:#667985;
+}
+.auth-page .auth-card .auth-divider::before,
+.auth-page .auth-card .auth-divider::after {content:"";height:1px;background:#d8e0e5;flex:1;}
+.auth-page .auth-card .oauth-button {
+  display:block;text-align:center;border:1px solid #b3c5d0;
+  padding:13px 16px;border-radius:9px;margin-top:12px;
+  text-decoration:none;color:inherit;font-weight:600;
+}
+.auth-page .auth-card .oauth-button:hover {border-color:#238e83;background:#f7fbf9;}
+.auth-page .auth-card .auth-switch-button {
+  width:100%;border:0;background:transparent;cursor:pointer;
+}
+.auth-page .auth-card .primary-action {width:100%;}
+.auth-page .auth-card .primary-action:disabled {opacity:.65;cursor:wait;}
+
+/* The public contact form uses the exact Django page template's layout/classes. */
+.public-site .contact-main .contact-panel h2 {font-weight:700;}
+.public-site .contact-main .contact-form button:disabled {opacity:.65;cursor:wait;}
+
+/* Respect the original no-motion accessibility fallback across all surfaces. */
+@media(prefers-reduced-motion:reduce) {
+ .public-site *, .auth-page *, .console-shell *, .docs-app * {
+   scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important;
+ }
+}
