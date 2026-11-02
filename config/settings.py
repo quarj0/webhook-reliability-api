@@ -121,7 +121,7 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = "config.urls"
+ROOT_URLCONF = "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
 
 TEMPLATES = [
     {
@@ -140,11 +140,38 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# DATABASE_URL is the only database credential needed in Coolify. Keep the
-# legacy POSTGRES_* configuration for local development only.
+# Backend beta uses only a private, Docker-network PostgreSQL service.
+# This mode is deliberately opt-in and rejects external DATABASE_URL values:
+# never connect a disposable beta backend to a production Neon database.
+API_DEV = env_bool("HOOKSTRIDE_API_DEV", False)
 database_url = os.getenv("DATABASE_URL", "").strip()
 postgres_host = os.getenv("POSTGRES_HOST", "").strip()
-if database_url:
+if API_DEV:
+    if database_url:
+        raise ImproperlyConfigured("HOOKSTRIDE_API_DEV cannot use DATABASE_URL.")
+    if postgres_host != "postgres":
+        raise ImproperlyConfigured(
+            "HOOKSTRIDE_API_DEV requires the private Compose postgres service."
+        )
+    docker_password = os.getenv("POSTGRES_PASSWORD", "")
+    if len(docker_password) < 16:
+        raise ImproperlyConfigured(
+            "POSTGRES_PASSWORD must contain at least 16 characters in API dev."
+        )
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": "hookstride_dev",
+            "USER": "hookstride_dev",
+            "PASSWORD": docker_password,
+            "HOST": "postgres",
+            "PORT": 5432,
+            "CONN_MAX_AGE": env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
+            # Postgres is only accessible on this application's Docker network.
+            "OPTIONS": {"sslmode": "disable"},
+        }
+    }
+elif database_url:
     DATABASES = {
         "default": parse_postgres_url(
             database_url,
