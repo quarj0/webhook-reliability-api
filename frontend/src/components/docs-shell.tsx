@@ -118,14 +118,17 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
           {guides.map(([href,label])=><Link href={href} key={href} className="nav-link"
              onClick={()=>setNavOpen(false)}>{label}</Link>)}
           <div className="nav-caption space-above">API reference</div>
-          {apiGroups.map(([href,label])=><Link href={href} key={href} className="nav-link nav-heading"
-             onClick={()=>setNavOpen(false)}>{label}</Link>)}
-          {reference && catalog.endpoints.map((entry)=>
-            <a className="nav-endpoint" key={entry.path+entry.method}
-              href={"#endpoint-"+entry.method.toLowerCase()+"-"+entry.path.replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()} onClick={()=>setNavOpen(false)}>
-              <span className={"nav-method "+entry.method.toLowerCase()}>{entry.method}</span>
-              <span>{entry.title}</span>
-            </a>)}
+          {apiGroups.flatMap(([href,label])=>[
+            <Link href={href} key={href} className="nav-link nav-heading"
+              onClick={()=>setNavOpen(false)}>{label}</Link>,
+            ...(reference ? catalog.endpoints.filter(entry=>entry.group===href.split("#")[1]).map(entry=>
+              <a className="nav-endpoint" key={entry.path+entry.method}
+                href={"#endpoint-"+entry.method.toLowerCase()+"-"+entry.path.replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()}
+                onClick={()=>setNavOpen(false)}>
+                <span className={"nav-method "+entry.method.toLowerCase()}>{entry.method}</span>
+                <span>{entry.title}</span>
+              </a>) : []),
+          ])}
           <div className="nav-caption space-above">Resources</div>
           <Link className="nav-link" href="/how-it-works" onClick={()=>setNavOpen(false)}>How Hookstride works ↗</Link>
           <Link className="nav-link" href="/dashboard" onClick={()=>setNavOpen(false)}>Dashboard ↗</Link>
