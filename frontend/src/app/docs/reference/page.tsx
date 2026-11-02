@@ -73,6 +73,7 @@ export default function ReferencePage() {
                     'if (!response.ok) throw new Error("Request failed: "+response.status);',
                   ].join("\n")}</code></pre>
                   <pre className="json-preview" data-snippet="python" hidden><code>{[
+                    'import json',
                     'import requests',
                     '',
                     'response = requests.request(',
@@ -80,7 +81,7 @@ export default function ReferencePage() {
                     '    headers='+JSON.stringify(endpoint.auth==="none"?{}:{
                       Authorization:"Bearer "+(endpoint.auth==="project"?"YOUR_PROJECT_API_KEY":"YOUR_CONTROL_TOKEN"),
                     })+',',
-                    ...(endpoint.body===null?[]:['    json='+JSON.stringify(endpoint.body)+',']),
+                    ...(endpoint.body===null?[]:['    json=json.loads('+JSON.stringify(JSON.stringify(endpoint.body))+'),']),
                     '    timeout=20,',
                     ')',
                     'response.raise_for_status()',
