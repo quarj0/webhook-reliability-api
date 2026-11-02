@@ -21,7 +21,19 @@ export async function POST(request: NextRequest) {
       }),
     });
     return NextResponse.json(await readResponse(response), { status: response.status });
-  } catch {
-    return NextResponse.json({ detail: "Authentication service unavailable." }, { status: 503 });
+  } catch (error) {
+    // This catch means the Next.js -> Django request failed before a usable
+    // HTTP response. Log a safe diagnostic; never log email, OTPs, or tokens.
+    const reason = error instanceof Error &&
+      error.message === "HOOKSTRIDE_BACKEND_ORIGIN is required"
+      ? "missing_backend_origin"
+      : error instanceof TypeError
+        ? "backend_fetch_failed"
+        : "backend_request_exception";
+    console.error("[hookstride] email-code start proxy failure", reason);
+    return NextResponse.json(
+      { detail: "Authentication service unavailable.", code: "AUTH_BACKEND_UNREACHABLE" },
+      { status: 503 },
+    );
   }
 }
