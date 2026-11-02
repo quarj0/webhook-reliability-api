@@ -6,6 +6,9 @@ behind their existing verification workflows.
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.exceptions import PermissionDenied
+from apps.controlplane.base import _issue_control_token
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.security.mfa import has_mfa
@@ -18,3 +21,23 @@ class AuthenticatorStatusView(ControlPlaneAuthenticatedView):
             "enabled": has_mfa(request.user),
             "email": request.user.email,
         })
+
+
+class ManagementTokenIssueView(ControlPlaneAuthenticatedView):
+    """Issue a separate short-lived management token only after verified MFA."""
+
+    throttle_scope = "control_auth"
+
+    @extend_schema(request=None, responses={201: OpenApiTypes.OBJECT})
+    def post(self, request):
+        if not getattr(request.auth, "mfa_verified", False):
+            raise PermissionDenied("Complete MFA before generating a management token.")
+        token, raw_token = _issue_control_token(
+            request.user, name="Management API access", mfa_verified=True,
+        )
+        response = Response({
+            "token": raw_token,
+            "expires_at": token.expires_at,
+        }, status=status.HTTP_201_CREATED)
+        response["Cache-Control"] = "no-store"
+        return response
