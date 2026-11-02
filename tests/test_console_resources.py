@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 
 
 class ConsoleResourcesTests(TestCase):
@@ -178,3 +178,46 @@ class ConsoleResourcesTests(TestCase):
         self.client.credentials()
         self.assertEqual(self.client.get(self.path("destinations/")).status_code, 401)
         self.assertEqual(self.client.get(self.path("events/")).status_code, 401)
+
+    def test_api_key_rotation_deletion_and_tenant_protection(self):
+        original, raw = APIKey.issue(project=self.project, name="Integration")
+        rotated = self.client.post(
+            self.path(f"api-keys/{original.pk}/rotate/"),
+            {"expires_days": 45}, format="json",
+        )
+        self.assertEqual(rotated.status_code, 201, rotated.data)
+        self.assertNotEqual(rotated.data["key"], raw)
+        replacement = APIKey.objects.get(pk=rotated.data["api_key"]["id"])
+        original.refresh_from_db()
+        self.assertFalse(original.is_active)
+        self.assertTrue(replacement.is_active)
+        self.assertIsNotNone(replacement.expires_at)
+        self.assertEqual(
+            self.client.post(self.path(f"api-keys/{original.pk}/rotate/")).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.path(
+                    f"api-keys/{replacement.pk}/rotate/", project=self.private_project.pk
+                ),
+                {"expires_days": 90},
+                format="json",
+            ).status_code,
+            404,
+        )
+        self.authenticate(self.viewer)
+        self.assertEqual(
+            self.client.post(
+                self.path(f"api-keys/{replacement.pk}/delete/")
+            ).status_code,
+            403,
+        )
+        self.authenticate(self.user)
+        deleted = self.client.post(self.path(f"api-keys/{replacement.pk}/delete/"))
+        self.assertEqual(deleted.status_code, 204, deleted.data)
+        self.assertFalse(APIKey.objects.filter(pk=replacement.pk).exists())
+        self.assertEqual(
+            self.client.post(self.path(f"api-keys/{replacement.pk}/delete/")).status_code,
+            404,
+        )
