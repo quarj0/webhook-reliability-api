@@ -80,7 +80,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
 
 test("native documentation pages are available without a session", async ({ page }) => {
   await page.goto("/docs");
-  await expect(page.getByRole("heading", { name: "Build dependable webhook delivery" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
   await expect(page.getByText("POST /control/v1/auth/email/start/")).toBeVisible();
   await expect(page.getByText("X-Webhook-Signature")).toBeVisible();
   await page.goto("/how-it-works");
