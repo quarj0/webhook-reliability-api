@@ -5,7 +5,6 @@ ID token plus its one-time nonce to this backend. The token is verified with
 Google's pinned JWKS, exact audience and nonce before any account is accessed.
 """
 from django.conf import settings
-from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
