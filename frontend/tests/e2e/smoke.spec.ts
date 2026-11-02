@@ -153,6 +153,14 @@ test("production docs visual framework remains accessible and theme survives nav
   await page.goto("/docs");
   await expect(page.locator(".docs-app .sidebar")).toHaveCount(1);
   await expect(page.locator(".docs-app .hero-art")).toHaveCount(1);
+  const sidebarColor = await page.locator(".docs-app .sidebar").evaluate(
+    element => getComputedStyle(element).backgroundColor
+  );
+  expect(sidebarColor).toBe("rgb(23, 37, 50)");
+  const headingFont = await page.locator(".docs-app .hero h1").evaluate(
+    element => getComputedStyle(element).fontFamily
+  );
+  expect(headingFont).toContain("Space Grotesk");
   await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.goto("/docs/reference");
