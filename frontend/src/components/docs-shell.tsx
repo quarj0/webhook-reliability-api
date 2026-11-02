@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ThemeToggle, useHookstrideTheme } from "@/components/theme-toggle";
 import type { ReactNode } from "react";
 import catalog from "@/data/api-catalog.json";
 
@@ -28,24 +29,7 @@ const apiGroups: DocsSection[] = [
 
 export function DocsShell({ children, reference = false }: { children: ReactNode; reference?: boolean }) {
   const [navOpen, setNavOpen] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [themeReady, setThemeReady] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("webhook-docs-theme");
-      if (saved === "light" || saved === "dark") setTheme(saved);
-    } catch { /* Private browsing may disable storage. */ }
-    setThemeReady(true);
-  }, []);
-  useEffect(() => {
-    if (!themeReady) return;
-    // The Django docs set data-theme on <html>. Keep that contract as well
-    // as the docs-scoped attribute so route changes and existing CSS work.
-    document.documentElement.dataset.theme = theme;
-    try { localStorage.setItem("webhook-docs-theme", theme); } catch { /* optional preference */ }
-    return () => { document.documentElement.removeAttribute("data-theme"); };
-  }, [theme, themeReady]);
+  const { theme } = useHookstrideTheme();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
@@ -165,11 +149,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
           <div className="breadcrumbs">Documentation <span>/</span> <strong>{reference ? "API Reference" : "Overview"}</strong></div>
           <div className="topbar-actions">
             <Link className="topbar-link" href="/dashboard">Dashboard <span aria-hidden="true">↗</span></Link>
-            <button className="icon-btn theme-toggle" type="button"
-              aria-label={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
-              aria-pressed={theme==="dark"}
-              title={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
-              onClick={()=>setTheme(value=>value==="light" ? "dark" : "light")}>◐</button>
+            <ThemeToggle className="icon-btn" />
           </div>
         </header>
         {children}
