@@ -166,7 +166,7 @@ code {overflow-wrap:anywhere;}
 .response-head {margin-top:13px;}
 .json-preview,.snippet-preview {margin:0;min-height:67px;overflow-x:auto;white-space:pre;tab-size:2;}
 .json-preview {padding:17px;background:var(--panel);border:1px solid var(--border);border-top:0;border-radius:0 0 8px 8px;color:var(--text);font:11px/1.7 ui-monospace,monospace;}
-.no-:scope {border:1px dashed var(--border);border-radius:8px;padding:22px;color:var(--muted);font-size:12px;}
+.no-body {border:1px dashed var(--border);border-radius:8px;padding:22px;color:var(--muted);font-size:12px;}
 .snippet-head {display:flex;align-items:center;justify-content:space-between;background:var(--code);padding:10px 12px;border:1px solid #344757;border-radius:8px 8px 0 0;gap:7px;}
 .snippet-tabs {display:flex;gap:3px;flex-wrap:wrap;}
 .snippet-tab {border:none;color:#94aab9;background:transparent;border-radius:5px;font:600 10px ui-monospace,monospace;padding:6px 7px;cursor:pointer;}
