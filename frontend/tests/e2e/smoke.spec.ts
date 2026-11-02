@@ -2,10 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /Webhooks that keep working/i })).toBeVisible();
-  await page.getByRole("link", { name: /Developer console/i }).first().click();
+  await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();
+  await page.getByRole("link", { name: /Create a workspace/i }).first().click();
   await expect(page).toHaveURL(/\/login$/);
-  await expect(page.getByRole("heading", { name: "Sign in securely" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
 });
 
 test("email verification transitions privileged members to MFA", async ({ page }) => {
