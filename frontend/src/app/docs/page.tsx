@@ -66,25 +66,37 @@ export default function DocsPage() {
       </section>
       <div className="main-inner">
         <section className="intro-strip" aria-label="Service details">
-          <div><span className="strip-label">API VERSION</span><code>v1</code></div>
-          <div><span className="strip-label">DELIVERY</span><strong>Signed HTTP requests</strong></div>
-          <div><span className="strip-label">STATUS</span><strong>Asynchronous</strong></div>
+          <div><span className="strip-label">BASE URL</span>
+            <code id="base-url">https://hookstride.voteeasy.net</code>
+            <button type="button" className="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button>
+          </div>
         </section>
         <section className="doc-section" id="concepts">
-          <SectionHead kicker="BEFORE YOU BUILD" title="Build dependable webhook delivery">
-            One delivery infrastructure for application events—not a product tied to payments, a particular framework or industry.
+          <SectionHead kicker="BEFORE YOU BUILD" title="What is Hookstride, and when should you use it?">
+            One transport and retry layer for application events—not a product tied to payments, framework, or industry.
           </SectionHead>
-          <div className="guide-grid hs-doc-grid">
-            <article className="info-card"><span className="kicker">WHAT</span><h3>Webhook delivery infrastructure</h3><p>Hookstride accepts custom events, stores them, and delivers signed HTTP POST requests to your destinations. Eligible failures are retried and attempts recorded.</p></article>
-            <article className="info-card"><span className="kicker">WHY</span><h3>Receivers are not always available</h3><p>When receivers time out or return errors, Hookstride schedules retries instead of silently dropping business events.</p></article>
-            <article className="info-card"><span className="kicker">HOW</span><h3>Send, sign &amp; deliver</h3><p>Create a destination, issue a project API key, then submit an event. Monitor each attempt and replay when needed.</p></article>
+          <div className="guide-grid">
+            <article className="info-card"><span className="kicker">WHAT</span>
+              <h3>Webhook delivery infrastructure</h3>
+              <p>Hookstride accepts custom events such as booking.confirmed, message.created or task.updated, stores them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are retried and attempts are recorded.</p>
+            </article>
+            <article className="info-card"><span className="kicker">WHY</span>
+              <h3>Receivers are not always available</h3>
+              <p>When a downstream service times out or returns a transient error, you should not need to build your own queue, retry scheduler, and delivery dashboard.</p>
+            </article>
           </div>
+          <div className="guide-flow" aria-label="Webhook event flow">
+            <span><strong>Your backend</strong><small>Creates the event</small></span><b aria-hidden="true">→</b>
+            <span><strong>Hookstride</strong><small>Persists, signs and retries</small></span><b aria-hidden="true">→</b>
+            <span><strong>Receiver</strong><small>Verifies and processes</small></span>
+          </div>
+          <p className="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride&apos;s responsibility:</strong> reliably attempt delivery and show you the outcome. <Link href="/how-it-works" className="guide-link">Read the plain-English explanation →</Link></p>
         </section>
         <section className="doc-section" id="event-use-cases">
           <SectionHead kicker="BUSINESS EVENTS" title="Use Hookstride for any backend event">
             Your systems decide what constitutes an event and how to process it.
           </SectionHead>
-          <div className="guide-grid hs-doc-grid">
+          <div className="guide-grid">
             {[
               ["MESSAGING","message.created","Notify a downstream push or email service when a message is saved."],
               ["BOOKINGS","booking.confirmed","Trigger fulfillment or scheduling when a reservation changes state."],
@@ -104,22 +116,41 @@ export default function DocsPage() {
           </div>
         </section>
         <section className="doc-section" id="quickstart">
-          <SectionHead kicker="YOUR FIRST EVENT" title="Send your first event">
-            Follow the same three steps used in the production dashboard.
+          <SectionHead kicker="GET STARTED" title="Integrate in three steps">
+            Everything you need to send your first webhook.
           </SectionHead>
-          <div className="hs-doc-steps">
-            <article className="info-card"><span className="kicker">STEP 01</span><h3>Create a receiver destination</h3>
-              <p>Create a project and register your HTTPS webhook receiver. Save its signing secret in your receiving backend.</p>
-              <CodeBlock id="code-receiver">{receiver}</CodeBlock></article>
-            <article className="info-card"><span className="kicker">STEP 02</span><h3>Issue a project API key</h3>
-              <p>Create the API key in your dashboard. The raw key appears once; store it server-side, never in browser JavaScript.</p>
-              <Link href="/dashboard" className="btn-outline">Open dashboard ↗</Link></article>
-            <article className="info-card" id="send-events"><span className="kicker">STEP 03</span><h3>Send an event</h3>
-              <p>Add an idempotency key to avoid duplicates if your backend retries an HTTP request.</p>
-              <CodeBlock id="code-send">{send}</CodeBlock>
-              <p>A successful API response means the event was accepted; it does not guarantee immediate receiver processing.</p>
+          <div className="steps">
+            <article className="step"><span className="step-number">01</span>
+              <div className="step-icon">◎</div><h3>Create an account</h3>
+              <p>We create your project automatically.</p>
+              <Link href="/login?signup=1">Create your workspace <span aria-hidden="true">→</span></Link>
+            </article>
+            <article className="step"><span className="step-number">02</span>
+              <div className="step-icon">↗</div><h3>Add a destination</h3>
+              <p>Create or choose a POST receiver (not your homepage), then enter its public URL.</p>
+              <Link href="/dashboard">Add your URL <span aria-hidden="true">→</span></Link>
+            </article>
+            <article className="step"><span className="step-number">03</span>
+              <div className="step-icon">⌘</div><h3>Generate a key &amp; send</h3>
+              <p>Copy your API key, then send your first event with one request.</p>
+              <Link href="/dashboard">Get your key <span aria-hidden="true">→</span></Link>
             </article>
           </div>
+        </section>
+        <section className="doc-section" id="send-events">
+          <SectionHead kicker="SENDING" title="Send an event from your backend">
+            Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser and mobile app.
+          </SectionHead>
+          <div className="info-card">
+            <h3>Before you send</h3>
+            <p>Create a destination under <Link className="guide-link" href="/dashboard">Destinations</Link>. Save the returned endpoint UUID and signing secret. Then create an API key under <Link className="guide-link" href="/dashboard">API keys</Link>.</p>
+            <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s environment. The endpoint UUID identifies which destination receives this event; it is different from your API key.</p>
+          </div>
+          <h3 className="guide-subheading">cURL: create a receiver destination</h3>
+          <CodeBlock id="code-receiver">{receiver}</CodeBlock>
+          <h3 className="guide-subheading">cURL: send a booking-confirmed event</h3>
+          <CodeBlock id="code-send">{send}</CodeBlock>
+          <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
         </section>
         <section className="doc-section" id="receive-webhooks">
           <SectionHead kicker="RECEIVING WEBHOOKS" title="Validate signed incoming requests">
