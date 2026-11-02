@@ -78,3 +78,37 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .hs-auth-return{justify-content:center}
 @media(max-width:880px){.hs-auth-layout{grid-template-columns:1fr;gap:35px;max-width:600px;padding:20px 24px 70px;min-height:0}.hs-auth-intro h1{font-size:52px}.hs-auth-intro p{font-size:16px}}
 @media(max-width:560px){.hs-auth-brand{margin:20px 19px}.hs-auth-layout{padding:18px 16px 50px}.hs-auth-intro h1{font-size:43px}.hs-auth-intro p{font-size:14px}.hs-auth-card{padding:25px 21px}}
+
+
+/* Documentation layout carries over the Django docs' navy sidebar and airy content area. */
+.docs-app { --docs-sidebar:264px; min-height:100vh; color:#172532; background:#f5f7f5; }
+.docs-sidebar { position:fixed; top:0; left:0; bottom:0; width:var(--docs-sidebar); background:#172532; color:#e6f2f5; display:flex; flex-direction:column; z-index:20; border-right:1px solid rgba(255,255,255,.08); }
+.docs-brand { display:flex; align-items:center; gap:12px; padding:30px 26px 25px; border-bottom:1px solid rgba(255,255,255,.09); }
+.docs-brand-mark { display:grid; place-items:center; width:43px; height:43px; flex:none; background:#f4f7f1; color:#162634; border-radius:12px; font:700 27px 'Space Grotesk',sans-serif; letter-spacing:-4px; padding-right:4px; }
+.docs-brand-mark span { color:#e86c48; }
+.docs-brand strong { display:block; font:700 17px/1.2 'Space Grotesk',sans-serif; letter-spacing:.09em; color:#e6f2f5; }
+.docs-brand small { display:block; font:500 9px/1.7 ui-monospace,monospace; letter-spacing:.2em; color:#92a5b3; margin-top:3px; }
+.docs-sidebar-meta { display:flex; align-items:center; gap:8px; padding:21px 27px 12px; font-size:11px; color:#9db1bd; white-space:nowrap; }
+.docs-live-dot { width:7px; height:7px; border-radius:50%; background:#83d8b1; box-shadow:0 0 0 4px rgba(131,216,177,.09); }
+.docs-version { margin-left:auto; font:700 10px ui-monospace,monospace; border:1px solid #42606a; border-radius:4px; padding:0 6px; }
+.docs-side-nav { padding:12px 13px 26px; overflow:auto; flex:1; min-height:0; }
+.docs-nav-caption { color:#748c9c; padding:16px 14px 6px; font:700 10px ui-monospace,monospace; letter-spacing:.13em; }
+.docs-nav-link { display:block; color:#b7c9d3; font-size:13px; padding:8px 14px; border-radius:8px; }
+.docs-nav-link:hover { color:#fff; background:#243a4d; }
+.docs-sidebar-footer { border-top:1px solid rgba(255,255,255,.1); padding:20px 24px; color:#8eabb8; font-size:11px; }
+.docs-content { min-width:0; margin-left:var(--docs-sidebar); }
+.docs-topbar { height:72px; display:flex; align-items:center; justify-content:space-between; gap:20px; padding:0 clamp(24px,4vw,64px); background:#fff; border-bottom:1px solid #e2e9e8; position:sticky; top:0; z-index:10; }
+.docs-breadcrumb { font-size:12px; color:#667985; }
+.docs-breadcrumb span { padding:0 8px; color:#9dabac; }
+.docs-actions { display:flex; gap:18px; font-size:12px; font-weight:700; }
+.docs-page .wrap { max-width:1160px; padding-left:clamp(24px,4vw,64px); padding-right:clamp(24px,4vw,64px); }
+.docs-page pre { color:#d7f0ed; background:#101d2a; }
+.docs-menu { display:none; }
+@media(max-width:880px) {
+ .docs-sidebar { display:none; }
+ .docs-sidebar.open { display:flex; top:72px; max-height:calc(100vh - 72px); box-shadow:0 20px 35px rgba(0,0,0,.2); }
+ .docs-content { margin-left:0; }
+ .docs-menu { display:block; font-size:23px; color:#172532; }
+ .docs-topbar { padding:0 16px; }
+ .docs-actions { gap:9px; }
+}
