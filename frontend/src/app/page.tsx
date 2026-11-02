@@ -6,7 +6,7 @@ export default function HomePage() {
     <div>
       <header className="wrap flex items-center justify-between py-7">
         <Link className="brand" href="/">HOOKSTRIDE<span>.</span></Link>
-        <Link className="btn secondary" href="/login">Developer console <ArrowRight size={15}/></Link>
+        <nav className="flex flex-wrap items-center gap-4"><Link className="text-sm" href="/how-it-works">How it works</Link><Link className="text-sm" href="/docs">Docs</Link><Link className="btn secondary" href="/login">Developer console <ArrowRight size={15}/></Link></nav>
       </header>
       <main>
         <section className="wrap max-w-4xl py-24 md:py-32">
@@ -25,7 +25,7 @@ export default function HomePage() {
           ].map(({title,description,icon:Icon})=><article key={title} className="panel p-7"><Icon size={25} className="text-emerald-300"/><h2 className="mt-6 text-xl font-bold">{title}</h2><p className="muted mt-3 leading-7">{description}</p></article>)}
         </section>
       </main>
-      <footer className="wrap border-t border-slate-700 py-8 text-sm muted">Hookstride — dependable systems, clear delivery history.</footer>
+      <footer className="wrap border-t border-slate-700 py-8 text-sm muted">Hookstride — dependable systems, clear delivery history. · <Link href="/support">Support</Link> · <Link href="/docs">Docs</Link></footer>
     </div>
   );
 }

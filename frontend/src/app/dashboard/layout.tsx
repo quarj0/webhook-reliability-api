@@ -21,6 +21,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
     <header className="wrap console-nav">
       <Link href="/" className="brand mr-auto">HOOKSTRIDE<span>.</span></Link>
       <Link className="text-sm" href="/dashboard">Projects</Link>
+      <Link className="text-sm" href="/docs">Docs</Link>
       <LogoutButton />
     </header>
     <div className="wrap py-11">{children}</div>
