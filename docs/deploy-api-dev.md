@@ -16,7 +16,7 @@ Deploy this **API-only** backend from GitHub branch `backend-dev` as a **new, se
 
 This document uses `api-dev.voteeasy.net` as an **example custom hostname**; replace it with a beta subdomain you own. Create a Cloudflare DNS A record pointing to `167.86.121.75` (prefer DNS-only during certificate issuance). Coolify must serve the API over HTTPS with a valid certificate before connecting the Cloudflare Worker. Check that the hostname is not assigned to another Coolify resource.
 
-**Do not use `https://hookstride.167.86.121.75.sslip.io`** for beta integration. Coolify documents its generated `sslip.io` hostnames as HTTP-only tests and cautions that Let's Encrypt rate-limits the shared `sslip.io` zone. The SSL hostname mismatch observed there will not be fixed by changing Django settings. You may retain `http://hookstride.167.86.121.75.sslip.io` only for temporary internal HTTP checks, not Cloudflare production-mode API calls. Attach the hostname **only** to the API service. Postgres, Redis, migrate, worker and beat stay private.
+**Do not use `https://api-dev.voteeasy.net`** for beta integration. Coolify documents its generated `sslip.io` hostnames as HTTP-only tests and cautions that Let's Encrypt rate-limits the shared `sslip.io` zone. The SSL hostname mismatch observed there will not be fixed by changing Django settings. You may retain `http://api-dev.voteeasy.net` only for temporary internal HTTP checks, not Cloudflare production-mode API calls. Attach the hostname **only** to the API service. Postgres, Redis, migrate, worker and beat stay private.
 
 ## Required Coolify environment variables
 
