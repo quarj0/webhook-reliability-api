@@ -1,5 +1,8 @@
 """Workspace Control API. Memberships and invitations are always account-scoped."""
 
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -80,9 +83,15 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
             member.role != AccountMembership.Role.OWNER
         ):
             raise PermissionDenied("Only the owner may invite admins.")
+        frontend = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "")
+        parsed = urlsplit(frontend)
+        invitation_origin = (
+            frontend if parsed.scheme == "https" and parsed.netloc
+            else request.build_absolute_uri("/").rstrip("/")
+        )
         invitation = send_invitation(
             account=member.account, email=data["email"], role=data["role"],
-            invited_by=request.user, base_url=request.build_absolute_uri("/").rstrip("/"),
+            invited_by=request.user, base_url=invitation_origin,
         )
         return Response({"id": str(invitation.pk), "sent": True},
                         status=status.HTTP_201_CREATED)

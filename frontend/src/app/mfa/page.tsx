@@ -9,6 +9,12 @@ type MFAStatus = { pending: boolean; enrollment_required?: boolean };
 type Enrollment = { uri?: string; secret?: string; detail?: string };
 type Complete = { success?: boolean; recovery_codes?: string[]; detail?: string };
 
+function redirectAfterMfa(): string {
+  const candidate = new URLSearchParams(window.location.search).get("next");
+  return candidate && /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(candidate)
+    ? candidate : "/dashboard";
+}
+
 export default function MFAPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -68,7 +74,7 @@ export default function MFAPage() {
       if (result.recovery_codes?.length) {
         setRecovery(result.recovery_codes);
         setManualKey(""); setUri(""); setQrImage(""); setCode("");
-      } else { router.replace("/dashboard"); router.refresh(); }
+      } else { router.replace(redirectAfterMfa()); router.refresh(); }
     } catch { setError("Security service unavailable."); }
     finally { setBusy(false); }
   }

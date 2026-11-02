@@ -1,0 +1,25 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+
+import { AcceptInvitation } from "@/components/accept-invitation";
+import { sessionToken } from "@/lib/session";
+
+export default async function InvitationPage({ searchParams }: {
+  searchParams: Promise<{ token?: string }>;
+}) {
+  const { token = "" } = await searchParams;
+  if (!/^[A-Za-z0-9_-]{20,128}$/.test(token)) {
+    return <main className="wrap py-24"><p className="error">Invalid invitation link.</p>
+      <Link href="/login" className="btn secondary mt-6">Sign in</Link></main>;
+  }
+  const session = await sessionToken();
+  if (!session) redirect("/login?next=" + encodeURIComponent(
+    "/app/invitations/accept/?token=" + token
+  ));
+  return <main className="wrap py-20"><div className="panel mx-auto max-w-lg p-9">
+    <h1 className="text-3xl font-bold">Join this Hookstride workspace</h1>
+    <p className="muted mt-3">The invitation is bound to the email address that received it.
+      Accept to add this workspace to your account.</p>
+    <AcceptInvitation token={token}/>
+  </div></main>;
+}

@@ -10,6 +10,12 @@ type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
   requires_mfa?: boolean; enrollment_required?: boolean };
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 
+function redirectAfterLogin(): string {
+  const candidate = new URLSearchParams(window.location.search).get("next");
+  return candidate && /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(candidate)
+    ? candidate : "/dashboard";
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const [step, setStep] = useState<"email" | "verify">("email");
@@ -37,7 +43,9 @@ export default function LoginPage() {
         if (!data.challenge) { setError("The server did not create a verification challenge."); return; }
         setChallenge(data.challenge); setStep("verify");
       } else {
-        router.replace(data.requires_mfa ? "/mfa" : "/dashboard");
+        const destination = redirectAfterLogin();
+        router.replace(data.requires_mfa
+          ? "/mfa?next=" + encodeURIComponent(destination) : destination);
         router.refresh();
       }
     } catch { setError("Could not connect to the authentication service."); }
