@@ -429,10 +429,6 @@ html[data-theme="dark"] .public-site :is(
 ) {color:#f3f8fa;}
 html[data-theme="dark"] .public-site .explainer-flow small {color:#b4d0d5;}
 html[data-theme="dark"] .public-site .explainer-list li::before {color:#ffa37f;}
-html[data-theme="dark"] .public-site .explainer-section :is(p,strong) {
-  /* Only strong is force-colored; paragraphs retain their subtler muted shade. */
-  text-decoration-color:currentColor;
-}
 html[data-theme="dark"] .public-site :is(
   .explainer-note strong,.explainer-table strong,.explainer-faq strong,
   .feature strong,.intro-cards strong,.explainer-cards strong
@@ -465,10 +461,6 @@ html[data-theme="dark"] .public-site .pricing-grid .pricing-price {
 }
 html[data-theme="dark"] .public-site .pricing-grid .pricing-price small {
   color:#c5d9e1;
-}
-html[data-theme="dark"] .public-site .pricing-grid .feature :is(h3,p) {
-  /* In particular, Free/Team/Flex headings and descriptions. */
-  border-color:var(--line);
 }
 html[data-theme="dark"] .public-site .featured-price {
   background:#25404d;border-color:#557787 !important;
