@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { LogoutButton } from "@/components/logout-button";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
@@ -22,7 +23,7 @@ export default async function DashboardLayout({ children }: { children: ReactNod
     <DashboardSidebar email={me.email} workspaceName={me.memberships?.[0]?.account_name}/>
     <div className="console-content">
       <header className="console-topbar"><div><span className="topbar-eyebrow">YOUR WORKSPACE</span><strong>Hookstride</strong></div>
-        <div className="topbar-links"><Link href="/docs">API docs ↗</Link><LogoutButton/></div>
+        <div className="topbar-links"><ThemeToggle className="console-theme-toggle" /><Link href="/docs">API docs ↗</Link><LogoutButton/></div>
       </header>
       <main id="main" className="console-main workspace-main">
         {children}
