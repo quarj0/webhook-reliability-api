@@ -4,7 +4,8 @@ import { headers } from "next/headers";
 // In production set HOOKSTRIDE_PUBLIC_API_ORIGIN to the public Django API origin.
 // Never hard-code production into local development and staging examples.
 export async function docsApiBaseUrl(): Promise<string> {
-  const configured = process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN?.trim();
+  const configured = process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN?.trim() ||
+    (process.env.NODE_ENV !== "production" ? process.env.HOOKSTRIDE_BACKEND_ORIGIN?.trim() : undefined);
   if (configured) {
     const url = new URL(configured);
     if (url.protocol !== "https:" &&
