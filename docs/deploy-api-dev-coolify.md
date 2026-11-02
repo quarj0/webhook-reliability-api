@@ -51,7 +51,8 @@ internal database account/name are supplied by Compose, not Coolify.
 
 Optional environment variables for full integration:
 
-- `HOOKSTRIDE_FRONTEND_ORIGIN`: `https://hookstride-dev.quarjoba.workers.dev`\n  (preconfigured as the development default in Compose). Needed for Paystack checkout callbacks.
+- `HOOKSTRIDE_FRONTEND_ORIGIN`: `https://hookstride-dev.quarjoba.workers.dev`
+  (preconfigured as the development default in Compose). Needed for Paystack checkout callbacks.
 - `RESEND_API_KEY` and `AUTH_EMAIL_FROM`: **test** Resend credentials and
   verified sender address for email one-time codes.
 - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: same
@@ -91,7 +92,9 @@ HOOKSTRIDE_PUBLIC_API_ORIGIN=https://api-dev.hookstride.voteeasy.net
 NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://api-dev.hookstride.voteeasy.net
 ```
 
-The approved beta frontend origin is **`https://hookstride-dev.quarjoba.workers.dev`**. This is **not** a Django `ALLOWED_HOSTS` entry: that setting must contain the backend API hostname (for example, `api-dev.hookstride.voteeasy.net`). The beta frontend communicates with Django through its server-side Next.js API handlers, so ordinary dashboard requests do not require browser CORS allowances.\n\nReplace the example with the actual hostname you add in Coolify.
+The approved beta frontend origin is **`https://hookstride-dev.quarjoba.workers.dev`**. This is **not** a Django `ALLOWED_HOSTS` entry: that setting must contain the backend API hostname (for example, `api-dev.hookstride.voteeasy.net`). The beta frontend communicates with Django through its server-side Next.js API handlers, so ordinary dashboard requests do not require browser CORS allowances.
+
+Replace the example with the actual hostname you add in Coolify.
 Do not point these variables at production for beta tests.
 
 Also configure a distinct `HOOKSTRIDE_SESSION_SECRET` in the Cloudflare
