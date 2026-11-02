@@ -34,6 +34,10 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <p className="mt-9 text-sm uppercase tracking-widest text-emerald-300">{project.account_name}</p>
     <h1 className="mt-3 text-4xl font-bold tracking-tight">{project.name}</h1>
     <p className="muted mt-3">{project.slug} · {project.role || "Member"}</p>
+    <nav aria-label="Project sections" className="mt-6 flex flex-wrap gap-3">
+      <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/destinations"}>Destinations</Link>
+      <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/events"}>Delivery history</Link>
+    </nav>
     <section className="grid-cards mt-10">
       <div className="panel p-6"><p className="muted text-sm">Monthly event quota</p><p className="stat mt-3">{project.monthly_event_quota?.toLocaleString() ?? "Usage-based"}</p></div>
       <div className="panel p-6"><p className="muted text-sm">Subscription</p><p className="stat mt-3">{project.subscription?.plan_code || "Free"}</p></div>

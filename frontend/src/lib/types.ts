@@ -42,3 +42,57 @@ export type Usage = {
   history: unknown[];
   subscription: Subscription | null;
 };
+
+export type PageResult<T> = {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+};
+
+export type Destination = {
+  id: string;
+  name: string;
+  url: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DeliveryEvent = {
+  id: string;
+  endpoint: string;
+  replayed_from: string | null;
+  event_type: string;
+  status: "pending" | "delivering" | "delivered" | "failed";
+  attempt_count: number;
+  last_error: string;
+  next_attempt_at: string | null;
+  created_at: string;
+  delivered_at: string | null;
+};
+
+export type DeliveryAttempt = {
+  attempt_number: number;
+  status_code: number | null;
+  duration_ms: number | null;
+  response_body: string;
+  error: string;
+  created_at: string;
+};
+
+export type DeliveryEventDetail = DeliveryEvent & {
+  payload: unknown;
+  attempts: DeliveryAttempt[];
+};
+
+export type DeliveryStats = {
+  project: string;
+  events: {
+    total: number;
+    delivered: number;
+    failed: number;
+    pending: number;
+    success_rate: number;
+  };
+};
