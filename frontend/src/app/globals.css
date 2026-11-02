@@ -9,8 +9,7 @@
 :root { color-scheme: light; --bg: #f6f8f7; --surface: #fff; --edge: #e0e9e8; --text: #172532; --accent: #198579; }
 body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .wrap { max-width: 1210px; margin: 0 auto; padding: 0 28px; }
-.brand { font: 700 23px 'Space Grotesk',sans-serif; letter-spacing: -.05em; color: var(--ink); }
-.brand span { color: var(--coral); }
+/* Brand identity is rendered by the original scoped Django site, docs and console rules. */
 .muted { color: #6e8390; }
 .panel { background: white; border: 1px solid #e0e9e8; border-radius: 12px; box-shadow: 0 10px 35px rgba(30,51,63,.045); color: var(--ink); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 8px; padding: 11px 17px; background: #172532; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid #172532; transition: transform .17s ease; }
