@@ -28,7 +28,7 @@ export function DashboardSidebar({ email, workspaceName }: Props) {
       <span className="auth-mark">W<span>.</span></span>
       <strong>HOOKSTRIDE <small>WORKSPACE</small></strong>
     </Link>
-    <button className="console-mobile-menu" type="button" aria-controls="workspace-navigation"
+    <button className="console-mobile-menu" data-hs-workspace-menu="" type="button" aria-controls="workspace-navigation"
       aria-expanded={expanded} onClick={()=>setExpanded(v=>!v)}>
       <span aria-hidden="true">☰</span> <span className="mobile-menu-text">Menu</span>
     </button>
