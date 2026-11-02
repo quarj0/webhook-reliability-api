@@ -408,3 +408,126 @@ html[data-theme="dark"] .console-shell .billing-status {background:#294655;color
 .console-shell .workspace-contract-json {width:100%;min-height:180px;padding:12px 14px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;font:12px/1.65 ui-monospace,monospace;}
 .console-shell .workspace-contract-note {margin-top:20px;}
 html[data-theme="dark"] .console-shell .workspace-contract-json {background:#132636;color:#dff0f3;border-color:#527081;}
+
+/*
+ * DARK MODE LEGIBILITY — keep Django's geometry, change colors only.
+ * The original light-mode Django CSS uses many fixed navy/grey text values.
+ * Those values become unreadable once cards and page sections turn navy.
+ * Scope corrections to dark mode; never change the production light theme.
+ */
+html[data-theme="dark"] .public-site :is(
+  .feature p,.steps-grid p,.intro-cards p,.explainer-cards article p,
+  .pricing-footnote,.contact-alt,.page-hero p,.page-aside a
+) {color:#c3d6dd;}
+html[data-theme="dark"] .public-site :is(
+  .explainer-list li,.explainer-flow span,.explainer-table td,
+  .explainer-faq details,.pricing-grid .pricing-price small
+) {color:#c7dbe2;}
+html[data-theme="dark"] .public-site :is(
+  .explainer-list strong,.explainer-faq summary,
+  .explainer-flow strong,.pricing-grid .pricing-price
+) {color:#f3f8fa;}
+html[data-theme="dark"] .public-site .explainer-flow small {color:#b4d0d5;}
+html[data-theme="dark"] .public-site .explainer-list li::before {color:#ffa37f;}
+html[data-theme="dark"] .public-site .explainer-section :is(p,strong) {
+  /* Only strong is force-colored; paragraphs retain their subtler muted shade. */
+  text-decoration-color:currentColor;
+}
+html[data-theme="dark"] .public-site :is(
+  .explainer-note strong,.explainer-table strong,.explainer-faq strong,
+  .feature strong,.intro-cards strong,.explainer-cards strong
+) {color:#edf7f7;}
+html[data-theme="dark"] .public-site :is(
+  .pricing-footnote a,.text-link,.intro-more a,.contact-alt a
+) {color:#8ae6d1;}
+html[data-theme="dark"] .public-site .explainer-note {
+  background:#263947;border-left-color:#ff9169;color:#d3e3e9;
+}
+html[data-theme="dark"] .public-site .explainer-table td {
+  border-color:#3b5362;
+}
+html[data-theme="dark"] .public-site :is(
+  .preview-event,.preview-event:last-child
+) {background:#243e4a;border-color:#486576;color:#e9f5f6;}
+html[data-theme="dark"] .public-site .preview-event strong {color:#f3f9fa;}
+html[data-theme="dark"] .public-site .preview-event span:not(.step-check):not(.status-pill),
+html[data-theme="dark"] .public-site :is(.preview-caption,.preview-event small) {
+  color:#bed2dc;
+}
+html[data-theme="dark"] .public-site :is(
+  .preview-kicker,.preview-live,.section-intro p,.legal-note,.updated
+) {color:#bed2d9;}
+html[data-theme="dark"] .public-site .preview-event .event-icon {
+  background:#31514f;color:#a7f2d7;
+}
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price {
+  color:#f5fafb;
+}
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price small {
+  color:#c5d9e1;
+}
+html[data-theme="dark"] .public-site .pricing-grid .feature :is(h3,p) {
+  /* In particular, Free/Team/Flex headings and descriptions. */
+  border-color:var(--line);
+}
+html[data-theme="dark"] .public-site .featured-price {
+  background:#25404d;border-color:#557787 !important;
+}
+html[data-theme="dark"] .public-site .featured-price :is(h3,.pricing-price) {
+  color:#f6fbfc;
+}
+
+/* App console: native Django console.css contains fixed light-only helper colors. */
+html[data-theme="dark"] .console-shell :is(
+  .console-hero p,.hero-side label,.step-state,.count,
+  .item-main span,.item-main small,.code-caption,
+  .topbar-eyebrow,.activity-title small,.empty-state,
+  .section-line p,.workspace-heading p,.workspace-card p
+) {color:#c2d7df;}
+html[data-theme="dark"] :is(.public-site,.console-shell,.auth-page) .muted {
+  color:#bdcfd8;
+}
+html[data-theme="dark"] .console-shell .card-form :is(label, label span, small) {
+  color:#d6e5eb;
+}
+html[data-theme="dark"] .console-shell .count {
+  background:#294653;border-color:#527181;color:#e2f1f3;
+}
+html[data-theme="dark"] .console-shell .console-project-nav a {
+  background:#223a49;border-color:#527080;color:#a3e8d4;
+}
+html[data-theme="dark"] .console-shell .console-project-nav a:hover {
+  background:#305362;border-color:#77b9aa;color:#d5fff1;
+}
+html[data-theme="dark"] .console-shell .console-hero .hero-side .pill {
+  color:#a5ead4;
+}
+html[data-theme="dark"] .console-shell .workspace-card :is(h2,h3,strong),
+html[data-theme="dark"] .console-shell :is(
+  .setup-step h3,.content-card h2,.integration-card h2,.stats-row strong,
+  .event-detail-card h2,.event-detail-card h1,.item-main strong
+) {color:#f0f8fa;}
+html[data-theme="dark"] .console-shell .step-link {color:#8de6d1;}
+html[data-theme="dark"] .console-shell .workspace-note strong {color:#e5fff3;}
+html[data-theme="dark"] .console-shell .event-info p {color:#ffbd9e;}
+html[data-theme="dark"] .console-shell .attempt p {color:#ffb7a0;}
+html[data-theme="dark"] .console-shell .workspace-field :is(input,select)::placeholder,
+html[data-theme="dark"] .console-shell :is(input,textarea)::placeholder {
+  color:#b1c9d4;opacity:1;
+}
+
+/* Auth and help forms: field label text should never inherit a light-mode navy. */
+html[data-theme="dark"] .auth-page .auth-card :is(
+  .field,.field label,label,.small-kicker,.auth-divider
+) {color:#d8eaf0;}
+html[data-theme="dark"] .auth-page .auth-card .auth-divider::before,
+html[data-theme="dark"] .auth-page .auth-card .auth-divider::after {
+  background:#506775;
+}
+html[data-theme="dark"] .auth-page .auth-card :is(input,textarea)::placeholder {
+  color:#adbfca;opacity:1;
+}
+html[data-theme="dark"] .public-site .contact-form label {color:#e2f0f3;}
+html[data-theme="dark"] .public-site .contact-form :is(input,textarea)::placeholder {
+  color:#b5c9d3;opacity:1;
+}
