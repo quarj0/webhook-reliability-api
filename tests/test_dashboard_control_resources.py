@@ -1,5 +1,6 @@
 """Next dashboard control-resource integration and project-isolation contracts."""
 
+import base64
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -22,6 +23,7 @@ from apps.webhooks.models import Account, Endpoint, Project
 
 @override_settings(
     WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"k" * 32).decode(),
     HOOKSTRIDE_FRONTEND_ORIGIN="https://stage.example.com",
     PAYSTACK_SECRET_KEY="test-only",
 )
