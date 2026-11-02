@@ -59,7 +59,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
   await page.getByRole("button", { name: "I have saved these" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Make every event count/i })).toBeVisible();
 
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
