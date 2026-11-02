@@ -56,6 +56,7 @@ export function ThemeToggle({ className = "" }: { className?: string }) {
   const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   return <button type="button"
     className={("theme-toggle " + className).trim()}
+    data-hs-theme-toggle=""
     onClick={toggleTheme}
     aria-label={label}
     aria-pressed={theme === "dark"}
