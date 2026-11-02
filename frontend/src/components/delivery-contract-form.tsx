@@ -47,30 +47,41 @@ export function DeliveryContractForm({ initial, projectId, destinationId }: {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
-  return <form className="panel mt-7 max-w-3xl space-y-6 p-7" onSubmit={save}>
-    {error && <div role="alert" className="error">{error}</div>}
-    {notice && <div role="status" className="success">{notice}</div>}
-    <label className="block"><span className="mb-2 block text-sm">Payload format</span>
-      <select className="field" value={format} onChange={e=>setFormat(e.target.value)}>
-        <option value="envelope">Standard signed envelope</option>
-        <option value="raw">Original JSON payload</option>
-        <option value="mapped">Mapped JSON payload</option>
-      </select></label>
-    {format==="mapped" && <label className="block"><span className="mb-2 block text-sm">Field map (JSON)</span>
-      <textarea className="field min-h-36 font-mono text-sm" value={mapping}
-        onChange={e=>setMapping(e.target.value)}/></label>}
-    <label className="block"><span className="mb-2 block text-sm">Destination authorization</span>
-      <select className="field" value={mode} onChange={e=>setMode(e.target.value)}>
-        <option value="signed">Hookstride HMAC signed request</option>
-        <option value="bearer">Bearer token + HMAC signed request</option>
-        <option value="api_key">X-Api-Key + HMAC signed request</option>
-      </select></label>
-    {mode!=="signed" && <label className="block"><span className="mb-2 block text-sm">Credential</span>
-      <input className="field" value={credential} type="password" autoComplete="off"
-        placeholder={configured?"Already configured — leave blank to keep":"Paste receiver's token"}
-        onChange={e=>setCredential(e.target.value)}/>
-      <p className="muted mt-2 text-sm">The credential is encrypted at rest and never returned after saving.</p>
-    </label>}
-    <button className="btn" disabled={busy} type="submit">{busy?"Saving…":"Save delivery settings"}</button>
-  </form>;
+  return <section className="workspace-card" aria-labelledby="delivery-contract-heading">
+    <div className="workspace-card-head"><div>
+      <h2 id="delivery-contract-heading">Delivery format &amp; authentication</h2>
+      <p>Manage the JSON representation and receiver credentials for this destination.</p>
+    </div><span className="workspace-badge">Signed delivery</span></div>
+    {error && <p role="alert" className="inline-error">{error}</p>}
+    {notice && <p role="status" className="toast">{notice}</p>}
+    <form onSubmit={save}>
+      <div className="workspace-form-grid">
+        <label className="workspace-field"><span>Payload format</span>
+          <select value={format} onChange={e=>setFormat(e.target.value)}>
+            <option value="envelope">Standard signed envelope</option>
+            <option value="raw">Original JSON payload</option>
+            <option value="mapped">Mapped JSON payload</option>
+          </select></label>
+        <label className="workspace-field"><span>Destination authorization</span>
+          <select value={mode} onChange={e=>setMode(e.target.value)}>
+            <option value="signed">Hookstride HMAC signed request</option>
+            <option value="bearer">Bearer token + HMAC signed request</option>
+            <option value="api_key">X-Api-Key + HMAC signed request</option>
+          </select></label>
+        {format==="mapped" && <label className="workspace-field workspace-full"><span>Field map (JSON)</span>
+          <textarea className="workspace-contract-json" value={mapping} rows={9}
+            spellCheck={false} onChange={e=>setMapping(e.target.value)}/></label>}
+        {mode!=="signed" && <label className="workspace-field workspace-full"><span>Receiver credential</span>
+          <input value={credential} type="password" autoComplete="off"
+            placeholder={configured ? "Already configured — leave blank to keep" : "Paste receiver's token"}
+            onChange={e=>setCredential(e.target.value)}/>
+          <span className="workspace-muted">The credential is encrypted at rest and never returned after saving.</span>
+        </label>}
+      </div>
+      <p className="workspace-note workspace-contract-note">Hookstride always signs outbound deliveries.
+        If you choose a bearer token or API key, your receiver must verify both the credential and Hookstride signature.</p>
+      <div className="workspace-actions"><button className="workspace-button" disabled={busy} type="submit">
+        {busy ? "Saving…" : "Save delivery settings →"}</button></div>
+    </form>
+  </section>;
 }
