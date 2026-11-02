@@ -22,7 +22,16 @@ export default async function TeamPage({ params }: { params: Promise<{ projectId
   }
   const team = await djangoFetch("/control/v1/workspaces/" + project.account_id + "/team/", {}, token);
   if (!team.ok) return <p role="alert" className="error">Team management unavailable.</p>;
-  return <main><Link className="muted text-sm" href={"/dashboard/projects/"+projectId}>← {project.name}</Link>
-    <h1 className="my-7 text-3xl font-bold">Workspace team</h1>
-    <TeamManager initial={await team.json() as TeamResponse}/></main>;
+  const details = await team.json() as TeamResponse;
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
+        <p className="kicker">WORKSPACE SETTINGS</p>
+        <h1>Team &amp; permissions</h1>
+        <p>Invite collaborators and control access to {project.account_name}.</p>
+      </div>
+      <span className="workspace-badge">Members · {details.members.length}</span>
+    </header>
+    <TeamManager initial={details}/>
+  </div>;
 }
