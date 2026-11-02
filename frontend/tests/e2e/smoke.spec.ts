@@ -81,7 +81,7 @@ test("authentication errors are visible and do not reveal raw access tokens", as
 test("native documentation pages are available without a session", async ({ page }) => {
   await page.goto("/docs");
   await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
-  await expect(page.getByText("POST /control/v1/auth/email/start/")).toBeVisible();
+  await expect(page.locator('#reference [data-endpoint-card][data-search*="/control/v1/auth/email/start/"]')).toHaveCount(1);
   await expect(page.locator("#guide-receive-django-view")).toContainText("X-Webhook-Signature");
   await page.goto("/how-it-works");
   await expect(page.getByRole("heading", { name: /What is Hookstride/i })).toBeVisible();
