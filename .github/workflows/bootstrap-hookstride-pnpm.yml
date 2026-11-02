@@ -29,7 +29,11 @@ jobs:
           run_install: false
       - name: Generate the actual pnpm lockfile from package manifest
         working-directory: frontend
-        run: pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
+        run: |
+          # The old npm/pnpm lock may refer to a newly published package
+          # that violates pnpm 11's minimum release age policy.
+          rm -f pnpm-lock.yaml
+          pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile
       - name: Replace npm lockfile and push pnpm lockfile
         shell: bash
         run: |
