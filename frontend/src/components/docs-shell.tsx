@@ -21,9 +21,9 @@ const guides: DocsSection[] = [
   ["/docs#inbound-routing", "Inbound routing"],
 ];
 const apiGroups: DocsSection[] = [
-  ["/docs/reference#webhook", "Webhook delivery API"],
-  ["/docs/reference#ingress", "Incoming gateway"],
-  ["/docs/reference#control", "Account Control API"],
+  ["/docs#webhook", "Webhook delivery API"],
+  ["/docs#ingress", "Incoming gateway"],
+  ["/docs#control", "Account Control API"],
 ];
 
 export function DocsShell({ children, reference = false }: { children: ReactNode; reference?: boolean }) {
