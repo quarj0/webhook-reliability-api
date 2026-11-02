@@ -27,7 +27,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
-          enable-cache: true
+          enable-cache: false
       - run: uv python install 3.14.6
       - run: uv sync --frozen --all-groups
       - name: Create disposable SQLite schema
@@ -47,6 +47,7 @@ jobs:
         run: |
           set -euo pipefail
           uv run python tests/e2e_devserver.py > /tmp/hookstride-ci-backend.log 2>&1 &
+          echo $! > /tmp/hookstride-ci-backend.pid
           for attempt in $(seq 1 45); do
             if curl --silent --fail http://127.0.0.1:8765/health/ >/dev/null; then
               exit 0
@@ -58,6 +59,12 @@ jobs:
       - name: Cross-stack Chromium test
         working-directory: frontend
         run: npm run e2e:integration
+      - name: Stop disposable Django test server
+        if: always()
+        run: |
+          if test -f /tmp/hookstride-ci-backend.pid; then
+            kill "$(cat /tmp/hookstride-ci-backend.pid)" 2>/dev/null || true
+          fi
       - name: Print Django integration log on failure
         if: failure()
         run: tail -n 120 /tmp/hookstride-ci-backend.log || true
