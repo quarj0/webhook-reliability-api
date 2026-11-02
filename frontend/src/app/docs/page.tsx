@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { ReferenceContent } from "@/components/docs-reference-content";
 
 export const metadata: Metadata = {
   title: "Developer documentation",
@@ -40,7 +41,7 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
     <h2>{title}</h2>{children&&<p>{children}</p>}</div></div>;
 }
 export default function DocsPage() {
-  return <DocsShell>
+  return <DocsShell reference>
     <main id="main" className="hs-docs-main">
       <section id="overview" className="hero">
         <div className="hero-copy">
@@ -191,12 +192,7 @@ export default function DocsPage() {
             <article className="info-card"><span className="kicker">RETRIES</span><h3>Temporary failures recover</h3><p>Inspect response statuses and individual delivery attempts from your dashboard.</p></article>
           </div>
         </section>
-        <section className="doc-section" id="reference">
-          <SectionHead kicker="API REFERENCE" title="Browse the complete endpoint catalog">
-            Inspect request formats, authentication requirements and example responses.
-          </SectionHead>
-          <Link href="/docs/reference" className="btn-primary">Open complete API reference <span aria-hidden="true">→</span></Link>
-        </section>
+        <ReferenceContent embedded/>
       </div>
     </main>
   </DocsShell>;
