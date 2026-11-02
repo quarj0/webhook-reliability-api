@@ -42,7 +42,10 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         endpoint = serializer.save(project=project)
         # Signing secrets are never returned by list or detail GET.
         return Response(
-            {"destination": EndpointSerializer(endpoint).data, "signing_secret": endpoint.signing_secret},
+            {
+                "destination": EndpointSerializer(endpoint).data,
+                "signing_secret": endpoint.signing_secret,
+            },
             status=status.HTTP_201_CREATED,
         )
 
