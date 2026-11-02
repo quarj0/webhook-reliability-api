@@ -31,9 +31,14 @@ export default async function DeliverySettingsPage({ params }: {
     payload_format: string; field_map: Record<string,unknown>;
     auth_mode: string; credential_configured: boolean;
   };
-  return <main><Link className="muted text-sm" href={"/dashboard/projects/"+projectId+"/destinations"}>
-    ← Destinations</Link><h1 className="mt-8 text-3xl font-bold">Delivery contract</h1>
-    <p className="muted mt-3">Choose how Hookstride signs and formats events sent to this receiver.</p>
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId+"/destinations"}>← Destinations</Link>
+        <p className="kicker">DESTINATION SETTINGS</p>
+        <h1>Delivery contract</h1>
+        <p>Choose how Hookstride signs and formats events sent to a receiver in {project.name}.</p>
+      </div><span className="workspace-badge">Secure receiver</span>
+    </header>
     <DeliveryContractForm initial={contract} projectId={projectId} destinationId={destinationId}/>
-  </main>;
+  </div>;
 }
