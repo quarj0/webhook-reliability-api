@@ -1,0 +1,41 @@
+import Link from "next/link";
+import { notFound, redirect } from "next/navigation";
+
+import { IncomingManager } from "@/components/incoming-manager";
+import { djangoFetch } from "@/lib/backend";
+import { sessionToken } from "@/lib/session";
+import type { Destination, PageResult, Project } from "@/lib/types";
+import type {
+  IncomingBinding, IncomingRegistrationKey, IncomingRoute, IncomingSource,
+} from "@/lib/console-entities";
+
+export default async function IncomingPage({ params }: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await params;
+  if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
+  const token = await sessionToken();
+  if (!token) redirect("/login");
+  const base = "/control/v1/projects/" + projectId + "/";
+  const responses = await Promise.all([
+    djangoFetch(base, {}, token), djangoFetch(base+"destinations/", {}, token),
+    djangoFetch(base+"incoming/sources/", {}, token),
+    djangoFetch(base+"incoming/routes/", {}, token),
+    djangoFetch(base+"incoming/bindings/", {}, token),
+    djangoFetch(base+"incoming/registration-keys/", {}, token),
+  ]);
+  if (responses.some(r=>r.status===401)) redirect("/login");
+  if (responses[0].status===404) notFound();
+  if (responses.some(r=>!r.ok)) return <p className="error">Incoming integrations unavailable. Check that ingress is enabled in Django.</p>;
+  const [project,destinations,sources,routes,bindings,registration] = await Promise.all([
+    responses[0].json() as Promise<Project>, responses[1].json() as Promise<PageResult<Destination>>,
+    responses[2].json() as Promise<{ sources: IncomingSource[] }>,
+    responses[3].json() as Promise<{ routes: IncomingRoute[] }>,
+    responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
+    responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
+  ]);
+  return <main><Link className="muted text-sm" href={"/dashboard/projects/"+projectId}>← {project.name}</Link>
+    <h1 className="my-7 text-3xl font-bold">Incoming webhooks</h1>
+    <p className="muted mb-6">Connect providers and route verified incoming events only to destinations in this project.</p>
+    <IncomingManager projectId={projectId} canManage={["owner","admin","developer"].includes(project.role??"")}
+      destinations={destinations.results} initialSources={sources.sources} initialRoutes={routes.routes}
+      initialBindings={bindings.bindings} initialKeys={registration.keys}/></main>;
+}

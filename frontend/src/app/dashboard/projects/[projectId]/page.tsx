@@ -37,6 +37,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <nav aria-label="Project sections" className="mt-6 flex flex-wrap gap-3">
       <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/destinations"}>Destinations</Link>
       <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/events"}>Delivery history</Link>
+      <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/incoming"}>Incoming webhooks</Link>
+      {["owner","admin"].includes(project.role??"") && <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/team"}>Team</Link>}
+      {project.role==="owner" && <Link className="btn secondary" href={"/dashboard/projects/"+projectId+"/billing"}>Billing</Link>}
     </nav>
     <section className="grid-cards mt-10">
       <div className="panel p-6"><p className="muted text-sm">Monthly event quota</p><p className="stat mt-3">{project.monthly_event_quota?.toLocaleString() ?? "Usage-based"}</p></div>
