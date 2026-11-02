@@ -70,9 +70,26 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
   }, [reference]);
   async function handleCopy(event: React.MouseEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement;
-    const button = target.closest<HTMLButtonElement>("[data-copy-target]");
+    const tab = target.closest<HTMLButtonElement>("[data-snippet-tab]");
+    if (tab) {
+      const card = tab.closest(".endpoint-card");
+      if (!card) return;
+      const language = tab.dataset.snippetTab;
+      card.querySelectorAll<HTMLButtonElement>("[data-snippet-tab]").forEach(button => {
+        const active = button === tab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      card.querySelectorAll<HTMLElement>("[data-snippet]").forEach(snippet => {
+        snippet.hidden = snippet.dataset.snippet !== language;
+      });
+      return;
+    }
+    const button = target.closest<HTMLButtonElement>("[data-copy-target], [data-copy-snippet]");
     if (!button) return;
-    const source = document.getElementById(button.dataset.copyTarget || "");
+    const source = button.dataset.copySnippet
+      ? button.closest(".endpoint-card")?.querySelector<HTMLElement>("[data-snippet]:not([hidden]) code")
+      : document.getElementById(button.dataset.copyTarget || "");
     if (!source) return;
     const label = button.textContent;
     try {
