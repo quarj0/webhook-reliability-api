@@ -6,9 +6,13 @@ Never use this server to handle real traffic or production credentials.
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import django
+
+# Executing tests/e2e_devserver.py sets sys.path[0] to tests/, not the repo root.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 if os.getenv("DJANGO_DEBUG") != "1" or os.getenv("HOOKSTRIDE_E2E_MODE") != "1":
