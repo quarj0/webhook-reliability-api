@@ -5,7 +5,7 @@ import { ArrowLeft, CheckCircle2 } from "lucide-react";
 import { KeyManager } from "@/components/key-manager";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
-import type { ApiKey, Project, Usage } from "@/lib/types";
+import type { ApiKey, DeliveryEvent, PageResult, Project, Usage } from "@/lib/types";
 
 export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
@@ -28,6 +28,17 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     responses[1].json() as Promise<Usage>,
     responses[2].json() as Promise<ApiKey[]>,
   ]);
+  // Same recent-delivery panel as the Django production dashboard. Failure of
+  // optional activity retrieval must not hide usable project credentials.
+  const activityResponse = await djangoFetch(root + "events/?page=1", {}, token).catch(() => null);
+  const activity: DeliveryEvent[] = activityResponse?.ok
+    ? ((await activityResponse.json()) as PageResult<DeliveryEvent>).results.slice(0, 6)
+    : [];
+  const current = usage.current;
+  const total = Number(current.events_ingested ?? 0);
+  const delivered = Number(current.events_delivered ?? 0);
+  const failed = Number(current.events_failed ?? 0);
+
 
 
   return <div>
@@ -57,15 +68,31 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
       <a className="setup-step" href="#keys"><span className="step-index">02</span><span className="step-state">API access</span><h3>Get your API key</h3><p>Your application uses this key to send events.</p><span className="step-link">Manage keys ↗</span></a>
       <Link className="setup-step" href="/docs"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See example ↗</span></Link>
     </div></section>
-    <section className="console-subhead"><span className="kicker">PROJECT HEALTH</span><h2>Usage &amp; subscription</h2><p className="muted">Live values from this project, not other workspaces.</p></section>
-    <div className="stats-row">
-      <div><span>MONTHLY QUOTA</span><strong>{project.monthly_event_quota?.toLocaleString() ?? "Usage-based"}</strong></div>
-      <div><span>SUBSCRIPTION</span><strong>{project.subscription?.plan_code || "Free"}</strong></div>
-      <div><span>STATUS</span><strong>{project.is_active ? "Active" : "Disabled"}</strong></div>
-      <div><span>API KEYS</span><strong>{keys.length}</strong></div>
-    </div>
-    <section className="content-card activity-card"><div className="card-head"><div><span className="kicker">CURRENT USAGE</span><h2>Event consumption</h2><p>Reported by the Django backend for this project.</p></div></div>
-      <pre className="event-json">{JSON.stringify(usage.current,null,2)}</pre>
+    <section className="stats-row" aria-label="Delivery usage">
+      <div><span>EVENTS THIS MONTH</span><strong>{total.toLocaleString()}</strong></div>
+      <div><span>DELIVERED</span><strong>{delivered.toLocaleString()}</strong></div>
+      <div><span>FAILED</span><strong>{failed.toLocaleString()}</strong></div>
+      <div><span>MONTHLY ALLOWANCE</span><strong>{project.monthly_event_quota?.toLocaleString() ?? "Unlimited"}</strong></div>
+    </section>
+    <section id="activity" className="content-card activity-card">
+      <div className="card-head">
+        <div><span className="kicker">DELIVERY LOG</span><h2>Recent activity</h2>
+          <p>See what happened to each event.</p></div>
+        <Link className="step-link" href={"/dashboard/projects/"+projectId+"/events"}>View all activity ↗</Link>
+      </div>
+      <div className="activity-list">
+        {activity.map(event=><Link className="activity-row"
+          key={event.id} href={"/dashboard/projects/"+projectId+"/events/"+event.id}>
+          <span className={"activity-status status-"+event.status}>{event.status}</span>
+          <div className="activity-title"><strong>{event.event_type}</strong>
+            <small>{event.id}</small></div>
+          <span className="activity-date">{new Date(event.created_at).toLocaleString("en-GB", {
+            day:"numeric", month:"short", hour:"2-digit", minute:"2-digit", timeZone:"UTC",
+          })} UTC</span>
+          <span className="activity-arrow" aria-hidden="true">↗</span>
+        </Link>)}
+        {activity.length===0&&<div className="empty-state">Your first event will appear here.</div>}
+      </div>
     </section>
     <div id="keys" className="setup-section"><div className="section-line"><div><span className="kicker">STEP 02</span><h2>API keys</h2></div></div>
       <KeyManager projectId={projectId} initialKeys={keys}/>
