@@ -1,0 +1,280 @@
+"""Next dashboard control-resource integration and project-isolation contracts."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    ControlToken,
+    ProjectSubscription,
+    UserMFA,
+    WorkspaceInvitation,
+)
+from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
+from apps.webhooks.models import Account, Endpoint, Project
+
+
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://stage.example.com",
+    PAYSTACK_SECRET_KEY="test-only",
+)
+class DashboardResourceContractTests(TestCase):
+    def setUp(self):
+        user_model = get_user_model()
+        self.owner = user_model.objects.create_user(
+            username="control-owner@example.com", email="control-owner@example.com",
+        )
+        self.viewer = user_model.objects.create_user(
+            username="control-viewer@example.com", email="control-viewer@example.com",
+        )
+        self.account = Account.objects.create(name="Demo", slug="dashboard-demo")
+        self.other = Account.objects.create(name="Separate", slug="dashboard-separate")
+        self.production = Project.objects.create(
+            account=self.account, slug="production", name="Production",
+        )
+        self.staging = Project.objects.create(
+            account=self.account, slug="staging", name="Staging",
+        )
+        self.foreign = Project.objects.create(
+            account=self.other, slug="production", name="Other Production",
+        )
+        for project in (self.production, self.staging, self.foreign):
+            ProjectSubscription.objects.create(
+                project=project, provider="direct", plan_code="free", status="active",
+            )
+        AccountMembership.objects.create(account=self.account, user=self.owner, role="owner")
+        AccountMembership.objects.create(account=self.account, user=self.viewer, role="viewer")
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="test-only",
+            confirmed_at=timezone.now(),
+        )
+        self.endpoint = Endpoint.objects.create(
+            project=self.production, name="Destination",
+            url="https://example.com/webhook",
+        )
+        self.staging_endpoint = Endpoint.objects.create(
+            project=self.staging, name="Stage Destination",
+            url="https://example.com/stage",
+        )
+        self.client = APIClient()
+        self.as_user(self.owner)
+
+    def as_user(self, user):
+        _, token = ControlToken.issue(
+            user=user, name="Integration test",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=user == self.owner,
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    def url(self, suffix, project=None):
+        return f"/control/v1/projects/{project or self.production.pk}/{suffix}"
+
+    def test_workspace_team_permissions_and_invitation_lifecycle(self):
+        team_url = f"/control/v1/workspaces/{self.account.pk}/team/"
+        response = self.client.get(team_url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data["members"]), 2)
+        with patch("apps.security.passwordless._mail") as mail:
+            created = self.client.post(
+                team_url,
+                {"email": "new@example.com", "role": "developer"},
+                format="json",
+            )
+        self.assertEqual(created.status_code, 201, created.data)
+        mail.assert_called_once()
+        invite = WorkspaceInvitation.objects.get(pk=created.data["id"])
+        self.assertEqual(invite.account_id, self.account.pk)
+        revoked = self.client.post(
+            f"/control/v1/workspaces/{self.account.pk}/invitations/{invite.pk}/revoke/",
+            {}, format="json",
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.data)
+        invite.refresh_from_db()
+        self.assertIsNotNone(invite.revoked_at)
+        self.as_user(self.viewer)
+        self.assertEqual(self.client.get(team_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                team_url, {"email": "blocked@example.com", "role": "developer"},
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.as_user(self.owner)
+        self.assertEqual(
+            self.client.get(f"/control/v1/workspaces/{self.other.pk}/team/").status_code,
+            404,
+        )
+
+    def test_team_owner_protected_and_member_change_is_audited(self):
+        self.assertEqual(
+            self.client.post(
+                f"/control/v1/workspaces/{self.account.pk}/members/"
+                f"{AccountMembership.objects.get(user=self.owner).pk}/",
+                {"action": "remove"}, format="json",
+            ).status_code,
+            403,
+        )
+        viewer_membership = AccountMembership.objects.get(user=self.viewer)
+        response = self.client.post(
+            f"/control/v1/workspaces/{self.account.pk}/members/{viewer_membership.pk}/",
+            {"action": "role", "role": "developer"}, format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        viewer_membership.refresh_from_db()
+        self.assertEqual(viewer_membership.role, "developer")
+        removed = self.client.post(
+            f"/control/v1/workspaces/{self.account.pk}/members/{viewer_membership.pk}/",
+            {"action": "remove"}, format="json",
+        )
+        self.assertEqual(removed.status_code, 200, removed.data)
+        viewer_membership.refresh_from_db()
+        self.assertFalse(viewer_membership.is_active)
+
+    @patch("apps.billing.control_api._paystack")
+    def test_billing_checkout_is_project_scoped(self, provider):
+        provider.return_value = {
+            "authorization_url": "https://checkout.paystack.com/example-session",
+        }
+        overview = self.client.get(self.url("billing/"))
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertEqual(overview.data["records"], [])
+        checkout = self.client.post(
+            self.url("billing/checkout/"), {"plan_code": "team"}, format="json",
+        )
+        self.assertEqual(checkout.status_code, 201, checkout.data)
+        self.assertIn("paystack.com", checkout.data["authorization_url"])
+        self.assertEqual(BillingRecord.objects.count(), 1)
+        record = BillingRecord.objects.get()
+        self.assertEqual(record.subscription.project, self.production)
+        arguments = provider.call_args.kwargs["payload"]
+        self.assertIn(str(self.production.pk), arguments["callback_url"])
+        self.assertEqual(arguments["amount"], "9900")
+        self.assertEqual(
+            self.client.get(self.url("billing/", project=self.foreign.pk)).status_code,
+            404,
+        )
+        self.as_user(self.viewer)
+        self.assertEqual(self.client.get(self.url("billing/")).status_code, 404)
+        self.assertEqual(
+            self.client.post(
+                self.url("billing/checkout/"), {"plan_code": "team"}, format="json",
+            ).status_code,
+            404,
+        )
+
+    @patch("apps.billing.control_api._reconcile_verified_payment")
+    def test_staging_and_production_payment_references_never_overlap(self, reconcile):
+        reconcile.return_value = "succeeded"
+        reference = "whr_" + "a" * 32
+        BillingRecord.objects.create(
+            subscription=self.staging.subscription, provider="direct",
+            external_id=reference, plan_code="team", amount_minor=9900,
+            currency="GHS", status="pending", occurred_at=timezone.now(),
+        )
+        forbidden = self.client.post(
+            self.url("billing/verify/"), {"reference": reference}, format="json",
+        )
+        self.assertEqual(forbidden.status_code, 404, forbidden.data)
+        reconcile.assert_not_called()
+        verified = self.client.post(
+            self.url("billing/verify/", project=self.staging.pk),
+            {"reference": reference}, format="json",
+        )
+        self.assertEqual(verified.status_code, 200, verified.data)
+        reconcile.assert_called_once_with(reference)
+
+    def test_incoming_source_route_bindings_and_project_permissions(self):
+        source = self.client.post(
+            self.url("incoming/sources/"),
+            {"name": "Payments", "provider": "custom", "routing": "rules"},
+            format="json",
+        )
+        self.assertEqual(source.status_code, 201, source.data)
+        source_id = source.data["id"]
+        self.assertTrue(source.data["signing_secret"])
+        fetched = self.client.get(self.url("incoming/sources/"))
+        self.assertEqual(fetched.status_code, 200)
+        self.assertNotIn("signing_secret", str(fetched.data))
+        stored = IncomingSource.objects.get(pk=source_id)
+        self.assertNotEqual(stored.signing_secret, source.data["signing_secret"])
+        self.assertEqual(stored.get_signing_secret(), source.data["signing_secret"])
+        route = self.client.post(
+            self.url("incoming/routes/"),
+            {"source": source_id, "endpoint": str(self.endpoint.pk),
+             "event_pattern": "payment.*"},
+            format="json",
+        )
+        self.assertEqual(route.status_code, 201, route.data)
+        self.assertTrue(EventRoute.objects.filter(pk=route.data["id"]).exists())
+        self.assertEqual(
+            self.client.post(
+                self.url("incoming/routes/"),
+                {"source": source_id, "endpoint": str(self.staging_endpoint.pk),
+                 "event_pattern": "payment.*"},
+                format="json",
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(self.url("incoming/sources/", project=self.foreign.pk)).status_code,
+            404,
+        )
+        self.as_user(self.viewer)
+        self.assertEqual(
+            self.client.post(
+                self.url("incoming/sources/"),
+                {"name": "Viewer source", "provider": "custom", "routing": "rules"},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+    def test_reference_registration_and_stripe_secret_handling(self):
+        stripe = self.client.post(
+            self.url("incoming/sources/"),
+            {"name": "Stripe", "provider": "stripe", "routing": "rules"},
+            format="json",
+        )
+        self.assertEqual(stripe.status_code, 201, stripe.data)
+        self.assertFalse(stripe.data["is_active"])
+        activated = self.client.post(
+            self.url(f"incoming/sources/{stripe.data['id']}/secret/"),
+            {"signing_secret": "whsec_fake_testing_value"}, format="json",
+        )
+        self.assertEqual(activated.status_code, 200, activated.data)
+        self.assertTrue(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
+        reference = self.client.post(
+            self.url("incoming/sources/"),
+            {"name": "References", "provider": "custom", "routing": "reference"},
+            format="json",
+        )
+        self.assertEqual(reference.status_code, 201, reference.data)
+        source_id = reference.data["id"]
+        bind = self.client.post(
+            self.url("incoming/bindings/"),
+            {"source": source_id, "endpoint": str(self.endpoint.pk),
+             "reference": "order_123"}, format="json",
+        )
+        self.assertEqual(bind.status_code, 201, bind.data)
+        self.assertTrue(ReferenceBinding.objects.filter(pk=bind.data["id"]).exists())
+        key = self.client.post(
+            self.url("incoming/registration-keys/"),
+            {"source": source_id, "endpoint": str(self.endpoint.pk),
+             "name": "Booking app", "expires_days": 30}, format="json",
+        )
+        self.assertEqual(key.status_code, 201, key.data)
+        self.assertTrue(key.data["key"].startswith("whrr_"))
+        revoked = self.client.post(
+            self.url(f"incoming/registration-keys/{key.data['id']}/revoke/"),
+            {}, format="json",
+        )
+        self.assertEqual(revoked.status_code, 200, revoked.data)
