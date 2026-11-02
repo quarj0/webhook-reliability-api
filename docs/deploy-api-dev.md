@@ -11,14 +11,14 @@ Deploy this **API-only** backend from GitHub branch `backend-dev` as a **new, se
 | Build pack | Docker Compose (managed, not Raw) |
 | Base directory | `/` |
 | Compose file | `/docker-compose.api-dev.yml` |
-| Domain | `https://api-dev.hookstride.voteeasy.net` (or your chosen API-only beta host) |
+| Domain | `https://hookstride.167.86.121.75.sslip.io` (or your chosen API-only beta host) |
 | Domain service and internal port | `api`, port `8000` |
 
-Create the DNS record for the chosen beta host and let Coolify handle HTTPS. Attach the hostname **only** to the API service. Postgres, Redis, migrate, worker and beat stay private.
+The `sslip.io` hostname resolves to the Contabo server IP embedded in its name. Configure HTTPS/TLS on this Coolify `api` service before connecting Cloudflare; the `http://` URL is unsuitable for the HTTPS Cloudflare frontend. Check that this host is not already assigned to a production Coolify resource. Attach the hostname **only** to the API service. Postgres, Redis, migrate, worker and beat stay private.
 
 ## Required Coolify environment variables
 
-- `DJANGO_ALLOWED_HOSTS=api-dev.hookstride.voteeasy.net` (host only, no scheme)
+- `DJANGO_ALLOWED_HOSTS=hookstride.167.86.121.75.sslip.io` (host only, no scheme)
 - `DJANGO_SECRET_KEY`: a **new beta-only** random secret of at least 50 characters
 - `POSTGRES_PASSWORD`: a **new beta-only** random password of at least 16 characters
 
@@ -36,7 +36,9 @@ Copy the values privately into **only the beta** Coolify application's environme
 
 **Do not set `DATABASE_URL`** in the beta app; `HOOKSTRIDE_API_DEV=1` requires a private Compose PostgreSQL service and actively rejects any external database URL. The Compose file supplies `POSTGRES_HOST=postgres`, `POSTGRES_USER=hookstride_dev`, `POSTGRES_DB=hookstride_dev`, `HOOKSTRIDE_API_DEV=1`, `DJANGO_DEBUG=0`, and the internal Redis addresses automatically.
 
-The beta frontend is **`https://hookstride-dev.quarjoba.workers.dev`**. The Compose stack defaults `HOOKSTRIDE_FRONTEND_ORIGIN` to this exact HTTPS origin, which is used for Paystack checkout callbacks. You can set it explicitly in Coolify if preferred. **Do not include this frontend host in `DJANGO_ALLOWED_HOSTS`**: that setting must contain only the backend API's hostname. Next.js calls the Django API server-side, so CORS is not needed for that connection.\n\nOptional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion and RapidAPI are disabled by default.
+The beta frontend is **`https://hookstride-dev.quarjoba.workers.dev`**. The Compose stack defaults `HOOKSTRIDE_FRONTEND_ORIGIN` to this exact HTTPS origin, which is used for Paystack checkout callbacks. You can set it explicitly in Coolify if preferred. **Do not include this frontend host in `DJANGO_ALLOWED_HOSTS`**: that setting must contain only the backend API's hostname. Next.js calls the Django API server-side, so CORS is not needed for that connection.
+
+Optional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion and RapidAPI are disabled by default.
 
 ## Stack services
 
@@ -56,9 +58,9 @@ The Django template frontend, public pages, Django docs, and Django admin URLs a
 Set these in the separate Cloudflare Worker `hookstride-dev` environment:
 
 ```env
-HOOKSTRIDE_BACKEND_ORIGIN=https://api-dev.hookstride.voteeasy.net
-HOOKSTRIDE_PUBLIC_API_ORIGIN=https://api-dev.hookstride.voteeasy.net
-NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://api-dev.hookstride.voteeasy.net
+HOOKSTRIDE_BACKEND_ORIGIN=https://hookstride.167.86.121.75.sslip.io
+HOOKSTRIDE_PUBLIC_API_ORIGIN=https://hookstride.167.86.121.75.sslip.io
+NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://hookstride.167.86.121.75.sslip.io
 ```
 
 Also configure `HOOKSTRIDE_SESSION_SECRET` as a long, independent Worker secret. Google OAuth must use a redirect URI on the Cloudflare frontend (`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`) registered in Google Cloud, with matching app credentials.
@@ -70,7 +72,7 @@ Also configure `HOOKSTRIDE_SESSION_SECRET` as a long, independent Worker secret.
 After the Compose application starts, `postgres` and `redis` should be healthy, `migrate` should exit successfully, then `api`, `worker`, and `beat` should be running.
 
 ```bash
-API=https://api-dev.hookstride.voteeasy.net
+API=https://hookstride.167.86.121.75.sslip.io
 curl -fsS "$API/health/"
 curl -fsS "$API/ready/"
 curl -fsS "$API/status/"
