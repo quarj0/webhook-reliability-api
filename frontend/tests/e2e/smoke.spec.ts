@@ -86,7 +86,7 @@ test("native documentation pages are available without a session", async ({ page
   await page.goto("/how-it-works");
   await expect(page.getByRole("heading", { name: /What is Hookstride/i })).toBeVisible();
   await page.goto("/support");
-  await expect(page.getByRole("heading", { name: "Help with Hookstride" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
 test("public terms and privacy pages are accessible", async ({ page }) => {
@@ -166,4 +166,50 @@ test("production docs visual framework remains accessible and theme survives nav
   await page.goto("/docs/reference");
   await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "Switch to light mode" }).click();
+});
+
+
+test("Django parity: contact page contains the complete support workflow", async ({ page }) => {
+  await page.goto("/support");
+  await expect(page.getByRole("heading", { name: /We're here to help/i })).toBeVisible();
+  await expect(page.locator(".contact-topic")).toHaveCount(3);
+  await expect(page.locator(".contact-hero-aside")).toHaveCount(1);
+  await expect(page.locator(".contact-detail-card")).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Send us a message" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "What can we help with?" })).toBeVisible();
+  await page.route("**/api/support", async route => {
+    const data = route.request().postDataJSON();
+    expect(data.topic).toBe("billing");
+    expect(data.name).toBe("Jane Example");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ detail: "Sent." }) });
+  });
+  await page.getByLabel("Full name").fill("Jane Example");
+  await page.getByLabel("Email", { exact: true }).fill("jane@example.com");
+  await page.getByRole("combobox", { name: "What can we help with?" }).selectOption("billing");
+  await page.getByLabel("Message").fill("Need help with a staging project billing transaction.");
+  await page.getByRole("button", { name: /Send message/i }).click();
+  await expect(page.getByRole("status")).toContainText("Your message has been submitted");
+});
+
+test("Django parity: passwordless screen reproduces content and registration flow", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.locator(".auth-intro")).toContainText("Signed webhooks, retries and delivery intelligence — without passwords.");
+  await expect(page.locator(".auth-points span")).toHaveCount(3);
+  await expect(page.locator(".auth-card .small-kicker")).toHaveText("WELCOME BACK");
+  await expect(page.locator(".auth-intro h1").evaluate(node => getComputedStyle(node).fontWeight)).resolves.toBe("700");
+  await page.getByRole("link", { name: /Create a workspace/i }).click();
+  await expect(page).toHaveURL(/\/login\?signup=1/);
+  await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Workspace name (optional)" })).toBeVisible();
+});
+
+test("Django parity: full documentation and original quickstart appear on one page", async ({ page }) => {
+  await page.goto("/docs");
+  await expect(page.getByRole("heading", { name: "Integrate in three steps" })).toBeVisible();
+  await expect(page.locator("#quickstart .step")).toHaveCount(3);
+  await expect(page.locator("#quickstart .step").first()).toContainText("Create an account");
+  await expect(page.getByRole("heading", { name: "The API reference" })).toBeVisible();
+  await expect(page.locator("#reference [data-endpoint-card]").first()).toBeAttached();
+  await expect(page.getByRole("searchbox", { name: "Search API endpoints" })).toBeVisible();
+  await expect(page.locator(".docs-app .sidebar")).toHaveCSS("background-color", "rgb(23, 37, 50)");
 });
