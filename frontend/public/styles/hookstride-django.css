@@ -761,3 +761,149 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
  }
 }
 
+/* Global light/dark theme. Documentation remains governed by the exact Django
+   palette in legacy-docs.css. Other surfaces keep that palette's ink, coral,
+   teal, background and panel hierarchy rather than getting redesigned. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #edf6f7; --ink2: #d9e9ed; --text: #d0e0e5;
+  --muted: #a5bbc6; --line: #354958; --edge: #354958;
+  --paper: #101b27; --bg: #101b27; --surface: #182a39;
+  --panel: #182a39; --soft: #223947; --coral: #ff9169;
+  --teal: #6ed5c0; --accent: #6ed5c0;
+  --shadow: 0 14px 35px rgba(0,0,0,.14);
+}
+html[data-theme="dark"] body {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] input,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select {
+  color-scheme:dark;
+}
+
+/* Common, keyboard-accessible toggle; docs keep Django's existing icon-btn. */
+:where(.public-site,.auth-page,.console-shell) .theme-toggle,
+.mfa-theme-control .theme-toggle {
+  display:grid;place-items:center;flex:none;width:38px;height:38px;
+  padding:0;border:1px solid #b8cbd0;border-radius:10px;
+  background:rgba(255,255,255,.65);color:#203d4d;
+  font-size:19px;line-height:1;cursor:pointer;
+  transition:background .15s,border-color .15s;
+}
+:where(.public-site,.auth-page,.console-shell) .theme-toggle:hover,
+.mfa-theme-control .theme-toggle:hover {border-color:#168576;background:#e9f6f1;}
+:where(.public-site,.auth-page,.console-shell) .theme-toggle:focus-visible,
+.mfa-theme-control .theme-toggle:focus-visible {
+  outline:3px solid var(--coral);outline-offset:3px;
+}
+html[data-theme="dark"] :where(.public-site,.auth-page,.console-shell) .theme-toggle,
+html[data-theme="dark"] .mfa-theme-control .theme-toggle {
+  background:#203644;color:#e2eff2;border-color:#476274;
+}
+html[data-theme="dark"] :where(.public-site,.auth-page,.console-shell) .theme-toggle:hover,
+html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {background:#2d4b59;}
+
+/* Django's login/register logo stays present, alongside an unobtrusive toggle. */
+.auth-header {
+  position:relative;z-index:1;margin:34px clamp(24px,5vw,90px);
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+}
+.auth-header .auth-brand {margin:0;display:inline-flex;align-items:center;gap:11px;}
+@media(max-width:520px){.auth-header{margin:22px;}}
+.mfa-theme-control {position:fixed;top:17px;right:20px;z-index:30;}
+
+/* Marketing, pricing, help pages, documentation links and public footer. */
+html[data-theme="dark"] .public-site {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] .public-site .site-header {
+  background:rgba(22,37,51,.97);border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(.site-nav a,.login-link) {color:#c2d3dc;}
+html[data-theme="dark"] .public-site :is(.site-nav a,.login-link):hover {color:#ff9169;}
+html[data-theme="dark"] .public-site :is(.hero,.page-hero,.contact-hero) {
+  background:radial-gradient(circle at 85% 40%,rgba(124,80,62,.21),transparent 45%),
+    linear-gradient(120deg,#152d36,#152431 65%,#242631);
+  border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(.steps-section,.product-intro) {
+  background:#132230;border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(
+  .delivery-preview,.feature,.contact-panel,.contact-topic,.contact-hero-aside,
+  .contact-form-column .contact-panel,.explainer-cards article,.intro-cards article,
+  .explainer-flow>div,.explainer-list li,.explainer-table-wrap,.explainer-faq details,
+  .explainer-jump a,.price-card,.pricing-card
+) {background:#1a2c3a;border-color:#354958;color:#d0e0e5;}
+html[data-theme="dark"] .public-site :is(
+  .featured-price,.contact-detail-card,.explainer-flow>div.flow-focus,
+  .explainer-note
+) {background:#203645;border-color:#415a62;color:#d0e0e5;}
+html[data-theme="dark"] .public-site :is(
+  .hero-copy>p,.contact-hero p,.page-copy p,.contact-topic p,
+  .explainer-section p,.footer-inner p,.preview-kicker,.preview-live
+) {color:#afc6ce;}
+html[data-theme="dark"] .public-site :is(.hero-points,.auth-points,.contact-topic a) {color:#78d0bc;}
+html[data-theme="dark"] .public-site .button-dark {
+  background:#304b5e;color:#f2f7f8;border-color:#526675;
+}
+html[data-theme="dark"] .public-site .button-outline,
+html[data-theme="dark"] .public-site .explainer-jump a {
+  background:#1e3645;color:#e3eef1;border-color:#537081;
+}
+html[data-theme="dark"] .public-site .contact-form :is(input,select,textarea),
+html[data-theme="dark"] .public-site .contact-form :is(input,select,textarea):focus {
+  background:#142634;color:#eaf5f7;border-color:#547080;
+}
+html[data-theme="dark"] .public-site .event-icon,
+html[data-theme="dark"] .public-site .contact-topic-icon {background:#273e49;border-color:#466274;color:#85d6c3;}
+html[data-theme="dark"] .public-site .explainer-table th {background:#25434a;color:#e8f4ef;}
+html[data-theme="dark"] .public-site .explainer-section code {background:#273d48;color:#a6e2d0;}
+
+/* Email/passwordless sign-in, sign-up and recovery screens. */
+html[data-theme="dark"] .auth-page {
+  background:radial-gradient(circle at 10% 30%,rgba(174,105,73,.19),transparent 38%),
+    linear-gradient(120deg,#182a33,#111e2b);
+}
+html[data-theme="dark"] .auth-page .auth-card {
+  background:#1c2d3d;color:#e1edf2;border-color:#3d5664;
+  box-shadow:0 25px 75px rgba(0,0,0,.21);
+}
+html[data-theme="dark"] .auth-page .auth-mark {background:#304455;color:#f0f5f7;}
+html[data-theme="dark"] .auth-page :is(.auth-intro p,.subtext,.auth-switch,.auth-divider) {color:#acc1ca;}
+html[data-theme="dark"] .auth-page :is(.auth-points,.auth-switch a,.back-link) {color:#79d2bd;}
+html[data-theme="dark"] .auth-page .auth-card .field input {
+  background:#132534;color:#f0f8f8;border-color:#587080;
+}
+html[data-theme="dark"] .auth-page .auth-card .oauth-button {
+  background:#1b303e;color:#e6f2f3;border-color:#5a7484;
+}
+html[data-theme="dark"] .auth-page .auth-card .oauth-button:hover {background:#2a4250;}
+html[data-theme="dark"] .auth-page .primary-action {background:#304b5e;color:#f3f7f8;}
+html[data-theme="dark"] .panel {
+  background:#1b2e3d;color:#e5f1f3;border-color:#3d5664;
+}
+
+/* Authenticated workspace: retain the original sidebar and card geometry. */
+html[data-theme="dark"] .console-shell {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] .console-shell .console-topbar {
+  background:#172938;border-color:#354958;
+}
+html[data-theme="dark"] .console-shell .topbar-links :is(a,button) {color:#bfd5dc;}
+html[data-theme="dark"] .console-shell :is(
+  .console-hero,.setup-step,.stats-row>div,.event-detail-card,
+  .card-form,.empty-code,.pill,.event-facts div,.secret-panel
+) {background:#1e3341;border-color:#3b5665;color:#dae9ee;}
+html[data-theme="dark"] .console-shell :is(
+  .content-card,.integration-card,.panel
+) {background:#192d3a;border-color:#3b5361;color:#dbe9ef;}
+html[data-theme="dark"] .console-shell :is(.field input,.card-form input,.hero-side select),
+html[data-theme="dark"] .console-shell :is(input,textarea,select) {
+  background:#122534;border-color:#4b6573;color:#ebf4f5;
+}
+html[data-theme="dark"] .console-shell :is(.copy-btn,.copy-code,.revoke-form button) {
+  background:#294353;border-color:#526b7d;color:#bce6da;
+}
+html[data-theme="dark"] .console-shell .activity-row:hover {background:#213b4a;}
+html[data-theme="dark"] .console-shell .console-footer {border-color:#354958;}
+@media(prefers-reduced-motion:reduce){
+  :where(.public-site,.auth-page,.console-shell) .theme-toggle {transition:none;}
+}
+
