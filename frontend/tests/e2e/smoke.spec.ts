@@ -249,7 +249,7 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
       expect(box, route + " should have a visible form card").not.toBeNull();
       // Main's passwordless.html includes the visible logo above the form.
       // Do not enforce the old artificial top edge from the hidden-logo layout.
-      const brand = page.locator(".auth-page > .auth-brand");
+      const brand = page.locator(".auth-page .auth-header > .auth-brand");
       await expect(brand).toBeVisible();
       await expect(brand).toHaveCSS("display", "inline-flex");
       await expect(brand).toHaveAttribute("href", "/");
