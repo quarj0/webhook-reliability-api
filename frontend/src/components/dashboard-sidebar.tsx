@@ -25,10 +25,10 @@ export function DashboardSidebar({ email, workspaceName, projects = [] }: Props)
   // Django's production sidebar uses real project anchors and only exposes
   // privileged account actions to the corresponding membership role.
   const items: NavItem[] = [
-    { label: "Overview", icon: "⌂", href: "/dashboard", active: pathname === "/dashboard" },
+    { label: "Overview", icon: "⌂", href: projectPath || "/dashboard", active: pathname === "/dashboard" || Boolean(projectPath && pathname === projectPath) },
     ...(projectBase ? [
       { label: "Destinations", icon: "↗", href: projectBase + "/destinations" },
-      { label: "API keys", icon: "⌘", href: projectBase + "#keys", active: pathname === projectBase },
+      { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
       { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
       { label: "Integration", icon: "{ }", href: "/docs#send-events" },
       { label: "Activity", icon: "◴", href: projectBase + "/events" },
