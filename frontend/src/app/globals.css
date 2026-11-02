@@ -316,3 +316,38 @@ html[data-theme="dark"] .public-site .button-light {background:#f4f8f7;color:#17
 html[data-theme="dark"] .console-shell :is(.primary-action,.action-button,.btn) {
   background:#304b5e;color:#f1f8f8;border-color:#536b7d;
 }
+
+
+/* Django main workspace-pages.css is the reference for all account subpages.
+   Preserve the original card scale even where Next.js uses .panel wrappers. */
+.console-shell .workspace-main .panel {
+  background:var(--surface);border:1px solid var(--line);border-radius:15px;
+  box-shadow:var(--shadow);color:var(--ink);
+}
+.console-shell .workspace-main .panel h2 {
+  font-family:'Space Grotesk',system-ui,sans-serif;letter-spacing:-.045em;
+}
+.console-shell .workspace-main .grid-cards {
+  grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px;
+}
+.console-shell .workspace-main .field:focus-visible {
+  outline:3px solid var(--coral);outline-offset:2px;
+}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-card,.workspace-plan,.panel,.workspace-empty
+) {background:#192d3a;border-color:#3b5361;color:#dbe9ef;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-heading p,.workspace-card p,.workspace-muted
+) {color:#a7bfcb;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-note,.workspace-secret
+) {background:#213e45;color:#c2e6dc;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-field input,.workspace-field select,.workspace-table select
+) {background:#142938;color:#e8f2f5;border-color:#4d6a7b;}
+html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
+  background:#21443d;color:#a6e6d2;
+}
+@media(max-width:650px) {
+  .console-shell .workspace-main .grid-cards {grid-template-columns:1fr;}
+}
