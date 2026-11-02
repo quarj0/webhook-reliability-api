@@ -121,6 +121,12 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
   await search.fill("/api/v1/events/");
   await expect(page.locator("[data-endpoint-card]:visible").first()).toBeVisible();
   await search.clear();
+  const firstEndpoint = page.locator("[data-endpoint-card]").first();
+  await firstEndpoint.locator("summary").click();
+  await firstEndpoint.getByRole("button", { name: "JavaScript" }).click();
+  await expect(firstEndpoint.locator('[data-snippet="javascript"]')).toBeVisible();
+  await firstEndpoint.getByRole("button", { name: "Python" }).click();
+  await expect(firstEndpoint.locator('[data-snippet="python"]')).toBeVisible();
 
   if (testInfo.project.name.includes("mobile")) {
     const menu = page.getByRole("button", { name: "Toggle navigation" });
