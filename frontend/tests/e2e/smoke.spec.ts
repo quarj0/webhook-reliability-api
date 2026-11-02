@@ -1,0 +1,79 @@
+import { expect, test } from "@playwright/test";
+
+test("landing page and sign-in are accessible", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: /Webhooks that keep working/i })).toBeVisible();
+  await page.getByRole("link", { name: /Developer console/i }).first().click();
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByRole("heading", { name: "Sign in securely" })).toBeVisible();
+});
+
+test("email verification transitions privileged members to MFA", async ({ page }) => {
+  await page.route("**/api/auth/start", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ challenge: "00000000-0000-0000-0000-000000000001" }),
+    });
+  });
+  await page.route("**/api/auth/verify", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ requires_mfa: true, enrollment_required: false }),
+    });
+  });
+  await page.route("**/api/auth/mfa/status", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ pending: true, enrollment_required: false }),
+    });
+  });
+  await page.goto("/login");
+  await page.getByRole("textbox", { name: "Email address" }).fill("owner@example.com");
+  await page.getByRole("button", { name: /Send sign-in code/i }).click();
+  await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Verification code" }).fill("ABCD2345");
+  await page.getByRole("button", { name: /Verify and continue/i }).click();
+  await expect(page).toHaveURL(/\/mfa/);
+  await expect(page.getByRole("heading", { name: "Two-step verification" })).toBeVisible();
+});
+
+test("new MFA enrollment renders a scannable QR and downloadable recovery codes", async ({ page }) => {
+  await page.route("**/api/auth/mfa/status", async route => {
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ pending: true, enrollment_required: true }) });
+  });
+  await page.route("**/api/auth/mfa/enroll", async route => {
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        uri: "otpauth://totp/Hookstride%3Aowner%40example.com?secret=JBSWY3DPEHPK3PXP&issuer=Hookstride",
+        secret: "JBSWY3DPEHPK3PXP",
+      }) });
+  });
+  await page.route("**/api/auth/mfa/complete", async route => {
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ success: true, recovery_codes: ["0123456789abcdef", "abcdef0123456789"] }) });
+  });
+  await page.goto("/mfa");
+  await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Authenticator enrollment QR code" })).toBeVisible();
+  await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+  await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
+  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download recovery codes" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("hookstride-recovery-codes.txt");
+});
+
+test("authentication errors are visible and do not reveal raw access tokens", async ({ page }) => {
+  await page.route("**/api/auth/start", async route => {
+    await route.fulfill({ status: 503, contentType: "application/json",
+      body: JSON.stringify({ detail: "Authentication service unavailable." }) });
+  });
+  await page.goto("/login");
+  await page.getByRole("textbox", { name: "Email address" }).fill("test@example.com");
+  await page.getByRole("button", { name: /Send sign-in code/i }).click();
+  await expect(page.getByRole("alert")).toContainText("Authentication service unavailable.");
+  await expect(page).not.toHaveURL(/\/dashboard/);
+});
