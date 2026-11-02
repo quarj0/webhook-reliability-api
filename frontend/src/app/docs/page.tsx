@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
@@ -268,6 +269,7 @@ export default async function DocsPage() {
           </div>
         </section>
         <ReferenceContent embedded/>
+        <DocsFooter/>
       </div>
     </main>
   </DocsShell>;
