@@ -29,7 +29,7 @@ class ManagementTokenIssueView(ControlPlaneAuthenticatedView):
 
     @extend_schema(request=None, responses={201: OpenApiTypes.OBJECT})
     def post(self, request):
-        if not getattr(request.auth, "mfa_verified", False):
+        if getattr(request.auth, "mfa_verified_at", None) is None or not has_mfa(request.user):
             raise PermissionDenied("Complete MFA before generating a management token.")
         token, raw_token = _issue_control_token(
             request.user, name="Management API access", mfa_verified=True,
