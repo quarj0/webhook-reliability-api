@@ -200,7 +200,8 @@ test("Django parity: passwordless screen reproduces content and registration flo
   await page.getByRole("link", { name: /Create a workspace/i }).click();
   await expect(page).toHaveURL(/\/login\?signup=1/);
   await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Workspace name (optional)" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Workspace name" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Workspace name" })).toHaveAttribute("required", "");
 });
 
 test("Django parity: full documentation and original quickstart appear on one page", async ({ page }) => {
@@ -212,4 +213,25 @@ test("Django parity: full documentation and original quickstart appear on one pa
   await expect(page.locator("#reference [data-endpoint-card]").first()).toBeAttached();
   await expect(page.getByRole("searchbox", { name: "Search API endpoints" })).toBeVisible();
   await expect(page.locator(".docs-app .sidebar")).toHaveCSS("background-color", "rgb(23, 37, 50)");
+});
+
+
+test("Django parity: Google OAuth is available on both registration and login", async ({ page }) => {
+  for (const url of ["/login", "/login?signup=1"]) {
+    await page.goto(url);
+    const google = page.getByRole("link", { name: "Continue with Google" });
+    await expect(google).toBeVisible();
+    await expect(google).toHaveAttribute("href", "/api/auth/google/start");
+    await expect(page.locator(".auth-card .auth-divider")).toContainText("or");
+  }
+});
+
+test("Django parity: integration snippets use the original dark code containers", async ({ page }) => {
+  await page.goto("/docs#send-events");
+  const pre = page.locator("#send-events pre.guide-code").first();
+  await expect(pre).toBeVisible();
+  await expect(pre).toHaveCSS("background-color", "rgb(16, 29, 42)");
+  await expect(pre).toHaveCSS("overflow-x", "auto");
+  await expect(pre.locator("code")).toContainText("curl -X POST");
+  await expect(page.getByRole("button", { name: "Copy receiver cURL example" })).toBeVisible();
 });
