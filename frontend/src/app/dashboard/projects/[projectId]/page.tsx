@@ -3,9 +3,11 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, CheckCircle2 } from "lucide-react";
 
 import { KeyManager } from "@/components/key-manager";
+import { DestinationManager } from "@/components/destination-manager";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
-import type { ApiKey, DeliveryEvent, PageResult, Project, Usage } from "@/lib/types";
+import type { ApiKey, DeliveryEvent, Destination, PageResult, Project, Usage } from "@/lib/types";
 
 export default async function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = await params;
@@ -30,10 +32,27 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
   ]);
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
-  const activityResponse = await djangoFetch(root + "events/?page=1", {}, token).catch(() => null);
+  const [activityResponse, destinationResponse, apiOrigin] = await Promise.all([
+    djangoFetch(root + "events/?page=1", {}, token).catch(() => null),
+    djangoFetch(root + "destinations/", {}, token).catch(() => null),
+    docsApiBaseUrl(),
+  ]);
   const activity: DeliveryEvent[] = activityResponse?.ok
     ? ((await activityResponse.json()) as PageResult<DeliveryEvent>).results.slice(0, 6)
     : [];
+  const destinations: Destination[] = destinationResponse?.ok
+    ? ((await destinationResponse.json()) as PageResult<Destination>).results
+    : [];
+  const canManageDestinations = ["owner", "admin", "developer"].includes(project.role ?? "");
+  const sampleDestination = destinations.find(item => item.is_active);
+  const integrationCode = sampleDestination ? [
+    "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
+    '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    '  -H "Idempotency-Key: booking-BK-1042-confirmed" \\',
+    '  -d \'{"endpoint":"' + sampleDestination.id +
+      '","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}\'',
+  ].join("\n") : "";
   const current = usage.current;
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
@@ -68,6 +87,30 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
       <a className="setup-step" href="#keys"><span className="step-index">02</span><span className="step-state">API access</span><h3>Get your API key</h3><p>Your application uses this key to send events.</p><span className="step-link">Manage keys ↗</span></a>
       <Link className="setup-step" href="/docs"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See example ↗</span></Link>
     </div></section>
+    <section id="destinations" className="setup-section">
+      <div className="section-line">
+        <div><span className="kicker">STEP 01</span><h2>Webhook destinations</h2>
+          <p className="muted">Your application&apos;s receiving URLs.</p></div>
+        <Link className="step-link" href={"/dashboard/projects/"+projectId+"/destinations"}>Delivery settings ↗</Link>
+      </div>
+      {destinationResponse?.ok
+        ? <DestinationManager projectId={projectId} initial={destinations} canManage={canManageDestinations}/>
+        : <p className="error" role="alert">Destinations could not be loaded. <Link href={"/dashboard/projects/"+projectId+"/destinations"}>Try again →</Link></p>}
+    </section>
+    <section className="integration-card" id="integration">
+      <div className="integration-head">
+        <div><span className="kicker">STEP 03</span><h2>Send your first event</h2>
+          <p>Try a booking confirmation (<code>booking.confirmed</code>), then adapt the event type and payload to your application. Hookstride delivers the event; your receiver runs the business logic.</p>
+        </div>
+      </div>
+      {integrationCode
+        ? <><div className="example-window"><div className="code-topline">
+            <span><i/><i/><i/> TERMINAL / CURL</span>
+            <button type="button" className="copy-code" data-hs-copy="integration-code">Copy code</button>
+          </div><pre id="integration-code"><code>{integrationCode}</code></pre></div>
+          <p className="code-caption">Set <code>HOOKSTRIDE_API_KEY</code> in your backend environment. The destination ID is already included.</p></>
+        : <div className="empty-code">Add an active destination and your example request will appear here.</div>}
+    </section>
     <section className="stats-row" aria-label="Delivery usage">
       <div><span>EVENTS THIS MONTH</span><strong>{total.toLocaleString()}</strong></div>
       <div><span>DELIVERED</span><strong>{delivered.toLocaleString()}</strong></div>
