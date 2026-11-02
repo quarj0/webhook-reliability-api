@@ -57,8 +57,21 @@ export function cookieOptions(expiresAt?: string) {
 }
 
 export function validRequestOrigin(request: Request): boolean {
-  const value = request.headers.get("origin");
-  return !value || value === new URL(request.url).origin;
+  // Behind Next.js dev servers and reverse proxies, request.url may carry an
+  // internal hostname. Compare the browser's Origin to the actual Host header.
+  // Only browser-initiated same-origin mutations are supported by these routes.
+  const origin = request.headers.get("origin");
+  const host = request.headers.get("host");
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    const validScheme = parsed.protocol === "https:" ||
+      (process.env.NODE_ENV !== "production" && parsed.protocol === "http:");
+    return validScheme && origin === parsed.origin &&
+      parsed.host.toLowerCase() === host.toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 export type MFAProof = { challenge: string; enrollmentRequired: boolean };
