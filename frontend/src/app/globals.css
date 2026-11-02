@@ -2,6 +2,7 @@
 @import "tailwindcss";
 @import "../styles/legacy-site.css";
 @import "../styles/legacy-console.css";
+@import "../styles/legacy-docs.css";
 
 /* Bridge existing React controls to the production Django visual system. */
 :root { color-scheme: light; --bg: #f6f8f7; --surface: #fff; --edge: #e0e9e8; --text: #172532; --accent: #198579; }
