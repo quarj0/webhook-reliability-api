@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
 
 import type { Destination } from "@/lib/types";
 
@@ -89,7 +90,7 @@ export function DestinationManager({ projectId, initial, canManage }: {
           <td><span className="font-semibold">{item.name}</span><br/><code className="muted text-xs">{item.id}</code></td>
           <td className="max-w-xs break-all text-sm">{item.url}</td>
           <td><span className={item.is_active ? "text-emerald-300" : "text-amber-300"}>{item.is_active ? "Active" : "Paused"}</span></td>
-          {canManage && <td className="whitespace-nowrap"><button className="mr-4 text-sm underline" disabled={busy} onClick={()=>void toggle(item)}>{item.is_active ? "Pause" : "Resume"}</button><button className="text-sm underline" disabled={busy} onClick={()=>void rotate(item)}>Rotate secret</button></td>}
+          {canManage && <td className="whitespace-nowrap"><button className="mr-4 text-sm underline" disabled={busy} onClick={()=>void toggle(item)}>{item.is_active ? "Pause" : "Resume"}</button><button className="text-sm underline" disabled={busy} onClick={()=>void rotate(item)}>Rotate secret</button> <Link className="ml-3 text-sm underline" href={"/dashboard/projects/"+projectId+"/destinations/"+item.id+"/delivery"}>Delivery settings</Link></td>}
         </tr>)}
         {items.length === 0 && <tr><td colSpan={canManage ? 4 : 3} className="muted">No destinations yet.</td></tr>}
       </tbody></table>

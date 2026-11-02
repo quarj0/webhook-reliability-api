@@ -6,6 +6,7 @@ import { sessionToken, validRequestOrigin } from "@/lib/session";
 const uuid = "[a-f0-9-]{36}";
 const allowed = [
   /^projects\/$/,
+  new RegExp("^projects/" + uuid + "/destinations/" + uuid + "/delivery/$", "i"),
   new RegExp("^workspaces/" + uuid + "/team/$", "i"),
   new RegExp("^workspaces/" + uuid + "/members/" + uuid + "/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
