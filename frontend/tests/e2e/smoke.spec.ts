@@ -257,3 +257,19 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
     }
   }
 });
+
+
+test("Cloudflare/Vinext CSS fallback serves original Django styles as a real stylesheet", async ({ page, request }) => {
+  const result = await request.get("/styles/hookstride-django.css");
+  expect(result.status()).toBe(200);
+  expect(result.headers()["content-type"]).toContain("text/css");
+  const stylesheet = await result.text();
+  expect(stylesheet).toContain(".site-header");
+  expect(stylesheet).toContain(".auth-layout");
+  expect(stylesheet).toContain(".guide-code");
+  await page.goto("/");
+  await expect(page.locator('link[rel="stylesheet"][href="/styles/hookstride-django.css"]')).toHaveCount(1);
+  await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
+  await expect(page.locator(".site-header")).toHaveCSS("position", "sticky");
+  await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+});
