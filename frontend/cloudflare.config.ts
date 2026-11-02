@@ -10,7 +10,8 @@ export default defineConfig({
   worker: defineWorker({
     name: betaWorkerName,
     entrypoint: "vinext/server/fetch-handler",
-    compatibilityDate: "2026-11-02",
+    // Match the tested Marketlift dev runtime; current pinned workerd supports dates through 2026-10-26.
+    compatibilityDate: "2026-10-23",
     compatibilityFlags: ["nodejs_compat"],
     assets: {
       htmlHandling: "none",
