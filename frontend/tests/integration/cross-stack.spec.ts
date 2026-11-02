@@ -78,7 +78,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Incoming webhooks" }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("button", { name: "Create incoming source" }).click();
-  await expect(page.getByText("CI inbound")).toBeVisible();
+  await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing" }).click();
