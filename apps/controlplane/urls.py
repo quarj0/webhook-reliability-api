@@ -22,6 +22,7 @@ from apps.ingress.control_api import (
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
+from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -47,6 +48,7 @@ urlpatterns = [
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
     path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
+    path("auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
     path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
