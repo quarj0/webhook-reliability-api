@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
@@ -25,7 +25,7 @@ function codeFor(secret: string): string {
 }
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
-  const email = "integration.owner@example.test";
+  const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
   const start = page.waitForResponse(response => response.url().includes("/api/auth/start"));
