@@ -53,13 +53,13 @@ export async function ReferenceContent({ embedded = false }: { embedded?: boolea
                     <button type="button" className="snippet-tab" data-snippet-tab="javascript" aria-pressed="false">JavaScript</button>
                     <button type="button" className="snippet-tab" data-snippet-tab="python" aria-pressed="false">Python</button></div>
                   <button type="button" data-copy-snippet="true" className="mini-copy">Copy</button></div>
-                  <pre className="json-preview" data-snippet="curl"><code id={endpointId(endpoint.method,endpoint.path)+"-curl"}>{[
+                  <pre className="snippet-preview" data-snippet="curl"><code id={endpointId(endpoint.method,endpoint.path)+"-curl"}>{[
                     "curl -X "+endpoint.method+" '"+baseUrl+endpoint.path+"'",
                     endpoint.auth==="none"?"":'  -H "Authorization: Bearer $'+(endpoint.auth==="project"?"HOOKSTRIDE_API_KEY":"HOOKSTRIDE_CONTROL_TOKEN")+'"',
                     endpoint.body===null?"":'  -H "Content-Type: application/json"',
                     endpoint.body===null?"":"  -d '"+JSON.stringify(endpoint.body)+"'",
                   ].filter(Boolean).join(" \\\n")}</code></pre>
-                  <pre className="json-preview" data-snippet="javascript" hidden><code>{[
+                  <pre className="snippet-preview" data-snippet="javascript" hidden><code>{[
                     'const response = await fetch("'+baseUrl+endpoint.path+'", {',
                     '  method: "'+endpoint.method+'",',
                     '  headers: '+JSON.stringify(endpoint.auth==="none"?{}:{
@@ -70,7 +70,7 @@ export async function ReferenceContent({ embedded = false }: { embedded?: boolea
                     '});',
                     'if (!response.ok) throw new Error("Request failed: "+response.status);',
                   ].join("\n")}</code></pre>
-                  <pre className="json-preview" data-snippet="python" hidden><code>{[
+                  <pre className="snippet-preview" data-snippet="python" hidden><code>{[
                     'import json',
                     'import requests',
                     '',
