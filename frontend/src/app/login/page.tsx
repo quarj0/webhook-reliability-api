@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
@@ -52,30 +52,30 @@ export default function LoginPage() {
     finally { setBusy(false); }
   }
 
-  return <main className="hs-auth-page">
-    <Link href="/" className="hs-auth-brand"><span className="hs-console-mark">W<span>.</span></span> Hookstride.</Link>
-    <div className="hs-auth-layout">
-      <section className="hs-auth-intro">
-        <span className="hs-auth-eyebrow">SECURE WORKSPACE ACCESS</span>
-        <h1>Secure your<br/><em>workspace.</em></h1>
-        <p>Protect signing secrets, billing and membership with a second factor.</p>
-        <div className="hs-auth-points"><span>✓ Passwordless sign-in</span><span>✓ Authenticator security</span><span>✓ Recovery codes</span></div>
-      </section>
-      <section className="hs-auth-card" aria-label="Sign in">
-        <span className="hs-auth-eyebrow">ACCOUNT VERIFICATION</span>
+
+  return <div className="auth-page">
+    <Link href="/" className="auth-brand"><span className="auth-mark">W<span>.</span></span> HOOKSTRIDE</Link>
+    <main className="auth-layout">
+      <div className="auth-intro">
+        <span className="eyebrow">RELIABLE EVENT INFRASTRUCTURE</span>
+        <h1>Ship the event.<br/><em>We&apos;ll deliver it.</em></h1>
+        <p>Signed webhooks, retries and delivery intelligence—without guesswork. Secure access to your workspace starts here.</p>
+        <div className="auth-points"><span>✓ Verified sign-in</span><span>✓ One-time email codes</span><span>✓ Authenticator protection</span></div>
+      </div>
+      <section className="auth-card">
+        <span className="eyebrow">ACCOUNT ACCESS</span>
         <h2>{step === "email" ? "Sign in to your workspace" : "Verify your email"}</h2>
-        <p className="hs-auth-subtext">{step === "email" ? "Enter your email and we will send a one-time code." : "Enter the eight-character code sent to " + email + "."}</p>
-        <form className="hs-auth-form" onSubmit={submit}>
-          {step === "email" ? <label>Email address<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" /></label>
-            : <label>Verification code<input required minLength={8} maxLength={8} autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="XXXXXXXX" /></label>}
-          {error && <div role="alert" className="hs-auth-error">{error}</div>}
-          {requiresMfa && <a className="hs-auth-fallback" href={legacyUrl}>Complete secure MFA in Django dashboard <ArrowRight size={14}/></a>}
-          <button className="hs-auth-submit" disabled={busy} type="submit">{busy ? "Working..." : step === "email" ? "Send verification code" : "Verify and continue"} <ArrowRight size={17}/></button>
+        <p className="subtext">{step === "email" ? "We'll email a one-time sign-in code. No password required." : "Enter the eight-character code sent to " + email + "."}</p>
+        <form onSubmit={submit}>
+          {step === "email" ? <label className="auth-field"><span>Email address</span><input className="auth-input" required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
+            : <label className="auth-field"><span>Verification code</span><input className="auth-input" required minLength={8} maxLength={8} autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="XXXXXXXX"/></label>}
+          {error && <div role="alert" className="error mt-4">{error}</div>}
+          {requiresMfa && <a className="btn secondary mt-4" href={legacyUrl}>Complete secure MFA <ArrowRight size={14}/></a>}
+          <button className="primary-action auth-submit" disabled={busy} type="submit">{busy ? "Working..." : step === "email" ? "Send sign-in code" : "Verify and continue"}<span aria-hidden="true">→</span></button>
         </form>
-        {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="hs-auth-back">Use a different email</button>}
-        <p className="hs-auth-note"><ShieldCheck size={15}/> Owners and admins must complete MFA before accessing the dashboard.</p>
-        <Link href="/" className="hs-auth-return"><ArrowLeft size={14}/> Back to Hookstride</Link>
+        {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="auth-switch">Use a different email</button>}
+        <Link href="/" className="back-link">← Back to Hookstride</Link>
       </section>
-    </div>
-  </main>;
+    </main>
+  </div>;
 }
