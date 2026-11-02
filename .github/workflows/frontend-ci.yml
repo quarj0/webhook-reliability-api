@@ -32,6 +32,8 @@ jobs:
         run: pnpm run typecheck
       - name: Build
         run: pnpm run build
+      - name: Build Cloudflare Vinext Worker
+        run: pnpm run build:vinext
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke tests (desktop and mobile)
