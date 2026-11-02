@@ -1,3 +1,4 @@
+import { DocsShell } from "@/components/docs-shell";
 import type { Metadata } from "next";
 import Link from "next/link";
 
@@ -22,12 +23,7 @@ const sections = [
 ];
 
 export default function DocsPage() {
-  return <div className="min-h-screen">
-    <header className="wrap flex flex-wrap items-center gap-5 py-7">
-      <Link href="/" className="brand mr-auto">HOOKSTRIDE<span>.</span></Link>
-      <Link href="/how-it-works" className="text-sm">How it works</Link>
-      <Link href="/dashboard" className="btn secondary">Dashboard</Link>
-    </header>
+  return <DocsShell>
     <main className="wrap pb-24">
       <p className="mb-4 mt-12 text-sm font-semibold uppercase tracking-widest text-emerald-300">
         Developer documentation · v1</p>
@@ -99,6 +95,5 @@ export default function DocsPage() {
         <Link href="/docs/reference" className="btn secondary">Complete API reference</Link>
         <Link href="/dashboard" className="btn">Open dashboard</Link>
         <Link href="/support" className="btn secondary">Get support</Link></div>
-    </main>
-  </div>;
+    </main></DocsShell>;
 }
