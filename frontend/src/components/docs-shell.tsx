@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import catalog from "@/data/api-catalog.json";
@@ -22,6 +22,28 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
   const root = useRef<HTMLDivElement>(null);
   const pathname = usePathname();
   const prefix = reference ? "/docs" : "";
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("webhook-docs-theme");
+      if (saved === "dark" || saved === "light") root.current?.setAttribute("data-theme", saved);
+    } catch { /* storage disabled */ }
+  }, []);
+
+  async function copyFromPage(event: React.MouseEvent<HTMLDivElement>) {
+    const clicked = event.target as HTMLElement;
+    const button = clicked.closest<HTMLButtonElement>("[data-copy-target]");
+    if (!button) return;
+    const source = document.getElementById(button.dataset.copyTarget || "");
+    if (!source) return;
+    const original = button.textContent;
+    try {
+      await navigator.clipboard.writeText(source.textContent?.trim() || "");
+      button.textContent = "Copied!";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    window.setTimeout(() => { button.textContent = original; }, 1500);
+  }
   function toggleTheme() {
     const element = root.current;
     if (!element) return;
@@ -29,7 +51,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     element.setAttribute("data-theme", next);
     try { localStorage.setItem("webhook-docs-theme", next); } catch { /* storage may be unavailable */ }
   }
-  return <div className="docs-app app-shell" ref={root} data-theme="light">
+  return <div className="docs-app app-shell" ref={root} data-theme="light" onClickCapture={copyFromPage}>
     <a className="skip-link" href="#main">Skip to main content</a>
     <aside className={"sidebar" + (open ? " is-open" : "")} id="docs-navigation" aria-label="Documentation navigation">
       <Link href="/docs" className="brand" aria-label="Hookstride documentation" onClick={()=>setOpen(false)}>
