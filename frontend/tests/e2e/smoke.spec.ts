@@ -421,7 +421,7 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     await expect(element, selector + " should be visible").toBeVisible();
     return element.evaluate(node => {
       const channels = (value: string): number[] => {
-        const match = value.match(/^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)/);
+        const match = value.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/);
         if (!match) throw new Error("Cannot parse browser color: " + value);
         return match.slice(1,4).map(Number);
       };
@@ -435,7 +435,7 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
       let parent: Element | null = node;
       while (parent && !background) {
         const color = getComputedStyle(parent).backgroundColor;
-        if (!/^(?:transparent|rgba\\([^)]*,\\s*0\\))$/.test(color)) {
+        if (!/^(?:transparent|rgba\([^)]*,\s*0\))$/.test(color)) {
           background = channels(color);
         }
         parent = parent.parentElement;
