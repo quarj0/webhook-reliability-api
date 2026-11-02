@@ -1,0 +1,48 @@
+"""Local CI integration server: disposable database, no external email or webhooks.
+
+Never use this server to handle real traffic or production credentials.
+"""
+
+import json
+import os
+import re
+from pathlib import Path
+
+import django
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+if os.getenv("DJANGO_DEBUG") != "1" or os.getenv("HOOKSTRIDE_E2E_MODE") != "1":
+    raise RuntimeError("Test server requires explicit debug-only CI environment.")
+django.setup()
+
+from django.core.exceptions import ValidationError  # noqa: E402
+
+from apps.security import passwordless  # noqa: E402
+from apps.webhooks import serializers as webhook_serializers  # noqa: E402
+
+
+def capture_test_code(email, subject, body):
+    if not email.endswith("@example.test"):
+        raise RuntimeError("CI integration server accepts only example.test mailboxes.")
+    match = re.search(r"code is ([A-Z2-9]{8})", body)
+    if match is None:
+        raise RuntimeError("Missing test verification code.")
+    target = Path(os.environ["HOOKSTRIDE_E2E_CODE_FILE"])
+    target.write_text(json.dumps({"email": email, "code": match.group(1)}))
+    target.chmod(0o600)
+
+
+def test_receiver_only(url):
+    if url != "https://receiver.example.test/webhook":
+        raise ValidationError("Only the example.test fixture receiver is allowed.")
+
+
+passwordless._mail = capture_test_code
+webhook_serializers.validate_public_webhook_url = test_receiver_only
+
+if __name__ == "__main__":
+    from django.core.management import execute_from_command_line
+
+    execute_from_command_line(
+        ["manage.py", "runserver", "127.0.0.1:8765", "--noreload"]
+    )

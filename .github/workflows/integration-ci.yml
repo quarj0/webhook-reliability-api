@@ -1,0 +1,60 @@
+name: Django and Next.js integration
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'config/**'
+      - 'frontend/**'
+      - 'tests/e2e_devserver.py'
+      - '.github/workflows/integration-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  cross-stack:
+    runs-on: ubuntu-latest
+    env:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
+      DJANGO_ALLOWED_HOSTS: "127.0.0.1,localhost"
+      HOOKSTRIDE_E2E_MODE: "1"
+      HOOKSTRIDE_E2E_CODE_FILE: "/tmp/hookstride-ci-code.json"
+      WEBHOOK_INGRESS_ENABLED: "1"
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Create disposable SQLite schema
+        run: uv run python manage.py migrate --noinput
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked frontend dependencies
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start local Django integration server
+        run: |
+          set -euo pipefail
+          uv run python tests/e2e_devserver.py > /tmp/hookstride-ci-backend.log 2>&1 &
+          for attempt in $(seq 1 45); do
+            if curl --silent --fail http://127.0.0.1:8765/health/ >/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/hookstride-ci-backend.log
+          exit 1
+      - name: Cross-stack Chromium test
+        working-directory: frontend
+        run: npm run e2e:integration

@@ -1,0 +1,88 @@
+import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
+
+import { expect, test } from "@playwright/test";
+
+function codeFor(secret: string): string {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  const bytes: number[] = [];
+  let buffer = 0;
+  let bits = 0;
+  for (const character of secret.replace(/=+$/, "").toUpperCase()) {
+    buffer = (buffer << 5) | alphabet.indexOf(character);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buffer >>> bits) & 0xff);
+    }
+  }
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
+  const hash = createHmac("sha1", Buffer.from(bytes)).update(counter).digest();
+  const offset = hash[hash.length - 1] & 0x0f;
+  const value = (hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000;
+  return value.toString().padStart(6, "0");
+}
+
+test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
+  const email = "integration.owner@example.test";
+  await page.goto("/login");
+  await page.getByRole("textbox", { name: "Email address" }).fill(email);
+  await page.getByRole("button", { name: /Send sign-in code/i }).click();
+  await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+
+  const path = process.env.HOOKSTRIDE_E2E_CODE_FILE;
+  if (!path) throw new Error("HOOKSTRIDE_E2E_CODE_FILE is required in CI");
+  let verification = "";
+  await expect.poll(async () => {
+    try {
+      const message = JSON.parse(await readFile(path, "utf8")) as {
+        email: string; code: string;
+      };
+      if (message.email === email) verification = message.code;
+    } catch { /* The backend email capture has not written its first code yet. */ }
+    return verification.length;
+  }, { timeout: 15_000 }).toBe(8);
+  await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
+  await page.getByRole("button", { name: /Verify and continue/i }).click();
+  await expect(page).toHaveURL(/\/mfa/);
+  await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
+
+  const key = page.locator("code");
+  await expect(key).toBeVisible();
+  const secret = (await key.innerText()).trim();
+  await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
+  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  await page.getByRole("button", { name: "I have saved these" }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+
+  await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
+  await page.getByRole("button", { name: "Create project" }).click();
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
+  await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Destinations" }).click();
+  await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
+  await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
+    "https://receiver.example.test/webhook",
+  );
+  await page.getByRole("button", { name: "Add destination" }).click();
+  await expect(page.getByText("CI Receiver")).toBeVisible();
+
+  await page.getByRole("link", { name: "Staging" }).click();
+  await page.getByRole("link", { name: "Incoming webhooks" }).click();
+  await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("button", { name: "Create incoming source" }).click();
+  await expect(page.getByText("CI inbound")).toBeVisible();
+
+  await page.getByRole("link", { name: "Staging" }).click();
+  await page.getByRole("link", { name: "Billing" }).click();
+  await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Staging" }).click();
+  await page.getByRole("link", { name: "Team" }).click();
+  await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
+});
