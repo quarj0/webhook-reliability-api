@@ -31,11 +31,7 @@ if not hmac.compare_digest(expected, signature):
     raise ValueError("Invalid signature")`;
 
 function CodeBlock({ id, children }: { id: string; children: string }) {
-  return <div className="hs-doc-code">
-    <div className="hs-doc-code-head"><span>TERMINAL / EXAMPLE</span><button type="button"
-      className="mini-copy" data-copy-target={id}>Copy</button></div>
-    <pre><code id={id}>{children}</code></pre>
-  </div>;
+  return <pre className="guide-code"><code id={id}>{children}</code></pre>;
 }
 function SectionHead({ kicker, title, children }: { kicker: string; title: string; children?: React.ReactNode }) {
   return <div className="section-heading"><div><span className="section-overline">{kicker}</span>
@@ -149,9 +145,9 @@ export default async function DocsPage() {
             <p>Create a destination under <Link className="guide-link" href="/dashboard">Destinations</Link>. Save the returned endpoint UUID and signing secret. Then create an API key under <Link className="guide-link" href="/dashboard">API keys</Link>.</p>
             <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s environment. The endpoint UUID identifies which destination receives this event; it is different from your API key.</p>
           </div>
-          <h3 className="guide-subheading">cURL: create a receiver destination</h3>
+          <h3 className="guide-subheading">cURL: create a receiver destination <button type="button" className="mini-copy" data-copy-target="code-receiver" aria-label="Copy receiver cURL example">Copy</button></h3>
           <CodeBlock id="code-receiver">{receiver.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
-          <h3 className="guide-subheading">cURL: send a booking-confirmed event</h3>
+          <h3 className="guide-subheading">cURL: send a booking-confirmed event <button type="button" className="mini-copy" data-copy-target="code-send" aria-label="Copy booking cURL example">Copy</button></h3>
           <CodeBlock id="code-send">{send.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
           <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
         </section>
@@ -161,7 +157,7 @@ export default async function DocsPage() {
           </SectionHead>
           <div className="info-card"><h3>Signature and delivery headers</h3>
             <p>Read <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>. Compare the HMAC-SHA256 signature in constant time. Reject stale timestamps and deduplicate by event ID.</p>
-            <CodeBlock id="code-signature">{code}</CodeBlock>
+            <h3 className="guide-subheading">Python: verify a delivery signature <button type="button" className="mini-copy" data-copy-target="code-signature" aria-label="Copy Python signature verification example">Copy</button></h3><CodeBlock id="code-signature">{code}</CodeBlock>
           </div>
         </section>
         <section className="doc-section" id="provider-credentials">
