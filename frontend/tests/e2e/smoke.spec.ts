@@ -102,3 +102,32 @@ test("full API reference includes both credential families", async ({ page }) =>
   await expect(page.getByText("/api/v1/events/", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("/control/v1/auth/email/start/", { exact: true })).toBeVisible();
 });
+
+
+test("Django-style documentation retains theme, mobile navigation and endpoint search", async ({ page }, testInfo) => {
+  await page.goto("/docs/reference");
+  const docs = page.locator(".docs-app");
+  await expect(docs).toBeVisible();
+  await expect(page.locator(".sidebar")).toHaveCount(1);
+  const switchTheme = page.getByRole("button", { name: "Switch to dark mode" });
+  await switchTheme.click();
+  await expect(docs).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+
+  const search = page.getByRole("searchbox", { name: "Search API endpoints" });
+  await search.fill("zzz-no-such-endpoint");
+  await expect(page.locator("[data-endpoint-card]:visible")).toHaveCount(0);
+  await expect(page.getByText("No matching endpoints.")).toBeVisible();
+  await search.fill("/api/v1/events/");
+  await expect(page.locator("[data-endpoint-card]:visible").first()).toBeVisible();
+  await search.clear();
+
+  if (testInfo.project.name.includes("mobile")) {
+    const menu = page.getByRole("button", { name: "Toggle navigation" });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.locator(".docs-app")).toHaveClass(/nav-open/);
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+  }
+});
