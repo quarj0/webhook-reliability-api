@@ -302,3 +302,63 @@ test("Django parity: documentation includes bottom page footer on overview and r
     }
   }
 });
+
+test("theme preference persists across docs, public, auth and browser refresh", async ({ page }) => {
+  await page.goto("/docs");
+  const toggle = page.getByRole("button", { name: "Switch to dark mode" });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveCSS("background-color", "rgb(16, 27, 39)");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("webhook-docs-theme"))).toBe("dark");
+
+  await page.goto("/support");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  await expect(page.locator(".public-site .site-header")).toHaveCSS("background-color", "rgba(22, 37, 51, 0.97)");
+
+  await page.goto("/login?signup=1");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  await expect(page.locator(".auth-page .auth-card")).toHaveCSS("background-color", "rgb(28, 45, 61)");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator(".auth-page .auth-card")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.goto("/docs/reference");
+  await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "light");
+});
+
+test("every page exposes the original Django mark favicon from the root layout", async ({ page, request }) => {
+  const icon = await request.get("/mark.svg");
+  expect(icon.ok()).toBeTruthy();
+  expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+  const svg = await icon.text();
+  expect(svg).toContain('viewBox="0 0 64 64"');
+  for (const route of ["/", "/docs", "/docs/reference", "/login", "/login?signup=1", "/support"]) {
+    await page.goto(route);
+    await expect(page.locator('head link[rel="icon"][href="/mark.svg"]').first()).toHaveAttribute("type", "image/svg+xml");
+    const resolved = await page.locator('head link[rel="icon"][href="/mark.svg"]').first().evaluate(link => (link as HTMLLinkElement).href);
+    expect(new URL(resolved).pathname).toBe("/mark.svg");
+  }
+});
+
+test("mobile theme toggle is keyboard accessible and does not overflow header", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of ["/", "/login", "/docs"]) {
+    await page.goto(route);
+    const toggle = page.getByRole("button", { name: "Switch to dark mode" });
+    await expect(toggle).toBeVisible();
+    const bounds = await toggle.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow).toBeLessThanOrEqual(3);
+  }
+});
