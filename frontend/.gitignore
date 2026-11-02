@@ -5,3 +5,10 @@ out/
 .env.local
 .env.production.local
 *.tsbuildinfo
+
+# Cloudflare/Vinext generated build output and local secrets
+.cloudflare/
+.wrangler/
+.dev.vars
+.dev.vars.*
+dist/
