@@ -8,7 +8,7 @@ Hookstride — Reliable event delivery for every application
   <div className="container hero-grid">
     <div className="hero-copy">
       <span className="eyebrow"><span className="signal" aria-hidden="true"></span> BUILT FOR DEPENDABLE SYSTEMS</span>
-      <h1>Your events.<br><em>Delivered reliably.</em></h1>
+      <h1>Your events.<br/><em>Delivered reliably.</em></h1>
       <p>Hookstride connects your applications and services through reliable, signed webhooks. Send an event when an order, booking, message, or workflow changes. We handle delivery, retries, and tracking—whatever your application does.</p>
       <div className="hero-buttons">
         <a className="button button-dark" href="/login">Create a workspace <span aria-hidden="true">→</span></a>
