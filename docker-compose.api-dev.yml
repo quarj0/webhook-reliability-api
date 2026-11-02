@@ -20,7 +20,7 @@ x-app-env: &app-env
   CELERY_BROKER_URL: redis://redis:6379/0
   CELERY_RESULT_BACKEND: redis://redis:6379/1
   # The Cloudflare beta frontend URL is used for Paystack checkout redirects.
-  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-}"
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride-dev.quarjoba.workers.dev}"
   RESEND_API_KEY: "${RESEND_API_KEY:-}"
   AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
   HOOKSTRIDE_SUPPORT_EMAIL: "${HOOKSTRIDE_SUPPORT_EMAIL:-}"
