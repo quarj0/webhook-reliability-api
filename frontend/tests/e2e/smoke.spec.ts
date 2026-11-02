@@ -406,3 +406,69 @@ test("Vinext hydration fallback: theme and mobile docs drawer work without React
   await page.locator("[data-hs-theme-toggle]").first().click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
 });
+
+
+test("dark mode keeps marketing, pricing and how-it-works text readable", async ({ page }) => {
+  await page.goto("/how-it-works");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  // Read the rendered foreground and nearest nontransparent background, not
+  // a hard-coded CSS declaration. This guards against future Django CSS syncs
+  // reintroducing low-contrast text onto dark Next.js/Vinext cards.
+  async function contrastFor(selector: string): Promise<number> {
+    const element = page.locator(selector).first();
+    await expect(element, selector + " should be visible").toBeVisible();
+    return element.evaluate(node => {
+      const channels = (value: string): number[] => {
+        const match = value.match(/^rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)/);
+        if (!match) throw new Error("Cannot parse browser color: " + value);
+        return match.slice(1,4).map(Number);
+      };
+      const luminance = (value: number[]) => {
+        const rgb = value.map(channel => channel / 255).map(channel =>
+          channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+      };
+      const foreground = channels(getComputedStyle(node).color);
+      let background: number[] | null = null;
+      let parent: Element | null = node;
+      while (parent && !background) {
+        const color = getComputedStyle(parent).backgroundColor;
+        if (!/^(?:transparent|rgba\\([^)]*,\\s*0\\))$/.test(color)) {
+          background = channels(color);
+        }
+        parent = parent.parentElement;
+      }
+      if (!background) throw new Error("No opaque background for " + node.tagName);
+      const a = luminance(foreground);
+      const b = luminance(background);
+      return (Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05);
+    });
+  }
+  for (const selector of [
+    ".explainer-list li",
+    ".explainer-list li strong",
+    ".explainer-flow small",
+    ".explainer-flow span",
+    ".explainer-cards article p",
+    ".explainer-faq summary",
+    ".explainer-note strong",
+    ".explainer-table td",
+  ]) {
+    expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  }
+
+  // Keep the same preference across routes, including the prepaid plan cards.
+  await page.goto("/#pricing");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const selector of [
+    ".pricing-grid .feature p",
+    ".pricing-grid .pricing-price",
+    ".pricing-grid .pricing-price small",
+    ".featured-price .pricing-price",
+    ".feature-grid .feature p",
+  ]) {
+    expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  }
+});
