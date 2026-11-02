@@ -6,13 +6,13 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "http://127.0.0.1:3212",
+    baseURL: "http://localhost:3212",
     trace: "retain-on-failure",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     command: "npm run dev -- -p 3212",
-    url: "http://127.0.0.1:3212",
+    url: "http://localhost:3212",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
