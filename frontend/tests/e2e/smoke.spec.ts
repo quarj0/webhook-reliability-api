@@ -235,3 +235,25 @@ test("Django parity: integration snippets use the original dark code containers"
   await expect(pre.locator("code")).toContainText("curl -X POST");
   await expect(page.getByRole("button", { name: "Copy receiver cURL example" })).toBeVisible();
 });
+
+
+test("Django parity: sign-in and signup cards fit desktop and mobile without hidden Google controls", async ({ page }) => {
+  for (const viewport of [{ width: 1022, height: 692 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const route of ["/login", "/login?signup=1"]) {
+      await page.goto(route);
+      const card = page.locator(".auth-card");
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+      const box = await card.boundingBox();
+      expect(box, route + " should have a visible form card").not.toBeNull();
+      if (viewport.width > 900) {
+        expect(box!.y, route + " should align close to the Django desktop top edge").toBeLessThan(110);
+      }
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth
+      );
+      expect(overflow, route + " should not overflow horizontally").toBeLessThanOrEqual(3);
+    }
+  }
+});
