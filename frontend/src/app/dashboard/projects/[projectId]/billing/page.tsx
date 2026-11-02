@@ -38,6 +38,6 @@ export default async function BillingPage({ params, searchParams }: {
       </div>
       <span className="workspace-badge">{billing.subscription.status}</span>
     </header>
-    <BillingManager projectId={projectId} initial={billing} reference={reference}/>
+    <BillingManager projectId={projectId} initial={billing} reference={reference} projectLabel={project.account_name + " / " + project.name}/>
   </div>;
 }
