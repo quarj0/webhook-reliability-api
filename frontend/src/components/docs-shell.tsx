@@ -10,13 +10,15 @@ type DocsSection = [href: string, label: string];
 const guides: DocsSection[] = [
   ["/docs#overview", "Overview"],
   ["/docs#concepts", "What & why"],
-  ["/docs#use-cases", "Use cases"],
+  ["/docs#event-use-cases", "Use cases"],
+  ["/docs#realtime-boundary", "When to use Hookstride"],
   ["/docs#quickstart", "Quickstart"],
   ["/docs#send-events", "Send events"],
   ["/docs#receive-webhooks", "Receive webhooks"],
+  ["/docs#provider-credentials", "Optional provider connections"],
   ["/docs#authentication", "Authentication"],
-  ["/docs#retries", "Signing & retries"],
-  ["/docs#ingress", "Inbound routing"],
+  ["/docs#webhook-security", "Signing & retries"],
+  ["/docs#inbound-routing", "Inbound routing"],
 ];
 const apiGroups: DocsSection[] = [
   ["/docs/reference#webhook", "Webhook delivery API"],
@@ -52,7 +54,51 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     return () => window.removeEventListener("keydown", onKey);
   }, [reference]);
 
-  return <div className={"docs-app" + (navOpen ? " nav-open" : "")} data-theme={theme}>
+  useEffect(() => {
+    function expandHash() {
+      let id = "";
+      try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+      const target = id ? document.getElementById(id) : null;
+      if (target instanceof HTMLDetailsElement) target.open = true;
+    }
+    expandHash();
+    window.addEventListener("hashchange", expandHash);
+    return () => window.removeEventListener("hashchange", expandHash);
+  }, [reference]);
+  async function handleCopy(event: React.MouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    const button = target.closest<HTMLButtonElement>("[data-copy-target]");
+    if (!button) return;
+    const source = document.getElementById(button.dataset.copyTarget || "");
+    if (!source) return;
+    const label = button.textContent;
+    try {
+      await navigator.clipboard.writeText(source.textContent?.trim() || "");
+      button.textContent = "Copied!";
+    } catch {
+      button.textContent = "Copy failed";
+    }
+    window.setTimeout(() => { button.textContent = label; }, 1500);
+  }
+  function filterEndpoints(event: React.FormEvent<HTMLDivElement>) {
+    const input = event.target as HTMLElement;
+    if (input.id !== "endpoint-search") return;
+    const term = (input as HTMLInputElement).value.toLowerCase().trim();
+    let visible = 0;
+    for (const card of document.querySelectorAll<HTMLElement>(".docs-app [data-endpoint-card]")) {
+      card.hidden = !(card.dataset.search || "").includes(term);
+      if (!card.hidden) visible++;
+    }
+    for (const group of document.querySelectorAll<HTMLElement>(".docs-app [data-endpoint-group]")) {
+      group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
+    }
+    const count = document.getElementById("endpoint-count");
+    if (count) count.textContent = visible + (visible === 1 ? " endpoint" : " endpoints");
+    const empty = document.getElementById("no-results");
+    if (empty) empty.hidden = visible !== 0;
+  }
+
+  return <div className={"docs-app" + (navOpen ? " nav-open" : "")} data-theme={theme} onClickCapture={handleCopy} onInputCapture={filterEndpoints}>
     <a className="skip-link" href="#main">Skip to main content</a>
     <div className="app-shell">
       <aside className="sidebar" id="sidebar" aria-label="Documentation navigation">
@@ -69,9 +115,9 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
           <div className="nav-caption space-above">API reference</div>
           {apiGroups.map(([href,label])=><Link href={href} key={href} className="nav-link nav-heading"
              onClick={()=>setNavOpen(false)}>{label}</Link>)}
-          {reference && catalog.endpoints.slice(0, 12).map((entry, i)=>
+          {reference && catalog.endpoints.map((entry)=>
             <a className="nav-endpoint" key={entry.path+entry.method}
-              href={"#endpoint-"+i} onClick={()=>setNavOpen(false)}>
+              href={"#endpoint-"+entry.method.toLowerCase()+"-"+entry.path.replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()} onClick={()=>setNavOpen(false)}>
               <span className={"nav-method "+entry.method.toLowerCase()}>{entry.method}</span>
               <span>{entry.title}</span>
             </a>)}
