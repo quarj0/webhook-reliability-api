@@ -1122,3 +1122,7 @@ html[data-theme="dark"] .console-shell .workspace-button-danger {background:#533
 html[data-theme="dark"] .console-shell .workspace-plan strong {color:#eef7f8;}
 html[data-theme="dark"] .console-shell .billing-status {background:#294655;color:#d3f1ee;}
 
+.console-shell .workspace-contract-json {width:100%;min-height:180px;padding:12px 14px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;font:12px/1.65 ui-monospace,monospace;}
+.console-shell .workspace-contract-note {margin-top:20px;}
+html[data-theme="dark"] .console-shell .workspace-contract-json {background:#132636;color:#dff0f3;border-color:#527081;}
+
