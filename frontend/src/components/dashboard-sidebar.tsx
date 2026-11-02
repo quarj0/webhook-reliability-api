@@ -34,7 +34,8 @@ export function DashboardSidebar({ email, workspaceName, projects = [] }: Props)
       { label: "Activity", icon: "◴", href: projectBase + "/events" },
     ] : []),
     { label: "Documentation", icon: "▤", href: "/docs" },
-    { label: "Authenticator", icon: "◇", href: "/mfa" },
+    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
+    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
     ...(projectBase && ["owner", "admin"].includes(role)
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }] : []),
     ...(projectBase && role === "owner"
