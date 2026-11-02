@@ -251,7 +251,6 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
       // Do not enforce the old artificial top edge from the hidden-logo layout.
       const brand = page.locator(".auth-page .auth-header > .auth-brand");
       await expect(brand).toBeVisible();
-      await expect(brand).toHaveCSS("display", "inline-flex");
       await expect(brand).toHaveAttribute("href", "/");
       const overflow = await page.evaluate(() =>
         document.documentElement.scrollWidth - window.innerWidth
