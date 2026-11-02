@@ -133,6 +133,22 @@
       return;
     }
 
+    const dashboardCopy = target.closest("[data-hs-copy]");
+    if (dashboardCopy) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const source = document.getElementById(dashboardCopy.dataset.hsCopy || "");
+      if (!source) return;
+      const label = dashboardCopy.textContent;
+      void copyText((source.textContent || "").trim()).then(() => {
+        dashboardCopy.textContent = "Copied!";
+      }).catch(() => {
+        dashboardCopy.textContent = "Copy failed";
+      }).finally(() => {
+        window.setTimeout(() => { if (dashboardCopy.isConnected) dashboardCopy.textContent = label; }, 1500);
+      });
+      return;
+    }
     const tab = target.closest(".docs-app [data-snippet-tab]");
     if (tab) {
       event.preventDefault();
