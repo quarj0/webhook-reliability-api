@@ -82,7 +82,7 @@ test("native documentation pages are available without a session", async ({ page
   await page.goto("/docs");
   await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
   await expect(page.getByText("POST /control/v1/auth/email/start/")).toBeVisible();
-  await expect(page.getByText("X-Webhook-Signature")).toBeVisible();
+  await expect(page.locator("#guide-receive-django-view")).toContainText("X-Webhook-Signature");
   await page.goto("/how-it-works");
   await expect(page.getByRole("heading", { name: /What is Hookstride/i })).toBeVisible();
   await page.goto("/support");
