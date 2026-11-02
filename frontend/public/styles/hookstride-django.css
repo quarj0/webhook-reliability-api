@@ -761,21 +761,3 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
  }
 }
 
-
-/* The original login and registration screenshots show the full form card at the
-   top of the viewport, not the additional brand row introduced in the migration.
-   Keeping the original Django form dimensions restores both vertical alignment
-   and its Google button, without changing dashboard or public-site navigation. */
-.auth-page > .auth-brand {display:none;}
-.auth-page .auth-layout {
-  min-height:100vh;
-  padding-top:45px;
-  padding-bottom:24px;
-}
-@media(max-width:880px){
- .auth-page .auth-layout {min-height:0;padding:24px 24px 65px;}
-}
-@media(max-width:560px){
- .auth-page .auth-layout {padding:24px 16px 50px;}
-}
-
