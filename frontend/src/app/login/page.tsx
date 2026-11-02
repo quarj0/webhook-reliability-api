@@ -4,6 +4,7 @@ import { FormEvent, Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = { detail?: string; requires_legacy_mfa?: boolean;
@@ -60,7 +61,7 @@ function LoginContent() {
   }
 
   return <div className="auth-page">
-    <Link href="/" className="auth-brand"><span className="auth-mark">W<span>.</span></span> Hookstride</Link>
+    <div className="auth-header"><Link href="/" className="auth-brand"><span className="auth-mark">W<span>.</span></span> Hookstride</Link><ThemeToggle className="auth-theme-toggle" /></div>
     <main className="auth-layout">
       <section className="auth-intro">
         <div className="eyebrow">RELIABLE EVENT INFRASTRUCTURE</div>
