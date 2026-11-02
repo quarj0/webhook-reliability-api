@@ -74,6 +74,6 @@ test("authentication errors are visible and do not reveal raw access tokens", as
   await page.goto("/login");
   await page.getByRole("textbox", { name: "Email address" }).fill("test@example.com");
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
-  await expect(page.getByRole("alert")).toContainText("Authentication service unavailable.");
+  await expect(page.locator(".error[role=\"alert\"]")).toContainText("Authentication service unavailable.");
   await expect(page).not.toHaveURL(/\/dashboard/);
 });
