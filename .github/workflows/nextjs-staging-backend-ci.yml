@@ -1,8 +1,8 @@
-name: Next.js staging backend checks
+name: Frontend development Django integration checks
 
 on:
   pull_request:
-    branches: [refactor/modular-backend-nextjs-staging]
+    branches: [frontend-dev]
     paths:
       - 'apps/**'
       - 'config/**'
