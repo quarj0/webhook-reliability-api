@@ -1,5 +1,6 @@
 import Link from "next/link";
 import catalog from "@/data/api-catalog.json";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
 
 const groups = [
   { id:"webhook",title:"Webhook delivery API",description:"Project API key authentication." },
@@ -9,7 +10,8 @@ const groups = [
 const endpointId = (method:string,path:string) =>
   "endpoint-"+method.toLowerCase()+"-"+path.replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase();
 
-export function ReferenceContent({ embedded = false }: { embedded?: boolean }) {
+export async function ReferenceContent({ embedded = false }: { embedded?: boolean }) {
+  const baseUrl = await docsApiBaseUrl();
   return <>
     <section className="doc-section reference" id="reference">
       <div className="section-heading"><div>
@@ -52,13 +54,13 @@ export function ReferenceContent({ embedded = false }: { embedded?: boolean }) {
                     <button type="button" className="snippet-tab" data-snippet-tab="python" aria-pressed="false">Python</button></div>
                   <button type="button" data-copy-snippet="true" className="mini-copy">Copy</button></div>
                   <pre className="json-preview" data-snippet="curl"><code id={endpointId(endpoint.method,endpoint.path)+"-curl"}>{[
-                    "curl -X "+endpoint.method+" 'https://api.example.com"+endpoint.path+"'",
+                    "curl -X "+endpoint.method+" '${baseUrl}"+endpoint.path+"'",
                     endpoint.auth==="none"?"":'  -H "Authorization: Bearer $'+(endpoint.auth==="project"?"HOOKSTRIDE_API_KEY":"HOOKSTRIDE_CONTROL_TOKEN")+'"',
                     endpoint.body===null?"":'  -H "Content-Type: application/json"',
                     endpoint.body===null?"":"  -d '"+JSON.stringify(endpoint.body)+"'",
                   ].filter(Boolean).join(" \\\n")}</code></pre>
                   <pre className="json-preview" data-snippet="javascript" hidden><code>{[
-                    'const response = await fetch("https://api.example.com'+endpoint.path+'", {',
+                    'const response = await fetch("+baseUrl+'+endpoint.path+'", {',
                     '  method: "'+endpoint.method+'",',
                     '  headers: '+JSON.stringify(endpoint.auth==="none"?{}:{
                       Authorization:"Bearer "+(endpoint.auth==="project"?"YOUR_PROJECT_API_KEY":"YOUR_CONTROL_TOKEN"),
@@ -73,7 +75,7 @@ export function ReferenceContent({ embedded = false }: { embedded?: boolean }) {
                     'import requests',
                     '',
                     'response = requests.request(',
-                    '    "'+endpoint.method+'", "https://api.example.com'+endpoint.path+'",',
+                    '    "'+endpoint.method+'", "+baseUrl+'+endpoint.path+'",',
                     '    headers='+JSON.stringify(endpoint.auth==="none"?{}:{
                       Authorization:"Bearer "+(endpoint.auth==="project"?"YOUR_PROJECT_API_KEY":"YOUR_CONTROL_TOKEN"),
                     })+',',
