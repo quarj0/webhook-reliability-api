@@ -3,6 +3,7 @@ import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
 import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
+import { djangoDocsExamples } from "@/data/django-docs-examples";
 
 export const metadata: Metadata = {
   title: "Developer documentation",
@@ -13,22 +14,9 @@ const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Booking receiver","url":"https://your-app.example.com/webhooks/hookstride"}'`;
-const send = `curl -X POST 'https://api.example.com/api/v1/events/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: booking-BK-1042-confirmed" \\
-  -d '{"endpoint":"DESTINATION_UUID","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`;
-const code = `import hashlib
-import hmac
-
-# Verify the original raw body, not parsed/re-serialized JSON.
-expected = "v1=" + hmac.new(
-    signing_secret.encode(),
-    timestamp.encode() + b"." + raw_body,
-    hashlib.sha256,
-).hexdigest()
-if not hmac.compare_digest(expected, signature):
-    raise ValueError("Invalid signature")`;
+function productionExample(id: keyof typeof djangoDocsExamples, baseUrl: string) {
+  return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
+}
 
 function CodeBlock({ id, children }: { id: string; children: string }) {
   return <pre className="guide-code"><code id={id}>{children}</code></pre>;
@@ -147,18 +135,48 @@ export default async function DocsPage() {
           </div>
           <h3 className="guide-subheading">cURL: create a receiver destination <button type="button" className="mini-copy" data-copy-target="code-receiver" aria-label="Copy receiver cURL example">Copy</button></h3>
           <CodeBlock id="code-receiver">{receiver.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
-          <h3 className="guide-subheading">cURL: send a booking-confirmed event <button type="button" className="mini-copy" data-copy-target="code-send" aria-label="Copy booking cURL example">Copy</button></h3>
-          <CodeBlock id="code-send">{send.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">cURL: send a booking-confirmed event <button type="button" className="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy sending cURL example">Copy</button></h3>
+          <CodeBlock id="guide-send-curl">{productionExample("guide-send-curl", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">Python / Django backend <button type="button" className="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+          <CodeBlock id="guide-send-python">{productionExample("guide-send-python", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">JavaScript / Node.js backend <button type="button" className="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript backend example">Copy</button></h3>
+          <CodeBlock id="guide-send-javascript">{productionExample("guide-send-javascript", baseUrl)}</CodeBlock>
           <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
         </section>
         <section className="doc-section" id="receive-webhooks">
-          <SectionHead kicker="RECEIVING WEBHOOKS" title="Validate signed incoming requests">
-            Verify the raw request body and timestamp using the per-destination signing secret.
+          <SectionHead kicker="RECEIVING" title="Build the destination that gets the webhook">
+            Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving route—not your homepage or Hookstride&apos;s API.
           </SectionHead>
-          <div className="info-card"><h3>Signature and delivery headers</h3>
-            <p>Read <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>. Compare the HMAC-SHA256 signature in constant time. Reject stale timestamps and deduplicate by event ID.</p>
-            <h3 className="guide-subheading">Python: verify a delivery signature <button type="button" className="mini-copy" data-copy-target="code-signature" aria-label="Copy Python signature verification example">Copy</button></h3><CodeBlock id="code-signature">{code}</CodeBlock>
+          <div className="info-card">
+            <h3>Example: an online store receiver</h3>
+            <p>If your website is <code>shop.example</code>, you might implement <code>https://api.shop.example/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
+            <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
           </div>
+          <h3 className="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" className="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy Django receipt model">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-model">{productionExample("guide-receive-django-model", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">2. Django view: verify before accepting <button type="button" className="mini-copy" data-copy-target="guide-receive-django-view" aria-label="Copy Django receiver view">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-view">{productionExample("guide-receive-django-view", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">3. Django URL <button type="button" className="mini-copy" data-copy-target="guide-receive-django-url" aria-label="Copy Django receiver URL">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-url">{productionExample("guide-receive-django-url", baseUrl)}</CodeBlock>
+          <p className="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP 5xx when you cannot safely persist the event.</p>
+          <details className="guide-framework">
+            <summary>FastAPI / Python receiver example</summary>
+            <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI receiver">Copy</button>
+            <CodeBlock id="guide-receive-fastapi">{productionExample("guide-receive-fastapi", baseUrl)}</CodeBlock>
+          </details>
+          <details className="guide-framework">
+            <summary>Express / Node.js receiver example</summary>
+            <p>Verify the raw body and signature before processing. Add a durable receipt store for production.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-express" aria-label="Copy Express receiver">Copy</button>
+            <CodeBlock id="guide-receive-express">{productionExample("guide-receive-express", baseUrl)}</CodeBlock>
+          </details>
+          <details className="guide-framework">
+            <summary>Laravel / PHP receiver example</summary>
+            <p>Validate the timestamp, raw body and HMAC using the destination signing secret.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-laravel" aria-label="Copy Laravel receiver">Copy</button>
+            <CodeBlock id="guide-receive-laravel">{productionExample("guide-receive-laravel", baseUrl)}</CodeBlock>
+          </details>
         </section>
         <section className="doc-section" id="provider-credentials">
           <SectionHead kicker="OPTIONAL INTEGRATIONS" title="Connect external providers">
