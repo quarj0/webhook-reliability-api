@@ -3,6 +3,9 @@
 Existing delivery API-key endpoints remain unchanged. All lookups are project-scoped.
 """
 
+from django.conf import settings
+from django.db import transaction
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -12,6 +15,8 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.ingress.models import EndpointDeliveryContract
+from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.webhooks.models import Endpoint, generate_signing_secret
 from apps.webhooks.serializers import (
     EndpointCreateSerializer,
@@ -77,3 +82,39 @@ class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
         endpoint.signing_secret = generate_signing_secret()
         endpoint.save(update_fields=["signing_secret", "updated_at"])
         return Response({"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret})
+
+
+class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
+    """Manage per-destination payload and header authentication without exposing credentials."""
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id, destination_id):
+        if not settings.WEBHOOK_INGRESS_ENABLED:
+            raise Http404
+        project, _ = get_project_membership(request.user, project_id)
+        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+        if contract:
+            return Response(EndpointDeliveryContractSerializer(contract).data)
+        return Response({
+            "endpoint": str(endpoint.pk), "payload_format": "envelope",
+            "field_map": {}, "auth_mode": "signed", "credential_configured": False,
+        })
+
+    @extend_schema(request=EndpointDeliveryContractSerializer, responses={200: dict})
+    @transaction.atomic
+    def post(self, request, project_id, destination_id):
+        if not settings.WEBHOOK_INGRESS_ENABLED:
+            raise Http404
+        project, member = get_project_membership(request.user, project_id)
+        require_role(member, AccountMembership.Role.DEVELOPER)
+        endpoint = get_object_or_404(
+            Endpoint.objects.select_for_update(), pk=destination_id, project=project,
+        )
+        contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+        serializer = EndpointDeliveryContractSerializer(
+            instance=contract, data=request.data, partial=contract is not None,
+        )
+        serializer.is_valid(raise_exception=True)
+        contract = serializer.save(endpoint=endpoint)
+        return Response(EndpointDeliveryContractSerializer(contract).data)

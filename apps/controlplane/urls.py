@@ -3,6 +3,7 @@ from django.urls import path
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.billing.control_api import BillingCheckoutView, BillingOverviewView, BillingVerifyView
 from apps.destinations.api_views import (
+    DestinationDeliveryContractView,
     DestinationDetailView,
     DestinationListView,
     DestinationRotateSecretView,
@@ -83,6 +84,8 @@ urlpatterns = [
          DestinationDetailView.as_view(), name="control-destination-detail"),
     path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",
          DestinationRotateSecretView.as_view(), name="control-destination-rotate"),
+    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
+         DestinationDeliveryContractView.as_view(), name="control-destination-delivery"),
     path("projects/<uuid:project_id>/events/", ProjectEventsView.as_view(),
          name="control-project-events"),
     path("projects/<uuid:project_id>/events/<uuid:event_id>/",
