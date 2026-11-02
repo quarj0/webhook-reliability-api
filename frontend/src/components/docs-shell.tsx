@@ -105,6 +105,8 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     <a className="skip-link" href="#main">Skip to main content</a>
     <div className="app-shell">
       <aside className="sidebar" id="sidebar" aria-label="Documentation navigation">
+        <button type="button" className="docs-nav-close" aria-label="Close documentation menu"
+          onClick={()=>setNavOpen(false)}>×</button>
         <Link className="brand" href="/docs" onClick={()=>setNavOpen(false)} aria-label="Hookstride documentation">
           <span className="brand-mark" aria-hidden="true">W<span>.</span></span>
           <span><strong>HOOKSTRIDE</strong><small>WEBHOOK INFRASTRUCTURE</small></span>
