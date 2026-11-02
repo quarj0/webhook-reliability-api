@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PublicShell } from "@/components/public-shell";
 
 export const metadata: Metadata = { title: "Support" };
 
 export default function SupportPage() {
   const email = process.env.NEXT_PUBLIC_HOOKSTRIDE_SUPPORT_EMAIL;
-  return <div><header className="wrap flex items-center justify-between py-7">
-    <Link className="brand" href="/">HOOKSTRIDE<span>.</span></Link>
-    <Link href="/dashboard" className="btn secondary">Dashboard</Link>
-  </header><main className="wrap max-w-4xl py-20">
+  return <PublicShell><main id="main" className="wrap max-w-4xl py-20">
+
     <p className="text-sm uppercase tracking-widest text-emerald-300">Support</p>
     <h1 className="mt-5 text-4xl font-bold">Help with Hookstride</h1>
     <p className="muted mt-5 leading-8">For integration questions, failed deliveries, team access
@@ -26,5 +25,5 @@ export default function SupportPage() {
       <a className="ml-2 underline" href={"mailto:"+email}>{email}</a>.</p>
     : <p className="muted mt-8">A verified service support address must be configured
       before commercial release.</p>}
-  </main></div>;
+  </main></PublicShell>;
 }
