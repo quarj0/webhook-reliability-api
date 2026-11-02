@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type MFAStatus = { pending: boolean; enrollment_required?: boolean };
 type Enrollment = { uri?: string; secret?: string; detail?: string };
@@ -88,6 +89,7 @@ export default function MFAPage() {
   }
 
   return <main className="wrap flex min-h-screen items-center justify-center py-14">
+    <div className="mfa-theme-control"><ThemeToggle className="mfa-theme-toggle" /></div>
     <div className="panel w-full max-w-lg p-7 sm:p-9">
       <div className="brand">HOOKSTRIDE<span>.</span></div>
       <h1 className="mt-7 text-3xl font-bold">{recovery.length ? "Save your recovery codes" : enrolling ? "Set up your authenticator" : "Two-step verification"}</h1>
