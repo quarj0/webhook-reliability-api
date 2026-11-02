@@ -32,10 +32,16 @@ export default async function IncomingPage({ params }: { params: Promise<{ proje
     responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
     responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
   ]);
-  return <main><Link className="muted text-sm" href={"/dashboard/projects/"+projectId}>← {project.name}</Link>
-    <h1 className="my-7 text-3xl font-bold">Incoming webhooks</h1>
-    <p className="muted mb-6">Connect providers and route verified incoming events only to destinations in this project.</p>
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
+        <p className="kicker">INBOUND CONNECTIONS</p>
+        <h1>Incoming webhooks</h1>
+        <p>Connect providers and route verified incoming events only to destinations in {project.name}.</p>
+      </div>
+      <span className="workspace-badge">{sources.sources.length} sources</span>
+    </header>
     <IncomingManager projectId={projectId} canManage={["owner","admin","developer"].includes(project.role??"")}
       destinations={destinations.results} initialSources={sources.sources} initialRoutes={routes.routes}
-      initialBindings={bindings.bindings} initialKeys={registration.keys}/></main>;
+      initialBindings={bindings.bindings} initialKeys={registration.keys}/></div>;
 }
