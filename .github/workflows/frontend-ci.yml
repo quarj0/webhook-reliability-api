@@ -16,8 +16,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
       - name: Install frontend dependencies
-        run: npm ci --no-audit --no-fund
+        run: pnpm install --frozen-lockfile
       - name: Check Django workspace styles match main template source
         run: cmp ../apps/controlplane/static/dashboard/workspace-pages.css src/styles/legacy-workspace-pages.css
       - name: Check browser-loadable Django styles are in sync
@@ -25,10 +29,12 @@ jobs:
       - name: Check documentation catalog sync
         run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
       - name: TypeScript
-        run: npm run typecheck
+        run: pnpm run typecheck
       - name: Build
-        run: npm run build
+        run: pnpm run build
+      - name: Build Cloudflare Vinext Worker
+        run: pnpm run build:vinext
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Browser smoke tests (desktop and mobile)
-        run: npm run e2e
+        run: pnpm run e2e
