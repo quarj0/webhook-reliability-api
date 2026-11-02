@@ -1,5 +1,12 @@
 from django.urls import path
 
+from apps.billing.control_api import BillingCheckoutView, BillingOverviewView, BillingVerifyView
+from apps.workspaces.api_views import (
+    WorkspaceAcceptInvitationView,
+    WorkspaceMemberView,
+    WorkspaceRevokeInvitationView,
+    WorkspaceTeamView,
+)
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.destinations.api_views import (
     DestinationDetailView,
@@ -36,6 +43,20 @@ urlpatterns = [
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path("workspaces/invitations/accept/", WorkspaceAcceptInvitationView.as_view(),
+         name="control-workspace-accept"),
+    path("workspaces/<uuid:account_id>/team/", WorkspaceTeamView.as_view(),
+         name="control-workspace-team"),
+    path("workspaces/<uuid:account_id>/members/<uuid:member_id>/",
+         WorkspaceMemberView.as_view(), name="control-workspace-member"),
+    path("workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
+         WorkspaceRevokeInvitationView.as_view(), name="control-workspace-revoke"),
+    path("projects/<uuid:project_id>/billing/", BillingOverviewView.as_view(),
+         name="control-billing-overview"),
+    path("projects/<uuid:project_id>/billing/checkout/", BillingCheckoutView.as_view(),
+         name="control-billing-checkout"),
+    path("projects/<uuid:project_id>/billing/verify/", BillingVerifyView.as_view(),
+         name="control-billing-verify"),
     path("projects/<uuid:project_id>/destinations/", DestinationListView.as_view(),
          name="control-destination-list"),
     path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
