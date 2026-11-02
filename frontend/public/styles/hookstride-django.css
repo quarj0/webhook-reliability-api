@@ -907,3 +907,10 @@ html[data-theme="dark"] .console-shell .console-footer {border-color:#354958;}
   :where(.public-site,.auth-page,.console-shell) .theme-toggle {transition:none;}
 }
 
+/* Original CTA and console button contrast should remain readable in dark mode. */
+html[data-theme="dark"] .public-site .cta-section {background:#0c1b25;color:#e7f0ef;}
+html[data-theme="dark"] .public-site .button-light {background:#f4f8f7;color:#172532;}
+html[data-theme="dark"] .console-shell :is(.primary-action,.action-button,.btn) {
+  background:#304b5e;color:#f1f8f8;border-color:#536b7d;
+}
+
