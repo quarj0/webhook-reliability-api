@@ -29,16 +29,19 @@ const apiGroups: DocsSection[] = [
 export function DocsShell({ children, reference = false }: { children: ReactNode; reference?: boolean }) {
   const [navOpen, setNavOpen] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [themeReady, setThemeReady] = useState(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem("webhook-docs-theme");
       if (saved === "light" || saved === "dark") setTheme(saved);
     } catch { /* Private browsing may disable storage. */ }
+    setThemeReady(true);
   }, []);
   useEffect(() => {
+    if (!themeReady) return;
     try { localStorage.setItem("webhook-docs-theme", theme); } catch { /* optional preference */ }
-  }, [theme]);
+  }, [theme, themeReady]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
