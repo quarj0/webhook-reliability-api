@@ -89,3 +89,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Team" }).click();
   await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
 });
+
+test("cross-origin browser mutations remain forbidden", async ({ request }) => {
+  const result = await request.post("/api/auth/start", {
+    headers: { Origin: "https://untrusted.example.test" },
+    data: { email: "blocked@example.test" },
+  });
+  expect(result.status()).toBe(403);
+  expect(await result.json()).toEqual({ detail: "Invalid origin." });
+});
