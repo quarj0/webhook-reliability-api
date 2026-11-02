@@ -127,7 +127,7 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
     await menu.click();
     await expect(menu).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator(".docs-app")).toHaveClass(/nav-open/);
-    await menu.click();
+    await page.getByRole("button", { name: "Close documentation menu" }).click();
     await expect(menu).toHaveAttribute("aria-expanded", "false");
   }
 });
