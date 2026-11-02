@@ -3,15 +3,16 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
 from apps.controlplane.serializers import (
     APIKeyIssuedResponseSerializer,
     APIKeyIssueSerializer,
@@ -62,4 +63,64 @@ class ProjectAPIKeyRevokeView(ControlPlaneAuthenticatedView):
         require_role(membership, AccountMembership.Role.DEVELOPER)
         api_key = get_object_or_404(APIKey, id=key_id, project=project)
         api_key.revoke()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RotationSerializer(serializers.Serializer):
+    expires_days = serializers.IntegerField(required=False, min_value=1, max_value=3650)
+
+
+def _audit_key(*, project, actor, api_key, action):
+    WorkspaceAuditEvent.objects.create(
+        account=project.account, actor=actor, action=action,
+        subject=str(api_key.pk),
+        metadata={"project_id": str(project.pk), "name": api_key.name,
+                  "masked_key": api_key.masked_key},
+    )
+
+
+class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=RotationSerializer, responses={201: APIKeyIssuedResponseSerializer})
+    def post(self, request, project_id, key_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        serializer = RotationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            old = get_object_or_404(
+                APIKey.objects.select_for_update(), pk=key_id, project=project,
+            )
+            if not old.is_usable():
+                return Response(
+                    {"detail": "Cannot rotate an expired or revoked key."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            new, raw = APIKey.issue(project=project, name=old.name)
+            days = serializer.validated_data.get("expires_days")
+            new.expires_at = (
+                timezone.now() + timedelta(days=days) if days else old.expires_at
+            )
+            new.save(update_fields=["expires_at"])
+            old.revoke()
+            _audit_key(project=project, actor=request.user, api_key=old, action="api_key.rotated")
+            _audit_key(project=project, actor=request.user, api_key=new, action="api_key.created")
+        return Response(
+            {"api_key": ControlAPIKeySerializer(new).data, "key": raw},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ProjectAPIKeyDeleteView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={204: None})
+    def post(self, request, project_id, key_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        with transaction.atomic():
+            api_key = get_object_or_404(
+                APIKey.objects.select_for_update(), pk=key_id, project=project
+            )
+            _audit_key(
+                project=project, actor=request.user, api_key=api_key, action="api_key.deleted"
+            )
+            api_key.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

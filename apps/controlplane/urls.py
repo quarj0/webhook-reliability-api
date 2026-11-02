@@ -1,5 +1,6 @@
 from django.urls import path
 
+from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.destinations.api_views import (
     DestinationDetailView,
     DestinationListView,
