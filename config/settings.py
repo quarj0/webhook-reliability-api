@@ -103,6 +103,8 @@ INSTALLED_APPS = [
     "apps.console",
     "apps.projects",
     "apps.api_keys",
+    "apps.destinations",
+    "apps.events",
     "apps.billing",
     "apps.ingress",
 ]

@@ -1,5 +1,17 @@
 from django.urls import path
 
+from apps.destinations.api_views import (
+    DestinationDetailView,
+    DestinationListView,
+    DestinationRotateSecretView,
+)
+from apps.events.api_views import (
+    ProjectDeliveryStatsView,
+    ProjectEventDetailView,
+    ProjectEventReplayView,
+    ProjectEventsView,
+)
+
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
     LogoutView,
@@ -20,6 +32,20 @@ urlpatterns = [
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
+    path("projects/<uuid:project_id>/destinations/", DestinationListView.as_view(),
+         name="control-destination-list"),
+    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
+         DestinationDetailView.as_view(), name="control-destination-detail"),
+    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",
+         DestinationRotateSecretView.as_view(), name="control-destination-rotate"),
+    path("projects/<uuid:project_id>/events/", ProjectEventsView.as_view(),
+         name="control-project-events"),
+    path("projects/<uuid:project_id>/events/<uuid:event_id>/",
+         ProjectEventDetailView.as_view(), name="control-project-event-detail"),
+    path("projects/<uuid:project_id>/events/<uuid:event_id>/replay/",
+         ProjectEventReplayView.as_view(), name="control-project-event-replay"),
+    path("projects/<uuid:project_id>/delivery-stats/", ProjectDeliveryStatsView.as_view(),
+         name="control-project-delivery-stats"),
     path(
         "projects/<uuid:project_id>/",
         ProjectDetailView.as_view(),
