@@ -52,24 +52,30 @@ export default function LoginPage() {
     finally { setBusy(false); }
   }
 
-  return <main className="wrap flex min-h-screen flex-col items-center justify-center py-16">
-    <div className="w-full max-w-md">
-      <Link href="/" className="mb-9 inline-flex items-center gap-2 text-sm muted"><ArrowLeft size={16}/> Back to Hookstride</Link>
-      <div className="panel p-7 sm:p-9">
-        <div className="brand mb-7">HOOKSTRIDE<span>.</span></div>
-        <ShieldCheck size={27} className="text-emerald-300"/>
-        <h1 className="mt-5 text-3xl font-bold tracking-tight">{step === "email" ? "Sign in securely" : "Verify your email"}</h1>
-        <p className="muted mt-3 text-sm leading-6">{step === "email" ? "Enter your email and we'll send a one-time sign-in code." : "Enter the eight-character code sent to " + email + "."}</p>
-        <form className="mt-8 grid gap-5" onSubmit={submit}>
-          {step === "email" ? <label><span className="mb-2 block text-sm">Email address</span><input className="field" required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" /></label>
-            : <label><span className="mb-2 block text-sm">Verification code</span><input className="field" required minLength={8} maxLength={8} autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="XXXXXXXX" /></label>}
-          {error && <div role="alert" className="error text-sm">{error}</div>}
-          {requiresMfa && <a className="btn secondary" href={legacyUrl}>Complete secure MFA in Django dashboard <ArrowRight size={14}/></a>}
-          <button className="btn" disabled={busy} type="submit">{busy ? "Working..." : step === "email" ? "Send sign-in code" : "Verify and continue"} <ArrowRight size={16}/></button>
+  return <main className="hs-auth-page">
+    <Link href="/" className="hs-auth-brand"><span className="hs-console-mark">W<span>.</span></span> Hookstride.</Link>
+    <div className="hs-auth-layout">
+      <section className="hs-auth-intro">
+        <span className="hs-auth-eyebrow">SECURE WORKSPACE ACCESS</span>
+        <h1>Secure your<br/><em>workspace.</em></h1>
+        <p>Protect signing secrets, billing and membership with a second factor.</p>
+        <div className="hs-auth-points"><span>✓ Passwordless sign-in</span><span>✓ Authenticator security</span><span>✓ Recovery codes</span></div>
+      </section>
+      <section className="hs-auth-card" aria-label="Sign in">
+        <span className="hs-auth-eyebrow">ACCOUNT VERIFICATION</span>
+        <h2>{step === "email" ? "Sign in to your workspace" : "Verify your email"}</h2>
+        <p className="hs-auth-subtext">{step === "email" ? "Enter your email and we will send a one-time code." : "Enter the eight-character code sent to " + email + "."}</p>
+        <form className="hs-auth-form" onSubmit={submit}>
+          {step === "email" ? <label>Email address<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com" /></label>
+            : <label>Verification code<input required minLength={8} maxLength={8} autoComplete="one-time-code" value={code} onChange={e=>setCode(e.target.value.toUpperCase())} placeholder="XXXXXXXX" /></label>}
+          {error && <div role="alert" className="hs-auth-error">{error}</div>}
+          {requiresMfa && <a className="hs-auth-fallback" href={legacyUrl}>Complete secure MFA in Django dashboard <ArrowRight size={14}/></a>}
+          <button className="hs-auth-submit" disabled={busy} type="submit">{busy ? "Working..." : step === "email" ? "Send verification code" : "Verify and continue"} <ArrowRight size={17}/></button>
         </form>
-        {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="mt-5 text-sm muted hover:text-white">Use a different email</button>}
-      </div>
-      <p className="muted mt-6 text-center text-xs">Owners and admins must complete MFA before their dashboard session is issued.</p>
+        {step === "verify" && <button onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}} className="hs-auth-back">Use a different email</button>}
+        <p className="hs-auth-note"><ShieldCheck size={15}/> Owners and admins must complete MFA before accessing the dashboard.</p>
+        <Link href="/" className="hs-auth-return"><ArrowLeft size={14}/> Back to Hookstride</Link>
+      </section>
     </div>
   </main>;
 }
