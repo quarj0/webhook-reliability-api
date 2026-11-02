@@ -1,0 +1,130 @@
+# Hookstride BACKEND BETA ONLY — use a distinct Coolify Docker Compose resource.
+# Git branch: backend-dev, compose path: /docker-compose.api-dev.yml.
+# NEVER attach production databases, Redis volumes, domains, or credentials.
+#
+# Coolify secrets (no defaults): DJANGO_SECRET_KEY, DJANGO_ALLOWED_HOSTS,
+# POSTGRES_PASSWORD. All three are configured on this backend-dev resource.
+# Docker creates separate persistent PostgreSQL and Redis volumes for this stack.
+
+x-app-env: &app-env
+  HOOKSTRIDE_API_DEV: "1"
+  DJANGO_DEBUG: "0"
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
+  POSTGRES_HOST: postgres
+  POSTGRES_DB: hookstride_dev
+  POSTGRES_USER: hookstride_dev
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+  POSTGRES_CONN_MAX_AGE: "0"
+  CACHE_URL: redis://redis:6379/2
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  # The Cloudflare beta frontend URL is used for Paystack checkout redirects.
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-}"
+  RESEND_API_KEY: "${RESEND_API_KEY:-}"
+  AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
+  HOOKSTRIDE_SUPPORT_EMAIL: "${HOOKSTRIDE_SUPPORT_EMAIL:-}"
+  GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+  GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+  PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
+  BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
+  WEBHOOK_INGRESS_ENABLED: "0"
+  RAPIDAPI_ENABLED: "0"
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: *app-env
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: hookstride_dev
+      POSTGRES_USER: hookstride_dev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - api_dev_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$\${POSTGRES_USER}\" -d \"$\${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - api_dev_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["python", "manage.py", "migrate", "--noinput"]
+
+  api:
+    <<: *app
+    environment:
+      <<: *app-env
+      POSTGRES_CONN_MAX_AGE: "60"
+    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import http.client,os; h={'Host':os.environ['DJANGO_ALLOWED_HOSTS'].split(',')[0].strip(),'X-Forwarded-Proto':'https'}; c=http.client.HTTPConnection('127.0.0.1',8000,timeout=8);c.request('GET','/ready/',headers=h); r=c.getresponse(); raise SystemExit(0 if r.status==200 else 1)"
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  beat:
+    <<: *app
+    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/hookstride-api-dev-celerybeat"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  api_dev_postgres_data:
+  api_dev_redis_data:
