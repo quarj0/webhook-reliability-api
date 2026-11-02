@@ -22,7 +22,7 @@ from apps.ingress.control_api import (
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
-from apps.security.account_security_api import AuthenticatorStatusView
+from apps.security.account_security_api import AuthenticatorStatusView, ManagementTokenIssueView
 from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.workspaces.api_views import (
@@ -55,6 +55,7 @@ urlpatterns = [
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
     path("security/authenticator/", AuthenticatorStatusView.as_view(), name="control-authenticator-status"),
+    path("security/management-token/", ManagementTokenIssueView.as_view(), name="control-management-token"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
     path("projects/<uuid:project_id>/incoming/sources/", IncomingSourcesView.as_view(),
          name="control-incoming-sources"),
