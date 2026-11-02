@@ -247,9 +247,12 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
       await expect(card.getByRole("link", { name: "Continue with Google" })).toBeVisible();
       const box = await card.boundingBox();
       expect(box, route + " should have a visible form card").not.toBeNull();
-      if (viewport.width > 900) {
-        expect(box!.y, route + " should align close to the Django desktop top edge").toBeLessThan(110);
-      }
+      // Main's passwordless.html includes the visible logo above the form.
+      // Do not enforce the old artificial top edge from the hidden-logo layout.
+      const brand = page.locator(".auth-page > .auth-brand");
+      await expect(brand).toBeVisible();
+      await expect(brand).toHaveCSS("display", "inline-flex");
+      await expect(brand).toHaveAttribute("href", "/");
       const overflow = await page.evaluate(() =>
         document.documentElement.scrollWidth - window.innerWidth
       );
@@ -273,4 +276,29 @@ test("Cloudflare/Vinext CSS fallback serves original Django styles as a real sty
   const headerPosition = (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
   await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
   await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+});
+
+
+test("Django parity: documentation includes bottom page footer on overview and reference", async ({ page }) => {
+  for (const viewport of [{ width: 1022, height: 692 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const route of ["/docs", "/docs/reference"]) {
+      await page.goto(route);
+      const footer = page.locator(".docs-app .page-footer");
+      await expect(footer).toHaveCount(1);
+      await expect(footer).toContainText("Hookstride");
+      await expect(footer).toContainText("Built for dependable systems");
+      await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+      await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
+      await expect(footer.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
+      await expect(footer.getByRole("link", { name: /Back to top/i })).toHaveAttribute(
+        "href", route === "/docs" ? "#overview" : "/docs#overview"
+      );
+      await expect(page.locator(".docs-app .sidebar-footer")).toHaveCount(1);
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth
+      );
+      expect(overflow, route + " footer should not cause horizontal overflow").toBeLessThanOrEqual(3);
+    }
+  }
 });
