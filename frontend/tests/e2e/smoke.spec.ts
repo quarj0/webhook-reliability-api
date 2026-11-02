@@ -361,3 +361,48 @@ test("mobile theme toggle is keyboard accessible and does not overflow header", 
     expect(overflow).toBeLessThanOrEqual(3);
   }
 });
+
+
+test("Vinext hydration fallback: theme and mobile docs drawer work without React chunks", async ({ page, request }) => {
+  const script = await request.get("/js/hookstride-interactions.js");
+  expect(script.ok()).toBeTruthy();
+  expect(script.headers()["content-type"]).toMatch(/javascript/);
+  expect(await script.text()).toContain("data-hs-docs-menu");
+
+  // Simulate the reported Vinext problem: SSR HTML and the native bootstrap
+  // load, but the React hydration chunks never become available.
+  await page.route(/\/_next\/static\/.*\.js(?:\?.*)?$/, route => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/docs");
+  await expect(page.locator(".docs-app")).toBeVisible();
+  await expect(page.locator('script[src="/js/hookstride-interactions.js"]')).toHaveCount(1);
+
+  const toggle = page.locator("[data-hs-theme-toggle]").first();
+  await expect(toggle).toHaveAttribute("aria-label", "Switch to dark mode");
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate(() => localStorage.getItem("webhook-docs-theme"))).toBe("dark");
+
+  const menu = page.locator("[data-hs-docs-menu]");
+  await expect(menu).toBeVisible();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".docs-app")).toHaveClass(/nav-open/);
+  await expect(page.locator(".docs-app .sidebar")).toBeInViewport();
+
+  await page.locator("[data-hs-docs-close]").click();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".docs-app")).not.toHaveClass(/nav-open/);
+
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+
+  // A full navigation must restore the preference even without React hydration.
+  await page.goto("/support");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.locator("[data-hs-theme-toggle]").first().click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
