@@ -166,6 +166,42 @@
       });
       return;
     }
+    const issueToken = target.closest("[data-hs-issue-token]");
+    if (issueToken) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (issueToken.disabled) return;
+      const display = document.getElementById("management-token-display");
+      const output = document.getElementById("management-token-output");
+      const error = document.getElementById("management-token-error");
+      const form = document.getElementById("management-token-form");
+      if (!display || !output || !error || !form) return;
+      error.hidden = true;
+      issueToken.disabled = true;
+      void (async () => {
+        try {
+          const response = await fetch("/api/control/security/management-token", {
+            method: "POST",
+            credentials: "same-origin",
+            cache: "no-store",
+            headers: {"Content-Type": "application/json"},
+            body: "{}",
+          });
+          const payload = await response.json();
+          if (!response.ok || typeof payload.token !== "string") {
+            throw new Error(typeof payload.detail === "string" ? payload.detail : "Could not issue a management token.");
+          }
+          output.textContent = payload.token;
+          form.hidden = true;
+          display.hidden = false;
+        } catch (err) {
+          error.textContent = err instanceof Error ? err.message : "Could not issue a management token.";
+          error.hidden = false;
+          issueToken.disabled = false;
+        }
+      })();
+      return;
+    }
     const workspaceCopy = target.closest(".console-shell [data-copy], .console-shell [data-hs-copy]");
     if (workspaceCopy) {
       event.preventDefault();
