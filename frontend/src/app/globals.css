@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 
 :root { color-scheme: dark; --bg: #0b1322; --surface: #142136; --edge: #294059; --text: #edf3ff; --muted: #a2b2c8; --accent: #66ddc6; }
 html { scroll-behavior: smooth; }
@@ -30,7 +31,6 @@ a:hover { color: var(--accent); }
 
 
 /* Production Django console visual language, scoped to Next.js workspace. */
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 .hs-console-shell { --bg:#f6f8f7; --surface:#fff; --edge:#e2e9ec; --text:#172532; --muted:#6e8390; --accent:#158576; display:grid;grid-template-columns:234px minmax(0,1fr);min-height:100vh;background:var(--bg);color:var(--text);font:14px/1.6 "DM Sans",system-ui,sans-serif;color-scheme:light; }
 .hs-console-shell h1,.hs-console-shell h2,.hs-console-shell h3{font-family:"Space Grotesk",system-ui,sans-serif;letter-spacing:-.045em}
 .hs-console-shell .panel{background:white;border:1px solid #e2e9ec;border-radius:14px;box-shadow:0 10px 35px rgba(30,51,63,.045)}
