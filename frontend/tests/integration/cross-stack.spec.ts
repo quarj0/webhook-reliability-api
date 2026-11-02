@@ -28,7 +28,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const email = "integration.owner@example.test";
   await page.goto("/login");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
+  const start = page.waitForResponse(response => response.url().includes("/api/auth/start"));
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
+  const startResponse = await start;
+  expect(startResponse.status(), await startResponse.text()).toBe(200);
   await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
 
   const path = process.env.HOOKSTRIDE_E2E_CODE_FILE;
