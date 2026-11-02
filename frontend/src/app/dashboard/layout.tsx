@@ -24,7 +24,10 @@ export default async function DashboardLayout({ children }: { children: ReactNod
       <header className="console-topbar"><div><span className="topbar-eyebrow">YOUR WORKSPACE</span><strong>Hookstride</strong></div>
         <div className="topbar-links"><Link href="/docs">API docs ↗</Link><LogoutButton/></div>
       </header>
-      <div id="main" className="console-main workspace-main">{children}</div>
+      <main id="main" className="console-main workspace-main">
+        {children}
+        <footer className="console-footer"><span>Hookstride</span><span>Need help? <Link href="/docs">Browse the docs ↗</Link></span></footer>
+      </main>
     </div>
   </div>;
 }
