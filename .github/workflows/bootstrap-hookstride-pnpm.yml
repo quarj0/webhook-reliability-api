@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           test -s frontend/pnpm-lock.yaml
-          git rm -f frontend/package-lock.json
+          git rm --ignore-unmatch -f frontend/package-lock.json
           git add frontend/pnpm-lock.yaml
           if git diff --cached --quiet; then
             echo 'Lockfile already synchronized.'
