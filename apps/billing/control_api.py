@@ -1,7 +1,7 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
 import secrets
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
@@ -45,7 +45,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         return Response({
             "subscription": {
                 "plan_code": subscription.plan_code, "provider": subscription.provider,
-                "status": subscription.status, "current_period_end": subscription.current_period_end,
+                "status": subscription.status,
+                "current_period_end": subscription.current_period_end,
                 "flex_credits": int((subscription.metadata or {}).get("flex_credits", 0)),
             },
             "plans": _plan_catalog(),

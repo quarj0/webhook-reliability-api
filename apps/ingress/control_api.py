@@ -1,8 +1,11 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
@@ -230,9 +233,6 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
 
     @extend_schema(request=RegistrationInput, responses={201: dict})
     def post(self, request, project_id):
-        from datetime import timedelta
-        from django.utils import timezone
-
         project = _project(request, project_id, write=True)
         serializer = RegistrationInput(data=request.data)
         serializer.is_valid(raise_exception=True)

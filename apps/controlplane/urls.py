@@ -1,17 +1,17 @@
 from django.urls import path
 
-from apps.billing.control_api import BillingCheckoutView, BillingOverviewView, BillingVerifyView
-from apps.workspaces.api_views import (
-    WorkspaceAcceptInvitationView,
-    WorkspaceMemberView,
-    WorkspaceRevokeInvitationView,
-    WorkspaceTeamView,
-)
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
+from apps.billing.control_api import BillingCheckoutView, BillingOverviewView, BillingVerifyView
 from apps.destinations.api_views import (
     DestinationDetailView,
     DestinationListView,
     DestinationRotateSecretView,
+)
+from apps.events.api_views import (
+    ProjectDeliveryStatsView,
+    ProjectEventDetailView,
+    ProjectEventReplayView,
+    ProjectEventsView,
 )
 from apps.ingress.control_api import (
     IncomingBindingsView,
@@ -21,13 +21,13 @@ from apps.ingress.control_api import (
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
-from apps.events.api_views import (
-    ProjectDeliveryStatsView,
-    ProjectEventDetailView,
-    ProjectEventReplayView,
-    ProjectEventsView,
-)
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
+from apps.workspaces.api_views import (
+    WorkspaceAcceptInvitationView,
+    WorkspaceMemberView,
+    WorkspaceRevokeInvitationView,
+    WorkspaceTeamView,
+)
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
 from .views import (
