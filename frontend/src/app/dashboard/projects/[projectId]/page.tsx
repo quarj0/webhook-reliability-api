@@ -61,11 +61,11 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
   const sample = destinations.find(item=>item.is_active);
   const baseUrl = await docsApiBaseUrl();
   const command = sample ? [
-    "curl -X POST '" + baseUrl + "/api/v1/events/' \\\\",
-    '  -H "Authorization: Bearer $API_KEY" \\\\',
-    "  -H 'Content-Type: application/json' \\\\",
+    "curl -X POST '" + baseUrl + "/api/v1/events/' \\",
+    '  -H "Authorization: Bearer $API_KEY" \\',
+    "  -H 'Content-Type: application/json' \\",
     "  -d '" + JSON.stringify({endpoint:sample.id,event_type:"booking.confirmed",payload:{booking_id:"BK-1042",status:"confirmed"}}) + "'",
-  ].join("\\n") : "";
+  ].join("\n") : "";
     const current = usage.current;
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
