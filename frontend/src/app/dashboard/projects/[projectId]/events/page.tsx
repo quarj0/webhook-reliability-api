@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -34,29 +33,46 @@ export default async function EventsPage({ params, searchParams }: {
     responses[2].json() as Promise<DeliveryStats>,
   ]);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  return <main>
-    <Link href={"/dashboard/projects/" + projectId} className="muted inline-flex items-center gap-2 text-sm"><ArrowLeft size={16}/> {project.name}</Link>
-    <h1 className="mt-8 text-3xl font-bold">Webhook delivery history</h1>
-    <p className="muted mt-3">Project-isolated events and delivery attempts.</p>
-    <div className="grid-cards my-8">
-      {([["Total",stats.events.total],["Delivered",stats.events.delivered],["Failed",stats.events.failed],["Pending",stats.events.pending]] as const).map(([label,value])=><div className="panel p-5" key={label}><p className="muted text-sm">{label}</p><strong className="stat mt-2 block">{value}</strong></div>)}
-    </div>
-    <nav className="mb-4 flex flex-wrap gap-4 text-sm" aria-label="Filter delivery status">
-      {["","pending","delivering","delivered","failed"].map(value=><Link key={value} className={status === value ? "font-bold text-emerald-300" : "muted"} href={baseLink + (value ? "?status=" + value : "")}>{value || "All"}</Link>)}
-    </nav>
-    <div className="panel overflow-x-auto"><table className="table"><thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Created</th></tr></thead><tbody>
-      {events.results.map(event=><tr key={event.id}>
-        <td><Link href={baseLink + "/" + event.id} className="font-semibold">{event.event_type}</Link><br/><code className="muted text-xs">{event.id}</code></td>
-        <td className={event.status === "delivered" ? "text-emerald-300" : event.status === "failed" ? "text-rose-300" : "text-amber-300"}>{event.status}</td>
-        <td>{event.attempt_count}</td>
-        <td className="text-sm muted">{new Date(event.created_at).toLocaleString("en-GB", { timeZone: "UTC" })} UTC</td>
-      </tr>)}
-      {events.results.length===0&&<tr><td colSpan={4} className="muted">No events match this filter.</td></tr>}
-    </tbody></table></div>
-    <nav className="mt-5 flex justify-between text-sm" aria-label="Event pages">
-      {Number(page)>1 ? <Link className="btn secondary" href={baseLink+"?"+new URLSearchParams({ ...(status ? { status } : {}), page:String(Number(page)-1) })}>Previous</Link>:<span/>}
-      <span className="muted self-center">Page {page} · {events.count} events</span>
-      {events.next ? <Link className="btn secondary" href={baseLink+"?"+new URLSearchParams({ ...(status ? { status } : {}), page:String(Number(page)+1) })}>Next</Link>:<span/>}
-    </nav>
-  </main>;
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link href={"/dashboard/projects/"+projectId} className="workspace-back">← Overview</Link>
+        <p className="kicker">DELIVERY ACTIVITY</p>
+        <h1>Webhook delivery history</h1>
+        <p>Project-isolated events and delivery attempts for {project.name}.</p>
+      </div><span className="workspace-badge">{stats.events.total} events</span>
+    </header>
+    <section className="stats-row" aria-label="Delivery summary">
+      {([["TOTAL",stats.events.total],["DELIVERED",stats.events.delivered],["FAILED",stats.events.failed],["PENDING",stats.events.pending]] as const).map(([label,value])=>
+        <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>)}
+    </section>
+    <section className="workspace-card" aria-labelledby="events-heading">
+      <div className="workspace-card-head">
+        <div><h2 id="events-heading">Delivery events</h2>
+          <p>Review each attempt, HTTP response and delivery status.</p></div>
+      </div>
+      <nav className="workspace-filter" aria-label="Filter delivery status">
+        {["","pending","delivering","delivered","failed"].map(value=><Link
+          key={value} href={baseLink + (value ? "?status="+value : "")}
+          className={"workspace-filter-link"+(status===value ? " is-current" : "")}
+          aria-current={status===value ? "page" : undefined}>{value ? value.charAt(0).toUpperCase()+value.slice(1) : "All"}</Link>)}
+      </nav>
+      {events.results.length ? <div className="workspace-scroll"><table className="workspace-table">
+        <thead><tr><th>Event</th><th>Status</th><th>Attempts</th><th>Created (UTC)</th><th>Details</th></tr></thead>
+        <tbody>{events.results.map(event=><tr key={event.id}>
+          <td><strong>{event.event_type}</strong><br/><code className="workspace-muted">{event.id}</code></td>
+          <td><span className={"activity-status status-"+event.status}>{event.status}</span></td>
+          <td>{event.attempt_count}</td>
+          <td>{new Date(event.created_at).toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"UTC"})}</td>
+          <td><Link className="workspace-back" href={baseLink+"/"+event.id}>View event ↗</Link></td>
+        </tr>)}</tbody>
+      </table></div> : <div className="workspace-empty">No events match this filter.</div>}
+      <nav className="workspace-pagination" aria-label="Event pages">
+        {Number(page)>1 ? <Link className="workspace-button workspace-button-alt"
+          href={baseLink+"?"+new URLSearchParams({...(status?{status}:{}),page:String(Number(page)-1)})}>← Previous</Link>:<span/>}
+        <span className="workspace-muted">Page {page} · {events.count} events</span>
+        {events.next ? <Link className="workspace-button workspace-button-alt"
+          href={baseLink+"?"+new URLSearchParams({...(status?{status}:{}),page:String(Number(page)+1)})}>Next →</Link>:<span/>}
+      </nav>
+    </section>
+  </div>;
 }

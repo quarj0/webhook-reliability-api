@@ -33,7 +33,7 @@ export default async function DashboardPage() {
   const selected = projects[0];
   const base = selected ? "/dashboard/projects/" + selected.id : "";
 
-  return <main>
+  return <div>
     <section className="console-hero" id="overview">
       <div>
         <span className="hero-eyebrow">DEVELOPER DASHBOARD</span>
@@ -72,6 +72,5 @@ export default async function DashboardPage() {
       <div className="section-line"><div><span className="kicker">WORKSPACE</span><h2>Add another project</h2></div></div>
       <CreateProject workspaces={memberships.filter(member=>["owner","admin"].includes(member.role))}/>
     </section>}
-    <div className="console-footer"><span>Hookstride</span><Link href="/docs">Need help? Browse the docs ↗</Link></div>
-  </main>;
+  </div>;
 }

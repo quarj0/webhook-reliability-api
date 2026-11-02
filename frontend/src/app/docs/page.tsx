@@ -1,6 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
+import { DocsFooter } from "@/components/docs-footer";
+import { ReferenceContent } from "@/components/docs-reference-content";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
+import { djangoDocsExamples } from "@/data/django-docs-examples";
 
 export const metadata: Metadata = {
   title: "Developer documentation",
@@ -11,36 +15,20 @@ const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"Booking receiver","url":"https://your-app.example.com/webhooks/hookstride"}'`;
-const send = `curl -X POST 'https://api.example.com/api/v1/events/' \\
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -H "Idempotency-Key: booking-BK-1042-confirmed" \\
-  -d '{"endpoint":"DESTINATION_UUID","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`;
-const code = `import hashlib
-import hmac
-
-# Verify the original raw body, not parsed/re-serialized JSON.
-expected = "v1=" + hmac.new(
-    signing_secret.encode(),
-    timestamp.encode() + b"." + raw_body,
-    hashlib.sha256,
-).hexdigest()
-if not hmac.compare_digest(expected, signature):
-    raise ValueError("Invalid signature")`;
+function productionExample(id: keyof typeof djangoDocsExamples, baseUrl: string) {
+  return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
+}
 
 function CodeBlock({ id, children }: { id: string; children: string }) {
-  return <div className="hs-doc-code">
-    <div className="hs-doc-code-head"><span>TERMINAL / EXAMPLE</span><button type="button"
-      className="mini-copy" data-copy-target={id}>Copy</button></div>
-    <pre><code id={id}>{children}</code></pre>
-  </div>;
+  return <pre className="guide-code"><code id={id}>{children}</code></pre>;
 }
 function SectionHead({ kicker, title, children }: { kicker: string; title: string; children?: React.ReactNode }) {
   return <div className="section-heading"><div><span className="section-overline">{kicker}</span>
     <h2>{title}</h2>{children&&<p>{children}</p>}</div></div>;
 }
-export default function DocsPage() {
-  return <DocsShell>
+export default async function DocsPage() {
+  const baseUrl = await docsApiBaseUrl();
+  return <DocsShell reference>
     <main id="main" className="hs-docs-main">
       <section id="overview" className="hero">
         <div className="hero-copy">
@@ -66,25 +54,37 @@ export default function DocsPage() {
       </section>
       <div className="main-inner">
         <section className="intro-strip" aria-label="Service details">
-          <div><span className="strip-label">API VERSION</span><code>v1</code></div>
-          <div><span className="strip-label">DELIVERY</span><strong>Signed HTTP requests</strong></div>
-          <div><span className="strip-label">STATUS</span><strong>Asynchronous</strong></div>
+          <div><span className="strip-label">BASE URL</span>
+            <code id="base-url">{baseUrl}</code>
+            <button type="button" className="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button>
+          </div>
         </section>
         <section className="doc-section" id="concepts">
-          <SectionHead kicker="BEFORE YOU BUILD" title="Build dependable webhook delivery">
-            One delivery infrastructure for application events—not a product tied to payments, a particular framework or industry.
+          <SectionHead kicker="BEFORE YOU BUILD" title="What is Hookstride, and when should you use it?">
+            One transport and retry layer for application events—not a product tied to payments, framework, or industry.
           </SectionHead>
-          <div className="guide-grid hs-doc-grid">
-            <article className="info-card"><span className="kicker">WHAT</span><h3>Webhook delivery infrastructure</h3><p>Hookstride accepts custom events, stores them, and delivers signed HTTP POST requests to your destinations. Eligible failures are retried and attempts recorded.</p></article>
-            <article className="info-card"><span className="kicker">WHY</span><h3>Receivers are not always available</h3><p>When receivers time out or return errors, Hookstride schedules retries instead of silently dropping business events.</p></article>
-            <article className="info-card"><span className="kicker">HOW</span><h3>Send, sign &amp; deliver</h3><p>Create a destination, issue a project API key, then submit an event. Monitor each attempt and replay when needed.</p></article>
+          <div className="guide-grid">
+            <article className="info-card"><span className="kicker">WHAT</span>
+              <h3>Webhook delivery infrastructure</h3>
+              <p>Hookstride accepts custom events such as booking.confirmed, message.created or task.updated, stores them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are retried and attempts are recorded.</p>
+            </article>
+            <article className="info-card"><span className="kicker">WHY</span>
+              <h3>Receivers are not always available</h3>
+              <p>When a downstream service times out or returns a transient error, you should not need to build your own queue, retry scheduler, and delivery dashboard.</p>
+            </article>
           </div>
+          <div className="guide-flow" aria-label="Webhook event flow">
+            <span><strong>Your backend</strong><small>Creates the event</small></span><b aria-hidden="true">→</b>
+            <span><strong>Hookstride</strong><small>Persists, signs and retries</small></span><b aria-hidden="true">→</b>
+            <span><strong>Receiver</strong><small>Verifies and processes</small></span>
+          </div>
+          <p className="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride&apos;s responsibility:</strong> reliably attempt delivery and show you the outcome. <Link href="/how-it-works" className="guide-link">Read the plain-English explanation →</Link></p>
         </section>
         <section className="doc-section" id="event-use-cases">
           <SectionHead kicker="BUSINESS EVENTS" title="Use Hookstride for any backend event">
             Your systems decide what constitutes an event and how to process it.
           </SectionHead>
-          <div className="guide-grid hs-doc-grid">
+          <div className="guide-grid">
             {[
               ["MESSAGING","message.created","Notify a downstream push or email service when a message is saved."],
               ["BOOKINGS","booking.confirmed","Trigger fulfillment or scheduling when a reservation changes state."],
@@ -104,68 +104,172 @@ export default function DocsPage() {
           </div>
         </section>
         <section className="doc-section" id="quickstart">
-          <SectionHead kicker="YOUR FIRST EVENT" title="Send your first event">
-            Follow the same three steps used in the production dashboard.
+          <SectionHead kicker="GET STARTED" title="Integrate in three steps">
+            Everything you need to send your first webhook.
           </SectionHead>
-          <div className="hs-doc-steps">
-            <article className="info-card"><span className="kicker">STEP 01</span><h3>Create a receiver destination</h3>
-              <p>Create a project and register your HTTPS webhook receiver. Save its signing secret in your receiving backend.</p>
-              <CodeBlock id="code-receiver">{receiver}</CodeBlock></article>
-            <article className="info-card"><span className="kicker">STEP 02</span><h3>Issue a project API key</h3>
-              <p>Create the API key in your dashboard. The raw key appears once; store it server-side, never in browser JavaScript.</p>
-              <Link href="/dashboard" className="btn-outline">Open dashboard ↗</Link></article>
-            <article className="info-card" id="send-events"><span className="kicker">STEP 03</span><h3>Send an event</h3>
-              <p>Add an idempotency key to avoid duplicates if your backend retries an HTTP request.</p>
-              <CodeBlock id="code-send">{send}</CodeBlock>
-              <p>A successful API response means the event was accepted; it does not guarantee immediate receiver processing.</p>
+          <div className="steps">
+            <article className="step"><span className="step-number">01</span>
+              <div className="step-icon">◎</div><h3>Create an account</h3>
+              <p>We create your project automatically.</p>
+              <Link href="/login?signup=1">Create your workspace <span aria-hidden="true">→</span></Link>
+            </article>
+            <article className="step"><span className="step-number">02</span>
+              <div className="step-icon">↗</div><h3>Add a destination</h3>
+              <p>Create or choose a POST receiver (not your homepage), then enter its public URL.</p>
+              <Link href="/dashboard">Add your URL <span aria-hidden="true">→</span></Link>
+            </article>
+            <article className="step"><span className="step-number">03</span>
+              <div className="step-icon">⌘</div><h3>Generate a key &amp; send</h3>
+              <p>Copy your API key, then send your first event with one request.</p>
+              <Link href="/dashboard">Get your key <span aria-hidden="true">→</span></Link>
             </article>
           </div>
         </section>
-        <section className="doc-section" id="receive-webhooks">
-          <SectionHead kicker="RECEIVING WEBHOOKS" title="Validate signed incoming requests">
-            Verify the raw request body and timestamp using the per-destination signing secret.
+        <section className="doc-section" id="send-events">
+          <SectionHead kicker="SENDING" title="Send an event from your backend">
+            Your server calls Hookstride after the business action succeeds. Keep credentials out of the browser and mobile app.
           </SectionHead>
-          <div className="info-card"><h3>Signature and delivery headers</h3>
-            <p>Read <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code>, and <code>X-Webhook-Signature</code>. Compare the HMAC-SHA256 signature in constant time. Reject stale timestamps and deduplicate by event ID.</p>
-            <CodeBlock id="code-signature">{code}</CodeBlock>
+          <div className="info-card">
+            <h3>Before you send</h3>
+            <p>Create a destination under <Link className="guide-link" href="/dashboard">Destinations</Link>. Save the returned endpoint UUID and signing secret. Then create an API key under <Link className="guide-link" href="/dashboard">API keys</Link>.</p>
+            <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s environment. The endpoint UUID identifies which destination receives this event; it is different from your API key.</p>
           </div>
+          <h3 className="guide-subheading">cURL: create a receiver destination <button type="button" className="mini-copy" data-copy-target="code-receiver" aria-label="Copy receiver cURL example">Copy</button></h3>
+          <CodeBlock id="code-receiver">{receiver.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">cURL: send a booking-confirmed event <button type="button" className="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy sending cURL example">Copy</button></h3>
+          <CodeBlock id="guide-send-curl">{productionExample("guide-send-curl", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">Python / Django backend <button type="button" className="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+          <CodeBlock id="guide-send-python">{productionExample("guide-send-python", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">JavaScript / Node.js backend <button type="button" className="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript backend example">Copy</button></h3>
+          <CodeBlock id="guide-send-javascript">{productionExample("guide-send-javascript", baseUrl)}</CodeBlock>
+          <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
+        </section>
+        <section className="doc-section" id="receive-webhooks">
+          <SectionHead kicker="RECEIVING" title="Build the destination that gets the webhook">
+            Hookstride sends signed HTTP POST requests to a URL you control. The destination is a receiving route—not your homepage or Hookstride&apos;s API.
+          </SectionHead>
+          <div className="info-card">
+            <h3>Example: an online store receiver</h3>
+            <p>If your website is <code>shop.example</code>, you might implement <code>https://api.shop.example/webhooks/hookstride/</code> in your backend. This is an illustrative URL: Hookstride cannot create the route in your application.</p>
+            <p>When registering a destination, save its <strong>one-time signing secret</strong> on the receiving server as <code>HOOKSTRIDE_SIGNING_SECRET</code>. This secret is <strong>not</strong> your project API key.</p>
+          </div>
+          <h3 className="guide-subheading">1. Django model: durable, duplicate-safe receipt <button type="button" className="mini-copy" data-copy-target="guide-receive-django-model" aria-label="Copy Django receipt model">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-model">{productionExample("guide-receive-django-model", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">2. Django view: verify before accepting <button type="button" className="mini-copy" data-copy-target="guide-receive-django-view" aria-label="Copy Django receiver view">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-view">{productionExample("guide-receive-django-view", baseUrl)}</CodeBlock>
+          <h3 className="guide-subheading">3. Django URL <button type="button" className="mini-copy" data-copy-target="guide-receive-django-url" aria-label="Copy Django receiver URL">Copy</button></h3>
+          <CodeBlock id="guide-receive-django-url">{productionExample("guide-receive-django-url", baseUrl)}</CodeBlock>
+          <p className="muted-caption">This example <strong>durably accepts</strong> a verified event; it does not send tickets or emails by itself. Add a worker to process pending receipts and mark them processed after your business operation succeeds. Make that operation idempotent, recover unprocessed receipts, and return HTTP 5xx when you cannot safely persist the event.</p>
+          <details className="guide-framework">
+            <summary>FastAPI / Python receiver example</summary>
+            <p>This verifies a delivery but still needs a durable, unique-ID receipt store and background processor before production use.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-fastapi" aria-label="Copy FastAPI receiver">Copy</button>
+            <CodeBlock id="guide-receive-fastapi">{productionExample("guide-receive-fastapi", baseUrl)}</CodeBlock>
+          </details>
+          <details className="guide-framework">
+            <summary>Express / Node.js receiver example</summary>
+            <p>Verify the raw body and signature before processing. Add a durable receipt store for production.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-express" aria-label="Copy Express receiver">Copy</button>
+            <CodeBlock id="guide-receive-express">{productionExample("guide-receive-express", baseUrl)}</CodeBlock>
+          </details>
+          <details className="guide-framework">
+            <summary>Laravel / PHP receiver example</summary>
+            <p>Validate the timestamp, raw body and HMAC using the destination signing secret.</p>
+            <button type="button" className="mini-copy" data-copy-target="guide-receive-laravel" aria-label="Copy Laravel receiver">Copy</button>
+            <CodeBlock id="guide-receive-laravel">{productionExample("guide-receive-laravel", baseUrl)}</CodeBlock>
+          </details>
         </section>
         <section className="doc-section" id="provider-credentials">
-          <SectionHead kicker="OPTIONAL INTEGRATIONS" title="Connect external providers">
-            Incoming webhooks from Paystack, Stripe, GitHub and custom systems can be verified and routed to your destinations.
+          <SectionHead kicker="CREDENTIALS & PROVIDERS" title="Which keys go where?">
+            Do not mix API authentication keys, provider webhook verification secrets, and Hookstride&apos;s own keys. Here is where each value belongs.
           </SectionHead>
-          <div className="guide-grid hs-doc-grid">
-            <article className="info-card"><span className="kicker">PAYSTACK / STRIPE</span><h3>Provider signing secrets</h3><p>Set the provider's webhook signing secret on its incoming source. Keep payment API credentials on the originating service.</p></article>
-            <article className="info-card"><span className="kicker">GITHUB / CUSTOM</span><h3>Verify the raw payload</h3><p>Register the exact incoming callback URL and verification secret with your upstream provider.</p></article>
+          <div className="error-table-wrap">
+            <table className="error-table">
+              <thead><tr><th>Value</th><th>Use and storage location</th></tr></thead>
+              <tbody>
+                <tr><td>Hookstride project API key <code>whrk_...</code></td><td>Generate in <Link className="guide-link" href="/dashboard">Dashboard → API keys</Link>. Store in the <strong>sending backend</strong> as <code>HOOKSTRIDE_API_KEY</code>, used for <code>POST /api/v1/events/</code>.</td></tr>
+                <tr><td>Hookstride destination signing secret</td><td>Shown once when you <Link className="guide-link" href="/dashboard">create a destination</Link>. Store in the <strong>receiving backend</strong> as <code>HOOKSTRIDE_SIGNING_SECRET</code>. It verifies requests signed by Hookstride.</td></tr>
+                <tr><td>Stripe publishable <code>pk_...</code> and secret API key <code>sk_...</code></td><td>Publishable key: your <strong>checkout frontend</strong>. Secret API key: your <strong>backend&apos;s secret store</strong>. Neither is required for outgoing Hookstride events.</td></tr>
+                <tr><td>Stripe webhook signing secret <code>whsec_...</code></td><td>Configure on the optional Stripe incoming source once its generated gateway URL is registered with Stripe; otherwise keep this secret in your own Stripe receiver.</td></tr>
+                <tr><td>Paystack public and secret keys</td><td>Public key in the checkout frontend; secret key in the backend. Paystack verifies webhooks with its <strong>full-access API secret key</strong>, so a Hookstride incoming connection requires security review.</td></tr>
+                <tr><td>PayPal client ID, client secret and webhook ID</td><td>Use the backend for confidential credentials. <strong>PayPal is not a native Hookstride incoming source yet.</strong></td></tr>
+                <tr><td>Didit API key and signing secret</td><td>Keep these in your backend and verified Didit receiver. <strong>Didit is not a native Hookstride incoming source yet.</strong></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div className="info-card">
+            <h3>Using Hookstride to send your own events (available now)</h3>
+            <p><strong>Example:</strong> ABC Store at <code>shop.example</code> accepts payments using Stripe. The store keeps its Stripe API key on its own backend, verifies the payment, then submits <code>order.paid</code> to Hookstride using only its Hookstride project API key. Hookstride delivers the event to the fulfillment endpoint, which verifies the destination signing secret.</p>
+            <p><strong>No Stripe, PayPal, Didit or Paystack key is entered into Hookstride for this outgoing workflow.</strong> See <a className="guide-link" href="#send-events">sending events</a> and <a className="guide-link" href="#receive-webhooks">receiving deliveries</a>.</p>
+          </div>
+          <h3 className="guide-subheading">Optional: forwarding external Stripe or Paystack webhooks</h3>
+          <p>When the inbound gateway is enabled, open <Link className="guide-link" href="/dashboard">Dashboard → Connections</Link> and choose a provider and destination. For Stripe, register the generated inactive source URL with Stripe, obtain its <code>whsec_...</code> secret, save it in Hookstride and activate the source only after a route is configured.</p>
+          <div className="guide-grid">
+            <article className="info-card"><span className="kicker">STRIPE</span>
+              <h3>Use the <code>whsec_...</code> secret</h3>
+              <p>Do not paste the Stripe <code>sk_...</code> API key into the signing-secret field. Configure the verified webhook destination and an active route before enabling the source.</p>
+            </article>
+            <article className="info-card"><span className="kicker">PAYSTACK</span>
+              <h3>Understand the access required</h3>
+              <p>Paystack signs webhooks with the full API secret key. Use the incoming connection only after security review, or verify Paystack events in your own backend and send outgoing Hookstride events.</p>
+            </article>
+          </div>
+          <div className="info-card">
+            <h3>What about PayPal or Didit?</h3>
+            <p>Hookstride has native incoming verifiers for Stripe, Paystack, GitHub and custom HMAC only. <strong>Do not select Custom to bypass another provider&apos;s signature verification.</strong> Receive and verify those webhooks in your own backend first.</p>
           </div>
         </section>
         <section className="doc-section" id="authentication">
-          <SectionHead kicker="SECURITY & KEYS" title="Authentication and project isolation">
-            Do not mix project API keys with control-session credentials.
+          <SectionHead kicker="AUTHENTICATION" title="One API key for your app">
+            Generate a project key in your dashboard and pass it with each request.
           </SectionHead>
-          <div className="info-card"><p>For <code>/api/v1/</code> requests, use <code>Authorization: Bearer YOUR_PROJECT_API_KEY</code>. Account API sessions use a short-lived control token after email-code verification and privileged MFA.</p>
-            <p>Begin with <code>POST /control/v1/auth/email/start/</code>, verify using <code>POST /control/v1/auth/email/verify/</code>, then complete MFA when required.</p></div>
-        </section>
-        <section className="doc-section" id="inbound-routing">
-          <SectionHead kicker="INCOMING GATEWAY" title="Route incoming provider events">
-            Attach routing rules, JSON selectors or verified reference bindings to an incoming source. Rules only operate when ingress is enabled.
-          </SectionHead>
-        </section>
-        <section className="doc-section" id="webhook-security">
-          <SectionHead kicker="RELIABLE BY DESIGN" title="Signing, retries &amp; replay">
-            Hookstride retries network errors and eligible transient HTTP failures with backoff. Manual replay creates a new event that counts toward your quota. Receivers must handle at-least-once delivery.
-          </SectionHead>
-          <div className="guide-grid hs-doc-grid">
-            <article className="info-card"><span className="kicker">SIGNATURES</span><h3>Authenticate deliveries</h3><p>Verify the exact raw request and destination signing secret before processing.</p></article>
-            <article className="info-card"><span className="kicker">RETRIES</span><h3>Temporary failures recover</h3><p>Inspect response statuses and individual delivery attempts from your dashboard.</p></article>
+          <div className="info-card">
+            <h3>Authorization header</h3>
+            <div className="inline-code">Authorization: Bearer $API_KEY</div>
+            <p className="muted-caption">The dashboard handles account setup, projects, and key generation. Your backend only needs this key to send events.</p>
+            <p>For advanced account management, <code>/control/v1/</code> uses a separate short-lived control token. Owners and administrators must complete MFA before receiving privileged credentials.</p>
           </div>
         </section>
-        <section className="doc-section" id="reference">
-          <SectionHead kicker="API REFERENCE" title="Browse the complete endpoint catalog">
-            Inspect request formats, authentication requirements and example responses.
+        <section className="doc-section" id="inbound-routing">
+          <SectionHead kicker="INBOUND GATEWAY" title="One URL. Multiple destinations.">
+            Receive signed events from external services and route them to the right application.
           </SectionHead>
-          <Link href="/docs/reference" className="btn-primary">Open complete API reference <span aria-hidden="true">→</span></Link>
+          <div className="steps">
+            <article className="step"><span className="step-number">01</span><h3>Connect your sender</h3><p>Create a source in the dashboard and copy its gateway URL into the sender&apos;s webhook settings.</p><Link href="/dashboard">Connect a source <span aria-hidden="true">→</span></Link></article>
+            <article className="step"><span className="step-number">02</span><h3>Choose destinations</h3><p>Add any number of destinations. Route by event type, JSON field or a reference registered by your backend.</p><Link href="/dashboard">Manage destinations <span aria-hidden="true">→</span></Link></article>
+            <article className="step"><span className="step-number">03</span><h3>Let delivery run</h3><p>Each matching destination receives a signed event with retries, history and replay.</p><a href="#ingress">Explore inbound endpoints <span aria-hidden="true">→</span></a></article>
+          </div>
+          <div className="info-card"><h3>Gateway URL format</h3>
+            <div className="inline-code multi-line">{baseUrl}/ingest/v1/SOURCE_UUID/</div>
+            <p className="muted-caption">Custom HMAC, GitHub, Stripe and Paystack verifiers are available. Other senders require a signed adapter.</p>
+          </div>
+          <div className="info-card"><h3>Trusted reference routing</h3>
+            <p>Sharing one sender account across several applications? Register each operation&apos;s reference from its owning backend before the sender creates it. When a signed webhook arrives, the gateway routes it only to the destination bound to that reference—not to every application.</p>
+            <p className="muted-caption">Use a project API key or a limited registration key for the trusted registration request. An untrusted application ID in a webhook payload cannot select the destination.</p>
+            <a className="guide-link" href="#ingress">Register an application reference →</a>
+          </div>
         </section>
+        <section className="doc-section" id="webhook-security">
+          <SectionHead kicker="RELIABILITY" title="Delivery & security">
+            Every event is persisted before asynchronous delivery, with a signed request and audit trail.
+          </SectionHead>
+          <div className="security-grid">
+            <div className="info-card"><span className="kicker">AUTHENTICITY</span>
+              <h3>Verify every payload</h3>
+              <p>Outbound requests include <code>X-Webhook-Id</code>, <code>X-Webhook-Event</code>, <code>X-Webhook-Timestamp</code> and <code>X-Webhook-Signature</code>.</p>
+              <div className="inline-code multi-line">v1 = HMAC_SHA256(secret, timestamp + &quot;.&quot; + raw_body)</div>
+              <p className="muted-caption">Use the exact raw request body and compare signatures in constant time. Check timestamp tolerance and deduplicate by webhook ID.</p>
+            </div>
+            <div className="info-card"><span className="kicker">RECOVERY</span>
+              <h3>Automatic backoff</h3>
+              <p>Network failures and transient HTTP responses are retried. The default retry schedule follows increasing delays:</p>
+              <div className="retry-pills"><span>30s</span><span>2m</span><span>10m</span><span>1h</span><span>6h</span><span>Failed</span></div>
+              <p className="muted-caption">Events are delivered at least once. Your receiver should be idempotent.</p>
+            </div>
+          </div>
+        </section>
+        <ReferenceContent embedded/>
+        <DocsFooter/>
       </div>
     </main>
   </DocsShell>;

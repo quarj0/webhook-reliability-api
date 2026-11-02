@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return <div className="public-site">
@@ -16,6 +17,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         <Link href="/support">Contact</Link>
       </nav>
       <div className="header-actions">
+        <ThemeToggle className="public-theme-toggle" />
         <Link href="/login" className="login-link">Sign in</Link>
         <Link href="/login" className="button button-dark header-cta">Get started <span aria-hidden="true">↗</span></Link>
       </div>

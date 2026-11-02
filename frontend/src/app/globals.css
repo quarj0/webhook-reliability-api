@@ -1,15 +1,16 @@
 @import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');
 @import "tailwindcss";
 @import "../styles/legacy-site.css";
+@import "../styles/legacy-contact.css";
 @import "../styles/legacy-console.css";
+@import "../styles/legacy-workspace-pages.css";
 @import "../styles/legacy-docs.css";
 
 /* Bridge existing React controls to the production Django visual system. */
 :root { color-scheme: light; --bg: #f6f8f7; --surface: #fff; --edge: #e0e9e8; --text: #172532; --accent: #198579; }
 body { background: var(--bg); color: var(--text); min-height: 100vh; }
 .wrap { max-width: 1210px; margin: 0 auto; padding: 0 28px; }
-.brand { font: 700 23px 'Space Grotesk',sans-serif; letter-spacing: -.05em; color: var(--ink); }
-.brand span { color: var(--coral); }
+/* Brand identity is rendered by the original scoped Django site, docs and console rules. */
 .muted { color: #6e8390; }
 .panel { background: white; border: 1px solid #e0e9e8; border-radius: 12px; box-shadow: 0 10px 35px rgba(30,51,63,.045); color: var(--ink); }
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 8px; padding: 11px 17px; background: #172532; color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; border: 1px solid #172532; transition: transform .17s ease; }
@@ -112,4 +113,413 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; }
  .docs-menu { display:block; font-size:23px; color:#172532; }
  .docs-topbar { padding:0 16px; }
  .docs-actions { gap:9px; }
+}
+
+
+/* Browser-default heading weights are stripped by Tailwind Preflight.
+   Django renders headings bold; restore that explicit original weight on every surface. */
+.public-site h1, .public-site h2, .public-site h3,
+.auth-page h1, .auth-page h2, .auth-page h3,
+.docs-app h1, .docs-app h2, .docs-app h3,
+.console-shell h1, .console-shell h2, .console-shell h3 {font-weight:700;}
+
+/* Keep the original Django passwordless card's DOM/CSS contract.
+   The generic .field control style above is for dashboard controls, not auth labels. */
+.auth-page .auth-card .field {
+  display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:700;
+  margin:14px 0;padding:0;min-height:0;border:0;border-radius:0;
+  background:transparent;box-shadow:none;
+}
+.auth-page .auth-card .field input {
+  display:block;width:100%;height:auto;min-height:44px;
+  padding:12px 14px;border:1px solid #aabac4;border-radius:9px;
+  background:#fff;color:#172532;font:inherit;font-weight:400;box-sizing:border-box;
+}
+.auth-page .auth-card .field input:focus {outline:none;border-color:#238e83;box-shadow:0 0 0 3px #dbf0e9;}
+.auth-page .auth-card .auth-divider {
+  display:flex;align-items:center;gap:12px;margin:18px 0;color:#667985;
+}
+.auth-page .auth-card .auth-divider::before,
+.auth-page .auth-card .auth-divider::after {content:"";height:1px;background:#d8e0e5;flex:1;}
+.auth-page .auth-card .oauth-button {
+  display:block;text-align:center;border:1px solid #b3c5d0;
+  padding:13px 16px;border-radius:9px;margin-top:12px;
+  text-decoration:none;color:inherit;font-weight:600;
+}
+.auth-page .auth-card .oauth-button:hover {border-color:#238e83;background:#f7fbf9;}
+.auth-page .auth-card .auth-switch-button {
+  width:100%;border:0;background:transparent;cursor:pointer;
+}
+.auth-page .auth-card .primary-action {width:100%;}
+.auth-page .auth-card .primary-action:disabled {opacity:.65;cursor:wait;}
+
+/* The public contact form uses the exact Django page template's layout/classes. */
+.public-site .contact-main .contact-panel h2 {font-weight:700;}
+.public-site .contact-main .contact-form button:disabled {opacity:.65;cursor:wait;}
+
+/* Respect the original no-motion accessibility fallback across all surfaces. */
+@media(prefers-reduced-motion:reduce) {
+ .public-site *, .auth-page *, .console-shell *, .docs-app * {
+   scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important;
+ }
+}
+
+/* Global light/dark theme. Documentation remains governed by the exact Django
+   palette in legacy-docs.css. Other surfaces keep that palette's ink, coral,
+   teal, background and panel hierarchy rather than getting redesigned. */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --ink: #edf6f7; --ink2: #d9e9ed; --text: #d0e0e5;
+  --muted: #a5bbc6; --line: #354958; --edge: #354958;
+  --paper: #101b27; --bg: #101b27; --surface: #182a39;
+  --panel: #182a39; --soft: #223947; --coral: #ff9169;
+  --teal: #6ed5c0; --accent: #6ed5c0;
+  --shadow: 0 14px 35px rgba(0,0,0,.14);
+}
+html[data-theme="dark"] body {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] input,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] select {
+  color-scheme:dark;
+}
+
+/* Common, keyboard-accessible toggle; docs keep Django's existing icon-btn. */
+:where(.public-site,.auth-page,.console-shell) .theme-toggle,
+.mfa-theme-control .theme-toggle {
+  display:grid;place-items:center;flex:none;width:38px;height:38px;
+  padding:0;border:1px solid #b8cbd0;border-radius:10px;
+  background:rgba(255,255,255,.65);color:#203d4d;
+  font-size:19px;line-height:1;cursor:pointer;
+  transition:background .15s,border-color .15s;
+}
+:where(.public-site,.auth-page,.console-shell) .theme-toggle:hover,
+.mfa-theme-control .theme-toggle:hover {border-color:#168576;background:#e9f6f1;}
+:where(.public-site,.auth-page,.console-shell) .theme-toggle:focus-visible,
+.mfa-theme-control .theme-toggle:focus-visible {
+  outline:3px solid var(--coral);outline-offset:3px;
+}
+html[data-theme="dark"] :where(.public-site,.auth-page,.console-shell) .theme-toggle,
+html[data-theme="dark"] .mfa-theme-control .theme-toggle {
+  background:#203644;color:#e2eff2;border-color:#476274;
+}
+html[data-theme="dark"] :where(.public-site,.auth-page,.console-shell) .theme-toggle:hover,
+html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {background:#2d4b59;}
+
+/* Django's login/register logo stays present, alongside an unobtrusive toggle. */
+.auth-header {
+  position:relative;z-index:1;margin:34px clamp(24px,5vw,90px);
+  display:flex;align-items:center;justify-content:space-between;gap:20px;
+}
+.auth-header .auth-brand {margin:0;display:inline-flex;align-items:center;gap:11px;}
+@media(max-width:520px){.auth-header{margin:22px;}}
+.mfa-theme-control {position:fixed;top:17px;right:20px;z-index:30;}
+
+/* Marketing, pricing, help pages, documentation links and public footer. */
+html[data-theme="dark"] .public-site {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] .public-site .site-header {
+  background:rgba(22,37,51,.97);border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(.site-nav a,.login-link) {color:#c2d3dc;}
+html[data-theme="dark"] .public-site :is(.site-nav a,.login-link):hover {color:#ff9169;}
+html[data-theme="dark"] .public-site :is(.hero,.page-hero,.contact-hero) {
+  background:radial-gradient(circle at 85% 40%,rgba(124,80,62,.21),transparent 45%),
+    linear-gradient(120deg,#152d36,#152431 65%,#242631);
+  border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(.steps-section,.product-intro) {
+  background:#132230;border-color:#354958;
+}
+html[data-theme="dark"] .public-site :is(
+  .delivery-preview,.feature,.contact-panel,.contact-topic,.contact-hero-aside,
+  .contact-form-column .contact-panel,.explainer-cards article,.intro-cards article,
+  .explainer-flow>div,.explainer-list li,.explainer-table-wrap,.explainer-faq details,
+  .explainer-jump a,.price-card,.pricing-card
+) {background:#1a2c3a;border-color:#354958;color:#d0e0e5;}
+html[data-theme="dark"] .public-site :is(
+  .featured-price,.contact-detail-card,.explainer-flow>div.flow-focus,
+  .explainer-note
+) {background:#203645;border-color:#415a62;color:#d0e0e5;}
+html[data-theme="dark"] .public-site :is(
+  .hero-copy>p,.contact-hero p,.page-copy p,.contact-topic p,
+  .explainer-section p,.footer-inner p,.preview-kicker,.preview-live
+) {color:#afc6ce;}
+html[data-theme="dark"] .public-site :is(.hero-points,.auth-points,.contact-topic a) {color:#78d0bc;}
+html[data-theme="dark"] .public-site .button-dark {
+  background:#304b5e;color:#f2f7f8;border-color:#526675;
+}
+html[data-theme="dark"] .public-site .button-outline,
+html[data-theme="dark"] .public-site .explainer-jump a {
+  background:#1e3645;color:#e3eef1;border-color:#537081;
+}
+html[data-theme="dark"] .public-site .contact-form :is(input,select,textarea),
+html[data-theme="dark"] .public-site .contact-form :is(input,select,textarea):focus {
+  background:#142634;color:#eaf5f7;border-color:#547080;
+}
+html[data-theme="dark"] .public-site .event-icon,
+html[data-theme="dark"] .public-site .contact-topic-icon {background:#273e49;border-color:#466274;color:#85d6c3;}
+html[data-theme="dark"] .public-site .explainer-table th {background:#25434a;color:#e8f4ef;}
+html[data-theme="dark"] .public-site .explainer-section code {background:#273d48;color:#a6e2d0;}
+
+/* Email/passwordless sign-in, sign-up and recovery screens. */
+html[data-theme="dark"] .auth-page {
+  background:radial-gradient(circle at 10% 30%,rgba(174,105,73,.19),transparent 38%),
+    linear-gradient(120deg,#182a33,#111e2b);
+}
+html[data-theme="dark"] .auth-page .auth-card {
+  background:#1c2d3d;color:#e1edf2;border-color:#3d5664;
+  box-shadow:0 25px 75px rgba(0,0,0,.21);
+}
+html[data-theme="dark"] .auth-page .auth-mark {background:#304455;color:#f0f5f7;}
+html[data-theme="dark"] .auth-page :is(.auth-intro p,.subtext,.auth-switch,.auth-divider) {color:#acc1ca;}
+html[data-theme="dark"] .auth-page :is(.auth-points,.auth-switch a,.back-link) {color:#79d2bd;}
+html[data-theme="dark"] .auth-page .auth-card .field input {
+  background:#132534;color:#f0f8f8;border-color:#587080;
+}
+html[data-theme="dark"] .auth-page .auth-card .oauth-button {
+  background:#1b303e;color:#e6f2f3;border-color:#5a7484;
+}
+html[data-theme="dark"] .auth-page .auth-card .oauth-button:hover {background:#2a4250;}
+html[data-theme="dark"] .auth-page .primary-action {background:#304b5e;color:#f3f7f8;}
+html[data-theme="dark"] .panel {
+  background:#1b2e3d;color:#e5f1f3;border-color:#3d5664;
+}
+
+/* Authenticated workspace: retain the original sidebar and card geometry. */
+html[data-theme="dark"] .console-shell {background:#101b27;color:#d0e0e5;}
+html[data-theme="dark"] .console-shell .console-topbar {
+  background:#172938;border-color:#354958;
+}
+html[data-theme="dark"] .console-shell .topbar-links :is(a,button) {color:#bfd5dc;}
+html[data-theme="dark"] .console-shell :is(
+  .console-hero,.setup-step,.stats-row>div,.event-detail-card,
+  .card-form,.empty-code,.pill,.event-facts div,.secret-panel
+) {background:#1e3341;border-color:#3b5665;color:#dae9ee;}
+html[data-theme="dark"] .console-shell :is(
+  .content-card,.integration-card,.panel
+) {background:#192d3a;border-color:#3b5361;color:#dbe9ef;}
+html[data-theme="dark"] .console-shell :is(.field input,.card-form input,.hero-side select),
+html[data-theme="dark"] .console-shell :is(input,textarea,select) {
+  background:#122534;border-color:#4b6573;color:#ebf4f5;
+}
+html[data-theme="dark"] .console-shell :is(.copy-btn,.copy-code,.revoke-form button) {
+  background:#294353;border-color:#526b7d;color:#bce6da;
+}
+html[data-theme="dark"] .console-shell .activity-row:hover {background:#213b4a;}
+html[data-theme="dark"] .console-shell .console-footer {border-color:#354958;}
+@media(prefers-reduced-motion:reduce){
+  :where(.public-site,.auth-page,.console-shell) .theme-toggle {transition:none;}
+}
+
+/* Original CTA and console button contrast should remain readable in dark mode. */
+html[data-theme="dark"] .public-site .cta-section {background:#0c1b25;color:#e7f0ef;}
+html[data-theme="dark"] .public-site .button-light {background:#f4f8f7;color:#172532;}
+html[data-theme="dark"] .console-shell :is(.primary-action,.action-button,.btn) {
+  background:#304b5e;color:#f1f8f8;border-color:#536b7d;
+}
+
+
+/* Django main workspace-pages.css is the reference for all account subpages.
+   Preserve the original card scale even where Next.js uses .panel wrappers. */
+.console-shell .workspace-main .panel {
+  background:var(--surface);border:1px solid var(--line);border-radius:15px;
+  box-shadow:var(--shadow);color:var(--ink);
+}
+.console-shell .workspace-main .panel h2 {
+  font-family:'Space Grotesk',system-ui,sans-serif;letter-spacing:-.045em;
+}
+.console-shell .workspace-main .grid-cards {
+  grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:15px;
+}
+.console-shell .workspace-main .field:focus-visible {
+  outline:3px solid var(--coral);outline-offset:2px;
+}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-card,.workspace-plan,.panel,.workspace-empty
+) {background:#192d3a;border-color:#3b5361;color:#dbe9ef;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-heading p,.workspace-card p,.workspace-muted
+) {color:#a7bfcb;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-note,.workspace-secret
+) {background:#213e45;color:#c2e6dc;}
+html[data-theme="dark"] .console-shell .workspace-main :is(
+  .workspace-field input,.workspace-field select,.workspace-table select
+) {background:#142938;color:#e8f2f5;border-color:#4d6a7b;}
+html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
+  background:#21443d;color:#a6e6d2;
+}
+@media(max-width:650px) {
+  .console-shell .workspace-main .grid-cards {grid-template-columns:1fr;}
+}
+
+/* Workspace parity additions; the canonical layout lives in legacy-workspace-pages.css. */
+.console-shell .workspace-panels {display:grid;gap:0;min-width:0;}
+.console-shell .workspace-main {max-width:1220px;margin:0 auto;width:100%;}
+.console-shell .workspace-full {grid-column:1 / -1;}
+.console-shell .workspace-url {overflow-wrap:anywhere;word-break:break-word;max-width:420px;}
+.console-shell .workspace-actions.workspace-row-actions {margin-top:0;}
+.console-shell .dashboard-panel-actions {padding:12px 23px 23px;}
+.console-shell .dashboard-two-col > :is(.dashboard-destinations,.hs-project-keys) {min-width:0;}
+.console-shell .dashboard-destinations .workspace-card {margin:0 0 20px;}
+.console-shell .hs-project-keys {align-self:start;}
+.console-shell .workspace-filter {display:flex;flex-wrap:wrap;gap:8px;margin:0 0 22px;}
+.console-shell .workspace-filter-link {
+  display:inline-flex;padding:9px 14px;border:1px solid var(--line);border-radius:8px;
+  font-size:12px;font-weight:700;color:var(--muted);
+}
+.console-shell .workspace-filter-link.is-current {background:var(--soft);color:var(--teal);border-color:var(--teal);}
+.console-shell .workspace-pagination {display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:23px;}
+.console-shell .workspace-metering-note {margin-top:20px;}
+.console-shell .incoming-secret-editor {display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:7px 0;}
+.console-shell .incoming-secret-editor input {min-width:190px;max-width:260px;width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;}
+.console-shell .workspace-secret {max-width:100%;overflow-wrap:anywhere;}
+.console-shell .workspace-table td {overflow-wrap:anywhere;}
+.console-shell .workspace-card .workspace-button {text-decoration:none;}
+@media(max-width:1050px) {
+  .console-shell .dashboard-two-col {grid-template-columns:1fr;}
+  .console-shell .dashboard-destinations .workspace-card {margin-bottom:18px;}
+}
+@media(max-width:650px) {
+  .console-shell .workspace-filter {gap:5px;}
+  .console-shell .workspace-filter-link {padding:7px 10px;}
+  .console-shell .workspace-pagination {flex-wrap:wrap;}
+  .console-shell .workspace-actions.workspace-row-actions {flex-direction:column;align-items:stretch;}
+}
+/* Keep original Django cards readable in global dark mode without changing their geometry. */
+html[data-theme="dark"] .console-shell :is(
+  .workspace-card,.workspace-plan,.workspace-empty,.workspace-filter-link,
+  .workspace-table select
+) {background:#1b2d3d;color:#e1eff2;border-color:#405969;}
+html[data-theme="dark"] .console-shell :is(.workspace-field input,.workspace-field select,.incoming-secret-editor input) {
+  background:#132636;border-color:#527081;color:#e7f3f5;
+}
+html[data-theme="dark"] .console-shell :is(.workspace-card p,.workspace-muted,.workspace-heading p) {color:#aac0ca;}
+html[data-theme="dark"] .console-shell .workspace-note {background:#233e45;color:#bcebdc;}
+html[data-theme="dark"] .console-shell .workspace-badge {background:#24473f;color:#9be3cc;}
+html[data-theme="dark"] .console-shell .workspace-secret {background:#163440;color:#d2f7e9;}
+html[data-theme="dark"] .console-shell .workspace-table td,
+html[data-theme="dark"] .console-shell .workspace-table th {border-color:#3c5564;}
+html[data-theme="dark"] .console-shell .workspace-button {background:#305267;color:#f2f8fa;}
+html[data-theme="dark"] .console-shell .workspace-button-alt {background:#234050;color:#d6ebef;border:1px solid #537181;}
+html[data-theme="dark"] .console-shell .workspace-button-danger {background:#533337;color:#ffd3ca;border:1px solid #8d5760;}
+html[data-theme="dark"] .console-shell .workspace-plan strong {color:#eef7f8;}
+html[data-theme="dark"] .console-shell .billing-status {background:#294655;color:#d3f1ee;}
+
+.console-shell .workspace-contract-json {width:100%;min-height:180px;padding:12px 14px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:9px;font:12px/1.65 ui-monospace,monospace;}
+.console-shell .workspace-contract-note {margin-top:20px;}
+html[data-theme="dark"] .console-shell .workspace-contract-json {background:#132636;color:#dff0f3;border-color:#527081;}
+
+/*
+ * DARK MODE LEGIBILITY — keep Django's geometry, change colors only.
+ * The original light-mode Django CSS uses many fixed navy/grey text values.
+ * Those values become unreadable once cards and page sections turn navy.
+ * Scope corrections to dark mode; never change the production light theme.
+ */
+html[data-theme="dark"] .public-site :is(
+  .feature p,.steps-grid p,.intro-cards p,.explainer-cards article p,
+  .pricing-footnote,.contact-alt,.page-hero p,.page-aside a
+) {color:#c3d6dd;}
+html[data-theme="dark"] .public-site :is(
+  .explainer-list li,.explainer-flow span,.explainer-table td,
+  .explainer-faq details,.pricing-grid .pricing-price small
+) {color:#c7dbe2;}
+html[data-theme="dark"] .public-site :is(
+  .explainer-list strong,.explainer-faq summary,
+  .explainer-flow strong,.pricing-grid .pricing-price
+) {color:#f3f8fa;}
+html[data-theme="dark"] .public-site .explainer-flow small {color:#b4d0d5;}
+html[data-theme="dark"] .public-site .explainer-list li::before {color:#ffa37f;}
+html[data-theme="dark"] .public-site :is(
+  .explainer-note strong,.explainer-table strong,.explainer-faq strong,
+  .feature strong,.intro-cards strong,.explainer-cards strong
+) {color:#edf7f7;}
+html[data-theme="dark"] .public-site :is(
+  .pricing-footnote a,.text-link,.intro-more a,.contact-alt a
+) {color:#8ae6d1;}
+html[data-theme="dark"] .public-site .explainer-note {
+  background:#263947;border-left-color:#ff9169;color:#d3e3e9;
+}
+html[data-theme="dark"] .public-site .explainer-table td {
+  border-color:#3b5362;
+}
+html[data-theme="dark"] .public-site :is(
+  .preview-event,.preview-event:last-child
+) {background:#243e4a;border-color:#486576;color:#e9f5f6;}
+html[data-theme="dark"] .public-site .preview-event strong {color:#f3f9fa;}
+html[data-theme="dark"] .public-site .preview-event span:not(.step-check):not(.status-pill),
+html[data-theme="dark"] .public-site :is(.preview-caption,.preview-event small) {
+  color:#bed2dc;
+}
+html[data-theme="dark"] .public-site :is(
+  .preview-kicker,.preview-live,.section-intro p,.legal-note,.updated
+) {color:#bed2d9;}
+html[data-theme="dark"] .public-site .preview-event .event-icon {
+  background:#31514f;color:#a7f2d7;
+}
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price {
+  color:#f5fafb;
+}
+html[data-theme="dark"] .public-site .pricing-grid .pricing-price small {
+  color:#c5d9e1;
+}
+html[data-theme="dark"] .public-site .featured-price {
+  background:#25404d;border-color:#557787 !important;
+}
+html[data-theme="dark"] .public-site .featured-price :is(h3,.pricing-price) {
+  color:#f6fbfc;
+}
+
+/* App console: native Django console.css contains fixed light-only helper colors. */
+html[data-theme="dark"] .console-shell :is(
+  .console-hero p,.hero-side label,.step-state,.count,
+  .item-main span,.item-main small,.code-caption,
+  .topbar-eyebrow,.activity-title small,.empty-state,
+  .section-line p,.workspace-heading p,.workspace-card p
+) {color:#c2d7df;}
+html[data-theme="dark"] :is(.public-site,.console-shell,.auth-page) .muted {
+  color:#bdcfd8;
+}
+html[data-theme="dark"] .console-shell .card-form :is(label, label span, small) {
+  color:#d6e5eb;
+}
+html[data-theme="dark"] .console-shell .count {
+  background:#294653;border-color:#527181;color:#e2f1f3;
+}
+html[data-theme="dark"] .console-shell .console-project-nav a {
+  background:#223a49;border-color:#527080;color:#a3e8d4;
+}
+html[data-theme="dark"] .console-shell .console-project-nav a:hover {
+  background:#305362;border-color:#77b9aa;color:#d5fff1;
+}
+html[data-theme="dark"] .console-shell .console-hero .hero-side .pill {
+  color:#a5ead4;
+}
+html[data-theme="dark"] .console-shell .workspace-card :is(h2,h3,strong),
+html[data-theme="dark"] .console-shell :is(
+  .setup-step h3,.content-card h2,.integration-card h2,.stats-row strong,
+  .event-detail-card h2,.event-detail-card h1,.item-main strong
+) {color:#f0f8fa;}
+html[data-theme="dark"] .console-shell .step-link {color:#8de6d1;}
+html[data-theme="dark"] .console-shell .workspace-note strong {color:#e5fff3;}
+html[data-theme="dark"] .console-shell .event-info p {color:#ffbd9e;}
+html[data-theme="dark"] .console-shell .attempt p {color:#ffb7a0;}
+html[data-theme="dark"] .console-shell .workspace-field :is(input,select)::placeholder,
+html[data-theme="dark"] .console-shell :is(input,textarea)::placeholder {
+  color:#b1c9d4;opacity:1;
+}
+
+/* Auth and help forms: field label text should never inherit a light-mode navy. */
+html[data-theme="dark"] .auth-page .auth-card :is(
+  .field,.field label,label,.small-kicker,.auth-divider
+) {color:#d8eaf0;}
+html[data-theme="dark"] .auth-page .auth-card .auth-divider::before,
+html[data-theme="dark"] .auth-page .auth-card .auth-divider::after {
+  background:#506775;
+}
+html[data-theme="dark"] .auth-page .auth-card :is(input,textarea)::placeholder {
+  color:#adbfca;opacity:1;
+}
+html[data-theme="dark"] .public-site .contact-form label {color:#e2f0f3;}
+html[data-theme="dark"] .public-site .contact-form :is(input,textarea)::placeholder {
+  color:#b5c9d3;opacity:1;
 }

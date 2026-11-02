@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 
 import { ReplayButton } from "@/components/replay-button";
 import { djangoFetch } from "@/lib/backend";
@@ -27,16 +26,36 @@ export default async function EventDetailPage({ params }: {
   ]);
   const canReplay = ["owner","admin","developer"].includes(project.role ?? "")
     && ["delivered","failed"].includes(event.status);
-  return <main>
-    <Link href={"/dashboard/projects/"+projectId+"/events"} className="muted inline-flex items-center gap-2 text-sm"><ArrowLeft size={16}/> Delivery history</Link>
-    <div className="mt-8 flex flex-wrap items-center justify-between gap-4"><div><h1 className="text-3xl font-bold">{event.event_type}</h1><p className="muted mt-2 break-all text-sm">{event.id} · {event.status}</p></div>{canReplay&&<ReplayButton projectId={projectId} eventId={eventId}/>}</div>
-    <div className="grid-cards my-8">{[["Destination",event.endpoint],["Attempts",event.attempt_count],["Last error",event.last_error||"None"]].map(([title,value])=><div className="panel p-5" key={String(title)}><p className="muted mb-2 text-sm">{title}</p><p className="break-all text-sm">{value}</p></div>)}</div>
-    <section className="panel p-6"><h2 className="mb-3 text-lg font-bold">Event payload</h2><pre className="overflow-x-auto text-xs leading-6">{JSON.stringify(event.payload,null,2)}</pre></section>
-    <section className="mt-8"><h2 className="mb-4 text-xl font-bold">Delivery attempts</h2>
-      <div className="panel overflow-x-auto"><table className="table"><thead><tr><th>Attempt</th><th>HTTP</th><th>Duration</th><th>Result</th></tr></thead><tbody>
-        {event.attempts.map(a=><tr key={a.attempt_number}><td>{a.attempt_number}</td><td>{a.status_code??"—"}</td><td>{a.duration_ms===null?"—":a.duration_ms+"ms"}</td><td className="max-w-md break-words text-sm">{a.error || a.response_body || "Success"}</td></tr>)}
-        {event.attempts.length===0&&<tr><td className="muted" colSpan={4}>No attempts yet.</td></tr>}
-      </tbody></table></div>
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId+"/events"}>← Back to activity</Link>
+        <p className="kicker">EVENT DETAILS</p>
+        <h1>{event.event_type}</h1>
+        <p>{project.name} · {new Date(event.created_at).toLocaleString("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone:"UTC"})} UTC</p>
+      </div>
+      <div className="workspace-actions"><span className={"activity-status status-"+event.status}>{event.status}</span>
+        {canReplay && <ReplayButton projectId={projectId} eventId={eventId}/>}</div>
+    </header>
+    <section className="event-detail-card">
+      <dl className="event-facts">
+        <div><dt>Event ID</dt><dd>{event.id}</dd></div>
+        <div><dt>Destination</dt><dd>{event.endpoint}</dd></div>
+        <div><dt>Attempts</dt><dd>{event.attempt_count}</dd></div>
+        {event.delivered_at && <div><dt>Delivered</dt><dd>{new Date(event.delivered_at).toLocaleString("en-GB",{timeZone:"UTC"})} UTC</dd></div>}
+      </dl>
+      {event.last_error && <div className="event-info"><h2>Last delivery error</h2><p>{event.last_error}</p></div>}
+      <h2>Payload</h2>
+      <pre className="event-json">{JSON.stringify(event.payload,null,2)}</pre>
+      <h2>Delivery attempts</h2>
+      {event.attempts.length ? event.attempts.map(attempt=><div className="attempt" key={attempt.attempt_number}>
+        <div><strong>Attempt {attempt.attempt_number}</strong>
+          <span>{attempt.status_code ? "HTTP "+attempt.status_code : "Connection error"}</span></div>
+        <small>{new Date(attempt.created_at).toLocaleString("en-GB",{timeZone:"UTC"})} UTC
+          {attempt.duration_ms!=null ? " · "+attempt.duration_ms+"ms" : ""}</small>
+        {attempt.error && <p>{attempt.error}</p>}
+        {attempt.response_body && <details><summary>Response body</summary>
+          <pre className="event-json">{attempt.response_body}</pre></details>}
+      </div>) : <p className="workspace-muted">No delivery attempts yet.</p>}
     </section>
-  </main>;
+  </div>;
 }

@@ -29,17 +29,22 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
     } catch { setError("Project service unavailable."); }
     finally { setBusy(false); }
   }
-  return <section className="panel mb-8 p-5">
-    <h2 className="mb-4 text-lg font-semibold">Create project</h2>
-    {error && <p role="alert" className="error mb-4">{error}</p>}
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-3">
-      <label className="min-w-48 flex-1"><span className="mb-2 block text-sm muted">Workspace</span>
-        <select className="field" value={account} onChange={event=>setAccount(event.target.value)}>
-          {workspaces.map(w=><option key={w.account_id} value={w.account_id}>{w.account_name}</option>)}
-        </select></label>
-      <label className="min-w-56 flex-1"><span className="mb-2 block text-sm muted">Project name</span>
-        <input className="field" value={name} maxLength={120} placeholder="Staging" required onChange={event=>setName(event.target.value)} /></label>
-      <button disabled={busy} className="btn">{busy?"Creating…":"Create project"}</button>
+  return <section className="workspace-card" aria-labelledby="create-project-heading">
+    <div className="workspace-card-head"><div><h2 id="create-project-heading">Create project</h2>
+      <p>Create another independent project inside a workspace you administer.</p></div>
+      <span className="workspace-badge">Project isolation</span></div>
+    {error && <p role="alert" className="inline-error">{error}</p>}
+    <form onSubmit={submit}>
+      <div className="workspace-form-grid">
+        <label className="workspace-field"><span>Workspace</span>
+          <select required value={account} onChange={event=>setAccount(event.target.value)}>
+            {workspaces.map(w=><option key={w.account_id} value={w.account_id}>{w.account_name}</option>)}
+          </select></label>
+        <label className="workspace-field"><span>Project name</span>
+          <input value={name} maxLength={120} placeholder="Staging" required onChange={event=>setName(event.target.value)}/></label>
+      </div>
+      <div className="workspace-actions"><button disabled={busy} type="submit" className="workspace-button">
+        {busy ? "Creating…" : "Create project →"}</button></div>
     </form>
   </section>;
 }

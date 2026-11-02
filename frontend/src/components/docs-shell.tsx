@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ThemeToggle, useHookstrideTheme } from "@/components/theme-toggle";
 import type { ReactNode } from "react";
 import catalog from "@/data/api-catalog.json";
 
@@ -21,27 +22,14 @@ const guides: DocsSection[] = [
   ["/docs#inbound-routing", "Inbound routing"],
 ];
 const apiGroups: DocsSection[] = [
-  ["/docs/reference#webhook", "Webhook delivery API"],
-  ["/docs/reference#ingress", "Incoming gateway"],
-  ["/docs/reference#control", "Account Control API"],
+  ["/docs#webhook", "Webhook delivery API"],
+  ["/docs#ingress", "Incoming gateway"],
+  ["/docs#control", "Account Control API"],
 ];
 
 export function DocsShell({ children, reference = false }: { children: ReactNode; reference?: boolean }) {
   const [navOpen, setNavOpen] = useState(false);
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [themeReady, setThemeReady] = useState(false);
-
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem("webhook-docs-theme");
-      if (saved === "light" || saved === "dark") setTheme(saved);
-    } catch { /* Private browsing may disable storage. */ }
-    setThemeReady(true);
-  }, []);
-  useEffect(() => {
-    if (!themeReady) return;
-    try { localStorage.setItem("webhook-docs-theme", theme); } catch { /* optional preference */ }
-  }, [theme, themeReady]);
+  const { theme } = useHookstrideTheme();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
@@ -122,7 +110,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     <a className="skip-link" href="#main">Skip to main content</a>
     <div className="app-shell">
       <aside className="sidebar" id="sidebar" aria-label="Documentation navigation">
-        <button type="button" className="docs-nav-close" aria-label="Close documentation menu"
+        <button type="button" className="docs-nav-close" data-hs-docs-close="" aria-label="Close documentation menu"
           onClick={()=>setNavOpen(false)}>×</button>
         <Link className="brand" href="/docs" onClick={()=>setNavOpen(false)} aria-label="Hookstride documentation">
           <span className="brand-mark" aria-hidden="true">W<span>.</span></span>
@@ -155,16 +143,13 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
       </aside>
       <div className="content-shell">
         <header className="topbar">
-          <button className="icon-btn mobile-menu" type="button"
+          <button className="icon-btn mobile-menu" data-hs-docs-menu="" type="button"
             aria-controls="sidebar" aria-expanded={navOpen} aria-label="Toggle navigation"
             onClick={()=>setNavOpen(open=>!open)}>☰</button>
           <div className="breadcrumbs">Documentation <span>/</span> <strong>{reference ? "API Reference" : "Overview"}</strong></div>
           <div className="topbar-actions">
             <Link className="topbar-link" href="/dashboard">Dashboard <span aria-hidden="true">↗</span></Link>
-            <button className="icon-btn theme-toggle" type="button"
-              aria-label={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme==="dark" ? "Switch to light mode" : "Switch to dark mode"}
-              onClick={()=>setTheme(value=>value==="light" ? "dark" : "light")}>◐</button>
+            <ThemeToggle className="icon-btn" />
           </div>
         </header>
         {children}

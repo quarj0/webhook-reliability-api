@@ -72,28 +72,50 @@ export function DestinationManager({ projectId, initial, canManage }: {
     finally { setBusy(false); }
   }
 
-  return <section>
-    {error && <p role="alert" className="error mb-5">{error}</p>}
-    {notice && <p role="status" className="success mb-5">{notice}</p>}
-    {secret && <div className="success mb-5" role="status">
-      <strong>Save this signing secret now.</strong><p className="mt-2 text-sm">It is not retrievable later; you can rotate it if necessary.</p>
-      <div className="mt-3 flex flex-wrap items-center gap-3"><code className="break-all">{secret}</code><button className="underline" onClick={()=>void navigator.clipboard.writeText(secret)}>Copy</button></div>
-    </div>}
-    {canManage && <form className="panel mb-7 grid gap-4 p-6 md:grid-cols-[1fr_2fr_auto] md:items-end" onSubmit={create}>
-      <label><span className="mb-2 block text-sm muted">Destination name</span><input className="field" maxLength={120} required value={name} onChange={e=>setName(e.target.value)} placeholder="Booking receiver"/></label>
-      <label><span className="mb-2 block text-sm muted">HTTPS webhook URL</span><input type="url" className="field" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://example.com/webhooks"/></label>
-      <button className="btn" type="submit" disabled={busy}>Add destination</button>
-    </form>}
-    <div className="panel overflow-x-auto">
-      <table className="table"><thead><tr><th>Destination</th><th>URL</th><th>Status</th>{canManage && <th>Actions</th>}</tr></thead>
+  return <div className="workspace-panels">
+    {error && <p role="alert" className="inline-error">{error}</p>}
+    {notice && <p role="status" className="toast">{notice}</p>}
+    {secret && <section className="workspace-card" role="status" aria-label="One-time destination signing secret">
+      <h2>Save your signing secret now</h2>
+      <p>The secret is shown only once. Store it in the receiving backend; never in your frontend.</p>
+      <div className="workspace-actions"><code className="workspace-secret">{secret}</code>
+        <button type="button" className="workspace-button workspace-button-alt" onClick={()=>void navigator.clipboard.writeText(secret)}>Copy secret</button>
+      </div>
+    </section>}
+    {canManage && <section className="workspace-card" aria-labelledby="destination-create-heading">
+      <div className="workspace-card-head"><div>
+        <h2 id="destination-create-heading">Add a destination</h2>
+        <p>Use a reachable HTTPS endpoint that accepts signed HTTP POST requests, not your homepage.</p>
+      </div><span className="workspace-badge">STEP 01</span></div>
+      <form className="workspace-form-grid" onSubmit={create}>
+        <label className="workspace-field"><span>Destination name</span>
+          <input maxLength={120} required value={name} onChange={e=>setName(e.target.value)} placeholder="Booking receiver"/></label>
+        <label className="workspace-field"><span>HTTPS webhook URL</span>
+          <input type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://api.example.com/webhooks/hookstride/"/></label>
+        <div className="workspace-actions workspace-full"><button className="workspace-button" type="submit" disabled={busy}>
+          {busy ? "Saving…" : "Add destination →"}</button></div>
+      </form>
+    </section>}
+    <section className="workspace-card" aria-labelledby="destinations-heading">
+      <div className="workspace-card-head"><div>
+        <h2 id="destinations-heading">Your destinations</h2>
+        <p>Each receiver has an independently managed signing secret and delivery contract.</p>
+      </div><span className="workspace-badge">{items.length} destinations</span></div>
+      {items.length ? <div className="workspace-scroll"><table className="workspace-table">
+        <thead><tr><th>Destination</th><th>Receiving URL</th><th>Status</th><th>Actions</th></tr></thead>
         <tbody>{items.map(item=><tr key={item.id}>
-          <td><span className="font-semibold">{item.name}</span><br/><code className="muted text-xs">{item.id}</code></td>
-          <td className="max-w-xs break-all text-sm">{item.url}</td>
-          <td><span className={item.is_active ? "text-emerald-300" : "text-amber-300"}>{item.is_active ? "Active" : "Paused"}</span></td>
-          {canManage && <td className="whitespace-nowrap"><button className="mr-4 text-sm underline" disabled={busy} onClick={()=>void toggle(item)}>{item.is_active ? "Pause" : "Resume"}</button><button className="text-sm underline" disabled={busy} onClick={()=>void rotate(item)}>Rotate secret</button> <Link className="ml-3 text-sm underline" href={"/dashboard/projects/"+projectId+"/destinations/"+item.id+"/delivery"}>Delivery settings</Link></td>}
-        </tr>)}
-        {items.length === 0 && <tr><td colSpan={canManage ? 4 : 3} className="muted">No destinations yet.</td></tr>}
-      </tbody></table>
-    </div>
-  </section>;
+          <td><strong>{item.name}</strong><br/><code className="workspace-muted">{item.id}</code></td>
+          <td className="workspace-url">{item.url}</td>
+          <td><span className="workspace-badge">{item.is_active ? "Active" : "Paused"}</span></td>
+          <td><div className="workspace-actions workspace-row-actions">
+            <Link className="workspace-button workspace-button-alt" href={"/dashboard/projects/"+projectId+"/destinations/"+item.id+"/delivery"}>Delivery settings</Link>
+            {canManage && <>
+              <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={()=>void toggle(item)}>{item.is_active ? "Pause" : "Resume"}</button>
+              <button type="button" className="workspace-button workspace-button-danger" disabled={busy} onClick={()=>void rotate(item)}>Rotate secret</button>
+            </>}
+          </div></td>
+        </tr>)}</tbody>
+      </table></div> : <div className="workspace-empty">No destinations yet. Add your first receiving URL to start delivering events.</div>}
+    </section>
+  </div>;
 }

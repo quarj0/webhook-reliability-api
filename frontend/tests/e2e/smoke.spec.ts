@@ -74,19 +74,19 @@ test("authentication errors are visible and do not reveal raw access tokens", as
   await page.goto("/login");
   await page.getByRole("textbox", { name: "Email address" }).fill("test@example.com");
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
-  await expect(page.locator(".error[role=\"alert\"]")).toContainText("Authentication service unavailable.");
+  await expect(page.locator(".form-error[role=\"alert\"]")).toContainText("Authentication service unavailable.");
   await expect(page).not.toHaveURL(/\/dashboard/);
 });
 
 test("native documentation pages are available without a session", async ({ page }) => {
   await page.goto("/docs");
   await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
-  await expect(page.getByText("POST /control/v1/auth/email/start/")).toBeVisible();
-  await expect(page.getByText("X-Webhook-Signature")).toBeVisible();
+  await expect(page.locator('#reference [data-endpoint-card][data-search*="/control/v1/auth/email/start/"]')).toHaveCount(1);
+  await expect(page.locator("#guide-receive-django-view")).toContainText("X-Webhook-Signature");
   await page.goto("/how-it-works");
   await expect(page.getByRole("heading", { name: /What is Hookstride/i })).toBeVisible();
   await page.goto("/support");
-  await expect(page.getByRole("heading", { name: "Help with Hookstride" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
 test("public terms and privacy pages are accessible", async ({ page }) => {
@@ -166,4 +166,309 @@ test("production docs visual framework remains accessible and theme survives nav
   await page.goto("/docs/reference");
   await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("button", { name: "Switch to light mode" }).click();
+});
+
+
+test("Django parity: contact page contains the complete support workflow", async ({ page }) => {
+  await page.goto("/support");
+  await expect(page.getByRole("heading", { name: /We're here to help/i })).toBeVisible();
+  await expect(page.locator(".contact-topic")).toHaveCount(3);
+  await expect(page.locator(".contact-hero-aside")).toHaveCount(1);
+  await expect(page.locator(".contact-detail-card")).toHaveCount(2);
+  await expect(page.getByRole("heading", { name: "Send us a message" })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "What can we help with?" })).toBeVisible();
+  await page.route("**/api/support", async route => {
+    const data = route.request().postDataJSON();
+    expect(data.topic).toBe("billing");
+    expect(data.name).toBe("Jane Example");
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ detail: "Sent." }) });
+  });
+  await page.getByLabel("Full name").fill("Jane Example");
+  await page.getByLabel("Email", { exact: true }).fill("jane@example.com");
+  await page.getByRole("combobox", { name: "What can we help with?" }).selectOption("billing");
+  await page.getByLabel("Message").fill("Need help with a staging project billing transaction.");
+  await page.getByRole("button", { name: /Send message/i }).click();
+  await expect(page.getByRole("status")).toContainText("Your message has been submitted");
+});
+
+test("Django parity: passwordless screen reproduces content and registration flow", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.locator(".auth-intro")).toContainText("Signed webhooks, retries and delivery intelligence — without passwords.");
+  await expect(page.locator(".auth-points span")).toHaveCount(3);
+  await expect(page.locator(".auth-card .small-kicker")).toHaveText("WELCOME BACK");
+  await expect(page.locator(".auth-intro h1").evaluate(node => getComputedStyle(node).fontWeight)).resolves.toBe("700");
+  await page.getByRole("link", { name: /Create a workspace/i }).click();
+  await expect(page).toHaveURL(/\/login\?signup=1/);
+  await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Workspace name" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Workspace name" })).toHaveAttribute("required", "");
+});
+
+test("Django parity: full documentation and original quickstart appear on one page", async ({ page }) => {
+  await page.goto("/docs");
+  await expect(page.getByRole("heading", { name: "Integrate in three steps" })).toBeVisible();
+  await expect(page.locator("#quickstart .step")).toHaveCount(3);
+  await expect(page.locator("#quickstart .step").first()).toContainText("Create an account");
+  await expect(page.getByRole("heading", { name: "The API reference" })).toBeVisible();
+  await expect(page.locator("#reference [data-endpoint-card]").first()).toBeAttached();
+  await expect(page.getByRole("searchbox", { name: "Search API endpoints" })).toBeVisible();
+  await expect(page.locator(".docs-app .sidebar")).toHaveCSS("background-color", "rgb(23, 37, 50)");
+});
+
+
+test("Django parity: Google OAuth is available on both registration and login", async ({ page }) => {
+  for (const url of ["/login", "/login?signup=1"]) {
+    await page.goto(url);
+    const google = page.getByRole("link", { name: "Continue with Google" });
+    await expect(google).toBeVisible();
+    await expect(google).toHaveAttribute("href", "/api/auth/google/start");
+    await expect(page.locator(".auth-card .auth-divider")).toContainText("or");
+  }
+});
+
+test("Django parity: integration snippets use the original dark code containers", async ({ page }) => {
+  await page.goto("/docs#send-events");
+  const pre = page.locator("#send-events pre.guide-code").first();
+  await expect(pre).toBeVisible();
+  await expect(pre).toHaveCSS("background-color", "rgb(16, 29, 42)");
+  await expect(pre).toHaveCSS("overflow-x", "auto");
+  await expect(pre.locator("code")).toContainText("curl -X POST");
+  await expect(page.getByRole("button", { name: "Copy receiver cURL example" })).toBeVisible();
+});
+
+
+test("Django parity: sign-in and signup cards fit desktop and mobile without hidden Google controls", async ({ page }) => {
+  for (const viewport of [{ width: 1022, height: 692 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const route of ["/login", "/login?signup=1"]) {
+      await page.goto(route);
+      const card = page.locator(".auth-card");
+      await expect(card).toBeVisible();
+      await expect(card.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+      const box = await card.boundingBox();
+      expect(box, route + " should have a visible form card").not.toBeNull();
+      // Main's passwordless.html includes the visible logo above the form.
+      // Do not enforce the old artificial top edge from the hidden-logo layout.
+      const brand = page.locator(".auth-page .auth-header > .auth-brand");
+      await expect(brand).toBeVisible();
+      await expect(brand).toHaveAttribute("href", "/");
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth
+      );
+      expect(overflow, route + " should not overflow horizontally").toBeLessThanOrEqual(3);
+    }
+  }
+});
+
+
+test("Cloudflare/Vinext CSS fallback serves original Django styles as a real stylesheet", async ({ page, request }) => {
+  const result = await request.get("/styles/hookstride-django.css");
+  expect(result.status()).toBe(200);
+  expect(result.headers()["content-type"]).toContain("text/css");
+  const stylesheet = await result.text();
+  expect(stylesheet).toContain(".site-header");
+  expect(stylesheet).toContain(".auth-layout");
+  expect(stylesheet).toContain(".guide-code");
+  await page.goto("/");
+  await expect(page.locator('link[rel="stylesheet"][href="/styles/hookstride-django.css"]')).toHaveCount(1);
+  await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
+  const headerPosition = (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
+  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
+  await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+});
+
+
+test("Django parity: documentation includes bottom page footer on overview and reference", async ({ page }) => {
+  for (const viewport of [{ width: 1022, height: 692 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    for (const route of ["/docs", "/docs/reference"]) {
+      await page.goto(route);
+      const footer = page.locator(".docs-app .page-footer");
+      await expect(footer).toHaveCount(1);
+      await expect(footer).toContainText("Hookstride");
+      await expect(footer).toContainText("Built for dependable systems");
+      await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+      await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
+      await expect(footer.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
+      await expect(footer.getByRole("link", { name: /Back to top/i })).toHaveAttribute(
+        "href", route === "/docs" ? "#overview" : "/docs#overview"
+      );
+      await expect(page.locator(".docs-app .sidebar-footer")).toHaveCount(1);
+      const overflow = await page.evaluate(() =>
+        document.documentElement.scrollWidth - window.innerWidth
+      );
+      expect(overflow, route + " footer should not cause horizontal overflow").toBeLessThanOrEqual(3);
+    }
+  }
+});
+
+test("theme preference persists across docs, public, auth and browser refresh", async ({ page }) => {
+  await page.goto("/docs");
+  const toggle = page.getByRole("button", { name: "Switch to dark mode" });
+  await expect(toggle).toBeVisible();
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveCSS("background-color", "rgb(16, 27, 39)");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => localStorage.getItem("webhook-docs-theme"))).toBe("dark");
+
+  await page.goto("/support");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  await expect(page.locator(".public-site .site-header")).toHaveCSS("background-color", "rgba(22, 37, 51, 0.97)");
+
+  await page.goto("/login?signup=1");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.getByRole("button", { name: "Switch to light mode" })).toBeVisible();
+  await expect(page.locator(".auth-page .auth-card")).toHaveCSS("background-color", "rgb(28, 45, 61)");
+
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator(".auth-page .auth-card")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await page.goto("/docs/reference");
+  await expect(page.getByRole("button", { name: "Switch to dark mode" })).toBeVisible();
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "light");
+});
+
+test("every page exposes the original Django mark favicon from the root layout", async ({ page, request }) => {
+  const icon = await request.get("/mark.svg");
+  expect(icon.ok()).toBeTruthy();
+  expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+  const svg = await icon.text();
+  expect(svg).toContain('viewBox="0 0 64 64"');
+  for (const route of ["/", "/docs", "/docs/reference", "/login", "/login?signup=1", "/support"]) {
+    await page.goto(route);
+    await expect(page.locator('head link[rel="icon"][href="/mark.svg"]').first()).toHaveAttribute("type", "image/svg+xml");
+    const resolved = await page.locator('head link[rel="icon"][href="/mark.svg"]').first().evaluate(link => (link as HTMLLinkElement).href);
+    expect(new URL(resolved).pathname).toBe("/mark.svg");
+  }
+});
+
+test("mobile theme toggle is keyboard accessible and does not overflow header", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const route of ["/", "/login", "/docs"]) {
+    await page.goto(route);
+    const toggle = page.getByRole("button", { name: "Switch to dark mode" });
+    await expect(toggle).toBeVisible();
+    const bounds = await toggle.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow).toBeLessThanOrEqual(3);
+  }
+});
+
+
+test("Vinext hydration fallback: theme and mobile docs drawer work without React chunks", async ({ page, request }) => {
+  const script = await request.get("/js/hookstride-interactions.js");
+  expect(script.ok()).toBeTruthy();
+  expect(script.headers()["content-type"]).toMatch(/javascript/);
+  expect(await script.text()).toContain("data-hs-docs-menu");
+
+  // Simulate the reported Vinext problem: SSR HTML and the native bootstrap
+  // load, but the React hydration chunks never become available.
+  await page.route(/\/_next\/static\/.*\.js(?:\?.*)?$/, route => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/docs");
+  await expect(page.locator(".docs-app")).toBeVisible();
+  await expect(page.locator('script[src="/js/hookstride-interactions.js"]')).toHaveCount(1);
+
+  const toggle = page.locator("[data-hs-theme-toggle]").first();
+  await expect(toggle).toHaveAttribute("aria-label", "Switch to dark mode");
+  await toggle.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
+  expect(await page.evaluate(() => localStorage.getItem("webhook-docs-theme"))).toBe("dark");
+
+  const menu = page.locator("[data-hs-docs-menu]");
+  await expect(menu).toBeVisible();
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(".docs-app")).toHaveClass(/nav-open/);
+  await expect(page.locator(".docs-app .sidebar")).toBeInViewport();
+
+  await page.locator("[data-hs-docs-close]").click();
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator(".docs-app")).not.toHaveClass(/nav-open/);
+
+  await menu.click();
+  await expect(menu).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+
+  // A full navigation must restore the preference even without React hydration.
+  await page.goto("/support");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.locator("[data-hs-theme-toggle]").first().click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
+
+
+test("dark mode keeps marketing, pricing and how-it-works text readable", async ({ page }) => {
+  await page.goto("/how-it-works");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+
+  // Read the rendered foreground and nearest nontransparent background, not
+  // a hard-coded CSS declaration. This guards against future Django CSS syncs
+  // reintroducing low-contrast text onto dark Next.js/Vinext cards.
+  async function contrastFor(selector: string): Promise<number> {
+    const element = page.locator(selector).first();
+    await expect(element, selector + " should be visible").toBeVisible();
+    return element.evaluate(node => {
+      const channels = (value: string): number[] => {
+        const match = value.match(/^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)/);
+        if (!match) throw new Error("Cannot parse browser color: " + value);
+        return match.slice(1,4).map(Number);
+      };
+      const luminance = (value: number[]) => {
+        const rgb = value.map(channel => channel / 255).map(channel =>
+          channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
+        return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+      };
+      const foreground = channels(getComputedStyle(node).color);
+      let background: number[] | null = null;
+      let parent: Element | null = node;
+      while (parent && !background) {
+        const color = getComputedStyle(parent).backgroundColor;
+        if (!/^(?:transparent|rgba\([^)]*,\s*0\))$/.test(color)) {
+          background = channels(color);
+        }
+        parent = parent.parentElement;
+      }
+      if (!background) throw new Error("No opaque background for " + node.tagName);
+      const a = luminance(foreground);
+      const b = luminance(background);
+      return (Math.max(a,b) + 0.05) / (Math.min(a,b) + 0.05);
+    });
+  }
+  for (const selector of [
+    ".explainer-list li",
+    ".explainer-list li strong",
+    ".explainer-flow small",
+    ".explainer-flow span",
+    ".explainer-cards article p",
+    ".explainer-faq summary",
+    ".explainer-note strong",
+    ".explainer-table td",
+  ]) {
+    expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  }
+
+  // Keep the same preference across routes, including the prepaid plan cards.
+  await page.goto("/#pricing");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  for (const selector of [
+    ".pricing-grid .feature p",
+    ".pricing-grid .pricing-price",
+    ".pricing-grid .pricing-price small",
+    ".featured-price .pricing-price",
+    ".feature-grid .feature p",
+  ]) {
+    expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  }
 });

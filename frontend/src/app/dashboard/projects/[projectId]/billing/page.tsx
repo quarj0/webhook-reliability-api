@@ -29,7 +29,15 @@ export default async function BillingPage({ params, searchParams }: {
   ]);
   if (project.role !== "owner") return <p className="error">Only owners can manage billing.</p>;
   const reference = (paramsQuery.reference || paramsQuery.trxref || "").slice(0, 100);
-  return <main><Link className="muted text-sm" href={"/dashboard/projects/"+projectId}>← {project.name}</Link>
-    <h1 className="my-7 text-3xl font-bold">Billing and subscription</h1>
-    <BillingManager projectId={projectId} initial={billing} reference={reference}/></main>;
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
+        <p className="kicker">PROJECT BILLING</p>
+        <h1>Billing for {project.name}</h1>
+        <p><strong>{project.account_name} / {project.name}</strong> · Plans, credits, and payments are kept separate for each project.</p>
+      </div>
+      <span className="workspace-badge">{billing.subscription.status}</span>
+    </header>
+    <BillingManager projectId={projectId} initial={billing} reference={reference} projectLabel={project.account_name + " / " + project.name}/>
+  </div>;
 }

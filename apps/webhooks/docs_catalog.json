@@ -57,6 +57,25 @@
     {
       "group": "control",
       "method": "POST",
+      "path": "/control/v1/auth/google/verify/",
+      "title": "Verify a Google sign-in identity token",
+      "description": "Verify a Google OIDC ID token using Google's JWKS and the configured client audience and one-time nonce. Privileged users receive an MFA challenge instead of a bearer token.",
+      "auth": "none",
+      "body": {
+        "id_token": "GOOGLE_OIDC_ID_TOKEN",
+        "nonce": "OAUTH_ONE_TIME_NONCE"
+      },
+      "response": {
+        "requires_mfa": true,
+        "enrollment_required": false,
+        "challenge": "MFA_CHALLENGE",
+        "expires_in": 600
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "POST",
       "path": "/control/v1/auth/logout/",
       "title": "Sign out",
       "description": "Revoke the current control token. Returns no response body.",
