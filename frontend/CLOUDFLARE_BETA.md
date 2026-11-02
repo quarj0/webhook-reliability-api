@@ -1,16 +1,16 @@
 # Hookstride beta frontend on Cloudflare Workers
 
-This is for the **`dev` branch only**, never production `main`. The Cloudflare Worker should have a **distinct name**, for example `hookstride-dev`. The existing Django production host `hookstride.voteeasy.net` must remain unchanged.
+This is for the **`frontend-dev` branch only**, never production `main`. The Cloudflare Worker should have a **distinct name**, for example `hookstride-dev`. The existing Django production host `hookstride.voteeasy.net` must remain unchanged.
 
 ## What is already committed
 
-- The Django-template-parity Next.js frontend and Django backend changes were integrated into `dev` via PR #34.
+- The Django-template-parity Next.js frontend and Django backend changes were integrated into `frontend-dev` (previously `dev`) via PR #34.
 - The static browser stylesheet is generated from the Django design and checked in.
 - The original Next.js build/test suite is retained.
 
 ## Package manager and deployment
 
-This beta frontend follows the working Marketlift `dev` configuration:
+This beta frontend follows the working Marketlift `dev` build configuration (the Hookstride Git branch is `frontend-dev`):
 
 - `packageManager: "pnpm@11.28.7"` and a committed `pnpm-lock.yaml`.
 - `pnpm run build:vinext` builds Cloudflare Worker output with Vite.
@@ -33,8 +33,10 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 
 ## Cloudflare Workers Builds (Git-connected)
 
+**Existing deployments:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
+
 1. In Cloudflare, create **a new Worker** with Git integration; choose the private GitHub repository `quarj0/webhook-reliability-api`.
-2. Set the **deployment branch to `dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
+2. Set the **deployment branch to `frontend-dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
 3. Build command: `pnpm run build:vinext`.
 4. Deploy command: `pnpm run deploy:dev:vinext` (same deployment pattern as Marketlift's `dev` branch).
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
@@ -47,7 +49,7 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
 7. Register the beta callback URI with Google Cloud and configure Django trusted origins/hosts and redirect/security settings for that beta frontend.
 8. Confirm the Worker works at its generated `workers.dev` URL **before** optionally assigning a distinct beta hostname.
-9. Once configured, subsequent commits to **`dev`** deploy through Cloudflare's connected Git branch; production `main` is not updated.
+9. Once configured, subsequent commits to **`frontend-dev`** deploy through Cloudflare's connected Git branch; production `main` is not updated.
 
 **Important**: the frontend alone does not create an isolated staging Django backend. Pointing beta frontend requests at production would mutate production project data during billing, events and credential testing. Use a staging backend and test payment credentials when possible.
 
