@@ -131,3 +131,25 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
     await expect(menu).toHaveAttribute("aria-expanded", "false");
   }
 });
+
+
+test("production routes do not overflow the viewport on desktop or phones", async ({ page }) => {
+  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms"]) {
+    await page.goto(route);
+    const overflow = await page.evaluate(() =>
+      Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
+    );
+    expect(overflow, route + " should not create horizontal document scrolling").toBeLessThanOrEqual(3);
+  }
+});
+
+test("production docs visual framework remains accessible and theme survives navigation", async ({ page }) => {
+  await page.goto("/docs");
+  await expect(page.locator(".docs-app .sidebar")).toHaveCount(1);
+  await expect(page.locator(".docs-app .hero-art")).toHaveCount(1);
+  await expect(page.getByRole("heading", { name: /Every event/ })).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await page.goto("/docs/reference");
+  await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+});
