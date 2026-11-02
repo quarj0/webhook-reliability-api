@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
 import { ReferenceContent } from "@/components/docs-reference-content";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
 
 export const metadata: Metadata = {
   title: "Developer documentation",
@@ -40,7 +41,8 @@ function SectionHead({ kicker, title, children }: { kicker: string; title: strin
   return <div className="section-heading"><div><span className="section-overline">{kicker}</span>
     <h2>{title}</h2>{children&&<p>{children}</p>}</div></div>;
 }
-export default function DocsPage() {
+export default async function DocsPage() {
+  const baseUrl = await docsApiBaseUrl();
   return <DocsShell reference>
     <main id="main" className="hs-docs-main">
       <section id="overview" className="hero">
@@ -68,7 +70,7 @@ export default function DocsPage() {
       <div className="main-inner">
         <section className="intro-strip" aria-label="Service details">
           <div><span className="strip-label">BASE URL</span>
-            <code id="base-url">https://hookstride.voteeasy.net</code>
+            <code id="base-url">{baseUrl}</code>
             <button type="button" className="mini-copy" data-copy-target="base-url" aria-label="Copy base URL">Copy</button>
           </div>
         </section>
@@ -148,9 +150,9 @@ export default function DocsPage() {
             <p>Set <code>HOOKSTRIDE_API_KEY</code> and <code>HOOKSTRIDE_ENDPOINT_ID</code> in your server&apos;s environment. The endpoint UUID identifies which destination receives this event; it is different from your API key.</p>
           </div>
           <h3 className="guide-subheading">cURL: create a receiver destination</h3>
-          <CodeBlock id="code-receiver">{receiver}</CodeBlock>
+          <CodeBlock id="code-receiver">{receiver.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
           <h3 className="guide-subheading">cURL: send a booking-confirmed event</h3>
-          <CodeBlock id="code-send">{send}</CodeBlock>
+          <CodeBlock id="code-send">{send.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
           <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
         </section>
         <section className="doc-section" id="receive-webhooks">
