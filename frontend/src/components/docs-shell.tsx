@@ -110,7 +110,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     <a className="skip-link" href="#main">Skip to main content</a>
     <div className="app-shell">
       <aside className="sidebar" id="sidebar" aria-label="Documentation navigation">
-        <button type="button" className="docs-nav-close" aria-label="Close documentation menu"
+        <button type="button" className="docs-nav-close" data-hs-docs-close="" aria-label="Close documentation menu"
           onClick={()=>setNavOpen(false)}>×</button>
         <Link className="brand" href="/docs" onClick={()=>setNavOpen(false)} aria-label="Hookstride documentation">
           <span className="brand-mark" aria-hidden="true">W<span>.</span></span>
@@ -143,7 +143,7 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
       </aside>
       <div className="content-shell">
         <header className="topbar">
-          <button className="icon-btn mobile-menu" type="button"
+          <button className="icon-btn mobile-menu" data-hs-docs-menu="" type="button"
             aria-controls="sidebar" aria-expanded={navOpen} aria-label="Toggle navigation"
             onClick={()=>setNavOpen(open=>!open)}>☰</button>
           <div className="breadcrumbs">Documentation <span>/</span> <strong>{reference ? "API Reference" : "Overview"}</strong></div>
