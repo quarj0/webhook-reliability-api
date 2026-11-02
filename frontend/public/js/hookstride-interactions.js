@@ -1,0 +1,226 @@
+/* Browser-side enhancement from Django's docs.js interaction contract.
+ * Runs even if Vinext/RSC client component hydration is delayed or unavailable.
+ * The HTML, CSS and API paths remain owned by their React/Django components.
+ */
+(() => {
+  "use strict";
+
+  if (window.__hookstrideEnhancementsInstalled) return;
+  window.__hookstrideEnhancementsInstalled = true;
+  const KEY = "webhook-docs-theme";
+  const THEME_EVENT = "hookstride-theme-change";
+
+  function getSavedTheme() {
+    try {
+      const saved = window.localStorage.getItem(KEY);
+      if (saved === "dark" || saved === "light") return saved;
+    } catch (_) { /* Browsers may disable storage. */ }
+    return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  }
+  function updateThemeControls(theme) {
+    for (const button of document.querySelectorAll("[data-hs-theme-toggle]")) {
+      const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+      button.setAttribute("aria-label", label);
+      button.setAttribute("title", label);
+      button.setAttribute("aria-pressed", String(theme === "dark"));
+    }
+  }
+  function setTheme(theme, persist) {
+    const value = theme === "dark" ? "dark" : "light";
+    document.documentElement.dataset.theme = value;
+    document.documentElement.style.colorScheme = value;
+    document.querySelectorAll(".docs-app").forEach(app => {
+      if (app.dataset.theme !== value) app.dataset.theme = value;
+    });
+    updateThemeControls(value);
+    if (persist) {
+      try { window.localStorage.setItem(KEY, value); } catch (_) { /* not essential */ }
+      window.dispatchEvent(new Event(THEME_EVENT));
+    }
+  }
+  function closeDocsMenu() {
+    const app = document.querySelector(".docs-app");
+    if (app) app.classList.remove("nav-open");
+    const button = document.querySelector("[data-hs-docs-menu]");
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+  function closeWorkspaceMenu() {
+    const menu = document.getElementById("workspace-navigation");
+    if (menu) menu.classList.remove("is-open");
+    const button = document.querySelector("[data-hs-workspace-menu]");
+    if (button) button.setAttribute("aria-expanded", "false");
+  }
+  function openDetailsFromHash() {
+    let id;
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch (_) { return; }
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (target instanceof HTMLDetailsElement) target.open = true;
+  }
+  function updateEndpointSearch() {
+    const search = document.getElementById("endpoint-search");
+    if (!(search instanceof HTMLInputElement)) return;
+    const term = search.value.trim().toLowerCase();
+    let count = 0;
+    document.querySelectorAll(".docs-app [data-endpoint-card]").forEach(card => {
+      card.hidden = !(card.dataset.search || "").toLowerCase().includes(term);
+      if (!card.hidden) count += 1;
+    });
+    document.querySelectorAll(".docs-app [data-endpoint-group]").forEach(group => {
+      group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
+    });
+    const counter = document.getElementById("endpoint-count");
+    if (counter) counter.textContent = count + (count === 1 ? " endpoint" : " endpoints");
+    const empty = document.getElementById("no-results");
+    if (empty) empty.hidden = count !== 0;
+  }
+  async function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return;
+    }
+    const input = document.createElement("textarea");
+    input.value = text;
+    input.style.position = "fixed";
+    input.style.opacity = "0";
+    document.body.appendChild(input);
+    input.select();
+    const copied = document.execCommand("copy");
+    input.remove();
+    if (!copied) throw new Error("Copy unsupported");
+  }
+  // Capture before React's delegated listeners so an already-hydrated page
+  // does not toggle twice. Delegation keeps working after SPA navigations.
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const themeButton = target.closest("[data-hs-theme-toggle]");
+    if (themeButton) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      setTheme(next, true);
+      return;
+    }
+    const docsButton = target.closest("[data-hs-docs-menu]");
+    if (docsButton) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const app = docsButton.closest(".docs-app");
+      if (!app) return;
+      const expanded = app.classList.toggle("nav-open");
+      docsButton.setAttribute("aria-expanded", String(expanded));
+      if (expanded) closeWorkspaceMenu();
+      return;
+    }
+    const workspaceButton = target.closest("[data-hs-workspace-menu]");
+    if (workspaceButton) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const sidebar = workspaceButton.closest(".console-sidebar");
+      const menu = sidebar && sidebar.querySelector(".console-nav");
+      if (!menu) return;
+      const expanded = menu.classList.toggle("is-open");
+      workspaceButton.setAttribute("aria-expanded", String(expanded));
+      if (expanded) closeDocsMenu();
+      return;
+    }
+    if (target.closest("[data-hs-docs-close]")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeDocsMenu();
+      return;
+    }
+
+    const tab = target.closest(".docs-app [data-snippet-tab]");
+    if (tab) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const card = tab.closest(".endpoint-card");
+      if (!card) return;
+      const language = tab.dataset.snippetTab;
+      card.querySelectorAll("[data-snippet-tab]").forEach(button => {
+        const active = button === tab;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      });
+      card.querySelectorAll("[data-snippet]").forEach(snippet => {
+        snippet.hidden = snippet.dataset.snippet !== language;
+      });
+      return;
+    }
+    const copyButton = target.closest(".docs-app [data-copy-target], .docs-app [data-copy-snippet]");
+    if (copyButton) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const source = copyButton.dataset.copySnippet
+        ? copyButton.closest(".endpoint-card")?.querySelector("[data-snippet]:not([hidden]) code")
+        : document.getElementById(copyButton.dataset.copyTarget || "");
+      if (!source) return;
+      const original = copyButton.textContent;
+      void copyText((source.textContent || "").trim()).then(() => {
+        copyButton.textContent = "Copied!";
+      }).catch(() => {
+        copyButton.textContent = "Copy failed";
+      }).finally(() => {
+        window.setTimeout(() => { if (copyButton.isConnected) copyButton.textContent = original; }, 1500);
+      });
+      return;
+    }
+    if (target.closest(".docs-app .side-nav a, .docs-app .brand")) {
+      closeDocsMenu();
+    }
+    if (target.closest(".console-sidebar .console-nav a")) {
+      closeWorkspaceMenu();
+    }
+  }, true);
+  document.addEventListener("input", event => {
+    if (event.target?.id !== "endpoint-search") return;
+    event.stopImmediatePropagation();
+    updateEndpointSearch();
+  }, true);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      closeDocsMenu();
+      closeWorkspaceMenu();
+      const search = document.getElementById("endpoint-search");
+      if (search === document.activeElement) {
+        search.value = "";
+        updateEndpointSearch();
+        search.blur();
+      }
+    }
+    const target = event.target;
+    if (event.key === "/" && !event.altKey && !event.ctrlKey && !event.metaKey
+        && !(target instanceof HTMLInputElement)
+        && !(target instanceof HTMLTextAreaElement)
+        && !(target instanceof HTMLElement && target.isContentEditable)) {
+      const search = document.getElementById("endpoint-search");
+      if (search instanceof HTMLInputElement) {
+        event.preventDefault();
+        search.focus();
+      }
+    }
+  }, true);
+  window.addEventListener("hashchange", () => {
+    openDetailsFromHash();
+    closeDocsMenu();
+  });
+  window.addEventListener("storage", event => {
+    if (event.key === KEY) setTheme(getSavedTheme(), false);
+  });
+  // Restore Django's preference and keep new pages in sync on client navigation.
+  function initialize() {
+    setTheme(getSavedTheme(), false);
+    openDetailsFromHash();
+    if (document.body) {
+      new MutationObserver(() => {
+        setTheme(getSavedTheme(), false);
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+  }
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initialize, { once: true });
+  } else initialize();
+})();
