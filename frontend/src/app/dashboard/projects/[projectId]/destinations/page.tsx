@@ -1,6 +1,5 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 
 import { DestinationManager } from "@/components/destination-manager";
 import { djangoFetch } from "@/lib/backend";
@@ -28,11 +27,16 @@ export default async function DestinationsPage({ params }: { params: Promise<{ p
     return <p role="alert" className="error">Could not load destinations.</p>;
   }
   const canManage = ["developer", "admin", "owner"].includes(project.role ?? "");
-  return <main>
-    <Link href={"/dashboard/projects/" + projectId} className="muted inline-flex items-center gap-2 text-sm"><ArrowLeft size={16}/> {project.name}</Link>
-    <h1 className="mt-7 mb-3 text-3xl font-bold">Destinations</h1>
-    <p className="muted mb-8">Configure the receiving endpoints for this project. Each destination has its own signing secret.</p>
+  return <div className="workspace-main">
+    <header className="workspace-heading">
+      <div><Link href={"/dashboard/projects/" + projectId} className="workspace-back">← Overview</Link>
+        <p className="kicker">PROJECT DESTINATIONS</p>
+        <h1>Webhook destinations</h1>
+        <p>Configure the receiving URLs for {project.name}. Each destination has its own signing secret.</p>
+      </div>
+      <span className="workspace-badge">{destinations.results.length} destinations</span>
+    </header>
     <DestinationManager projectId={projectId} initial={destinations.results} canManage={canManage}/>
     {destinations.next && <p className="muted mt-4 text-sm">Showing the first 50 destinations. Additional pages will be available in the completed dashboard.</p>}
-  </main>;
+  </div>;
 }
