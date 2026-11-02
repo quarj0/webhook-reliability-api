@@ -17,6 +17,7 @@ from apps.controlplane.serializers import (
 )
 from apps.controlplane.views import _auth_payload, _issue_control_token
 from apps.security.mfa import has_mfa
+from apps.security.mfa_api import issue_api_challenge
 from apps.security.passwordless import (
     consume_code,
     issue_code,
@@ -68,6 +69,7 @@ class EmailCodeVerifyView(APIView):
         responses={
             200: AuthTokenResponseSerializer,
             400: OpenApiTypes.OBJECT,
+            202: OpenApiTypes.OBJECT,
             403: OpenApiTypes.OBJECT,
         },
         description=(
@@ -86,10 +88,23 @@ class EmailCodeVerifyView(APIView):
         user = verified_user(email=challenge.email, workspace_name=challenge.workspace_name)
         # Never bypass privileged MFA by issuing a long-lived API token from
         # proof of email alone. Privileged members must enroll/verify in browser.
-        if has_mfa(user) or AccountMembership.objects.filter(
+        privileged = has_mfa(user) or AccountMembership.objects.filter(
             user=user, is_active=True,
             role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists():
+        ).exists()
+        if privileged:
+            # Preserve the legacy 403 contract for existing API clients.
+            # The Next.js client explicitly opts into a bounded MFA challenge.
+            if request.headers.get("X-Hookstride-MFA-Flow") == "next":
+                return Response(
+                    {
+                        "requires_mfa": True,
+                        "enrollment_required": not has_mfa(user),
+                        "challenge": issue_api_challenge(user),
+                        "expires_in": 600,
+                    },
+                    status=status.HTTP_202_ACCEPTED,
+                )
             return Response(
                 {"detail": "Complete MFA through the secure dashboard."},
                 status=status.HTTP_403_FORBIDDEN,

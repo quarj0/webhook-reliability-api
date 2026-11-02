@@ -5,6 +5,7 @@ from apps.destinations.api_views import (
     DestinationListView,
     DestinationRotateSecretView,
 )
+from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectEventDetailView,
@@ -30,6 +31,8 @@ urlpatterns = [
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
     path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
+    path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
+    path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
     path("projects/<uuid:project_id>/destinations/", DestinationListView.as_view(),
