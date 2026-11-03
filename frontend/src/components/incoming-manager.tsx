@@ -1,6 +1,9 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import Link from "next/link";
+
+import { IncomingTestGuide } from "@/components/incoming-test-guide";
 
 import type {
   IncomingBinding, IncomingRegistrationKey, IncomingRoute, IncomingSource,
@@ -8,7 +11,12 @@ import type {
 import type { Destination } from "@/lib/types";
 
 const providers = ["custom", "paystack", "github", "stripe"] as const;
-type Reply = { detail?: string; id?: string; signing_secret?: string; key?: string; created?: boolean };
+type Reply = { detail?: unknown; id?: string; signing_secret?: string; key?: string; created?: boolean };
+function responseError(body: Reply): string {
+  if (typeof body.detail === "string") return body.detail;
+  if (body.detail && typeof body.detail === "object") return "Please check the supplied fields.";
+  return "Please check your connection settings and try again.";
+}
 
 export function IncomingManager({ projectId, canManage, destinations,
   initialSources, initialRoutes, initialBindings, initialKeys,
@@ -27,7 +35,10 @@ export function IncomingManager({ projectId, canManage, destinations,
   const [routing, setRouting] = useState<string>("rules");
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
-  const [destinationId, setDestinationId] = useState("");
+  const activeDestinations = destinations.filter(d => d.is_active);
+  const [destinationId, setDestinationId] = useState(
+    activeDestinations.length === 1 ? activeDestinations[0].id : ""
+  );
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
@@ -49,7 +60,7 @@ export function IncomingManager({ projectId, canManage, destinations,
       body: JSON.stringify(payload),
     });
     const body = await response.json() as Reply;
-    if (!response.ok) throw new Error(body.detail || "The incoming integration request failed.");
+    if (!response.ok) throw new Error(responseError(body));
     return body;
   }
 
@@ -61,9 +72,10 @@ export function IncomingManager({ projectId, canManage, destinations,
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
       setSources(old=>[{ id: response.id!, name: sourceName, provider, routing,
-        reference_path: "", is_active: provider !== "stripe" || Boolean(secret),
+        reference_path: referencePath, is_active: provider !== "stripe" || Boolean(secret),
         created_at: new Date().toISOString() }, ...old]);
       setNewCredential(response.signing_secret ?? "");
+      setSourceId(response.id);
       setSourceName(""); setSecret(""); setReferencePath("");
       setNotice(provider === "stripe" && !secret
         ? "Source created inactive. Set the provider secret after registering its ingest URL."
@@ -138,7 +150,29 @@ export function IncomingManager({ projectId, canManage, destinations,
   }
 
   const selected = sources.find(item=>item.id===sourceId);
+  const selectedDestination = activeDestinations.find(item=>item.id===destinationId);
+  const configured = (routes.length + bindings.length) > 0;
+  const providerInstructions: Record<string, string> = {
+    custom: "Hookstride generates a strong signing secret and shows it only once. Use it in your server, IoT gateway or automation; do not invent a weak secret.",
+    paystack: "Use your Paystack test secret key to verify X-Paystack-Signature. The provider key is not your Hookstride API key.",
+    github: "Use the webhook secret configured in your GitHub repository. Set content type to application/json. Events normalize to github.event.",
+    stripe: "Use the webhook endpoint signing secret beginning whsec_. You can create the source first, register its URL with Stripe, then return to set the secret.",
+  };
   return <div className="workspace-panels">
+    <nav aria-label="Set up a connection" className="incoming-setup-flow">
+      <a href="#incoming-source"><span className="incoming-flow-index">01</span><span>
+        <strong>Connect a sender</strong><small>{sources.length ? sources.length + " configured" : "Create a signed source"}</small>
+      </span></a>
+      <a href="#incoming-destination"><span className="incoming-flow-index">02</span><span>
+        <strong>Choose a destination</strong><small>{activeDestinations.length ? activeDestinations.length + " available" : "Add a receiver"}</small>
+      </span></a>
+      <a href="#incoming-routing"><span className="incoming-flow-index">03</span><span>
+        <strong>Configure routing</strong><small>{configured ? "Routing configured" : "Choose which events go where"}</small>
+      </span></a>
+      <a href="#incoming-test"><span className="incoming-flow-index">04</span><span>
+        <strong>Test the webhook</strong><small>Verify delivery and activity</small>
+      </span></a>
+    </nav>
     {error && <p role="alert" className="inline-error">{error}</p>}
     {notice && <p role="status" className="toast">{notice}</p>}
     {newCredential && <div role="status" className="workspace-note">
@@ -146,21 +180,25 @@ export function IncomingManager({ projectId, canManage, destinations,
       <div className="mt-3 flex flex-wrap gap-3"><code className="workspace-secret" id="issued-incoming-secret">{newCredential}</code>
         <button type="button" className="workspace-button workspace-button-alt" data-copy="issued-incoming-secret">Copy</button></div>
     </div>}
-    <section className="workspace-card">
-      <h2 className="">Incoming sources</h2>
-      <p className="muted my-3 text-sm">The webhook gateway verifies the original request body and provider signature.</p>
+    <section className="workspace-card" id="incoming-source">
+      <p className="incoming-section-label">STEP 01 · RECEIVE EVENTS</p>
+      <h2>Connect a sender</h2>
+      <p className="muted my-3 text-sm">Create an incoming HTTPS endpoint for a provider, app, or device gateway. Hookstride verifies the original signed request before routing the event.</p>
       {canManage && <form onSubmit={createSource} className="mt-6 grid gap-3 md:grid-cols-2">
         <label><span className="mb-2 block text-sm">Source name</span>
-          <input className="field" maxLength={120} required value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="Paystack production"/></label>
+          <input className="field" maxLength={120} required value={sourceName} onChange={e=>setSourceName(e.target.value)} placeholder="Device telemetry or GitHub updates"/></label>
         <label><span className="mb-2 block text-sm">Provider</span>
-          <select className="field" value={provider} onChange={e=>setProvider(e.target.value)}>{providers.map(x=><option key={x} value={x}>{x}</option>)}</select></label>
+          <select className="field" value={provider} onChange={e=>{setProvider(e.target.value);setSecret("");}}>{providers.map(x=><option key={x} value={x}>{x}</option>)}</select></label>
         <label><span className="mb-2 block text-sm">Routing mode</span>
           <select className="field" value={routing} onChange={e=>setRouting(e.target.value)}>
             <option value="rules">Event rules</option><option value="reference">Reference binding</option></select></label>
-        <label><span className="mb-2 block text-sm">Provider signing secret {provider==="stripe"?"(can be added later)":""}</span>
-          <input className="field" type="password" value={secret} onChange={e=>setSecret(e.target.value)} placeholder="Paste the secret from your provider"/></label>
+        {provider !== "custom" && <label><span className="mb-2 block text-sm">Provider verification secret {provider==="stripe"?"(optional until registered)":""}</span>
+          <input className="field" type="password" autoComplete="new-password" maxLength={255}
+            required={provider !== "stripe"} value={secret} onChange={e=>setSecret(e.target.value)}
+            placeholder={provider==="stripe"?"whsec_...":provider==="github"?"GitHub repository webhook secret":"Provider test secret"}/></label>}
+        <p className="incoming-provider-hint md:col-span-2">{providerInstructions[provider]}</p>
         <label className="md:col-span-2"><span className="mb-2 block text-sm">Reference JSON field (optional)</span>
-          <input className="field" maxLength={160} value={referencePath} onChange={e=>setReferencePath(e.target.value)} placeholder="data.reference"/></label>
+          <input className="field" maxLength={160} value={referencePath} onChange={e=>setReferencePath(e.target.value)} placeholder="context.task_id"/></label>
         <button className="btn md:col-span-2" disabled={busy}>Create incoming source</button>
       </form>}
       <div className="workspace-scroll"><table className="workspace-table"><thead><tr><th>Source</th><th>Provider</th><th>Ingest URL path</th><th>Status</th></tr></thead><tbody>
@@ -180,9 +218,17 @@ export function IncomingManager({ projectId, canManage, destinations,
         {sources.length===0 && <tr><td className="muted" colSpan={4}>No incoming sources yet.</td></tr>}
       </tbody></table></div>
     </section>
-    {canManage && <section className="workspace-card">
-      <h2 className="text-xl font-bold">Route and reference configuration</h2>
-      <p className="muted mt-2 text-sm">Select a source and an active destination from this project.</p>
+    <section className="workspace-card" id="incoming-destination">
+      <p className="incoming-section-label">STEP 02 · SELECT RECEIVER</p>
+      <h2>Choose where events go</h2>
+      <p className="muted mt-2 text-sm">A destination is your own HTTPS endpoint, not your homepage. Incoming sources and destinations must belong to the same project.</p>
+      {activeDestinations.length === 0 && <div className="incoming-caution">
+        No active destinations yet. <Link href={"/dashboard/projects/"+projectId+"/destinations"}>Add a destination →</Link>
+      </div>}
+      {canManage && <div id="incoming-routing" className="incoming-routing-controls">
+      <p className="incoming-section-label">STEP 03 · ROUTE VERIFIED EVENTS</p>
+      <h3>Configure routing</h3>
+      <p className="incoming-help">Event rules match event types such as task.updated or sensor.alert. Reference bindings securely assign previously registered identifiers to a receiver.</p>
       <div className="mt-5 grid gap-4 md:grid-cols-2">
         <label><span className="mb-2 block text-sm">Source</span><select className="field" value={sourceId} onChange={e=>setSourceId(e.target.value)}>
           <option value="">Select a source</option>{sources.map(src=><option value={src.id} key={src.id}>{src.name} ({src.routing})</option>)}
@@ -193,9 +239,9 @@ export function IncomingManager({ projectId, canManage, destinations,
       </div>
       {selected?.routing==="rules" && <form onSubmit={createRoute} className="mt-5 flex flex-wrap items-end gap-3">
         <label className="min-w-56 flex-1"><span className="mb-2 block text-sm">Event pattern</span>
-          <input className="field" required maxLength={160} value={pattern} onChange={e=>setPattern(e.target.value)} placeholder="payment.*"/></label>
+          <input className="field" required maxLength={160} value={pattern} onChange={e=>setPattern(e.target.value)} placeholder="task.* or sensor.*"/></label>
         <label className="min-w-40 flex-1"><span className="mb-2 block text-sm">Match JSON path (optional)</span>
-          <input className="field" value={matchPath} maxLength={160} onChange={e=>setMatchPath(e.target.value)} placeholder="data.state"/></label>
+          <input className="field" value={matchPath} maxLength={160} onChange={e=>setMatchPath(e.target.value)} placeholder="data.status"/></label>
         <label className="min-w-36 flex-1"><span className="mb-2 block text-sm">Match value</span>
           <input className="field" value={matchValue} maxLength={255} onChange={e=>setMatchValue(e.target.value)} placeholder="confirmed"/></label>
         <button disabled={busy || !destinationId || Boolean(matchPath)!==Boolean(matchValue)} className="workspace-button">Add event route</button>
@@ -203,32 +249,36 @@ export function IncomingManager({ projectId, canManage, destinations,
       {selected?.routing==="reference" && <div className="mt-5 space-y-5">
         <form onSubmit={createBinding} className="flex flex-wrap items-end gap-3">
           <label className="min-w-56 flex-1"><span className="mb-2 block text-sm">Trusted reference</span>
-            <input className="field" required maxLength={255} value={reference} onChange={e=>setReference(e.target.value)} placeholder="booking-123"/></label>
+            <input className="field" required maxLength={255} value={reference} onChange={e=>setReference(e.target.value)} placeholder="task-104"/></label>
           <button className="workspace-button" disabled={busy || !destinationId}>Bind reference</button>
         </form>
         <form onSubmit={issueKey} className="flex flex-wrap items-end gap-3">
           <label className="min-w-56 flex-1"><span className="mb-2 block text-sm">Registration key name</span>
-            <input className="field" required maxLength={120} value={keyName} onChange={e=>setKeyName(e.target.value)} placeholder="Booking application"/></label>
+            <input className="field" required maxLength={120} value={keyName} onChange={e=>setKeyName(e.target.value)} placeholder="Collaboration backend"/></label>
           <label><span className="mb-2 block text-sm">Expiry (days)</span>
             <input type="number" min={1} max={365} className="field w-28" required
               value={expiresDays} onChange={e=>setExpiresDays(e.target.value)}/></label>
           <button className="workspace-button workspace-button-alt" disabled={busy || !destinationId}>Issue reference registration key</button>
         </form>
-      </div>}
-    </section>}
-    <section className="workspace-card"><h2 className="">Event routing rules</h2>
+      </div>}</div>}
+    </section>
+    <IncomingTestGuide projectId={projectId} source={selected}
+      destination={selectedDestination} routes={routes} bindings={bindings}
+      ingestOrigin={ingestOrigin}/>
+    <section className="workspace-card"><h2>Event routing rules</h2>
       <div className="workspace-scroll"><table className="workspace-table"><thead><tr><th>Source</th><th>Destination</th><th>Pattern</th></tr></thead><tbody>
         {routes.map(r=><tr key={r.id}><td>{sources.find(s=>s.id===r.source)?.name||r.source}</td><td>{destinations.find(d=>d.id===r.endpoint)?.name||r.endpoint}</td><td>{r.event_pattern}</td></tr>)}
         {routes.length===0&&<tr><td className="muted" colSpan={3}>No rules yet.</td></tr>}
       </tbody></table></div>
     </section>
-    <section className="workspace-card"><h2 className="">Reference bindings</h2>
+    <section className="workspace-card"><h2>Reference bindings</h2>
       <div className="workspace-scroll"><table className="workspace-table"><thead><tr><th>Source</th><th>Reference</th><th>Destination</th></tr></thead><tbody>
         {bindings.map(b=><tr key={b.id}><td>{sources.find(s=>s.id===b.source)?.name||b.source}</td><td>{b.reference}</td><td>{destinations.find(d=>d.id===b.endpoint)?.name||b.endpoint}</td></tr>)}
         {bindings.length===0&&<tr><td className="muted" colSpan={3}>No trusted reference bindings.</td></tr>}
       </tbody></table></div>
     </section>
-    <section className="workspace-card"><h2 className="">Registration credentials</h2>
+    <section className="workspace-card"><h2>Registration credentials</h2>
+      <p className="incoming-help">Registration keys are scoped to one source and one destination. Keep them on trusted backend services, not browsers or IoT firmware.</p>
       <div className="workspace-scroll"><table className="workspace-table"><thead><tr><th>Name</th><th>Masked key</th><th>Expires</th><th>Action</th></tr></thead><tbody>
         {keys.map(k=><tr key={k.id}><td>{k.name}</td><td><code className="text-xs">{k.masked_key}</code></td>
           <td>{new Date(k.expires_at).toLocaleDateString("en-GB")}</td><td>{k.is_active && canManage &&
