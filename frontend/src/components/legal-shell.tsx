@@ -5,6 +5,17 @@ import { PublicShell } from "@/components/public-shell";
 
 export const LEGAL_LAST_UPDATED = "3 November 2026";
 
+const policyRoutes: Record<string, string> = {
+  "Terms of Service": "/terms",
+  "Privacy Policy": "/privacy",
+  "Billing and Refund Policy": "/billing-policy",
+  "Acceptable Use Policy": "/acceptable-use",
+  "Cookie and Storage Policy": "/cookies",
+  "Data Processing Addendum": "/data-processing",
+  "Service Providers and Subprocessors": "/subprocessors",
+  "Security and Vulnerability Reporting": "/security-policy",
+};
+
 const policies = [
   { href: "/terms", name: "Terms" },
   { href: "/privacy", name: "Privacy" },
@@ -29,7 +40,7 @@ export function LegalShell({ title, intro, children }: {
     <div className="container narrow">
       <nav aria-label="Legal and policy pages" className="explainer-jump">
         {policies.map(policy => <Link key={policy.href} href={policy.href}
-          aria-current={title.toLowerCase().includes(policy.name.toLowerCase()) ? "page" : undefined}>
+          aria-current={policyRoutes[title] === policy.href ? "page" : undefined}>
           {policy.name}
         </Link>)}
       </nav>
