@@ -71,8 +71,12 @@ export function LegalOperatorDetails() {
   const name = process.env.NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME?.trim() || "Hookstride";
   const address = process.env.NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS?.trim();
   const email = process.env.NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL?.trim();
+  const businessRegistration = process.env.NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER?.trim();
+  const dataProtectionRegistration = process.env.NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER?.trim();
   return <div>
     <p><strong>Service/operator name:</strong> {name}</p>
+    {businessRegistration && <p><strong>Business registration:</strong> {businessRegistration}</p>}
+    {dataProtectionRegistration && <p><strong>Data protection registration:</strong> {dataProtectionRegistration}</p>}
     {address && <p><strong>Postal address for legal notices:</strong> {address}</p>}
     {email && <p><strong>Legal and privacy contact:</strong> <a className="underline" href={"mailto:" + email}>{email}</a></p>}
     <p>For formal notices, privacy requests or the verified registered particulars of
