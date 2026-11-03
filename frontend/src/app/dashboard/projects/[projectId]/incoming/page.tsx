@@ -28,13 +28,13 @@ export default async function IncomingPage({ params }: { params: Promise<{ proje
     <header className="workspace-heading"><div>
       <Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
       <p className="kicker">INCOMING CONNECTIONS</p>
-      <h1>Connections are not available yet</h1>
-      <p>This development environment cannot load incoming sources right now. Existing destinations and outgoing webhook delivery are unaffected.</p>
+      <h1>Could not load incoming connections</h1>
+      <p>The source and routing information could not be retrieved. This may be temporary, or the incoming gateway may be disabled for this environment. Existing outgoing destinations are unaffected.</p>
     </div></header>
     <section className="workspace-card">
-      <h2>Keep building your project</h2>
-      <p>Configure your receiving destinations and API keys while incoming provider connections are being enabled for this environment.</p>
-      <Link className="workspace-button" href={"/dashboard/projects/"+projectId+"/destinations"}>Manage destinations →</Link>
+      <h2>Try again or continue with outgoing events</h2>
+      <p>Reload this page to try again. If the problem continues, contact support with your project name and the time of the error. Do not include credentials.</p>
+      <Link className="workspace-button" href={"/dashboard/projects/"+projectId+"/incoming"}>Retry connections →</Link> <Link className="workspace-button workspace-button-alt" href={"/dashboard/projects/"+projectId+"/destinations"}>Manage destinations →</Link>
     </section>
   </div>;
   const [project,destinations,sources,routes,bindings,registration] = await Promise.all([
