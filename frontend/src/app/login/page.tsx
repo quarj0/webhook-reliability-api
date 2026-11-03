@@ -132,9 +132,10 @@ function LoginContent() {
           <p className="subtext">
             {step === "email"
               ? ""
-              : "If you have an account with Hookstride, you'll receive a verification email at " +
-                email +
-                "."}
+              : signup
+                ? "We sent a verification code to " + email + "."
+                : "If an account exists for " + email +
+                  ", a verification code will be sent."}
           </p>
           <form onSubmit={submit}>
             {step === "email" ? (

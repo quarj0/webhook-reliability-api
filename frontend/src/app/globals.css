@@ -2337,3 +2337,14 @@ html[data-theme="dark"] .console-shell .activity-inbound {
     min-width: 0;
   }
 }
+
+@media (max-width: 760px) {
+  .console-shell .console-content, .console-shell .console-main, .console-shell .workspace-main, .console-shell .workspace-panels, .console-shell .workspace-card { min-width: 0; max-width: 100%; box-sizing: border-box; }
+  .console-shell .console-main { width: 100%; padding-inline: 12px; }
+  .console-shell .workspace-main { padding-inline: 0; }
+  .console-shell .incoming-setup-flow { grid-template-columns: minmax(0, 1fr); }
+  .console-shell .incoming-setup-flow a { width: 100%; min-width: 0; }
+  .console-shell .workspace-card form.grid, .console-shell .workspace-card .workspace-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-shell .workspace-card input, .console-shell .workspace-card select { max-width: 100%; box-sizing: border-box; }
+  .console-shell .workspace-scroll { max-width: 100%; overflow-x: auto; }
+}
