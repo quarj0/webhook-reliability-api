@@ -81,6 +81,19 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/status=failed/);
   await expect(page.getByRole("button", { name: "Failed", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
+  await page.getByLabel("Event type (exact)").fill("demo.changed");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page).toHaveURL(/status=failed/);
+  await expect(page).toHaveURL(/event_type=demo.changed/);
+  await page.getByRole("link", { name: "Clear", exact: true }).click();
+  await expect(page.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => {
+    (window as Window & { __activityPageMarker?: string }).__activityPageMarker = "retained";
+  });
+  await page.getByRole("button", { name: "Failed", exact: true }).click();
+
   expect(await page.evaluate(() =>
     (window as Window & { __activityPageMarker?: string }).__activityPageMarker
   )).toBe("retained");

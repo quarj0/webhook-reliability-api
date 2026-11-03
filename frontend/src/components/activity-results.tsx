@@ -49,6 +49,13 @@ export function ActivityResults({
       setEvents(result);
       setFilters(nextFilters);
       setPage(nextPage);
+      // The search form lives in the server parent and keeps an uncontrolled
+      // defaultValue. Synchronize it so Apply filters never silently resets
+      // the status chosen in these in-place tabs or via browser history.
+      const statusInput = document.querySelector<HTMLSelectElement>(
+        'form.activity-filter-grid select[name="status"]',
+      );
+      if (statusInput) statusInput.value = nextFilters.status ?? "";
       if (updateHistory) {
         // This updates the address bar without triggering RSC navigation or scroll-to-top.
         window.history.pushState(null, "", baseLink + (query ? "?" + query : ""));
