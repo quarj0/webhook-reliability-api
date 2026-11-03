@@ -1,18 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
-import { cookieOptions, MFA_COOKIE, sealToken, SESSION_COOKIE, unsealToken } from "@/lib/session";
+import {
+  cookieOptions,
+  MFA_COOKIE,
+  sealToken,
+  SESSION_COOKIE,
+  unsealToken,
+} from "@/lib/session";
 
 export const runtime = "nodejs";
 
-type State = { state: string; nonce: string; verifier: string; redirectUri: string; createdAt: number };
-type Verified = { token?: string; expires_at?: string; user?: unknown; detail?: string;
-  requires_mfa?: boolean; enrollment_required?: boolean; challenge?: string };
+type State = {
+  state: string;
+  nonce: string;
+  verifier: string;
+  redirectUri: string;
+  createdAt: number;
+};
+type Verified = {
+  token?: string;
+  expires_at?: string;
+  user?: unknown;
+  detail?: string;
+  requires_mfa?: boolean;
+  enrollment_required?: boolean;
+  challenge?: string;
+};
 
 function failure(request: NextRequest, detail: string) {
   const login = new URL("/login", request.url);
   login.searchParams.set("google_error", detail);
-  const result = NextResponse.redirect(login, { headers: { "Cache-Control": "no-store" } });
-  result.cookies.set("hookstride_google_oauth", "", { path: "/api/auth/google", maxAge: 0 });
+  const result = NextResponse.redirect(login, {
+    headers: { "Cache-Control": "no-store" },
+  });
+  result.cookies.set("hookstride_google_oauth", "", {
+    path: "/api/auth/google",
+    maxAge: 0,
+  });
   return result;
 }
 
@@ -23,62 +47,103 @@ export async function GET(request: NextRequest) {
   try {
     if (!payload) throw new Error();
     state = JSON.parse(payload) as State;
-    if (!state.state || !state.nonce || !state.verifier || !state.redirectUri ||
-      !Number.isFinite(state.createdAt) || Date.now() - state.createdAt > 600_000 ||
-      state.createdAt > Date.now() + 60_000) throw new Error();
+    if (
+      !state.state ||
+      !state.nonce ||
+      !state.verifier ||
+      !state.redirectUri ||
+      !Number.isFinite(state.createdAt) ||
+      Date.now() - state.createdAt > 600_000 ||
+      state.createdAt > Date.now() + 60_000
+    )
+      throw new Error();
   } catch {
     return failure(request, "Google sign-in expired. Please try again.");
   }
   const params = request.nextUrl.searchParams;
-  if (params.get("error")) return failure(request, "Google sign-in was cancelled or declined.");
+  if (params.get("error"))
+    return failure(request, "Google sign-in was cancelled or declined.");
   if (params.get("state") !== state.state || !params.get("code")) {
     return failure(request, "Invalid Google sign-in state. Please try again.");
   }
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
-  if (!clientId || !clientSecret) return failure(request, "Google sign-in is not configured.");
+  if (!clientId || !clientSecret)
+    return failure(request, "Google sign-in is not configured.");
 
   try {
     const response = await fetch("https://oauth2.googleapis.com/token", {
-      method: "POST", cache: "no-store",
+      method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
-        code: params.get("code")!, client_id: clientId, client_secret: clientSecret,
-        redirect_uri: state.redirectUri, grant_type: "authorization_code",
+        code: params.get("code")!,
+        client_id: clientId,
+        client_secret: clientSecret,
+        redirect_uri: state.redirectUri,
+        grant_type: "authorization_code",
         code_verifier: state.verifier,
       }),
       signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok) return failure(request, "Google sign-in could not be completed.");
-    const token = await response.json() as { id_token?: string };
-    if (typeof token.id_token !== "string") return failure(request, "Google did not return an identity token.");
+    if (!response.ok)
+      return failure(request, "Google sign-in could not be completed.");
+    const token = (await response.json()) as { id_token?: string };
+    if (typeof token.id_token !== "string")
+      return failure(request, "Google did not return an identity token.");
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
-      method: "POST", body: JSON.stringify({ id_token: token.id_token, nonce: state.nonce }),
+      method: "POST",
+      body: JSON.stringify({ id_token: token.id_token, nonce: state.nonce }),
     });
-    const verified = await readResponse(django) as Verified;
+    const verified = (await readResponse(django)) as Verified;
     if (!django.ok) {
       // Never send a raw ID or access token back to the browser.
-      const detail = typeof verified.detail === "string"
-        ? verified.detail : "Google verification failed. Sign in with email if your account is not linked.";
+      const detail =
+        typeof verified.detail === "string"
+          ? verified.detail
+          : "Google verification failed. Sign in with email if your account is not linked.";
       return failure(request, detail.slice(0, 180));
     }
     if (django.status === 202 && verified.requires_mfa && verified.challenge) {
-      const result = NextResponse.redirect(new URL("/mfa?next=%2Fdashboard", request.url),
-        { headers: { "Cache-Control": "no-store" } });
-      result.cookies.set(MFA_COOKIE, sealToken(JSON.stringify({
-        challenge: verified.challenge, enrollmentRequired: Boolean(verified.enrollment_required),
-      })), cookieOptions(new Date(Date.now() + 600_000).toISOString()));
-      result.cookies.set("hookstride_google_oauth", "", { path: "/api/auth/google", maxAge: 0 });
+      const result = NextResponse.redirect(
+        new URL("/mfa?next=%2Fdashboard", request.url),
+        { headers: { "Cache-Control": "no-store" } },
+      );
+      result.cookies.set(
+        MFA_COOKIE,
+        sealToken(
+          JSON.stringify({
+            challenge: verified.challenge,
+            enrollmentRequired: Boolean(verified.enrollment_required),
+          }),
+        ),
+        cookieOptions(new Date(Date.now() + 600_000).toISOString()),
+      );
+      result.cookies.set("hookstride_google_oauth", "", {
+        path: "/api/auth/google",
+        maxAge: 0,
+      });
       return result;
     }
     if (!verified.token || !verified.expires_at) {
-      return failure(request, "Invalid response from Google sign-in. Try again.");
+      return failure(
+        request,
+        "Invalid response from Google sign-in. Try again.",
+      );
     }
-    const result = NextResponse.redirect(new URL("/dashboard", request.url),
-      { headers: { "Cache-Control": "no-store" } });
-    result.cookies.set(SESSION_COOKIE, sealToken(verified.token), cookieOptions(verified.expires_at));
-    result.cookies.set("hookstride_google_oauth", "", { path: "/api/auth/google", maxAge: 0 });
+    const result = NextResponse.redirect(new URL("/dashboard", request.url), {
+      headers: { "Cache-Control": "no-store" },
+    });
+    result.cookies.set(
+      SESSION_COOKIE,
+      sealToken(verified.token),
+      cookieOptions(verified.expires_at),
+    );
+    result.cookies.set("hookstride_google_oauth", "", {
+      path: "/api/auth/google",
+      maxAge: 0,
+    });
     return result;
   } catch {
     return failure(request, "Google sign-in is temporarily unavailable.");

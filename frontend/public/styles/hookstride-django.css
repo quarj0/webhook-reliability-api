@@ -1416,3 +1416,31 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {border-color:
   .console-shell .incoming-sample pre {padding:14px 12px;font-size:11px;}
 }
 
+/* Keep page footers at the viewport bottom when content is short, and in
+   normal document flow when the page needs to scroll. */
+.public-site {
+  min-height:100vh; min-height:100dvh;
+  display:flex; flex-direction:column;
+}
+.public-site > main { flex:1; }
+.public-site > :is(.site-header,.site-footer) { flex-shrink:0; }
+.docs-app .content-shell {
+  min-height:100vh; min-height:100dvh;
+  display:flex; flex-direction:column;
+}
+.docs-app .content-shell > .topbar { flex-shrink:0; }
+.docs-app .content-shell > .main-inner {
+  flex:1; width:100%; display:flex; flex-direction:column;
+}
+.docs-app .main-inner > * { flex-shrink:0; }
+.docs-app .main-inner > .page-footer { margin-top:auto; }
+.docs-app .main-inner > :has(+ .page-footer) { margin-bottom:100px; }
+.console-shell .console-main { padding-bottom:0; }
+.console-shell .console-main > :has(+ .console-footer) { margin-bottom:35px; }
+.console-shell .console-main > * { flex-shrink:0; }
+@media(max-width:790px) {
+  .console-shell { display:flex; flex-direction:column; }
+  .console-shell .console-sidebar { flex-shrink:0; }
+  .console-shell .console-content { flex:1; min-height:0; }
+}
+

@@ -12,7 +12,9 @@ function getTheme(): Theme {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     if (saved === "light" || saved === "dark") return saved;
-  } catch { /* Storage may be blocked. The in-memory document theme still works. */ }
+  } catch {
+    /* Storage may be blocked. The in-memory document theme still works. */
+  }
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
@@ -28,7 +30,11 @@ function subscribe(listener: () => void) {
 function persistTheme(theme: Theme) {
   document.documentElement.dataset.theme = theme;
   document.documentElement.style.colorScheme = theme;
-  try { localStorage.setItem(STORAGE_KEY, theme); } catch { /* Still apply to this page. */ }
+  try {
+    localStorage.setItem(STORAGE_KEY, theme);
+  } catch {
+    /* Still apply to this page. */
+  }
   window.dispatchEvent(new Event(CHANGE_EVENT));
 }
 
@@ -53,14 +59,19 @@ export function ThemeRoot({ children }: { children: React.ReactNode }) {
 
 export function ThemeToggle({ className = "" }: { className?: string }) {
   const { theme, toggleTheme } = useHookstrideTheme();
-  const label = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
-  return <button type="button"
-    className={("theme-toggle " + className).trim()}
-    data-hs-theme-toggle=""
-    onClick={toggleTheme}
-    aria-label={label}
-    aria-pressed={theme === "dark"}
-    title={label}>
-    <span aria-hidden="true">◐</span>
-  </button>;
+  const label =
+    theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  return (
+    <button
+      type="button"
+      className={("theme-toggle " + className).trim()}
+      data-hs-theme-toggle=""
+      onClick={toggleTheme}
+      aria-label={label}
+      aria-pressed={theme === "dark"}
+      title={label}
+    >
+      <span aria-hidden="true">◐</span>
+    </button>
+  );
 }

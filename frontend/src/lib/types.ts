@@ -38,7 +38,11 @@ export type ApiKey = {
 };
 
 export type Usage = {
-  current: { accepted_events?: number; event_count?: number; [key: string]: unknown };
+  current: {
+    accepted_events?: number;
+    event_count?: number;
+    [key: string]: unknown;
+  };
   history: unknown[];
   subscription: Subscription | null;
 };
