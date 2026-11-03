@@ -2075,3 +2075,152 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {
     min-height: 0;
   }
 }
+
+
+/* Activity explorer: native responsive tables, restrained neutral controls, readable JSON. */
+.console-shell .activity-explorer .workspace-card {
+  max-width: 100%;
+  min-width: 0;
+}
+.console-shell .activity-filters .workspace-card-head {
+  margin-bottom: 14px;
+}
+.console-shell .activity-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.console-shell .activity-filter-grid .activity-search { grid-column: span 2; }
+.console-shell .activity-filter-actions, .console-shell .activity-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.console-shell .activity-filter-actions .workspace-button,
+.console-shell .activity-export-actions .workspace-button { width: auto; }
+.console-shell .activity-export-actions { margin-left: auto; }
+.console-shell .activity-id {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+.console-shell .activity-table { min-width: 740px; }
+.console-shell .activity-table td { overflow-wrap: anywhere; }
+.console-shell .activity-table td:first-child { max-width: 250px; }
+.console-shell .activity-facts dd { overflow-wrap: anywhere; }
+.console-shell .activity-attempt {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  margin-top: 16px;
+}
+.console-shell .activity-attempt-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.console-shell .activity-attempt-heading small {
+  display: block;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.console-shell .activity-request-line {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+.console-shell .activity-request-line strong { color: var(--teal); }
+.console-shell .activity-error { color: #aa4b37; }
+.console-shell .activity-inspect-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.console-shell .activity-log-panel { min-width: 0; }
+.console-shell .activity-log-panel h3 {
+  font-size: 12px;
+  font-weight: 700;
+  margin: 12px 0 8px;
+}
+.console-shell .activity-log-panel pre {
+  max-height: 330px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.console-shell .activity-inbound {
+  border-left: 3px solid var(--teal);
+  padding: 12px 16px;
+  margin: 18px 0;
+  background: var(--surface);
+}
+html[data-theme="dark"] .console-shell .activity-attempt {
+  background: #1c303b;
+  border-color: #3f5862;
+}
+html[data-theme="dark"] .console-shell .activity-inbound {
+  background: #1c303b;
+}
+@media (max-width: 900px) {
+  .console-shell .activity-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 650px) {
+  .console-shell .activity-filter-grid, .console-shell .activity-inspect-grid {
+    grid-template-columns: 1fr;
+  }
+  .console-shell .activity-filter-grid .activity-search { grid-column: auto; }
+  .console-shell .activity-filter-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .console-shell .activity-filter-actions .workspace-button { width: 100%; }
+  .console-shell .activity-export-actions .workspace-button {
+    flex: 1 1 100px;
+    justify-content: center;
+  }
+  .console-shell .activity-table, .console-shell .activity-table tbody,
+  .console-shell .activity-table tr, .console-shell .activity-table td {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .console-shell .activity-table thead { display: none; }
+  .console-shell .activity-table tr {
+    padding: 12px;
+    margin: 0 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .console-shell .activity-table td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    text-align: right;
+    padding: 10px 0;
+  }
+  .console-shell .activity-table td:first-child {
+    max-width: none;
+    display: block;
+    text-align: left;
+  }
+  .console-shell .activity-table td:not(:first-child)::before {
+    content: attr(data-label);
+    font-weight: 700;
+    color: var(--muted);
+    margin-right: auto;
+    text-align: left;
+  }
+  .console-shell .activity-table td code { overflow-wrap: anywhere; }
+  .console-shell .activity-attempt { padding: 13px; }
+}
