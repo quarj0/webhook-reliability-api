@@ -263,7 +263,11 @@ def deliver_event(self, event_id: str) -> None:
     retry_after = None
 
     try:
-        validate_public_webhook_url(endpoint_url)
+        # The isolated worker may not have external DNS. The hardened Squid
+        # proxy resolves and filters the actual connection destination.
+        validate_public_webhook_url(
+            endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
+        )
         with httpx.stream(
             "POST",
             endpoint_url,
