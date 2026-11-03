@@ -66,6 +66,51 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
 
+  // Empty activity must not offer downloads; status tabs must never reload the page.
+  await page.getByRole("link", { name: "Activity", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Webhook delivery logs" })).toBeVisible();
+  await expect(page.getByText("0 matching events")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Export CSV" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Export JSON" })).toHaveCount(0);
+  await expect(page.getByText("Nothing to export")).toBeVisible();
+  await page.evaluate(() => {
+    (window as Window & { __activityPageMarker?: string }).__activityPageMarker = "retained";
+    window.scrollTo(0, document.body.scrollHeight);
+  });
+  await page.getByRole("button", { name: "Failed", exact: true }).click();
+  await expect(page).toHaveURL(/status=failed/);
+  await expect(page.getByRole("button", { name: "Failed", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
+  await page.getByLabel("Event type (exact)").fill("demo.changed");
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(page).toHaveURL(/status=failed/);
+  await expect(page).toHaveURL(/event_type=demo.changed/);
+  await page.getByRole("link", { name: "Clear", exact: true }).click();
+  await expect(page.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await page.evaluate(() => {
+    (window as Window & { __activityPageMarker?: string }).__activityPageMarker = "retained";
+  });
+  await page.getByRole("button", { name: "Failed", exact: true }).click();
+
+  expect(await page.evaluate(() =>
+    (window as Window & { __activityPageMarker?: string }).__activityPageMarker
+  )).toBe("retained");
+  // Cache restoration after navigating away must reconcile the URL and table.
+  await page.locator(".workspace-heading .workspace-back").first().click();
+  await page.goBack();
+  await expect(page).toHaveURL(/status=failed/);
+  await expect(page.getByRole("button", { name: "Failed", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
+  await expect(page.getByText("0 matching events")).toBeVisible();
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(page.getByRole("button", { name: "All", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("0 matching events")).toBeVisible();
+  await page.getByRole("link", { name: "Staging" }).click();
+
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(

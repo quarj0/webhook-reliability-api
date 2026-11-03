@@ -1,4 +1,6 @@
 import Link from "next/link";
+
+import { ActivityResults } from "@/components/activity-results";
 import { notFound, redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
@@ -80,19 +82,6 @@ export default async function EventsPage({
     ? ((await sourcesResponse.json()) as { sources: IncomingSource[] }).sources ?? []
     : [];
   const canExport = ["owner", "admin", "developer"].includes(project.role ?? "");
-  const exportBase = "/api/projects/" + projectId + "/events/export?";
-  const exportParams = filters.toString();
-  const pageHref = (number: number) => {
-    const p = new URLSearchParams(filters);
-    p.set("page", String(number));
-    return baseLink + "?" + p.toString();
-  };
-  const statusHref = (status: string) => {
-    const p = new URLSearchParams(filters);
-    if (status) p.set("status", status);
-    else p.delete("status");
-    return baseLink + (p.size ? "?" + p.toString() : "");
-  };
 
   return (
     <div className="workspace-main activity-explorer">
@@ -194,85 +183,14 @@ export default async function EventsPage({
         </form>
       </section>
 
-      <section className="workspace-card" aria-labelledby="activity-results">
-        <div className="workspace-card-head">
-          <div>
-            <h2 id="activity-results">Delivery activity</h2>
-            <p>{events.count.toLocaleString()} matching events</p>
-          </div>
-          {canExport && (
-            <div className="activity-export-actions">
-              <a className="workspace-button workspace-button-alt"
-                href={exportBase + exportParams + (exportParams ? "&" : "") + "export_type=csv"}>
-                Export CSV
-              </a>
-              <a className="workspace-button workspace-button-alt"
-                href={exportBase + exportParams + (exportParams ? "&" : "") + "export_type=json"}>
-                Export JSON
-              </a>
-            </div>
-          )}
-        </div>
-        <nav className="workspace-filter" aria-label="Filter delivery status">
-          {["", "pending", "delivering", "delivered", "failed"].map((value) => (
-            <Link key={value} href={statusHref(value)}
-              className={"workspace-filter-link" +
-                ((filters.get("status") ?? "") === value ? " is-current" : "")}
-              aria-current={(filters.get("status") ?? "") === value ? "page" : undefined}>
-              {value ? value[0].toUpperCase() + value.slice(1) : "All"}
-            </Link>
-          ))}
-        </nav>
-        {events.results.length ? (
-          <div className="workspace-scroll">
-            <table className="workspace-table activity-table">
-              <thead>
-                <tr>
-                  <th>Event</th><th>Origin</th><th>Destination</th>
-                  <th>Status</th><th>Attempts</th><th>Created (UTC)</th><th>Details</th>
-                </tr>
-              </thead>
-              <tbody>
-                {events.results.map((event) => (
-                  <tr key={event.id}>
-                    <td data-label="Event">
-                      <strong>{event.event_type}</strong>
-                      <code className="workspace-muted activity-id">{event.id}</code>
-                    </td>
-                    <td data-label="Origin">{event.origin}</td>
-                    <td data-label="Destination">{event.destination_name}</td>
-                    <td data-label="Status">
-                      <span className={"activity-status status-" + event.status}>{event.status}</span>
-                    </td>
-                    <td data-label="Attempts">{event.attempt_count}</td>
-                    <td data-label="Created">
-                      {new Date(event.created_at).toLocaleString("en-GB", {
-                        timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
-                      })}
-                    </td>
-                    <td data-label="Details">
-                      <Link className="workspace-back" href={baseLink + "/" + event.id}>
-                        Inspect →
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="workspace-empty">No deliveries match the selected filters.</div>
-        )}
-        <nav className="workspace-pagination" aria-label="Event pages">
-          {Number(page) > 1
-            ? <Link className="workspace-button workspace-button-alt" href={pageHref(Number(page) - 1)}>← Previous</Link>
-            : <span />}
-          <span className="workspace-muted">Page {page} · {events.count} events</span>
-          {events.next
-            ? <Link className="workspace-button workspace-button-alt" href={pageHref(Number(page) + 1)}>Next →</Link>
-            : <span />}
-        </nav>
-      </section>
+      <ActivityResults
+        key={projectId + ":" + search.toString()}
+        projectId={projectId}
+        initialEvents={events}
+        initialFilters={Object.fromEntries(filters.entries())}
+        initialPage={Number(page)}
+        canExport={canExport}
+      />
     </div>
   );
 }
