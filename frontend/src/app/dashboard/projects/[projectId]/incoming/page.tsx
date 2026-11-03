@@ -24,7 +24,19 @@ export default async function IncomingPage({ params }: { params: Promise<{ proje
   ]);
   if (responses.some(r=>r.status===401)) redirect("/login");
   if (responses[0].status===404) notFound();
-  if (responses.some(r=>!r.ok)) return <p className="error">Incoming integrations unavailable. Check that ingress is enabled in Django.</p>;
+  if (responses.some(r=>!r.ok)) return <div className="workspace-main">
+    <header className="workspace-heading"><div>
+      <Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
+      <p className="kicker">INCOMING CONNECTIONS</p>
+      <h1>Connections are not available yet</h1>
+      <p>This development environment cannot load incoming sources right now. Existing destinations and outgoing webhook delivery are unaffected.</p>
+    </div></header>
+    <section className="workspace-card">
+      <h2>Keep building your project</h2>
+      <p>Configure your receiving destinations and API keys while incoming provider connections are being enabled for this environment.</p>
+      <Link className="workspace-button" href={"/dashboard/projects/"+projectId+"/destinations"}>Manage destinations →</Link>
+    </section>
+  </div>;
   const [project,destinations,sources,routes,bindings,registration] = await Promise.all([
     responses[0].json() as Promise<Project>, responses[1].json() as Promise<PageResult<Destination>>,
     responses[2].json() as Promise<{ sources: IncomingSource[] }>,
