@@ -8,6 +8,7 @@ on:
       - 'config/**'
       - 'tests/**'
       - 'docker-compose.api-dev.yml'
+      - 'deploy/egress/**'
       - 'Dockerfile'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -45,7 +46,7 @@ jobs:
         run: |
           docker compose -f docker-compose.api-dev.yml config --quiet
           docker compose -f docker-compose.api-dev.yml config --services | sort > /tmp/services.txt
-          printf 'api\nbeat\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
+          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
           diff -u /tmp/expected.txt /tmp/services.txt
       - name: Lint backend
         run: uv run ruff check .
