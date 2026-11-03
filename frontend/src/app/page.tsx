@@ -7,7 +7,7 @@ export default function HomePage() {
     <div className="hero-copy">
       <span className="eyebrow"><span className="signal" aria-hidden="true"></span> BUILT FOR DEPENDABLE SYSTEMS</span>
       <h1>Your events.<br/><em>Delivered reliably.</em></h1>
-      <p>Hookstride connects your applications and services through reliable, signed webhooks. Send an event when an order, booking, message, or workflow changes. We handle delivery, retries, and tracking—whatever your application does.</p>
+      <p>Hookstride delivers signed HTTP webhooks between your applications and services. Send an event when a task, device, message, order, or workflow changes. Hookstride handles asynchronous delivery, retries for eligible failures, and tracking.</p>
       <div className="hero-buttons">
         <a className="button button-dark" href="/login">Create a workspace <span aria-hidden="true">→</span></a>
         <a className="button button-outline" href="/how-it-works">What is Hookstride? <span aria-hidden="true">↗</span></a>
@@ -16,7 +16,7 @@ export default function HomePage() {
     </div>
     <div className="delivery-preview" role="img" aria-label="Example delivery flow: event accepted, queued, and successfully delivered">
       <div className="preview-top"><span className="preview-kicker">DELIVERY FLOW</span><span className="preview-live"><i></i> Sample event</span></div>
-      <div className="preview-event"><div className="event-icon">↗</div><div><small>EVENT</small><strong>booking.confirmed</strong><span>event_01 / accepted</span></div><span className="step-check">✓</span></div>
+      <div className="preview-event"><div className="event-icon">↗</div><div><small>EVENT</small><strong>task.updated</strong><span>event_01 / accepted</span></div><span className="step-check">✓</span></div>
       <div className="preview-connector" aria-hidden="true"></div>
       <div className="preview-event"><div className="event-icon">⟳</div><div><small>QUEUE</small><strong>Ready for delivery</strong><span>Reliable, asynchronous processing</span></div><span className="step-check">✓</span></div>
       <div className="preview-connector" aria-hidden="true"></div>
@@ -38,7 +38,7 @@ export default function HomePage() {
 </section>
 <section className="section" id="use-cases">
   <div className="container">
-    <div className="section-intro"><span className="eyebrow">BUILT FOR YOUR APPLICATIONS</span><h2>Any application. Any meaningful event.</h2><p>Hookstride is not tied to payments or a particular framework. If your backend can send an HTTP event and another service can receive a signed webhook, Hookstride can handle the delivery.</p></div>
+    <div className="section-intro"><span className="eyebrow">BUILT FOR YOUR APPLICATIONS</span><h2>One delivery layer. Many kinds of events.</h2><p>Hookstride is not tied to payments or a particular framework. If your backend can send an HTTP event and another service can receive a signed webhook, Hookstride can handle the delivery.</p></div>
     <div className="feature-grid">
       <article className="feature"><span className="feature-symbol">01 /</span><h3>Messaging &amp; notifications</h3><p><code>message.created</code> can notify a separate push or email service after a chat message is saved.</p></article>
       <article className="feature"><span className="feature-symbol">02 /</span><h3>Bookings &amp; logistics</h3><p><code>booking.confirmed</code> can notify fulfillment, scheduling or delivery services.</p></article>
@@ -52,7 +52,7 @@ export default function HomePage() {
 </section>
 <section className="section" id="features">
   <div className="container">
-    <div className="section-intro"><span className="eyebrow">THE INFRASTRUCTURE LAYER</span><h2>Everything after <code>POST</code>, handled.</h2><p>Build the experience your users see. Keep delivery reliability in one place.</p></div>
+    <div className="section-intro"><span className="eyebrow">THE INFRASTRUCTURE LAYER</span><h2>The webhook delivery lifecycle, managed.</h2><p>Build the experience your users see. Keep delivery reliability in one place.</p></div>
     <div className="feature-grid">
       <article className="feature"><span className="feature-symbol">01 /</span><h3>Durable event intake</h3><p>Events are persisted before asynchronous delivery, with idempotency keys to prevent duplicate submissions.</p></article>
       <article className="feature"><span className="feature-symbol">02 /</span><h3>Automatic retries</h3><p>Transient failures get retry scheduling and recovery. Inspect every attempt and replay terminal events when needed.</p></article>
