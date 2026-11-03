@@ -99,11 +99,34 @@ test("native documentation pages are available without a session", async ({ page
   await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
-test("public terms and privacy pages are accessible", async ({ page }) => {
+test("every legal policy has a readable page, date and cross-navigation", async ({ page }) => {
+  const policies = [
+    ["/terms", "Terms of Service"],
+    ["/privacy", "Privacy Policy"],
+    ["/billing-policy", "Billing and Refund Policy"],
+    ["/acceptable-use", "Acceptable Use Policy"],
+    ["/cookies", "Cookie and Storage Policy"],
+    ["/data-processing", "Data Processing Addendum"],
+    ["/subprocessors", "Service Providers and Subprocessors"],
+    ["/security-policy", "Security and Vulnerability Reporting"],
+  ] as const;
+  for (const [route, heading] of policies) {
+    await page.goto(route);
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(page.getByText("Last updated 3 November 2026")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
+    await expect(page.locator("main article.page-copy section").first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
+  }
   await page.goto("/terms");
-  await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
+  await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
   await page.goto("/privacy");
-  await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+  await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
+  await page.goto("/cookies");
+  await expect(page.getByText("hookstride_web_session", { exact: false })).toBeVisible();
+  await expect(page.getByText("hookstride_mfa_pending", { exact: false })).toBeVisible();
+  await page.goto("/billing-policy");
+  await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
 });
 
 test("full API reference includes both credential families", async ({ page }) => {
@@ -150,7 +173,7 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
 
 
 test("production routes do not overflow the viewport on desktop or phones", async ({ page }) => {
-  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms"]) {
+  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"]) {
     await page.goto(route);
     const overflow = await page.evaluate(() =>
       Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
