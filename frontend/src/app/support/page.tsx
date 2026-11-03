@@ -51,8 +51,8 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
             <h3>Contact details</h3>
             {supportEmail ? <><p>Prefer email? You can reach the support mailbox directly.</p>
               <a className="contact-address" href={"mailto:" + supportEmail}>{supportEmail} ↗</a></>
-              : <><p>Our public support mailbox isn&apos;t configured yet. Please use the documentation for integration guidance.</p>
-                <Link className="contact-address" href="/docs">Browse documentation ↗</Link></>}
+              : <><p>Use the support form on this page for integration, account, billing, or security questions.</p>
+                <a className="contact-address" href="#send-message">Send a support request ↗</a></>}
           </div>
           <div className="contact-detail-card">
             <span className="eyebrow">HELPFUL RESOURCES</span><h3>Find answers faster</h3>
