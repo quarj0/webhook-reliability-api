@@ -144,11 +144,12 @@ services:
         condition: service_completed_successfully
 
   egress-proxy:
-    # Canonical-maintained LTS Squid; no published host port or Coolify domain.
-    image: ubuntu/squid:6.6-24.04_beta
+    # Bake the Squid ACL into the image. Coolify's temporary Git checkout
+    # is not a reliable Docker-host bind-mount path.
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile
     restart: unless-stopped
-    volumes:
-      - ./deploy/egress/squid.conf:/etc/squid/squid.conf:ro
     # Only the worker has a matching allowed source IP.
     # The default network supplies external connectivity to Squid only.
     networks:
