@@ -48,9 +48,9 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
     '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
     '  -H "Content-Type: application/json" \\',
-    '  -H "Idempotency-Key: booking-BK-1042-confirmed" \\',
+    '  -H "Idempotency-Key: task-T-104-updated" \\',
     '  -d \'{"endpoint":"' + sampleDestination.id +
-      '","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}\'',
+      '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
   ].join("\n") : "";
   const current = usage.current;
   const total = Number(current.events_ingested ?? 0);
@@ -84,7 +84,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <div className="setup-grid">
       <Link className="setup-step" href={"/dashboard/projects/"+projectId+"/destinations"}><span className="step-index">01</span><span className="step-state">→ Start here</span><h3>Add a destination</h3><p>Enter a public URL that accepts signed HTTP POST requests.</p><span className="step-link">Add your URL ↗</span></Link>
       <a className="setup-step" href="#keys"><span className="step-index">02</span><span className="step-state">API access</span><h3>Get your API key</h3><p>Your application uses this key to send events.</p><span className="step-link">Manage keys ↗</span></a>
-      <a className="setup-step" href="#integration"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See your example ↗</span></a>
+      <a className="setup-step" href="#integration"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request starts a tracked delivery.</p><span className="step-link">See your example ↗</span></a>
     </div></section>
     <section className="dashboard-two-col" aria-label="Project integration management">
       <div id="destinations" className="dashboard-destinations">
@@ -97,7 +97,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <section className="integration-card" id="integration">
       <div className="integration-head">
         <div><span className="kicker">STEP 03</span><h2>Send your first event</h2>
-          <p>Try a booking confirmation (<code>booking.confirmed</code>), then adapt the event type and payload to your application. Hookstride delivers the event; your receiver runs the business logic.</p>
+          <p>Try a task update (<code>task.updated</code>), then adapt the event type and payload to your application. Hookstride delivers the event; your receiver runs the business logic.</p>
         </div>
       </div>
       {integrationCode
