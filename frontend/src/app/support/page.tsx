@@ -41,7 +41,7 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
       <div className="contact-topic-grid">
         <article className="contact-topic"><span className="contact-topic-icon">01</span><h3>API &amp; integrations</h3><p>Destinations, event delivery, signing, retries and API integration questions.</p><Link href="/docs#quickstart">Read integration docs →</Link></article>
         <article className="contact-topic"><span className="contact-topic-icon">02</span><h3>Accounts &amp; billing</h3><p>Workspace access, payment issues, plans and account recovery requests.</p><a href="#send-message">Contact support →</a></article>
-        <article className="contact-topic"><span className="contact-topic-icon">03</span><h3>Security &amp; privacy</h3><p>Report a concern or ask about data handling, access or retention.</p><Link href="/privacy">Read privacy policy →</Link></article>
+        <article className="contact-topic"><span className="contact-topic-icon">03</span><h3>Security &amp; privacy</h3><p>Report a concern or ask about data handling, access or retention.</p><Link href="/security-policy">Security reporting policy →</Link></article>
       </div>
       <div className="contact-workspace" id="send-message">
         <div className="contact-form-column"><SupportContactForm initialTopic={topic === "mfa-recovery" ? "account" : topic}/></div>
@@ -60,6 +60,8 @@ export default async function SupportPage({ searchParams }: SupportPageProps) {
             <Link href="/docs#receive-webhooks">Build a webhook receiver <span aria-hidden="true">↗</span></Link>
             <Link href="/docs#provider-credentials">Where API keys belong <span aria-hidden="true">↗</span></Link>
             <Link href="/terms">Service terms <span aria-hidden="true">↗</span></Link>
+            <Link href="/billing-policy">Billing and refunds <span aria-hidden="true">↗</span></Link>
+            <Link href="/security-policy">Report a vulnerability <span aria-hidden="true">↗</span></Link>
           </div>
         </aside>
       </div>
