@@ -6,6 +6,14 @@
 @import "../styles/legacy-workspace-pages.css";
 @import "../styles/legacy-docs.css";
 
+/* MFA recovery codes must contrast with their dark surface in either theme.
+   Do not rely on the panel's inherited dark text color. */
+.mfa-recovery-codes {
+  background: #0f172a;
+  color: #f8fafc;
+}
+.mfa-recovery-codes li { color: #f8fafc; }
+
 /* Bridge existing React controls to the production Django visual system. */
 :root { color-scheme: light; --bg: #f6f8f7; --surface: #fff; --edge: #e0e9e8; --text: #172532; --accent: #198579; }
 body { background: var(--bg); color: var(--text); min-height: 100vh; }
