@@ -362,6 +362,7 @@ CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 # Passwordless sign-in and Google OpenID Connect; deploy with trusted HTTPS.
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 AUTH_EMAIL_FROM = os.getenv("AUTH_EMAIL_FROM", "")
+HOOKSTRIDE_SUPPORT_EMAIL = os.getenv("HOOKSTRIDE_SUPPORT_EMAIL", "").strip()
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
