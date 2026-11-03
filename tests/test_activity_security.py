@@ -105,7 +105,10 @@ class SecureActivityAPITests(TestCase):
             response_body='{"token":"TOPSECRET","status":"error"}',
             request_body='{"password":"TOPSECRET","ok":true}',
             request_url="https://example.com/hook?token=TOPSECRET",
-            request_headers={"Authorization": "Bearer TOPSECRET", "Content-Type": "application/json"},
+            request_headers={
+                "Authorization": "Bearer TOPSECRET",
+                "Content-Type": "application/json",
+            },
             response_headers={"Set-Cookie": "TOPSECRET", "Content-Type": "application/json"},
             error="Remote server error",
         )
@@ -145,7 +148,10 @@ class SecureActivityAPITests(TestCase):
         self.assertEqual(self.client.get(self.path(), {"origin": "incoming"}).data["count"], 0)
         self.assertEqual(self.client.get(self.path(), {"q": str(self.event.pk)}).data["count"], 1)
         self.assertEqual(self.client.get(self.path(), {"q": "payment"}).data["count"], 1)
-        self.assertEqual(self.client.get(self.path(), {"endpoint": str(self.endpoint.pk)}).data["count"], 1)
+        self.assertEqual(
+            self.client.get(self.path(), {"endpoint": str(self.endpoint.pk)}).data["count"],
+            1,
+        )
         self.assertEqual(self.client.get(self.path(), {"from_date": "2099-01-01"}).data["count"], 0)
         for query in ({"http_status": "bad"}, {"origin": "unknown"}, {"from_date": "bad"},
                       {"source_id": "nope"}):

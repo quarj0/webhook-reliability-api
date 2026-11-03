@@ -1,8 +1,8 @@
 import json
 
+from django.conf import settings
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
-from django.conf import settings
 from rest_framework import serializers
 
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value

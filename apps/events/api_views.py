@@ -2,14 +2,13 @@
 
 import csv
 import uuid
-from datetime import datetime, time, timedelta, timezone as dt_timezone
-
-from django.http import HttpResponse, JsonResponse
-from django.utils.dateparse import parse_date
-from django.db.models import Q
+from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -22,7 +21,9 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
-    EventSerializer, SafeEventDetailSerializer, SafeEventListSerializer,
+    EventSerializer,
+    SafeEventDetailSerializer,
+    SafeEventListSerializer,
 )
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -94,7 +95,7 @@ def _filtered_events(request, project):
             parsed = parse_date(raw)
             if parsed is None:
                 raise ValidationError({key: "Use YYYY-MM-DD."})
-            instant = datetime.combine(parsed, time.min, tzinfo=dt_timezone.utc)
+            instant = datetime.combine(parsed, time.min, tzinfo=UTC)
             if key == "to_date":
                 instant += timedelta(days=1)
             query = query.filter(**{"created_at__" + lookup: instant})

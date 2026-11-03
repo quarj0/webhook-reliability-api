@@ -173,7 +173,9 @@ class EventListView(ListCreateAPIView):
                         "payload": validated["payload"],
                         "api_key_name": request.auth.name,
                         "api_key_prefix": request.auth.prefix,
-                        "client_user_agent": safe_text(request.headers.get("User-Agent", ""), limit=240),
+                        "client_user_agent": safe_text(
+                            request.headers.get("User-Agent", ""), limit=240
+                        ),
                     },
                 )
                 if not created and (

@@ -25,7 +25,10 @@ SAFE_REQUEST_HEADERS = {
     "x-webhook-timestamp", "accept", "x-request-id",
 }
 SAFE_RESPONSE_HEADERS = {"content-type", "content-length", "retry-after", "x-request-id"}
-PRIVATE_HEADERS = {"authorization", "proxy-authorization", "x-api-key", "x-webhook-signature", "cookie", "set-cookie"}
+PRIVATE_HEADERS = {
+    "authorization", "proxy-authorization", "x-api-key",
+    "x-webhook-signature", "cookie", "set-cookie",
+}
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
     r"\b(whrk_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
@@ -86,7 +89,9 @@ def safe_value(value: object, *, depth: int = 0):
         return "[TRUNCATED]"
     if isinstance(value, dict):
         return {
-            str(key)[:100]: REDACTED if sensitive_key(str(key)) else safe_value(item, depth=depth + 1)
+            str(key)[:100]: (
+                REDACTED if sensitive_key(str(key)) else safe_value(item, depth=depth + 1)
+            )
             for key, item in list(value.items())[:100]
         }
     if isinstance(value, (tuple, list)):
