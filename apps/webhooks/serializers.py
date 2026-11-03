@@ -1,5 +1,7 @@
 import json
 
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from django.conf import settings
 from rest_framework import serializers
 
@@ -167,22 +169,22 @@ class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
             "response_headers", "response_body", "error",
         ]
 
-    def get_request_url(self, obj):
+    def get_request_url(self, obj) -> str:
         return safe_url(obj.request_url) if obj.request_url else ""
 
-    def get_request_headers(self, obj):
+    def get_request_headers(self, obj) -> dict:
         return safe_headers(obj.request_headers)
 
-    def get_request_body(self, obj):
+    def get_request_body(self, obj) -> str:
         return safe_body(obj.request_body)
 
-    def get_response_headers(self, obj):
+    def get_response_headers(self, obj) -> dict:
         return safe_headers(obj.response_headers, response=True)
 
-    def get_response_body(self, obj):
+    def get_response_body(self, obj) -> str:
         return safe_body(obj.response_body)
 
-    def get_error(self, obj):
+    def get_error(self, obj) -> str:
         return safe_text(obj.error)
 
 
@@ -210,16 +212,16 @@ class SafeEventListSerializer(serializers.ModelSerializer):
             "origin", "api_key_name", "api_key_identifier", "client_user_agent",
         ]
 
-    def get_origin(self, obj):
+    def get_origin(self, obj) -> str:
         return event_origin(obj)
 
-    def get_last_error(self, obj):
+    def get_last_error(self, obj) -> str:
         return safe_text(obj.last_error)
 
-    def get_api_key_identifier(self, obj):
+    def get_api_key_identifier(self, obj) -> str:
         return ("whrk_" + obj.api_key_prefix + "_…") if obj.api_key_prefix else ""
 
-    def get_client_user_agent(self, obj):
+    def get_client_user_agent(self, obj) -> str:
         return safe_text(obj.client_user_agent, limit=240)
 
 
@@ -235,13 +237,15 @@ class SafeEventDetailSerializer(SafeEventListSerializer):
             "payload", "endpoint_url", "attempts", "inbound",
         ]
 
-    def get_payload(self, obj):
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_payload(self, obj) -> object:
         return safe_value(obj.payload)
 
-    def get_endpoint_url(self, obj):
+    def get_endpoint_url(self, obj) -> str:
         return safe_url(obj.endpoint.url)
 
-    def get_inbound(self, obj):
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_inbound(self, obj) -> dict | None:
         try:
             relation = obj.inbound_delivery
         except Event.inbound_delivery.RelatedObjectDoesNotExist:
