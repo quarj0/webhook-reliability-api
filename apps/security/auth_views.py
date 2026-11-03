@@ -215,32 +215,52 @@ def google_callback(request):
     try:
         claims = finish_google(request)
         is_signup = request.session.pop("google_signup_intent", False)
-        if not is_signup and registered_user(claims["email"]) is None:
+        invite_token = request.session.get("workspace_invite_token")
+        invitation = active_invitation_for_email(
+            token=invite_token, email=claims["email"]
+        )
+        if (
+            not is_signup
+            and registered_user(claims["email"]) is None
+            and invitation is None
+        ):
             return _auth_page(
-                request, signup=False,
+                request,
+                signup=False,
                 error=(
                     "This email isn't associated with a Hookstride account. "
                     "Create an account first."
                 ),
             )
-        try:
-            user = verified_user(
-                email=claims["email"], google_subject=claims["sub"],
-                google_name=claims.get("name", ""),
-                create_workspace=is_signup and not bool(
-                    request.session.get("workspace_invite_token")
-                ),
-            )
-        except ValidationError:
-            # Existing email account must prove control via one-time email code.
-            request.session["pending_google_link"] = {
-                "email": email_address(claims["email"]), "sub": claims["sub"]
-            }
-            return _auth_page(
-                request, signup=False,
-                form=EmailForm(initial={"email": claims["email"]}),
-                error="Verify your email once to link Google sign-in.",
-            )
+        with transaction.atomic():
+            try:
+                user = verified_user(
+                    email=claims["email"],
+                    google_subject=claims["sub"],
+                    google_name=claims.get("name", ""),
+                    create_workspace=is_signup and invitation is None,
+                )
+            except ValidationError:
+                # An existing email-only account must verify its email before
+                # linking to a new Google subject; never silently take it over.
+                request.session["pending_google_link"] = {
+                    "email": email_address(claims["email"]),
+                    "sub": claims["sub"],
+                }
+                return _auth_page(
+                    request,
+                    signup=False,
+                    form=EmailForm(initial={"email": claims["email"]}),
+                    error="Verify your email once to link Google sign-in.",
+                )
+            if invitation is not None and not has_mfa(user):
+                # New invitees have no existing MFA to challenge. Accept the
+                # exact verified-email invitation atomically with creation.
+                # Owners/admins still must enroll MFA before dashboard access.
+                accept_invitation(token=invite_token, user=user)
+                request.session.pop("workspace_invite_token", None)
+            # For an existing MFA user, keep the token in the session until
+            # _pending_invitation runs *after* successful MFA verification.
         return _finalize_login(request, user)
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, error=_message(exc))
