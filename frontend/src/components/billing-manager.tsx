@@ -66,7 +66,7 @@ export function BillingManager({ projectId, initial, reference, projectLabel }: 
       {planCode === "flex" ? <p className="workspace-note"><strong>{credits.toLocaleString()} event credits remaining.</strong>
         {" "}Each newly accepted or manually replayed event uses one credit. Automatic retries do not.</p>
         : subscription.current_period_end ? <p>Prepaid access ends {new Date(subscription.current_period_end).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}. Monthly quotas reset at the start of each calendar month.</p>
-        : <p>You can start on the Free plan. Upgrade only when you need more throughput.</p>}
+        : <p>You can start on the Free plan. Upgrade when you need a higher monthly event allowance.</p>}
     </section>
     <section className="workspace-card" aria-labelledby="plan-heading">
       <div className="workspace-card-head"><div>
