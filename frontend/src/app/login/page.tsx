@@ -97,6 +97,13 @@ function LoginContent() {
           <div className="auth-divider">or</div>
           <a className="oauth-button" href={googleLoginUrl}>Continue with Google</a>
         </>}
+        {signup && step === "email" && <p className="auth-switch">
+          By creating a workspace or continuing with Google, you agree to the
+          {" "}<Link href="/terms">Terms of Service</Link> and
+          {" "}<Link href="/acceptable-use">Acceptable Use Policy</Link>.
+          See our <Link href="/privacy">Privacy Policy</Link> for how account
+          information is handled.
+        </p>}
         {step === "verify" ? <button type="button" className="auth-switch auth-switch-button"
           onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}}>Use a different email</button>
         : <p className="auth-switch">{signup ? <>Already have an account? <Link href="/login">Sign in</Link></>
