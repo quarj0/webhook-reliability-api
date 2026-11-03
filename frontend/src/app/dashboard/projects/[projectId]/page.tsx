@@ -84,7 +84,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ projec
     <div className="setup-grid">
       <Link className="setup-step" href={"/dashboard/projects/"+projectId+"/destinations"}><span className="step-index">01</span><span className="step-state">→ Start here</span><h3>Add a destination</h3><p>Enter a public URL that accepts signed HTTP POST requests.</p><span className="step-link">Add your URL ↗</span></Link>
       <a className="setup-step" href="#keys"><span className="step-index">02</span><span className="step-state">API access</span><h3>Get your API key</h3><p>Your application uses this key to send events.</p><span className="step-link">Manage keys ↗</span></a>
-      <Link className="setup-step" href="/docs"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See example ↗</span></Link>
+      <a className="setup-step" href="#integration"><span className="step-index">03</span><span className="step-state">→ Try it</span><h3>Send your first event</h3><p>One request. We take care of delivery.</p><span className="step-link">See your example ↗</span></a>
     </div></section>
     <section className="dashboard-two-col" aria-label="Project integration management">
       <div id="destinations" className="dashboard-destinations">
