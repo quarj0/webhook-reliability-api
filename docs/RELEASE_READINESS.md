@@ -110,6 +110,24 @@ requires a URL labelled test/sandbox/staging.
 | GitHub incoming | Test repository's webhook sender | Verified inbound source + destination | GitHub signed payload, route, replay and header rules |
 | Slack-like collaboration | Task service | Your own Slack API adapter | Adapter authorization, Slack rate limits, no implied native connector |
 
+### Existing Lodvex receiver: strongest immediate real-application candidate
+
+Read-only source inspection confirms `quarj0/hostel_management` already contains
+a dedicated Hookstride receiver at `common/hookstride.py`, tests at
+`common/tests/test_hookstride_receiver.py`, and setup guidance at
+`docs/hookstride-receiver.md`. The receiver validates the same `v1=`
+HMAC-SHA256(timestamp + `.` + raw body) delivery signature and checks
+`X-Webhook-Id` and `X-Webhook-Event` against the signed JSON. It durably
+persists duplicate-safe receipts. Its current code **does not** mutate
+bookings or initiate payment actions.
+
+This is strong **source-level interoperability evidence**, not proof that a
+public URL, its secrets, worker deployment, or receiver database are correctly
+configured right now. An authorized synthetic live delivery, its Hookstride
+`delivered` status, and the corresponding Lodvex admin receipt are still
+required. Use the repository's existing runbook for its exact endpoint and
+instructions; keep any API/destination keys private.
+
 These **are pilot targets**, not confirmed completed live integrations.
 Use synthetic data in dedicated sandboxes. Run one pilot at a time and log
 its outcome before recommending the integration pattern to others.
