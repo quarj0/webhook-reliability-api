@@ -70,18 +70,49 @@ export function ActivityResults({
   }
 
   useEffect(() => {
-    const onBackForward = () => {
+    let active = true;
+    const fromLocation = () => {
       const params = new URLSearchParams(window.location.search);
-      const nextPage = Math.max(1, Number(params.get("page")) || 1);
+      const rawPage = Number(params.get("page") || "1");
+      const nextPage = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 9999
+        ? rawPage : 1;
       params.delete("page");
-      void load(Object.fromEntries(params.entries()), nextPage, false);
+      const supported = new Set([
+        "q", "status", "event_type", "endpoint", "origin", "source_id",
+        "http_status", "from_date", "to_date",
+      ]);
+      const nextFilters = Object.fromEntries(
+        [...params.entries()].filter(([key, value]) =>
+          supported.has(key) && value.length <= 160,
+        ),
+      );
+      return { nextFilters, nextPage };
+    };
+    const onBackForward = () => {
+      const { nextFilters, nextPage } = fromLocation();
+      void load(nextFilters, nextPage, false);
     };
     window.addEventListener("popstate", onBackForward);
+
+    // Next.js/Vinext may restore a cached RSC payload after navigating away.
+    // Such payloads can contain older initial filters than the browser URL.
+    // Reconcile on mount, because that transition can occur before our
+    // popstate listener has been registered.
+    const { nextFilters, nextPage } = fromLocation();
+    const sameFilters = [
+      ...new Set([...Object.keys(initialFilters), ...Object.keys(nextFilters)]),
+    ].every((key) => (initialFilters[key] ?? "") === (nextFilters[key] ?? ""));
+    if (nextPage !== initialPage || !sameFilters) {
+      queueMicrotask(() => {
+        if (active) void load(nextFilters, nextPage, false);
+      });
+    }
     return () => {
+      active = false;
       window.removeEventListener("popstate", onBackForward);
       inflight.current?.abort();
     };
-    // The projectId, baseLink and initial state are fixed for this mounted page.
+    // The project and initial server snapshot are fixed for this mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 

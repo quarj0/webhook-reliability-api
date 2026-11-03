@@ -97,6 +97,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(await page.evaluate(() =>
     (window as Window & { __activityPageMarker?: string }).__activityPageMarker
   )).toBe("retained");
+  // Cache restoration after navigating away must reconcile the URL and table.
+  await page.locator(".workspace-heading .workspace-back").first().click();
+  await page.goBack();
+  await expect(page).toHaveURL(/status=failed/);
+  await expect(page.getByRole("button", { name: "Failed", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
+  await expect(page.getByText("0 matching events")).toBeVisible();
   await page.getByRole("button", { name: "All", exact: true }).click();
   await expect(page.getByRole("button", { name: "All", exact: true }))
     .toHaveAttribute("aria-pressed", "true");
