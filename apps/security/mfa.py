@@ -110,6 +110,24 @@ def _consume_recovery(device, token):
     return True
 
 
+
+@transaction.atomic
+def rotate_recovery_codes(user, current_code):
+    """Replace every existing recovery code after verifying a fresh MFA factor.
+
+    A successful rotation revokes all previous codes immediately; no old
+    code can be used after this transaction commits.
+    """
+    check_code(user, current_code)
+    device = UserMFA.objects.select_for_update().get(
+        user=user, confirmed_at__isnull=False
+    )
+    codes = [secrets.token_hex(8) for _ in range(10)]
+    device.recovery_digests = [digest(f"mfa-recovery:{code}") for code in codes]
+    device.save(update_fields=["recovery_digests"])
+    return codes
+
+
 def has_mfa(user):
     return UserMFA.objects.filter(user=user, confirmed_at__isnull=False).exists()
 
