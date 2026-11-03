@@ -28,6 +28,17 @@ export default defineConfig({
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
+      // These are optional PUBLIC business particulars, not private credentials.
+      // Set Cloudflare Git build variables only after verifying registered details.
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(
+        process.env.HOOKSTRIDE_LEGAL_NAME || "Hookstride",
+      ),
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS: bindings.text(
+        process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS || "",
+      ),
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: bindings.text(
+        process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL || "",
+      ),
     },
   }),
 });
