@@ -46,6 +46,19 @@ export function IncomingTestGuide({
   const ingestUrl = source && ingestOrigin
     ? ingestOrigin + "/ingest/v1/" + source.id + "/" : "";
   const eventType = sampleEventType(matchingRoutes);
+  const selector = matchingRoutes.find(r => r.is_active && r.match_path);
+  const referenceBinding = matchingBindings[0];
+  const fieldPath = source?.routing === "reference" && referenceBinding
+    ? source.reference_path || "data.reference" : selector?.match_path || "";
+  const fieldValue = source?.routing === "reference" && referenceBinding
+    ? referenceBinding.reference : selector?.match_value || "";
+  const pathParts = fieldPath ? fieldPath.split(".") : [];
+  const fieldLines = pathParts.length ? [
+    "target = event",
+    "for field in " + JSON.stringify(pathParts.slice(0, -1)) + ":",
+    "    target = target.setdefault(field, {})",
+    "target[" + JSON.stringify(pathParts.at(-1)) + "] = " + JSON.stringify(fieldValue),
+  ] : [];
   const example = [
     "import os, json, time, uuid, hmac, hashlib",
     "from urllib.request import Request, urlopen",
@@ -54,6 +67,7 @@ export function IncomingTestGuide({
     'secret = os.environ["HOOKSTRIDE_INCOMING_SECRET"].encode("utf-8")',
     'event = {"id": str(uuid.uuid4()), "type": ' + JSON.stringify(eventType) + ',',
     '         "data": {"task_id": "TASK-104", "status": "done"}}',
+    ...fieldLines,
     'body = json.dumps(event, separators=(",", ":")).encode("utf-8")',
     'stamp = str(int(time.time()))',
     'signature = hmac.new(secret, stamp.encode() + b"." + body, hashlib.sha256).hexdigest()',
@@ -107,7 +121,8 @@ export function IncomingTestGuide({
             <p>Run from a trusted terminal after setting <code>HOOKSTRIDE_INGEST_URL</code> and
               <code> HOOKSTRIDE_INCOMING_SECRET</code> privately. The secret was shown only when the source was created.</p>
             <pre><code>{example}</code></pre>
-            {matchingRoutes.some(r => r.match_path) && <p className="incoming-caution">Your routing rule filters JSON fields. Adjust the sample payload so its matching path and value are present.</p>}
+            {fieldPath && <p className="incoming-help">The sample includes your configured {source.routing === "reference" ? "trusted reference" : "JSON field selector"} so the selected receiver can match.</p>}
+            {source.routing === "reference" && !referenceBinding && <p className="incoming-caution">Register a trusted reference first; otherwise the signed event will not route.</p>}
           </div>}
         </div>}
     {copyNotice && <p role="status" className="incoming-help">{copyNotice}</p>}
