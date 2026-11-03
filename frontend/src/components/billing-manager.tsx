@@ -71,7 +71,9 @@ export function BillingManager({ projectId, initial, reference, projectLabel }: 
     <section className="workspace-card" aria-labelledby="plan-heading">
       <div className="workspace-card-head"><div>
         <h2 id="plan-heading">Choose your plan</h2>
-        <p>All prices in Ghanaian cedis (GHS). Payments are prepaid and processed by Paystack.</p>
+        <p>All prices in Ghanaian cedis (GHS). Payments are prepaid and processed by Paystack.
+          By purchasing you agree to the <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link> and
+          <Link href="/terms" className="underline"> Terms of Service</Link>.</p>
       </div></div>
       <div className="workspace-plan-grid">
         <article className="workspace-plan">
@@ -99,7 +101,7 @@ export function BillingManager({ projectId, initial, reference, projectLabel }: 
       <p className="workspace-note workspace-metering-note">How metering works: each newly accepted event consumes one unit.
         Duplicate requests rejected by idempotency protection and automatic retries do not consume additional units.
         Manual replays count. Free/Team usage resets each calendar month; Flex balances carry forward until consumed,
-        subject to the <Link href="/terms">Terms</Link>.</p>
+        subject to the <Link href="/billing-policy">Billing and Refund Policy</Link> and <Link href="/terms">Terms</Link>.</p>
     </section>
     <section className="workspace-card" aria-labelledby="history-heading">
       <div className="workspace-card-head"><div>
