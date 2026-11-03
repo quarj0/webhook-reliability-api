@@ -569,3 +569,58 @@ test("mobile workspace shell fits viewport and the navigation can expand", async
     }
   }
 });
+
+
+test("unknown sign-in email receives neutral copy and never reaches MFA", async ({ page }) => {
+  await page.route("**/api/auth/start", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ challenge: "00000000-0000-0000-0000-000000000099" }),
+    });
+  });
+  await page.route("**/api/auth/verify", async route => {
+    await route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Invalid or expired code." }),
+    });
+  });
+  await page.goto("/login");
+  await page.getByRole("textbox", { name: "Email address" }).fill("missing@example.com");
+  await page.getByRole("button", { name: /Send sign-in code/i }).click();
+  await expect(page.getByText(/If an account exists for missing@example.com/)).toBeVisible();
+  await page.getByRole("textbox", { name: "Verification code" }).fill("ABCD2345");
+  await page.getByRole("button", { name: /Verify and continue/i }).click();
+  await expect(page.getByRole("alert")).toContainText("Invalid or expired code.");
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test("incoming onboarding steps stack without viewport overflow on phones", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/login");
+  await page.setContent(
+    '<link rel="stylesheet" href="/styles/hookstride-django.css">' +
+    '<div class="console-shell"><div class="console-content"><main class="console-main">' +
+    '<div class="workspace-main"><div class="workspace-panels">' +
+    '<nav class="incoming-setup-flow">' +
+    Array.from({ length: 4 }, (_, i) =>
+      '<a href="#"><span class="incoming-flow-index">0' + (i + 1) +
+      '</span><span><strong>Connect a destination</strong><small>Choose receiver</small></span></a>'
+    ).join("") +
+    '</nav><section class="workspace-card"><form class="grid md:grid-cols-2">' +
+    '<label><input class="field" placeholder="Source name"></label>' +
+    '<label><select class="field"><option>Custom</option></select></label>' +
+    '</form></section></div></div></main></div></div>',
+  );
+  await expect.poll(async () => {
+    const cards = await page.locator(".incoming-setup-flow a").evaluateAll(
+      elements => elements.map(element => element.getBoundingClientRect().top),
+    );
+    return cards.every((top, i) => i === 0 || top > cards[i - 1]);
+  }).toBe(true);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - window.innerWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(3);
+});
