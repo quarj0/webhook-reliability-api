@@ -60,6 +60,16 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
   await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  const recoveryList = page.getByRole("list", { name: "Recovery codes" });
+  await expect(recoveryList.locator("li")).toHaveCount(2);
+  // The dark code box must not inherit the panel's navy foreground in either theme.
+  await expect(recoveryList).toHaveCSS("background-color", "rgb(15, 23, 42)");
+  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow, "recovery codes should not overflow mobile screens").toBeLessThanOrEqual(3);
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download recovery codes" }).click();
   const file = await download;
