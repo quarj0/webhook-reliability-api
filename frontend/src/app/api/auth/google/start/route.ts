@@ -49,6 +49,7 @@ export async function GET(request: NextRequest) {
   }))
     query.searchParams.set(name, value);
 
+  const signup = request.nextUrl.searchParams.get("intent") === "signup";
   const result = NextResponse.redirect(query, {
     headers: { "Cache-Control": "no-store" },
   });
@@ -60,6 +61,7 @@ export async function GET(request: NextRequest) {
         nonce,
         verifier,
         redirectUri: callback.href,
+        signup,
         createdAt: Date.now(),
       }),
     ),

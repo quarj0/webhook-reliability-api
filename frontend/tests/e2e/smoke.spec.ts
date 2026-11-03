@@ -253,11 +253,14 @@ test("Django parity: full documentation and original quickstart appear on one pa
 
 
 test("Django parity: Google OAuth is available on both registration and login", async ({ page }) => {
-  for (const url of ["/login", "/login?signup=1"]) {
+  for (const [url, label, target] of [
+    ["/login", "Continue with Google", "/api/auth/google/start"],
+    ["/login?signup=1", "Create account with Google", "/api/auth/google/start?intent=signup"],
+  ]) {
     await page.goto(url);
-    const google = page.getByRole("link", { name: "Continue with Google" });
+    const google = page.getByRole("link", { name: label });
     await expect(google).toBeVisible();
-    await expect(google).toHaveAttribute("href", "/api/auth/google/start");
+    await expect(google).toHaveAttribute("href", target);
     await expect(page.locator(".auth-card .auth-divider")).toContainText("or");
   }
 });
@@ -280,7 +283,13 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
       await page.goto(route);
       const card = page.locator(".auth-card");
       await expect(card).toBeVisible();
-      await expect(card.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+      await expect(
+        card.getByRole("link", {
+          name: route.includes("signup")
+            ? "Create account with Google"
+            : "Continue with Google",
+        }),
+      ).toBeVisible();
       const box = await card.boundingBox();
       expect(box, route + " should have a visible form card").not.toBeNull();
       // Main's passwordless.html includes the visible logo above the form.
@@ -506,5 +515,57 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
     ".feature-grid .feature p",
   ]) {
     expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+
+test("mobile workspace shell fits viewport and the navigation can expand", async ({ page }) => {
+  await page.goto("/login");
+  const viewportMeta = await page.locator('meta[name="viewport"]').first().getAttribute("content");
+  expect(viewportMeta).toContain("width=device-width");
+  // Authenticated dashboard HTML is rendered here to check its actual shipped CSS
+  // without inventing a session or requiring the Django backend in frontend CI.
+  for (const width of [320, 360, 390, 430, 768, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => {
+      document.body.innerHTML = [
+        '<div class="console-shell">',
+        '<aside class="console-sidebar">',
+        '<a class="console-brand" href="/dashboard"><strong>HOOKSTRIDE</strong></a>',
+        '<button class="console-mobile-menu" type="button">Menu</button>',
+        '<nav class="console-nav is-open">',
+        '<a href="/dashboard">Overview</a><a href="/events">Activity</a>',
+        '<a href="/billing">Billing</a><a href="/incoming">Connections</a>',
+        '</nav></aside>',
+        '<div class="console-content">',
+        '<header class="console-topbar"><strong>Production</strong></header>',
+        '<main class="console-main"><div class="workspace-main">',
+        '<h1>Incoming webhooks</h1>',
+        '<section class="incoming-setup-flow">',
+        '<a href="#">Connect a sender</a><a href="#">Choose a destination</a>',
+        '<a href="#">Configure routing</a><a href="#">Test the webhook</a>',
+        '</section>',
+        '<section class="workspace-card"><h2>Connect a sender</h2>',
+        '<form class="workspace-form-grid">',
+        '<label class="workspace-field">Source name<input value="Device telemetry" /></label>',
+        '<label class="workspace-field">Provider<select><option>custom</option></select></label>',
+        '</form><pre>{"large":"'+ "x".repeat(1000) +'"}</pre>',
+        '</section></div></main></div></div>',
+      ].join("");
+    });
+    const info = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      sidebar: document.querySelector(".console-sidebar")!.getBoundingClientRect().width,
+      first: document.querySelector(".console-sidebar")!.getBoundingClientRect().left,
+      menuDisplay: getComputedStyle(document.querySelector(".console-mobile-menu")!).display,
+      navDisplay: getComputedStyle(document.querySelector(".console-nav")!).display,
+    }));
+    expect(info.overflow, "workspace horizontal overflow at " + width).toBeLessThanOrEqual(3);
+    if (width <= 900) {
+      expect(info.sidebar, "sidebar should span mobile viewport").toBeGreaterThanOrEqual(width - 3);
+      expect(info.first).toBeGreaterThanOrEqual(-1);
+      expect(info.navDisplay).toBe("grid");
+      expect(info.menuDisplay).not.toBe("none");
+    }
   }
 });

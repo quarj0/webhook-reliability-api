@@ -16,6 +16,7 @@ type State = {
   verifier: string;
   redirectUri: string;
   createdAt: number;
+  signup?: boolean;
 };
 type Verified = {
   token?: string;
@@ -94,7 +95,11 @@ export async function GET(request: NextRequest) {
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
       method: "POST",
-      body: JSON.stringify({ id_token: token.id_token, nonce: state.nonce }),
+      body: JSON.stringify({
+        id_token: token.id_token,
+        nonce: state.nonce,
+        signup: state.signup === true,
+      }),
     });
     const verified = (await readResponse(django)) as Verified;
     if (!django.ok) {

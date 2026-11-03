@@ -24,7 +24,10 @@ class NextGoogleLoginTests(TestCase):
             "sub": "google-new-sub", "email": "new@example.com",
             "name": "New Developer",
         }
-        response = self.client.post(self.url, self.payload, content_type="application/json")
+        response = self.client.post(
+            self.url, {**self.payload, "signup": True},
+            content_type="application/json",
+        )
         self.assertEqual(response.status_code, 202)
         self.assertTrue(response.json()["requires_mfa"])
         self.assertTrue(response.json()["enrollment_required"])
