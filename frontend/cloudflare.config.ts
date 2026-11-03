@@ -37,6 +37,10 @@ export default defineConfig({
         ? bindings.text(process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS) : undefined,
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL
         ? bindings.text(process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL) : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER: process.env.HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER) : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER: process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER
+        ? bindings.text(process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER) : undefined,
     },
   }),
 });
