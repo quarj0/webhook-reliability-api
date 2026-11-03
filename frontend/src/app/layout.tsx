@@ -1,6 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+
+// Keep both Next.js and Vinext/Cloudflare responsive on real mobile browsers.
+export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export const metadata: Metadata = {
   title: { default: "Hookstride", template: "%s — Hookstride" },
@@ -16,6 +19,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" data-theme="light" suppressHydrationWarning>
       <head>
+        <meta name="viewport" content="width=device-width,initial-scale=1" />
         {/* A static fallback for Vite/Cloudflare RSC CSS delivery; generated from the
           same Django styles as globals.css, and harmless under the Next.js dev server. */}
         <link rel="stylesheet" href="/styles/hookstride-django.css" />

@@ -2224,3 +2224,116 @@ html[data-theme="dark"] .console-shell .activity-inbound {
   .console-shell .activity-table td code { overflow-wrap: anywhere; }
   .console-shell .activity-attempt { padding: 13px; }
 }
+
+
+/* Real-device mobile overflow and navigation guard.
+   Vinext can omit the Next.js implicit viewport meta on Cloudflare; RootLayout
+   includes an explicit viewport as well. Do not hide wide code blocks: scroll
+   those inside their panels instead of expanding the document. */
+.console-shell,
+.console-shell .console-content,
+.console-shell .console-main,
+.console-shell .workspace-main {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+}
+.console-shell .workspace-main :is(
+  .workspace-card, .workspace-heading, .workspace-plan, .workspace-form-grid,
+  .incoming-setup-flow, .incoming-readiness, .incoming-sample,
+  .incoming-routing-controls, .incoming-test-instructions
+) {
+  min-width: 0;
+  max-width: 100%;
+}
+.console-shell :is(input, select, textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.console-shell :is(pre, code) {
+  max-width: 100%;
+}
+.console-shell pre {
+  overflow-x: auto;
+}
+@media (max-width: 900px) {
+  .console-shell {
+    display: flex;
+    flex-direction: column;
+  }
+  .console-shell .console-sidebar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+  }
+  .console-shell .console-sidebar .console-brand {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .console-shell .console-sidebar .console-mobile-menu {
+    display: inline-flex;
+    justify-self: end;
+    align-self: center;
+    width: auto;
+    min-width: 44px;
+    min-height: 44px;
+    margin: 0 12px 0 6px;
+    white-space: nowrap;
+  }
+  .console-shell .console-sidebar .console-nav {
+    display: none;
+    grid-column: 1 / -1;
+    min-width: 0;
+    max-width: 100%;
+    overflow: visible;
+  }
+  .console-shell .console-sidebar .console-nav.is-open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .console-shell .console-sidebar .console-nav.is-open a {
+    display: flex;
+    min-width: 0;
+    width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .console-shell .console-content {
+    flex: 1 1 auto;
+  }
+  .console-shell .console-main {
+    margin: 0 auto;
+  }
+}
+@media (max-width: 480px) {
+  .console-shell .incoming-setup-flow,
+  .console-shell .workspace-form-grid,
+  .console-shell .incoming-readiness {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .console-shell .incoming-setup-flow a {
+    width: 100%;
+    min-width: 0;
+  }
+  .console-shell .console-sidebar .console-nav.is-open {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .console-shell .workspace-main {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .console-shell .workspace-card {
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
+  }
+  .console-shell .workspace-main .workspace-field {
+    min-width: 0;
+  }
+}

@@ -200,7 +200,10 @@ def google_callback(request):
         if not is_signup and registered_user(claims["email"]) is None:
             return _auth_page(
                 request, signup=False,
-                error="This email isn't associated with a Hookstride account. Create an account first.",
+                error=(
+                    "This email isn't associated with a Hookstride account. "
+                    "Create an account first."
+                ),
             )
         try:
             user = verified_user(
