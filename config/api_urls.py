@@ -18,12 +18,18 @@ urlpatterns = [
     path("status/", operational_status, name="operational-status"),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
-    path("ingest/v1/<uuid:source_id>/", IncomingWebhookView.as_view(), name="webhook-ingest"),
+    path(
+        "ingest/v1/<uuid:source_id>/",
+        IncomingWebhookView.as_view(),
+        name="webhook-ingest",
+    ),
     path(
         "ingest/v1/register-reference/",
         RegisterReferenceView.as_view(),
         name="reference-register",
     ),
-    path("billing/webhooks/paystack/", paystack_webhook, name="billing-paystack-webhook"),
+    path(
+        "billing/webhooks/paystack/", paystack_webhook, name="billing-paystack-webhook"
+    ),
     path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]

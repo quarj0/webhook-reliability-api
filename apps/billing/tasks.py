@@ -21,10 +21,15 @@ def expire_direct_billing_periods():
     count = 0
     for pk in expired:
         with transaction.atomic():
-            subscription = ProjectSubscription.objects.select_for_update().select_related(
-                "project"
-            ).get(pk=pk)
-            if subscription.current_period_end and subscription.current_period_end <= now:
+            subscription = (
+                ProjectSubscription.objects.select_for_update()
+                .select_related("project")
+                .get(pk=pk)
+            )
+            if (
+                subscription.current_period_end
+                and subscription.current_period_end <= now
+            ):
                 subscription.status = ProjectSubscription.Status.PAST_DUE
                 subscription.save(update_fields=["status"])
                 project = subscription.project

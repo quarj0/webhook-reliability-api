@@ -31,7 +31,9 @@ def validate_public_webhook_url(value: str, *, resolve_dns: bool = True) -> str:
     # Reject unsupported HTTP and custom ports at destination creation time
     # rather than saving a destination that will always fail to deliver.
     if settings.WEBHOOK_EGRESS_PROXY and (parsed.scheme != "https" or port != 443):
-        raise ValidationError("This environment requires HTTPS destinations on port 443.")
+        raise ValidationError(
+            "This environment requires HTTPS destinations on port 443."
+        )
 
     # IP literal checks never depend on a DNS lookup, even when a trusted
     # proxy performs the final destination resolution.
@@ -56,6 +58,8 @@ def validate_public_webhook_url(value: str, *, resolve_dns: bool = True) -> str:
     for address in addresses:
         ip = ipaddress.ip_address(address[4][0])
         if not ip.is_global:
-            raise ValidationError("Webhook URL must resolve only to public IP addresses.")
+            raise ValidationError(
+                "Webhook URL must resolve only to public IP addresses."
+            )
 
     return value

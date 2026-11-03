@@ -30,10 +30,14 @@ class IncomingSource(models.Model):
         REFERENCE = "reference", "Trusted reference bindings"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(Project, related_name="incoming_sources", on_delete=models.PROTECT)
+    project = models.ForeignKey(
+        Project, related_name="incoming_sources", on_delete=models.PROTECT
+    )
     name = models.CharField(max_length=120)
     provider = models.CharField(max_length=20, choices=Provider.choices)
-    routing = models.CharField(max_length=20, choices=Routing.choices, default=Routing.RULES)
+    routing = models.CharField(
+        max_length=20, choices=Routing.choices, default=Routing.RULES
+    )
     signing_secret = models.CharField(max_length=1024)
     reference_path = models.CharField(max_length=160, blank=True, default="")
     is_active = models.BooleanField(default=True)
@@ -42,13 +46,15 @@ class IncomingSource(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
-        indexes = [models.Index(fields=["project", "created_at"], name="ing_src_project_created")]
+        indexes = [
+            models.Index(
+                fields=["project", "created_at"], name="ing_src_project_created"
+            )
+        ]
 
     @classmethod
     def from_db(cls, db, field_names, values, *, fetch_mode=None):
-        instance = super().from_db(
-            db, field_names, values, fetch_mode=fetch_mode
-        )
+        instance = super().from_db(db, field_names, values, fetch_mode=fetch_mode)
         # Track ciphertext loaded from the database, not its prefix: callers
         # may legitimately supply plaintext beginning with "enc:v1:".
         instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
@@ -77,8 +83,12 @@ class IncomingSource(models.Model):
 
 class EventRoute(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    source = models.ForeignKey(IncomingSource, related_name="routes", on_delete=models.CASCADE)
-    endpoint = models.ForeignKey(Endpoint, related_name="incoming_routes", on_delete=models.PROTECT)
+    source = models.ForeignKey(
+        IncomingSource, related_name="routes", on_delete=models.CASCADE
+    )
+    endpoint = models.ForeignKey(
+        Endpoint, related_name="incoming_routes", on_delete=models.PROTECT
+    )
     event_pattern = models.CharField(max_length=160, default="*")
     match_path = models.CharField(max_length=160, blank=True)
     match_value = models.CharField(max_length=255, blank=True)
@@ -89,24 +99,35 @@ class EventRoute(models.Model):
         ordering = ["created_at"]
         constraints = [
             models.UniqueConstraint(
-                fields=["source", "endpoint", "event_pattern", "match_path", "match_value"],
+                fields=[
+                    "source",
+                    "endpoint",
+                    "event_pattern",
+                    "match_path",
+                    "match_value",
+                ],
                 name="uniq_ing_route_selector",
             )
         ]
 
     def clean(self):
         if (
-            self.source_id and self.endpoint_id
+            self.source_id
+            and self.endpoint_id
             and self.source.project_id != self.endpoint.project_id
         ):
-            raise ValidationError("Route source and endpoint must belong to the same project.")
+            raise ValidationError(
+                "Route source and endpoint must belong to the same project."
+            )
 
 
 class ReferenceBinding(models.Model):
     """Trusted, API-key-authenticated ownership mapping for a provider reference."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    source = models.ForeignKey(IncomingSource, related_name="bindings", on_delete=models.CASCADE)
+    source = models.ForeignKey(
+        IncomingSource, related_name="bindings", on_delete=models.CASCADE
+    )
     endpoint = models.ForeignKey(
         Endpoint, related_name="reference_bindings", on_delete=models.PROTECT
     )
@@ -123,17 +144,22 @@ class ReferenceBinding(models.Model):
 
     def clean(self):
         if (
-            self.source_id and self.endpoint_id
+            self.source_id
+            and self.endpoint_id
             and self.source.project_id != self.endpoint.project_id
         ):
-            raise ValidationError("Reference source and endpoint must belong to the same project.")
+            raise ValidationError(
+                "Reference source and endpoint must belong to the same project."
+            )
 
 
 class IncomingMessage(models.Model):
     """One accepted upstream event, independent of the number of destinations."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    source = models.ForeignKey(IncomingSource, related_name="messages", on_delete=models.PROTECT)
+    source = models.ForeignKey(
+        IncomingSource, related_name="messages", on_delete=models.PROTECT
+    )
     external_id = models.CharField(max_length=255)
     event_type = models.CharField(max_length=160)
     reference = models.CharField(max_length=255, blank=True)
@@ -145,11 +171,15 @@ class IncomingMessage(models.Model):
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["source", "external_id"], name="uniq_ing_source_event")
+            models.UniqueConstraint(
+                fields=["source", "external_id"], name="uniq_ing_source_event"
+            )
         ]
         indexes = [
-            models.Index(fields=["source", "created_at"], name="ing_msg_source_created"),
-            models.Index(fields=["created_at"], name="ing_msg_created")
+            models.Index(
+                fields=["source", "created_at"], name="ing_msg_source_created"
+            ),
+            models.Index(fields=["created_at"], name="ing_msg_created"),
         ]
 
 
@@ -157,11 +187,15 @@ class IncomingDelivery(models.Model):
     message = models.ForeignKey(
         IncomingMessage, related_name="deliveries", on_delete=models.CASCADE
     )
-    event = models.OneToOneField(Event, related_name="inbound_delivery", on_delete=models.CASCADE)
+    event = models.OneToOneField(
+        Event, related_name="inbound_delivery", on_delete=models.CASCADE
+    )
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=["message", "event"], name="uniq_ing_msg_delivery")
+            models.UniqueConstraint(
+                fields=["message", "event"], name="uniq_ing_msg_delivery"
+            )
         ]
 
 
@@ -186,7 +220,7 @@ class IncomingReceipt(models.Model):
         ]
         indexes = [
             models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
-            models.Index(fields=["created_at"], name="ing_rcpt_created")
+            models.Index(fields=["created_at"], name="ing_rcpt_created"),
         ]
 
 
@@ -291,7 +325,10 @@ class EndpointDeliveryContract(models.Model):
         API_KEY = "api_key", "X-Api-Key and signed webhook"
 
     endpoint = models.OneToOneField(
-        Endpoint, primary_key=True, on_delete=models.CASCADE, related_name="delivery_contract"
+        Endpoint,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        related_name="delivery_contract",
     )
     payload_format = models.CharField(
         max_length=16, choices=Format.choices, default=Format.ENVELOPE
@@ -323,7 +360,10 @@ class EventDeliverySnapshot(models.Model):
     """Immutable delivery shape fixed at first lease, preserving retry semantics."""
 
     event = models.OneToOneField(
-        Event, primary_key=True, on_delete=models.CASCADE, related_name="delivery_snapshot"
+        Event,
+        primary_key=True,
+        on_delete=models.CASCADE,
+        related_name="delivery_snapshot",
     )
     payload_format = models.CharField(max_length=16)
     field_map = models.JSONField(default=dict, blank=True)

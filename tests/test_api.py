@@ -276,7 +276,9 @@ class WebhookAPITests(APITestCase):
         self.assertIn("url", response.data)
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
-    def test_signing_secret_is_only_returned_when_endpoint_is_created(self, validate_url):
+    def test_signing_secret_is_only_returned_when_endpoint_is_created(
+        self, validate_url
+    ):
         created = self.client.post(
             "/api/v1/endpoints/",
             {"name": "Receiver", "url": "https://receiver.example/webhook"},

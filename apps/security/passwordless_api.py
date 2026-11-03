@@ -85,13 +85,19 @@ class EmailCodeVerifyView(APIView):
             challenge_id=serializer.validated_data["challenge"],
             code=serializer.validated_data["code"].upper(),
         )
-        user = verified_user(email=challenge.email, workspace_name=challenge.workspace_name)
+        user = verified_user(
+            email=challenge.email, workspace_name=challenge.workspace_name
+        )
         # Never bypass privileged MFA by issuing a long-lived API token from
         # proof of email alone. Privileged members must enroll/verify in browser.
-        privileged = has_mfa(user) or AccountMembership.objects.filter(
-            user=user, is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists()
+        privileged = (
+            has_mfa(user)
+            or AccountMembership.objects.filter(
+                user=user,
+                is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+            ).exists()
+        )
         if privileged:
             # Preserve the legacy 403 contract for existing API clients.
             # The Next.js client explicitly opts into a bounded MFA challenge.

@@ -9,7 +9,12 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from apps.console.common import _console_action, _key_audit, _key_expiry, _render_console
+from apps.console.common import (
+    _console_action,
+    _key_audit,
+    _key_expiry,
+    _render_console,
+)
 from apps.webhooks.models import APIKey
 
 
@@ -21,12 +26,16 @@ def create_key(request):
         name = request.POST.get("name", "").strip()
         if not 1 <= len(name) <= 120:
             return _render_console(
-                request, project, membership, projects,
-                error="Enter an API key name (up to 120 characters)."
+                request,
+                project,
+                membership,
+                projects,
+                error="Enter an API key name (up to 120 characters).",
             )
         try:
             expires_at = _key_expiry(
-                request, default=settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS,
+                request,
+                default=settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS,
             )
         except ValueError as exc:
             return _render_console(
@@ -39,7 +48,10 @@ def create_key(request):
                 key.save(update_fields=["expires_at"])
             _key_audit(project, request.user, key, "api_key.created")
         return _render_console(
-            request, project, membership, projects,
+            request,
+            project,
+            membership,
+            projects,
             secret={"title": "Your API key", "value": raw_key},
         )
 
@@ -68,16 +80,23 @@ def rotate_key(request):
         try:
             expiry = _key_expiry(request)
         except ValueError as exc:
-            return _render_console(request, project, membership, projects, error=str(exc))
+            return _render_console(
+                request, project, membership, projects, error=str(exc)
+            )
         with transaction.atomic():
             old_key = get_object_or_404(
                 APIKey.objects.select_for_update(),
-                pk=request.POST.get("key_id"), project=project,
-                is_active=True, revoked_at__isnull=True,
+                pk=request.POST.get("key_id"),
+                project=project,
+                is_active=True,
+                revoked_at__isnull=True,
             )
             if old_key.expires_at and old_key.expires_at <= timezone.now():
                 return _render_console(
-                    request, project, membership, projects,
+                    request,
+                    project,
+                    membership,
+                    projects,
                     error="Expired keys cannot be rotated. Create a new key instead.",
                 )
             new_key, raw_key = APIKey.issue(project=project, name=old_key.name)
@@ -87,9 +106,13 @@ def rotate_key(request):
             _key_audit(project, request.user, old_key, "api_key.rotated")
             _key_audit(project, request.user, new_key, "api_key.created")
         return _render_console(
-            request, project, membership, projects,
+            request,
+            project,
+            membership,
+            projects,
             secret={
-                "title": "Replacement API key", "value": raw_key,
+                "title": "Replacement API key",
+                "value": raw_key,
                 "note": "The previous key was revoked immediately. Update your applications.",
             },
         )
@@ -105,7 +128,8 @@ def delete_key(request):
         with transaction.atomic():
             key = get_object_or_404(
                 APIKey.objects.select_for_update(),
-                pk=request.POST.get("key_id"), project=project,
+                pk=request.POST.get("key_id"),
+                project=project,
             )
             # Preserve the deletion event without keeping an active key record.
             _key_audit(project, request.user, key, "api_key.deleted")

@@ -37,7 +37,9 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     @patch.dict(os.environ, {"WEBHOOK_REQUEST_TIMEOUT_SECONDS": ""})
     def test_blank_float_uses_default(self):
-        self.assertEqual(env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0), 10)
+        self.assertEqual(
+            env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0), 10
+        )
 
     @patch.dict(os.environ, {"WEBHOOK_REQUEST_TIMEOUT_SECONDS": "NaN"})
     def test_nonfinite_float_is_rejected(self):
@@ -60,15 +62,17 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     def test_blank_debug_flag_fails_during_real_settings_import(self):
         environment = os.environ.copy()
-        environment.update({
-            "DJANGO_DEBUG": "",
-            "DJANGO_ALLOWED_HOSTS": "example.com",
-            "DJANGO_SECRET_KEY": "x" * 64,
-            "DATABASE_URL": (
-                "postgresql://user:password@db.example.com/webhooks"
-                "?sslmode=require"
-            ),
-        })
+        environment.update(
+            {
+                "DJANGO_DEBUG": "",
+                "DJANGO_ALLOWED_HOSTS": "example.com",
+                "DJANGO_SECRET_KEY": "x" * 64,
+                "DATABASE_URL": (
+                    "postgresql://user:password@db.example.com/webhooks"
+                    "?sslmode=require"
+                ),
+            }
+        )
         result = subprocess.run(
             [sys.executable, "-c", "from config import settings"],
             env=environment,
@@ -93,16 +97,18 @@ class OptionalEnvironmentTests(unittest.TestCase):
             with self.subTest(hosts=hosts):
                 environment = os.environ.copy()
                 environment.pop("DJANGO_SECURE_SSL_REDIRECT", None)
-                environment.update({
-                    "PYTHON_DOTENV_DISABLED": "1",
-                    "DJANGO_DEBUG": "0",
-                    "DJANGO_ALLOWED_HOSTS": hosts,
-                    "DJANGO_SECRET_KEY": "x" * 64,
-                    "DATABASE_URL": (
-                        "postgresql://user:password@db.example.com/webhooks"
-                        "?sslmode=require"
-                    ),
-                })
+                environment.update(
+                    {
+                        "PYTHON_DOTENV_DISABLED": "1",
+                        "DJANGO_DEBUG": "0",
+                        "DJANGO_ALLOWED_HOSTS": hosts,
+                        "DJANGO_SECRET_KEY": "x" * 64,
+                        "DATABASE_URL": (
+                            "postgresql://user:password@db.example.com/webhooks"
+                            "?sslmode=require"
+                        ),
+                    }
+                )
                 result = subprocess.run(
                     [
                         sys.executable,
@@ -121,17 +127,19 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     def test_explicit_secure_redirect_override_remains_supported(self):
         environment = os.environ.copy()
-        environment.update({
-            "PYTHON_DOTENV_DISABLED": "1",
-            "DJANGO_DEBUG": "0",
-            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
-            "DJANGO_SECRET_KEY": "x" * 64,
-            "DATABASE_URL": (
-                "postgresql://user:password@db.example.com/webhooks"
-                "?sslmode=require"
-            ),
-            "DJANGO_SECURE_SSL_REDIRECT": "1",
-        })
+        environment.update(
+            {
+                "PYTHON_DOTENV_DISABLED": "1",
+                "DJANGO_DEBUG": "0",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_SECRET_KEY": "x" * 64,
+                "DATABASE_URL": (
+                    "postgresql://user:password@db.example.com/webhooks"
+                    "?sslmode=require"
+                ),
+                "DJANGO_SECURE_SSL_REDIRECT": "1",
+            }
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -159,16 +167,18 @@ class OptionalEnvironmentTests(unittest.TestCase):
             "DJANGO_SECURE_HSTS_PRELOAD",
         ):
             environment.pop(name, None)
-        environment.update({
-            "PYTHON_DOTENV_DISABLED": "1",
-            "DJANGO_DEBUG": "0",
-            "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
-            "DJANGO_SECRET_KEY": "x" * 64,
-            "DATABASE_URL": (
-                "postgresql://user:password@db.example.com/webhooks"
-                "?sslmode=require"
-            ),
-        })
+        environment.update(
+            {
+                "PYTHON_DOTENV_DISABLED": "1",
+                "DJANGO_DEBUG": "0",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_SECRET_KEY": "x" * 64,
+                "DATABASE_URL": (
+                    "postgresql://user:password@db.example.com/webhooks"
+                    "?sslmode=require"
+                ),
+            }
+        )
         code = (
             "from config import settings as s; "
             "assert s.SECURE_PROXY_SSL_HEADER == "
@@ -192,20 +202,22 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     def test_production_settings_import_with_blank_optional_values(self):
         environment = os.environ.copy()
-        environment.update({
-            "DJANGO_DEBUG": "0",
-            "DJANGO_ALLOWED_HOSTS": "example.com",
-            "DJANGO_SECRET_KEY": "x" * 64,
-            "DATABASE_URL": "postgresql://user:password@db.example.com/webhooks?sslmode=require",
-            "WEBHOOK_MAX_ATTEMPTS": "",
-            "WEBHOOK_REQUEST_TIMEOUT_SECONDS": " ",
-            "WEBHOOK_RECONCILE_INTERVAL_SECONDS": "",
-            "CELERY_WORKER_PREFETCH_MULTIPLIER": "",
-            "CONTROL_TOKEN_TTL_HOURS": "",
-            "WEBHOOK_API_RATE": "",
-            "WEBHOOK_INGRESS_ENABLED": "0",
-            "RAPIDAPI_ENABLED": "0",
-        })
+        environment.update(
+            {
+                "DJANGO_DEBUG": "0",
+                "DJANGO_ALLOWED_HOSTS": "example.com",
+                "DJANGO_SECRET_KEY": "x" * 64,
+                "DATABASE_URL": "postgresql://user:password@db.example.com/webhooks?sslmode=require",
+                "WEBHOOK_MAX_ATTEMPTS": "",
+                "WEBHOOK_REQUEST_TIMEOUT_SECONDS": " ",
+                "WEBHOOK_RECONCILE_INTERVAL_SECONDS": "",
+                "CELERY_WORKER_PREFETCH_MULTIPLIER": "",
+                "CONTROL_TOKEN_TTL_HOURS": "",
+                "WEBHOOK_API_RATE": "",
+                "WEBHOOK_INGRESS_ENABLED": "0",
+                "RAPIDAPI_ENABLED": "0",
+            }
+        )
         script = (
             "from config import settings; "
             "assert settings.WEBHOOK_MAX_ATTEMPTS == 6; "

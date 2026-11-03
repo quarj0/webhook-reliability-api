@@ -75,19 +75,25 @@ def request_json(base, path, key, *, data=None, idempotency=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--scenario", choices=["all", *SCENARIOS], default="all",
+        "--scenario",
+        choices=["all", *SCENARIOS],
+        default="all",
         help="Pilot category; 'all' runs six synthetic scenarios.",
     )
     parser.add_argument(
-        "--execute", action="store_true",
+        "--execute",
+        action="store_true",
         help="Opt in to sending events to the configured TEST destination.",
     )
     parser.add_argument(
-        "--confirm-test-receiver", action="store_true",
+        "--confirm-test-receiver",
+        action="store_true",
         help="Confirm the receiver is disposable and no real users are notified.",
     )
     parser.add_argument(
-        "--max-wait", type=int, default=60,
+        "--max-wait",
+        type=int,
+        default=60,
         help="Seconds to poll each event after API acceptance (default 60).",
     )
     args = parser.parse_args()
@@ -96,7 +102,9 @@ def main():
         event_type, payload = SCENARIOS[category]
         print(f"DRY-RUN SCENARIO {category}: {event_type} {json.dumps(payload)}")
     if not args.execute:
-        print("No network calls made. Use --execute --confirm-test-receiver for staging.")
+        print(
+            "No network calls made. Use --execute --confirm-test-receiver for staging."
+        )
         return 0
 
     if not args.confirm_test_receiver:
@@ -156,7 +164,9 @@ def main():
             base, "/api/v1/events/", key, data=body, idempotency=idempotency
         )
         if second_status != 200 or duplicate.get("id") != event_id:
-            raise ProbeError(f"{category}: idempotent duplicate did not return its event.")
+            raise ProbeError(
+                f"{category}: idempotent duplicate did not return its event."
+            )
         deadline = time.monotonic() + args.max_wait
         state = "pending"
         while True:

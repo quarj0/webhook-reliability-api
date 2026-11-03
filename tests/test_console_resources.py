@@ -9,7 +9,14 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken
-from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import (
+    Account,
+    APIKey,
+    DeliveryAttempt,
+    Endpoint,
+    Event,
+    Project,
+)
 
 
 class ConsoleResourcesTests(TestCase):
@@ -23,9 +30,15 @@ class ConsoleResourcesTests(TestCase):
         )
         account = Account.objects.create(name="Primary", slug="primary")
         other = Account.objects.create(name="Other", slug="other")
-        self.project = Project.objects.create(account=account, name="Production", slug="production")
-        self.staging = Project.objects.create(account=account, name="Staging", slug="staging")
-        self.private_project = Project.objects.create(account=other, name="Private", slug="private")
+        self.project = Project.objects.create(
+            account=account, name="Production", slug="production"
+        )
+        self.staging = Project.objects.create(
+            account=account, name="Staging", slug="staging"
+        )
+        self.private_project = Project.objects.create(
+            account=other, name="Private", slug="private"
+        )
         AccountMembership.objects.create(
             account=account, user=self.user, role=AccountMembership.Role.DEVELOPER
         )
@@ -33,34 +46,48 @@ class ConsoleResourcesTests(TestCase):
             account=account, user=self.viewer, role=AccountMembership.Role.VIEWER
         )
         self.endpoint = Endpoint.objects.create(
-            project=self.project, name="Production receiver", url="https://example.com/hooks"
+            project=self.project,
+            name="Production receiver",
+            url="https://example.com/hooks",
         )
         self.staging_endpoint = Endpoint.objects.create(
-            project=self.staging, name="Staging receiver", url="https://example.com/staging"
+            project=self.staging,
+            name="Staging receiver",
+            url="https://example.com/staging",
         )
         self.private_endpoint = Endpoint.objects.create(
-            project=self.private_project, name="Private receiver", url="https://example.com/private"
+            project=self.private_project,
+            name="Private receiver",
+            url="https://example.com/private",
         )
         self.event = Event.objects.create(
-            endpoint=self.endpoint, event_type="booking.confirmed",
-            payload={"booking_id": "B-001"}, status=Event.Status.FAILED,
+            endpoint=self.endpoint,
+            event_type="booking.confirmed",
+            payload={"booking_id": "B-001"},
+            status=Event.Status.FAILED,
         )
         DeliveryAttempt.objects.create(
             event=self.event, attempt_number=1, status_code=503, error="Unavailable"
         )
         Event.objects.create(
-            endpoint=self.staging_endpoint, event_type="staging.message",
-            payload={"environment": "staging"}, status=Event.Status.DELIVERED,
+            endpoint=self.staging_endpoint,
+            event_type="staging.message",
+            payload={"environment": "staging"},
+            status=Event.Status.DELIVERED,
         )
         Event.objects.create(
-            endpoint=self.private_endpoint, event_type="private.message", payload={},
+            endpoint=self.private_endpoint,
+            event_type="private.message",
+            payload={},
         )
         self.client = APIClient()
         self.authenticate(self.user)
 
     def authenticate(self, user):
         _, token = ControlToken.issue(
-            user=user, name="Test session", expires_at=timezone.now() + timedelta(hours=1)
+            user=user,
+            name="Test session",
+            expires_at=timezone.now() + timedelta(hours=1),
         )
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
 
@@ -73,10 +100,14 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["id"], str(self.endpoint.pk))
         self.assertNotIn("signing_secret", str(response.data))
-        other = self.client.get(self.path("destinations/", project=self.private_project.pk))
+        other = self.client.get(
+            self.path("destinations/", project=self.private_project.pk)
+        )
         self.assertEqual(other.status_code, 404)
         self.assertEqual(
-            self.client.get(self.path(f"destinations/{self.staging_endpoint.pk}/")).status_code,
+            self.client.get(
+                self.path(f"destinations/{self.staging_endpoint.pk}/")
+            ).status_code,
             404,
         )
 
@@ -97,7 +128,9 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(validate.call_count, 1)
         rotated = self.client.post(self.path(f"destinations/{new_id}/rotate-secret/"))
         self.assertEqual(rotated.status_code, 200, rotated.data)
-        self.assertNotEqual(rotated.data["signing_secret"], created.data["signing_secret"])
+        self.assertNotEqual(
+            rotated.data["signing_secret"], created.data["signing_secret"]
+        )
         self.assertEqual(
             self.client.post(
                 self.path(f"destinations/{self.staging_endpoint.pk}/rotate-secret/")
@@ -106,7 +139,9 @@ class ConsoleResourcesTests(TestCase):
         )
         self.authenticate(self.viewer)
         self.assertEqual(
-            self.client.post(self.path("destinations/"), payload, format="json").status_code,
+            self.client.post(
+                self.path("destinations/"), payload, format="json"
+            ).status_code,
             403,
         )
         self.assertEqual(
@@ -118,7 +153,9 @@ class ConsoleResourcesTests(TestCase):
             403,
         )
         self.assertEqual(
-            self.client.post(self.path(f"destinations/{new_id}/rotate-secret/")).status_code,
+            self.client.post(
+                self.path(f"destinations/{new_id}/rotate-secret/")
+            ).status_code,
             403,
         )
         self.assertEqual(self.client.get(self.path("destinations/")).status_code, 200)
@@ -140,7 +177,9 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(detail.data["payload"]["booking_id"], "B-001")
         self.assertEqual(len(detail.data["attempts"]), 1)
         self.assertEqual(
-            self.client.get(self.path("events/", project=self.private_project.pk)).status_code,
+            self.client.get(
+                self.path("events/", project=self.private_project.pk)
+            ).status_code,
             404,
         )
         stats = self.client.get(self.path("delivery-stats/"))
@@ -152,7 +191,8 @@ class ConsoleResourcesTests(TestCase):
     def test_replay_requires_developer_and_stays_in_project(self, task):
         self.authenticate(self.viewer)
         self.assertEqual(
-            self.client.post(self.path(f"events/{self.event.pk}/replay/")).status_code, 403
+            self.client.post(self.path(f"events/{self.event.pk}/replay/")).status_code,
+            403,
         )
         self.authenticate(self.user)
         with self.captureOnCommitCallbacks(execute=True):
@@ -183,7 +223,8 @@ class ConsoleResourcesTests(TestCase):
         original, raw = APIKey.issue(project=self.project, name="Integration")
         rotated = self.client.post(
             self.path(f"api-keys/{original.pk}/rotate/"),
-            {"expires_days": 45}, format="json",
+            {"expires_days": 45},
+            format="json",
         )
         self.assertEqual(rotated.status_code, 201, rotated.data)
         self.assertNotEqual(rotated.data["key"], raw)
@@ -199,7 +240,8 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(
             self.client.post(
                 self.path(
-                    f"api-keys/{replacement.pk}/rotate/", project=self.private_project.pk
+                    f"api-keys/{replacement.pk}/rotate/",
+                    project=self.private_project.pk,
                 ),
                 {"expires_days": 90},
                 format="json",
@@ -218,6 +260,8 @@ class ConsoleResourcesTests(TestCase):
         self.assertEqual(deleted.status_code, 204, deleted.data)
         self.assertFalse(APIKey.objects.filter(pk=replacement.pk).exists())
         self.assertEqual(
-            self.client.post(self.path(f"api-keys/{replacement.pk}/delete/")).status_code,
+            self.client.post(
+                self.path(f"api-keys/{replacement.pk}/delete/")
+            ).status_code,
             404,
         )

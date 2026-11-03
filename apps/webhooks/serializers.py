@@ -30,7 +30,9 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class UsageMonthlySerializer(serializers.ModelSerializer):
-    event_quota = serializers.IntegerField(source="project.monthly_event_quota", allow_null=True)
+    event_quota = serializers.IntegerField(
+        source="project.monthly_event_quota", allow_null=True
+    )
     events_remaining = serializers.SerializerMethodField()
 
     class Meta:

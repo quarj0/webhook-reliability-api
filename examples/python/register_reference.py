@@ -14,9 +14,11 @@ import os
 import urllib.request
 
 base = os.environ["WEBHOOK_API_BASE_URL"].rstrip("/")
-payload = json.dumps({
-    "reference": os.environ["WEBHOOK_EVENT_REFERENCE"],
-}).encode()
+payload = json.dumps(
+    {
+        "reference": os.environ["WEBHOOK_EVENT_REFERENCE"],
+    }
+).encode()
 request = urllib.request.Request(
     base + "/ingest/v1/register-reference/",
     data=payload,

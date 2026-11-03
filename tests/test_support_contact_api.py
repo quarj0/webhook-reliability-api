@@ -37,12 +37,18 @@ class SupportContactAPITests(TestCase):
 
     @patch("apps.security.support_api._mail")
     def test_repeated_submission_is_rate_limited(self, mail):
-        self.assertEqual(self.client.post(
-            self.path, self.payload, content_type="application/json"
-        ).status_code, 200)
-        self.assertEqual(self.client.post(
-            self.path, self.payload, content_type="application/json"
-        ).status_code, 429)
+        self.assertEqual(
+            self.client.post(
+                self.path, self.payload, content_type="application/json"
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.path, self.payload, content_type="application/json"
+            ).status_code,
+            429,
+        )
         self.assertEqual(mail.call_count, 1)
 
     @patch("apps.security.support_api._mail")

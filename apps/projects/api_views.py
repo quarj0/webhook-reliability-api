@@ -44,7 +44,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             ).data
         )
 
-    @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
+    @extend_schema(
+        request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
+    )
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -58,7 +60,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         )
         require_role(membership, AccountMembership.Role.ADMIN)
 
-        if Project.objects.filter(account=membership.account, slug=data["slug"]).exists():
+        if Project.objects.filter(
+            account=membership.account, slug=data["slug"]
+        ).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
         with transaction.atomic():
@@ -108,14 +112,18 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
         current = get_current_usage(project)
-        history = UsageMonthly.objects.filter(project=project).order_by("-period_start")[:12]
+        history = UsageMonthly.objects.filter(project=project).order_by(
+            "-period_start"
+        )[:12]
         subscription = getattr(project, "subscription", None)
         return Response(
             {
                 "current": UsageMonthlySerializer(current).data,
                 "history": UsageMonthlySerializer(history, many=True).data,
                 "subscription": (
-                    ProjectSubscriptionSerializer(subscription).data if subscription else None
+                    ProjectSubscriptionSerializer(subscription).data
+                    if subscription
+                    else None
                 ),
             }
         )

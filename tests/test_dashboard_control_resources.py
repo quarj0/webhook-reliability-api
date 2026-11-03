@@ -31,38 +31,56 @@ class DashboardResourceContractTests(TestCase):
     def setUp(self):
         user_model = get_user_model()
         self.owner = user_model.objects.create_user(
-            username="control-owner@example.com", email="control-owner@example.com",
+            username="control-owner@example.com",
+            email="control-owner@example.com",
         )
         self.viewer = user_model.objects.create_user(
-            username="control-viewer@example.com", email="control-viewer@example.com",
+            username="control-viewer@example.com",
+            email="control-viewer@example.com",
         )
         self.account = Account.objects.create(name="Demo", slug="dashboard-demo")
         self.other = Account.objects.create(name="Separate", slug="dashboard-separate")
         self.production = Project.objects.create(
-            account=self.account, slug="production", name="Production",
+            account=self.account,
+            slug="production",
+            name="Production",
         )
         self.staging = Project.objects.create(
-            account=self.account, slug="staging", name="Staging",
+            account=self.account,
+            slug="staging",
+            name="Staging",
         )
         self.foreign = Project.objects.create(
-            account=self.other, slug="production", name="Other Production",
+            account=self.other,
+            slug="production",
+            name="Other Production",
         )
         for project in (self.production, self.staging, self.foreign):
             ProjectSubscription.objects.create(
-                project=project, provider="direct", plan_code="free", status="active",
+                project=project,
+                provider="direct",
+                plan_code="free",
+                status="active",
             )
-        AccountMembership.objects.create(account=self.account, user=self.owner, role="owner")
-        AccountMembership.objects.create(account=self.account, user=self.viewer, role="viewer")
+        AccountMembership.objects.create(
+            account=self.account, user=self.owner, role="owner"
+        )
+        AccountMembership.objects.create(
+            account=self.account, user=self.viewer, role="viewer"
+        )
         UserMFA.objects.create(
-            user=self.owner, encrypted_secret="test-only",
+            user=self.owner,
+            encrypted_secret="test-only",
             confirmed_at=timezone.now(),
         )
         self.endpoint = Endpoint.objects.create(
-            project=self.production, name="Destination",
+            project=self.production,
+            name="Destination",
             url="https://example.com/webhook",
         )
         self.staging_endpoint = Endpoint.objects.create(
-            project=self.staging, name="Stage Destination",
+            project=self.staging,
+            name="Stage Destination",
             url="https://example.com/stage",
         )
         self.client = APIClient()
@@ -70,7 +88,8 @@ class DashboardResourceContractTests(TestCase):
 
     def as_user(self, user):
         _, token = ControlToken.issue(
-            user=user, name="Integration test",
+            user=user,
+            name="Integration test",
             expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=user == self.owner,
         )
@@ -96,7 +115,8 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(invite.account_id, self.account.pk)
         revoked = self.client.post(
             f"/control/v1/workspaces/{self.account.pk}/invitations/{invite.pk}/revoke/",
-            {}, format="json",
+            {},
+            format="json",
         )
         self.assertEqual(revoked.status_code, 200, revoked.data)
         invite.refresh_from_db()
@@ -105,14 +125,17 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(self.client.get(team_url).status_code, 403)
         self.assertEqual(
             self.client.post(
-                team_url, {"email": "blocked@example.com", "role": "developer"},
+                team_url,
+                {"email": "blocked@example.com", "role": "developer"},
                 format="json",
             ).status_code,
             403,
         )
         self.as_user(self.owner)
         self.assertEqual(
-            self.client.get(f"/control/v1/workspaces/{self.other.pk}/team/").status_code,
+            self.client.get(
+                f"/control/v1/workspaces/{self.other.pk}/team/"
+            ).status_code,
             404,
         )
 
@@ -121,21 +144,24 @@ class DashboardResourceContractTests(TestCase):
             self.client.post(
                 f"/control/v1/workspaces/{self.account.pk}/members/"
                 f"{AccountMembership.objects.get(user=self.owner).pk}/",
-                {"action": "remove"}, format="json",
+                {"action": "remove"},
+                format="json",
             ).status_code,
             403,
         )
         viewer_membership = AccountMembership.objects.get(user=self.viewer)
         response = self.client.post(
             f"/control/v1/workspaces/{self.account.pk}/members/{viewer_membership.pk}/",
-            {"action": "role", "role": "developer"}, format="json",
+            {"action": "role", "role": "developer"},
+            format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
         viewer_membership.refresh_from_db()
         self.assertEqual(viewer_membership.role, "developer")
         removed = self.client.post(
             f"/control/v1/workspaces/{self.account.pk}/members/{viewer_membership.pk}/",
-            {"action": "remove"}, format="json",
+            {"action": "remove"},
+            format="json",
         )
         self.assertEqual(removed.status_code, 200, removed.data)
         viewer_membership.refresh_from_db()
@@ -150,7 +176,9 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(overview.status_code, 200, overview.data)
         self.assertEqual(overview.data["records"], [])
         checkout = self.client.post(
-            self.url("billing/checkout/"), {"plan_code": "team"}, format="json",
+            self.url("billing/checkout/"),
+            {"plan_code": "team"},
+            format="json",
         )
         self.assertEqual(checkout.status_code, 201, checkout.data)
         self.assertIn("paystack.com", checkout.data["authorization_url"])
@@ -168,7 +196,9 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(self.client.get(self.url("billing/")).status_code, 404)
         self.assertEqual(
             self.client.post(
-                self.url("billing/checkout/"), {"plan_code": "team"}, format="json",
+                self.url("billing/checkout/"),
+                {"plan_code": "team"},
+                format="json",
             ).status_code,
             404,
         )
@@ -178,18 +208,26 @@ class DashboardResourceContractTests(TestCase):
         reconcile.return_value = "succeeded"
         reference = "whr_" + "a" * 32
         BillingRecord.objects.create(
-            subscription=self.staging.subscription, provider="direct",
-            external_id=reference, plan_code="team", amount_minor=9900,
-            currency="GHS", status="pending", occurred_at=timezone.now(),
+            subscription=self.staging.subscription,
+            provider="direct",
+            external_id=reference,
+            plan_code="team",
+            amount_minor=9900,
+            currency="GHS",
+            status="pending",
+            occurred_at=timezone.now(),
         )
         forbidden = self.client.post(
-            self.url("billing/verify/"), {"reference": reference}, format="json",
+            self.url("billing/verify/"),
+            {"reference": reference},
+            format="json",
         )
         self.assertEqual(forbidden.status_code, 404, forbidden.data)
         reconcile.assert_not_called()
         verified = self.client.post(
             self.url("billing/verify/", project=self.staging.pk),
-            {"reference": reference}, format="json",
+            {"reference": reference},
+            format="json",
         )
         self.assertEqual(verified.status_code, 200, verified.data)
         reconcile.assert_called_once_with(reference)
@@ -211,8 +249,11 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(stored.get_signing_secret(), source.data["signing_secret"])
         route = self.client.post(
             self.url("incoming/routes/"),
-            {"source": source_id, "endpoint": str(self.endpoint.pk),
-             "event_pattern": "payment.*"},
+            {
+                "source": source_id,
+                "endpoint": str(self.endpoint.pk),
+                "event_pattern": "payment.*",
+            },
             format="json",
         )
         self.assertEqual(route.status_code, 201, route.data)
@@ -220,14 +261,19 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(
             self.client.post(
                 self.url("incoming/routes/"),
-                {"source": source_id, "endpoint": str(self.staging_endpoint.pk),
-                 "event_pattern": "payment.*"},
+                {
+                    "source": source_id,
+                    "endpoint": str(self.staging_endpoint.pk),
+                    "event_pattern": "payment.*",
+                },
                 format="json",
             ).status_code,
             404,
         )
         self.assertEqual(
-            self.client.get(self.url("incoming/sources/", project=self.foreign.pk)).status_code,
+            self.client.get(
+                self.url("incoming/sources/", project=self.foreign.pk)
+            ).status_code,
             404,
         )
         self.as_user(self.viewer)
@@ -250,7 +296,8 @@ class DashboardResourceContractTests(TestCase):
         self.assertFalse(stripe.data["is_active"])
         activated = self.client.post(
             self.url(f"incoming/sources/{stripe.data['id']}/secret/"),
-            {"signing_secret": "whsec_fake_testing_value"}, format="json",
+            {"signing_secret": "whsec_fake_testing_value"},
+            format="json",
         )
         self.assertEqual(activated.status_code, 200, activated.data)
         self.assertTrue(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
@@ -263,21 +310,31 @@ class DashboardResourceContractTests(TestCase):
         source_id = reference.data["id"]
         bind = self.client.post(
             self.url("incoming/bindings/"),
-            {"source": source_id, "endpoint": str(self.endpoint.pk),
-             "reference": "order_123"}, format="json",
+            {
+                "source": source_id,
+                "endpoint": str(self.endpoint.pk),
+                "reference": "order_123",
+            },
+            format="json",
         )
         self.assertEqual(bind.status_code, 201, bind.data)
         self.assertTrue(ReferenceBinding.objects.filter(pk=bind.data["id"]).exists())
         key = self.client.post(
             self.url("incoming/registration-keys/"),
-            {"source": source_id, "endpoint": str(self.endpoint.pk),
-             "name": "Booking app", "expires_days": 30}, format="json",
+            {
+                "source": source_id,
+                "endpoint": str(self.endpoint.pk),
+                "name": "Booking app",
+                "expires_days": 30,
+            },
+            format="json",
         )
         self.assertEqual(key.status_code, 201, key.data)
         self.assertTrue(key.data["key"].startswith("whrr_"))
         revoked = self.client.post(
             self.url(f"incoming/registration-keys/{key.data['id']}/revoke/"),
-            {}, format="json",
+            {},
+            format="json",
         )
         self.assertEqual(revoked.status_code, 200, revoked.data)
 
@@ -288,10 +345,14 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(defaults.data["payload_format"], "envelope")
         self.assertFalse(defaults.data["credential_configured"])
         updated = self.client.post(
-            url, {
-                "payload_format": "raw", "field_map": {},
-                "auth_mode": "bearer", "credential": "receiver-test-token",
-            }, format="json",
+            url,
+            {
+                "payload_format": "raw",
+                "field_map": {},
+                "auth_mode": "bearer",
+                "credential": "receiver-test-token",
+            },
+            format="json",
         )
         self.assertEqual(updated.status_code, 200, updated.data)
         self.assertTrue(updated.data["credential_configured"])
@@ -303,6 +364,14 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(self.client.get(other).status_code, 404)
         self.as_user(self.viewer)
         self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.client.post(url, {
-            "payload_format": "raw", "auth_mode": "signed",
-        }, format="json").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                url,
+                {
+                    "payload_format": "raw",
+                    "auth_mode": "signed",
+                },
+                format="json",
+            ).status_code,
+            403,
+        )

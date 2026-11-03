@@ -71,12 +71,15 @@ class MFAEnrollmentStartView(APIView):
         serializer.is_valid(raise_exception=True)
         user, key, _ = _challenge_user(serializer.validated_data["challenge"])
         if has_mfa(user):
-            raise ValidationError("MFA is already configured; enter your authenticator code.")
+            raise ValidationError(
+                "MFA is already configured; enter your authenticator code."
+            )
         # Bound repeated enrollment resets even for a valid email-proof challenge.
         counter_key = key + ":enrollments"
-        if not cache.add(counter_key, 1, timeout=CHALLENGE_SECONDS) and cache.incr(
-            counter_key
-        ) > 3:
+        if (
+            not cache.add(counter_key, 1, timeout=CHALLENGE_SECONDS)
+            and cache.incr(counter_key) > 3
+        ):
             raise ValidationError("Too many enrollment attempts. Sign in again.")
         uri, secret = start_enrollment(user)
         return Response({"uri": uri, "secret": secret})
@@ -94,9 +97,10 @@ class MFACompleteView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         user, key, attempts_key = _challenge_user(data["challenge"])
-        if not cache.add(attempts_key, 1, timeout=CHALLENGE_SECONDS) and cache.incr(
-            attempts_key
-        ) > MAX_MFA_ATTEMPTS:
+        if (
+            not cache.add(attempts_key, 1, timeout=CHALLENGE_SECONDS)
+            and cache.incr(attempts_key) > MAX_MFA_ATTEMPTS
+        ):
             cache.delete(key)
             raise ValidationError("Too many attempts. Sign in again.")
         enrolling = not has_mfa(user)

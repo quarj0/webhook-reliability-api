@@ -4,6 +4,7 @@ Next.js performs an OAuth authorization-code + PKCE flow and sends the Google
 ID token plus its one-time nonce to this backend. The token is verified with
 Google's pinned JWKS, exact audience and nonce before any account is accessed.
 """
+
 from django.conf import settings
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
@@ -23,7 +24,9 @@ from apps.security.passwordless import require_secure_transport, verified_user
 
 
 class GoogleTokenSerializer(serializers.Serializer):
-    id_token = serializers.CharField(min_length=100, max_length=16000, trim_whitespace=False)
+    id_token = serializers.CharField(
+        min_length=100, max_length=16000, trim_whitespace=False
+    )
     nonce = serializers.CharField(min_length=32, max_length=128)
 
 
@@ -58,10 +61,14 @@ class GoogleTokenView(APIView):
                 google_subject=claims["sub"],
                 google_name=claims.get("name", ""),
             )
-        privileged = has_mfa(user) or AccountMembership.objects.filter(
-            user=user, is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists()
+        privileged = (
+            has_mfa(user)
+            or AccountMembership.objects.filter(
+                user=user,
+                is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+            ).exists()
+        )
         if privileged:
             return Response(
                 {

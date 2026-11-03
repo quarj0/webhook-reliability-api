@@ -25,7 +25,14 @@ def revoke_control_tokens(modeladmin, request, queryset):
 
 @admin.register(ControlToken)
 class ControlTokenAdmin(admin.ModelAdmin):
-    list_display = ("user", "name", "masked_token", "is_active", "expires_at", "created_at")
+    list_display = (
+        "user",
+        "name",
+        "masked_token",
+        "is_active",
+        "expires_at",
+        "created_at",
+    )
     list_filter = ("is_active",)
     search_fields = ("user__username", "user__email", "name", "prefix")
     readonly_fields = (

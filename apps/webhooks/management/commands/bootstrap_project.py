@@ -34,5 +34,7 @@ class Command(BaseCommand):
             )
         )
         self.stdout.write(f"API key id: {api_key.id}")
-        self.stdout.write(self.style.WARNING("Copy this key now; it is not stored in plaintext:"))
+        self.stdout.write(
+            self.style.WARNING("Copy this key now; it is not stored in plaintext:")
+        )
         self.stdout.write(raw_key)

@@ -46,9 +46,7 @@ class BackgroundOperationsTests(TestCase):
     def test_scheduler_has_heartbeat_and_daily_retention(self):
         schedule = settings.CELERY_BEAT_SCHEDULE
         self.assertEqual(schedule["verify-delivery-worker-heartbeat"]["schedule"], 60.0)
-        self.assertEqual(
-            schedule["prune-expired-terminal-events"]["schedule"], 86400
-        )
+        self.assertEqual(schedule["prune-expired-terminal-events"]["schedule"], 86400)
 
     @patch("django.core.management.call_command")
     def test_retention_task_calls_existing_safe_prune_command(self, command):

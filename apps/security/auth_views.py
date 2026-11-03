@@ -50,15 +50,19 @@ def _message(exc):
 
 
 def _auth_page(request, *, signup, form=None, error=""):
-    return render(request, "dashboard/passwordless.html", {
-        "signup": signup,
-        "form": form or (WorkspaceForm() if signup else EmailForm()),
-        "error": error,
-        "google_enabled": bool(
-            getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
-            and getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
-        ),
-    })
+    return render(
+        request,
+        "dashboard/passwordless.html",
+        {
+            "signup": signup,
+            "form": form or (WorkspaceForm() if signup else EmailForm()),
+            "error": error,
+            "google_enabled": bool(
+                getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
+                and getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
+            ),
+        },
+    )
 
 
 @never_cache
@@ -109,6 +113,7 @@ def _pending_invitation(request, user):
             logger.info("An invitation could not be accepted after verified login.")
     if not AccountMembership.objects.filter(user=user, is_active=True).exists():
         from apps.security.passwordless import _provision_workspace
+
         _provision_workspace(user, user.email.split("@")[0].replace(".", " ").title())
 
 
@@ -133,41 +138,52 @@ def verify_email(request):
         challenge_id = uuid.UUID(
             str(request.POST.get("challenge") or request.GET.get("challenge"))
         )
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return redirect("console-login")
     if request.method == "GET":
-        return render(request, "dashboard/verify.html", {
-            "challenge": challenge_id, "error": ""
-        })
+        return render(
+            request, "dashboard/verify.html", {"challenge": challenge_id, "error": ""}
+        )
     form = CodeForm(request.POST)
     if not form.is_valid() or form.cleaned_data.get("challenge") != challenge_id:
-        return render(request, "dashboard/verify.html", {
-            "challenge": challenge_id, "error": "Enter the eight-character code."
-        })
+        return render(
+            request,
+            "dashboard/verify.html",
+            {"challenge": challenge_id, "error": "Enter the eight-character code."},
+        )
     try:
         require_secure_transport(request)
         challenge = consume_code(
             challenge_id=challenge_id, code=form.cleaned_data["code"].strip().upper()
         )
         user = verified_user(
-            email=challenge.email, workspace_name=challenge.workspace_name,
+            email=challenge.email,
+            workspace_name=challenge.workspace_name,
             create_workspace=not bool(request.session.get("workspace_invite_token")),
         )
         pending_google = request.session.pop("pending_google_link", None)
-        if (isinstance(pending_google, dict)
-                and email_address(pending_google.get("email", "")) == challenge.email):
+        if (
+            isinstance(pending_google, dict)
+            and email_address(pending_google.get("email", "")) == challenge.email
+        ):
             with transaction.atomic():
                 identity, created = OAuthIdentity.objects.get_or_create(
-                    provider="google", subject=pending_google["sub"],
+                    provider="google",
+                    subject=pending_google["sub"],
                     defaults={"user": user},
                 )
                 if not created and identity.user_id != user.pk:
                     raise ValidationError("Google identity already linked.")
         return _finalize_login(request, user)
     except (ValidationError, ImproperlyConfigured, IntegrityError) as exc:
-        return render(request, "dashboard/verify.html", {
-            "challenge": challenge_id, "error": _message(exc),
-        })
+        return render(
+            request,
+            "dashboard/verify.html",
+            {
+                "challenge": challenge_id,
+                "error": _message(exc),
+            },
+        )
 
 
 @never_cache
@@ -190,17 +206,22 @@ def google_callback(request):
         claims = finish_google(request)
         try:
             user = verified_user(
-                email=claims["email"], google_subject=claims["sub"],
+                email=claims["email"],
+                google_subject=claims["sub"],
                 google_name=claims.get("name", ""),
-                create_workspace=not bool(request.session.get("workspace_invite_token")),
+                create_workspace=not bool(
+                    request.session.get("workspace_invite_token")
+                ),
             )
         except ValidationError:
             # Existing email account must prove control via one-time email code.
             request.session["pending_google_link"] = {
-                "email": email_address(claims["email"]), "sub": claims["sub"]
+                "email": email_address(claims["email"]),
+                "sub": claims["sub"],
             }
             return _auth_page(
-                request, signup=False,
+                request,
+                signup=False,
                 form=EmailForm(initial={"email": claims["email"]}),
                 error="Verify your email once to link Google sign-in.",
             )
@@ -225,9 +246,15 @@ def control_token(request):
     try:
         require_secure_transport(request)
     except ValidationError as exc:
-        return render(request, "dashboard/control_token.html", {
-            "token": "", "error": _message(exc),
-        }, status=403)
+        return render(
+            request,
+            "dashboard/control_token.html",
+            {
+                "token": "",
+                "error": _message(exc),
+            },
+            status=403,
+        )
     if not has_mfa(request.user):
         return redirect("console-mfa-setup")
     if not session_mfa_verified(request):
@@ -237,13 +264,22 @@ def control_token(request):
         from apps.console.views import _select_project
 
         project, membership, _ = _select_project(request)
-        return render(request, "dashboard/control_token.html", {
-            "token": "", "error": "", "project": project, "membership": membership,
-            "active_page": "token",
-        })
+        return render(
+            request,
+            "dashboard/control_token.html",
+            {
+                "token": "",
+                "error": "",
+                "project": project,
+                "membership": membership,
+                "active_page": "token",
+            },
+        )
     from apps.controlplane.views import _issue_control_token
+
     _, secret = _issue_control_token(
         request.user, name="Dashboard generated token", mfa_verified=True
     )
     from django.http import JsonResponse
+
     return JsonResponse({"token": secret})

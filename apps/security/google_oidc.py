@@ -47,7 +47,9 @@ def _oauth_config():
     client_id = getattr(settings, "GOOGLE_OAUTH_CLIENT_ID", "")
     client_secret = getattr(settings, "GOOGLE_OAUTH_CLIENT_SECRET", "")
     if not client_id or not client_secret:
-        raise ImproperlyConfigured("Google sign-in credentials have not been configured.")
+        raise ImproperlyConfigured(
+            "Google sign-in credentials have not been configured."
+        )
     return client_id, client_secret
 
 
@@ -58,23 +60,30 @@ def start_google(request):
     nonce = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     request.session["google_oidc"] = {
-        "state": state, "nonce": nonce, "verifier": verifier, "issued": int(time.time())
-    }
-    request.session.modified = True
-    challenge = base64.urlsafe_b64encode(
-        hashlib.sha256(verifier.encode()).digest()
-    ).rstrip(b"=").decode()
-    query = urlencode({
-        "client_id": client_id,
-        "redirect_uri": _redirect_uri(request),
-        "response_type": "code",
-        "scope": "openid email profile",
         "state": state,
         "nonce": nonce,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
-        "prompt": "select_account",
-    })
+        "verifier": verifier,
+        "issued": int(time.time()),
+    }
+    request.session.modified = True
+    challenge = (
+        base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+        .rstrip(b"=")
+        .decode()
+    )
+    query = urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": _redirect_uri(request),
+            "response_type": "code",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "prompt": "select_account",
+        }
+    )
     return redirect(f"{AUTH_URL}?{query}")
 
 
@@ -98,7 +107,8 @@ def verify_id_token(token, *, audience, nonce):
         def find_signing_key(value):
             return next(
                 (
-                    key for key in value["keys"]
+                    key
+                    for key in value["keys"]
                     if key.get("kid") == header["kid"]
                     and key.get("kty") == "RSA"
                     and key.get("alg", "RS256") == "RS256"
@@ -123,7 +133,10 @@ def verify_id_token(token, *, audience, nonce):
             hashes.SHA256(),
         )
         now = int(time.time())
-        if claims.get("iss") not in ("accounts.google.com", "https://accounts.google.com"):
+        if claims.get("iss") not in (
+            "accounts.google.com",
+            "https://accounts.google.com",
+        ):
             raise ValueError("bad issuer")
         if claims.get("aud") != audience or claims.get("nonce") != nonce:
             raise ValueError("bad audience or nonce")
@@ -138,8 +151,15 @@ def verify_id_token(token, *, audience, nonce):
         if not isinstance(claims.get("email"), str) or "@" not in claims["email"]:
             raise ValueError("missing verified email")
         return claims
-    except (ValueError, KeyError, StopIteration, TypeError, InvalidSignature,
-            json.JSONDecodeError, httpx.HTTPError):
+    except (
+        ValueError,
+        KeyError,
+        StopIteration,
+        TypeError,
+        InvalidSignature,
+        json.JSONDecodeError,
+        httpx.HTTPError,
+    ):
         raise ValidationError("Could not verify Google identity.") from None
 
 
@@ -171,6 +191,6 @@ def finish_google(request):
         )
         response.raise_for_status()
         id_token = response.json()["id_token"]
-    except (httpx.HTTPError, KeyError, ValueError):
+    except httpx.HTTPError, KeyError, ValueError:
         raise ValidationError("Google sign-in could not be completed.") from None
     return verify_id_token(id_token, audience=client_id, nonce=session["nonce"])

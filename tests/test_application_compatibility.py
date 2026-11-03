@@ -53,7 +53,9 @@ SCENARIOS = (
 @override_settings(WEBHOOK_EGRESS_PROXY="http://egress-proxy:3128")
 class OutgoingApplicationCompatibilityTests(APITestCase):
     def setUp(self):
-        account = Account.objects.create(name="Integration review", slug="integration-review")
+        account = Account.objects.create(
+            name="Integration review", slug="integration-review"
+        )
         self.project = Project.objects.create(
             account=account, name="Staging", slug="staging", monthly_event_quota=100
         )
@@ -91,7 +93,9 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
                         "/api/v1/events/", input_data, format="json", **headers
                     )
                 self.assertEqual(accepted.status_code, 201, accepted.data)
-                self.assertEqual(Event.objects.get(id=accepted.data["id"]).status, "pending")
+                self.assertEqual(
+                    Event.objects.get(id=accepted.data["id"]).status, "pending"
+                )
                 dispatch.assert_any_call(accepted.data["id"])
 
                 deliver_event.run(accepted.data["id"])
@@ -113,13 +117,18 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
                 self.assertEqual(envelope["type"], event_type)
                 self.assertEqual(envelope["data"], payload)
                 stamp = kwargs["headers"]["X-Webhook-Timestamp"]
-                expected = "v1=" + hmac.new(
-                    endpoint.signing_secret.encode(),
-                    stamp.encode() + b"." + kwargs["content"],
-                    hashlib.sha256,
-                ).hexdigest()
+                expected = (
+                    "v1="
+                    + hmac.new(
+                        endpoint.signing_secret.encode(),
+                        stamp.encode() + b"." + kwargs["content"],
+                        hashlib.sha256,
+                    ).hexdigest()
+                )
                 self.assertTrue(
-                    hmac.compare_digest(expected, kwargs["headers"]["X-Webhook-Signature"])
+                    hmac.compare_digest(
+                        expected, kwargs["headers"]["X-Webhook-Signature"]
+                    )
                 )
                 validate_url.assert_any_call(endpoint.url, resolve_dns=False)
 
@@ -140,7 +149,8 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
     def test_cross_project_receiver_cannot_be_targeted(self):
         other = Project.objects.create(
             account=Account.objects.create(name="Isolated", slug="isolated"),
-            name="Tenant two", slug="tenant-two",
+            name="Tenant two",
+            slug="tenant-two",
         )
         alien_endpoint = Endpoint.objects.create(
             project=other, name="Other app", url="https://other.example.com/webhook"
@@ -152,7 +162,8 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
                 "event_type": "task.updated",
                 "payload": {"task_id": "NOT-MINE"},
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(reply.status_code, 400)
         self.assertFalse(Event.objects.exists())

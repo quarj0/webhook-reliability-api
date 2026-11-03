@@ -2,6 +2,7 @@
 
 Project admin credentials are never shared with independent websites.
 """
+
 from datetime import timedelta
 
 from django.db import transaction
@@ -37,8 +38,14 @@ class KeyListItem(serializers.ModelSerializer):
     class Meta:
         model = ReferenceRegistrationKey
         fields = [
-            "id", "source", "endpoint", "name", "masked_key", "is_active",
-            "expires_at", "created_at",
+            "id",
+            "source",
+            "endpoint",
+            "name",
+            "masked_key",
+            "is_active",
+            "expires_at",
+            "created_at",
         ]
 
 
@@ -85,14 +92,19 @@ class RegistrationKeyListCreateView(IngressEnabledMixin, APIView):
         values = payload.validated_data
         project = request.auth.project
         source = get_object_or_404(
-            IncomingSource, id=values["source"], project=project,
-            is_active=True, routing=IncomingSource.Routing.REFERENCE,
+            IncomingSource,
+            id=values["source"],
+            project=project,
+            is_active=True,
+            routing=IncomingSource.Routing.REFERENCE,
         )
         endpoint = get_object_or_404(
             Endpoint, id=values["endpoint"], project=project, is_active=True
         )
         key, raw = ReferenceRegistrationKey.issue(
-            source=source, endpoint=endpoint, name=values["name"],
+            source=source,
+            endpoint=endpoint,
+            name=values["name"],
             expires_at=timezone.now() + timedelta(days=90),
         )
         return Response(
@@ -107,7 +119,8 @@ class RegistrationKeyRevokeView(IngressEnabledMixin, APIView):
     def post(self, request, id):
         key = get_object_or_404(
             ReferenceRegistrationKey,
-            pk=id, source__project=request.auth.project,
+            pk=id,
+            source__project=request.auth.project,
         )
         key.is_active = False
         key.save(update_fields=["is_active"])
@@ -137,7 +150,9 @@ class RegisterReferenceView(IngressEnabledMixin, APIView):
         key = (
             ReferenceRegistrationKey.objects.select_related(
                 "source__project__account", "endpoint"
-            ).filter(prefix=prefix[1]).first()
+            )
+            .filter(prefix=prefix[1])
+            .first()
         )
         if key is None or not key.matches(raw) or not key.is_usable():
             return Response({"detail": "Invalid registration credential."}, status=401)
@@ -149,7 +164,8 @@ class RegisterReferenceView(IngressEnabledMixin, APIView):
         # A token can only bind references to its assigned endpoint.
         with transaction.atomic():
             binding, created = ReferenceBinding.objects.get_or_create(
-                source=key.source, reference=reference,
+                source=key.source,
+                reference=reference,
                 defaults={"endpoint": key.endpoint},
             )
             if binding.endpoint_id != key.endpoint_id:

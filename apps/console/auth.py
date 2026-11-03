@@ -51,7 +51,7 @@ def _auth_limited(request, category: str, email: str, limit: int) -> bool:
     if not cache.add(key, 1, timeout=900):
         try:
             cache.incr(key)
-        except (ValueError, NotImplementedError):
+        except ValueError, NotImplementedError:
             cache.set(key, cache.get(key, 0) + 1, timeout=900)
     return False
 
@@ -72,7 +72,9 @@ def sign_up(request):
         return _login_page(request, signup=True)
     form = SignUpForm(request.POST)
     if _auth_limited(request, "register", request.POST.get("email", ""), 5):
-        return _login_page(request, signup=True, form=form, error="Please try again later.")
+        return _login_page(
+            request, signup=True, form=form, error="Please try again later."
+        )
     if not form.is_valid():
         return _login_page(request, signup=True, form=form)
     try:
@@ -84,7 +86,9 @@ def sign_up(request):
                 for err in errors if isinstance(errors, list) else [errors]:
                     form.add_error(field if field in form.fields else None, str(err))
             return _login_page(request, signup=True, form=form)
-        return _login_page(request, signup=True, form=form, error="Could not create account.")
+        return _login_page(
+            request, signup=True, form=form, error="Could not create account."
+        )
     login(request, user, backend="django.contrib.auth.backends.ModelBackend")
     return redirect("console")
 
@@ -99,7 +103,9 @@ def sign_in(request):
         return _login_page(request, signup=False)
     form = SignInForm(request.POST)
     if _auth_limited(request, "login", request.POST.get("email", ""), 12):
-        return _login_page(request, signup=False, form=form, error="Please try again later.")
+        return _login_page(
+            request, signup=False, form=form, error="Please try again later."
+        )
     if not form.is_valid():
         return _login_page(request, signup=False, form=form)
     user = authenticate(

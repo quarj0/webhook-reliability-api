@@ -69,7 +69,7 @@ class SupportContactView(APIView):
         )
         try:
             _mail(recipient, f"Hookstride support: {data['topic']}", body)
-        except (ImproperlyConfigured, ValidationError):
+        except ImproperlyConfigured, ValidationError:
             cache.delete(email_key)
             return Response(
                 {"detail": "Could not send your message. Please retry later."},

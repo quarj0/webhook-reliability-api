@@ -33,7 +33,9 @@ class RegisterView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [ControlAuthRateThrottle]
 
-    @extend_schema(request=RegistrationSerializer, responses={201: AuthTokenResponseSerializer})
+    @extend_schema(
+        request=RegistrationSerializer, responses={201: AuthTokenResponseSerializer}
+    )
     def post(self, request):
         serializer = RegistrationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -54,7 +56,9 @@ class LoginView(APIView):
     permission_classes = [AllowAny]
     throttle_classes = [ControlAuthRateThrottle]
 
-    @extend_schema(request=LoginSerializer, responses={200: AuthTokenResponseSerializer})
+    @extend_schema(
+        request=LoginSerializer, responses={200: AuthTokenResponseSerializer}
+    )
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

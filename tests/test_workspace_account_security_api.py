@@ -1,4 +1,5 @@
 """Regression tests for authenticated workspace security endpoints."""
+
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -43,9 +44,13 @@ class WorkspaceAccountSecurityTests(TestCase):
             **self.auth(self.verified_raw),
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {
-            "enabled": True, "email": self.user.email,
-        })
+        self.assertEqual(
+            response.json(),
+            {
+                "enabled": True,
+                "email": self.user.email,
+            },
+        )
         self.assertNotIn("recovery_codes", response.json())
 
     @patch("apps.controlplane.authentication.UserMFA.objects.filter")
@@ -55,7 +60,8 @@ class WorkspaceAccountSecurityTests(TestCase):
         before = ControlToken.objects.count()
         response = self.client.post(
             "/control/v1/security/management-token/",
-            {}, content_type="application/json",
+            {},
+            content_type="application/json",
             **self.auth(self.unverified_raw),
         )
         self.assertIn(response.status_code, [401, 403])
@@ -64,11 +70,14 @@ class WorkspaceAccountSecurityTests(TestCase):
 
     @patch("apps.controlplane.authentication.UserMFA.objects.filter")
     @patch("apps.security.account_security_api.has_mfa", return_value=True)
-    def test_verified_session_issues_one_time_management_token(self, _has_mfa, mfa_filter):
+    def test_verified_session_issues_one_time_management_token(
+        self, _has_mfa, mfa_filter
+    ):
         mfa_filter.return_value.exists.return_value = True
         response = self.client.post(
             "/control/v1/security/management-token/",
-            {}, content_type="application/json",
+            {},
+            content_type="application/json",
             **self.auth(self.verified_raw),
         )
         self.assertEqual(response.status_code, 201)
@@ -80,11 +89,14 @@ class WorkspaceAccountSecurityTests(TestCase):
 
     @patch("apps.controlplane.authentication.UserMFA.objects.filter")
     @patch("apps.security.account_security_api.has_mfa", return_value=False)
-    def test_no_active_mfa_cannot_issue_even_with_flagged_token(self, _has_mfa, mfa_filter):
+    def test_no_active_mfa_cannot_issue_even_with_flagged_token(
+        self, _has_mfa, mfa_filter
+    ):
         mfa_filter.return_value.exists.return_value = True
         response = self.client.post(
             "/control/v1/security/management-token/",
-            {}, content_type="application/json",
+            {},
+            content_type="application/json",
             **self.auth(self.verified_raw),
         )
         self.assertEqual(response.status_code, 403)

@@ -27,7 +27,9 @@ def parse_postgres_url(
         if not 1 <= port <= 65535:
             raise ValueError("port out of range")
         options = {}
-        for key, val in parse_qsl(parsed.query, keep_blank_values=True, strict_parsing=True):
+        for key, val in parse_qsl(
+            parsed.query, keep_blank_values=True, strict_parsing=True
+        ):
             if not key or key in options:
                 raise ValueError("invalid or repeated URL parameter")
             options[key] = val
@@ -35,7 +37,7 @@ def parse_postgres_url(
             options.setdefault("sslmode", "require")
             if options["sslmode"] not in {"require", "verify-ca", "verify-full"}:
                 raise ValueError("production database must require SSL")
-    except (ValueError, UnicodeError):
+    except ValueError, UnicodeError:
         raise ImproperlyConfigured(
             "DATABASE_URL must be a valid PostgreSQL URL with credentials, "
             "hostname and database name; production requires TLS."

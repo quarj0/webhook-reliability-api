@@ -36,9 +36,13 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at")
         paginator = DestinationPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(EndpointSerializer(page, many=True).data)
+        return paginator.get_paginated_response(
+            EndpointSerializer(page, many=True).data
+        )
 
-    @extend_schema(request=EndpointCreateSerializer, responses={201: EndpointCreateSerializer})
+    @extend_schema(
+        request=EndpointCreateSerializer, responses={201: EndpointCreateSerializer}
+    )
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
@@ -81,7 +85,9 @@ class DestinationRotateSecretView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         endpoint.signing_secret = generate_signing_secret()
         endpoint.save(update_fields=["signing_secret", "updated_at"])
-        return Response({"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret})
+        return Response(
+            {"endpoint": str(endpoint.pk), "signing_secret": endpoint.signing_secret}
+        )
 
 
 class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
@@ -96,10 +102,15 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         if contract:
             return Response(EndpointDeliveryContractSerializer(contract).data)
-        return Response({
-            "endpoint": str(endpoint.pk), "payload_format": "envelope",
-            "field_map": {}, "auth_mode": "signed", "credential_configured": False,
-        })
+        return Response(
+            {
+                "endpoint": str(endpoint.pk),
+                "payload_format": "envelope",
+                "field_map": {},
+                "auth_mode": "signed",
+                "credential_configured": False,
+            }
+        )
 
     @extend_schema(request=EndpointDeliveryContractSerializer, responses={200: dict})
     @transaction.atomic
@@ -109,11 +120,15 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
         endpoint = get_object_or_404(
-            Endpoint.objects.select_for_update(), pk=destination_id, project=project,
+            Endpoint.objects.select_for_update(),
+            pk=destination_id,
+            project=project,
         )
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         serializer = EndpointDeliveryContractSerializer(
-            instance=contract, data=request.data, partial=contract is not None,
+            instance=contract,
+            data=request.data,
+            partial=contract is not None,
         )
         serializer.is_valid(raise_exception=True)
         contract = serializer.save(endpoint=endpoint)

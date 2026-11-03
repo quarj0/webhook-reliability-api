@@ -26,7 +26,11 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
-from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    ProjectSubscription,
+)
 from apps.security.mfa import has_mfa
 from apps.security.passwordless import require_secure_transport
 from apps.webhooks.models import Project
@@ -51,21 +55,27 @@ def _plan_catalog():
         amount = details.get("amount_minor")
         quota = details.get("monthly_event_quota")
         currency = details.get("currency", "GHS")
-        if (type(amount) is not int or amount < 100 or
-                (quota is not None and (type(quota) is not int or quota < 1)) or
-                not isinstance(currency, str) or len(currency) != 3):
+        if (
+            type(amount) is not int
+            or amount < 100
+            or (quota is not None and (type(quota) is not int or quota < 1))
+            or not isinstance(currency, str)
+            or len(currency) != 3
+        ):
             raise ValueError("Invalid billing plan entry.")
         kind = details.get("billing_kind", "period")
         credits = details.get("credits_per_purchase", 0)
-        if (
-            kind not in ("period", "credits")
-            or (kind == "credits" and (type(credits) is not int or credits < 1))
+        if kind not in ("period", "credits") or (
+            kind == "credits" and (type(credits) is not int or credits < 1)
         ):
             raise ValueError("Invalid billing plan configuration.")
         catalog[code] = {
-            "amount_minor": amount, "amount_major": amount / 100,
-            "monthly_event_quota": quota, "currency": currency.upper(),
-            "billing_kind": kind, "credits_per_purchase": credits,
+            "amount_minor": amount,
+            "amount_major": amount / 100,
+            "monthly_event_quota": quota,
+            "currency": currency.upper(),
+            "billing_kind": kind,
+            "credits_per_purchase": credits,
             "description": details.get("description", ""),
         }
     return catalog
@@ -74,7 +84,9 @@ def _plan_catalog():
 def _project_for_owner(user, project_id):
     return get_object_or_404(
         Project.objects.select_related("subscription", "account"),
-        pk=project_id, is_active=True, account__is_active=True,
+        pk=project_id,
+        is_active=True,
+        account__is_active=True,
         account__memberships__user=user,
         account__memberships__is_active=True,
         account__memberships__role=AccountMembership.Role.OWNER,
@@ -88,11 +100,16 @@ def _paystack(path, *, payload=None):
     headers = {"Authorization": f"Bearer {secret}", "Content-Type": "application/json"}
     try:
         if payload is None:
-            result = httpx.get("https://api.paystack.co" + path,
-                               headers=headers, timeout=12)
+            result = httpx.get(
+                "https://api.paystack.co" + path, headers=headers, timeout=12
+            )
         else:
-            result = httpx.post("https://api.paystack.co" + path,
-                                headers=headers, json=payload, timeout=12)
+            result = httpx.post(
+                "https://api.paystack.co" + path,
+                headers=headers,
+                json=payload,
+                timeout=12,
+            )
         result.raise_for_status()
         reply = result.json()
         if reply.get("status") is not True:
@@ -131,29 +148,35 @@ def billing_page(request, project_id):
     if callback_reference:
         _verify_project_payment(request, project, callback_reference)
         return redirect("console-billing", project_id=project.pk)
-    records = BillingRecord.objects.filter(
-        subscription__project=project
-    ).order_by("-created_at")[:30]
+    records = BillingRecord.objects.filter(subscription__project=project).order_by(
+        "-created_at"
+    )[:30]
     from apps.webhooks.usage import get_current_usage
 
     subscription = project.subscription
     credits = int((subscription.metadata or {}).get("flex_credits", 0))
-    return render(request, "dashboard/billing.html", {
-        "project": project,
-        "free_plan": settings.HOOKSTRIDE_FREE_PLAN,
-        "flex_credits": credits if subscription.plan_code == "flex" else 0,
-        "usage": get_current_usage(project),
-        "membership": AccountMembership.objects.get(
-            account=project.account, user=request.user, is_active=True,
-        ),
-        "plans": _plan_catalog(),
-        "records": records,
-        "active_page": "billing",
-        "checkout_ready": bool(settings.PAYSTACK_SECRET_KEY.strip()),
-        "billing_projects": Project.objects.filter(
-            account=project.account, is_active=True
-        ).order_by("name"),
-    })
+    return render(
+        request,
+        "dashboard/billing.html",
+        {
+            "project": project,
+            "free_plan": settings.HOOKSTRIDE_FREE_PLAN,
+            "flex_credits": credits if subscription.plan_code == "flex" else 0,
+            "usage": get_current_usage(project),
+            "membership": AccountMembership.objects.get(
+                account=project.account,
+                user=request.user,
+                is_active=True,
+            ),
+            "plans": _plan_catalog(),
+            "records": records,
+            "active_page": "billing",
+            "checkout_ready": bool(settings.PAYSTACK_SECRET_KEY.strip()),
+            "billing_projects": Project.objects.filter(
+                account=project.account, is_active=True
+            ).order_by("name"),
+        },
+    )
 
 
 @never_cache
@@ -203,21 +226,26 @@ def paystack_checkout(request, project_id):
     record = BillingRecord.objects.create(
         subscription=project.subscription,
         provider=BillingRecord.Provider.DIRECT,
-        external_id=reference, plan_code=plan_code,
-        amount_minor=plan["amount_minor"], currency=plan["currency"],
+        external_id=reference,
+        plan_code=plan_code,
+        amount_minor=plan["amount_minor"],
+        currency=plan["currency"],
         status=BillingRecord.Status.PENDING,
         occurred_at=timezone.now(),
     )
     try:
-        data = _paystack("/transaction/initialize", payload={
-            "email": request.user.email,
-            "amount": str(plan["amount_minor"]),
-            "currency": plan["currency"],
-            "reference": reference,
-            "callback_url": request.build_absolute_uri(
-                f"/app/projects/{project.pk}/billing/"
-            ),
-        })
+        data = _paystack(
+            "/transaction/initialize",
+            payload={
+                "email": request.user.email,
+                "amount": str(plan["amount_minor"]),
+                "currency": plan["currency"],
+                "reference": reference,
+                "callback_url": request.build_absolute_uri(
+                    f"/app/projects/{project.pk}/billing/"
+                ),
+            },
+        )
         url = data["authorization_url"]
         hostname = urlsplit(url).hostname or ""
         if urlsplit(url).scheme != "https" or not (
@@ -225,7 +253,7 @@ def paystack_checkout(request, project_id):
         ):
             logger.error("Paystack returned an invalid checkout destination.")
             raise ValueError("Unexpected checkout destination.")
-    except (ValueError, KeyError):
+    except ValueError, KeyError:
         record.status = BillingRecord.Status.FAILED
         record.save(update_fields=["status"])
         messages.error(
@@ -243,9 +271,13 @@ def _reconcile_verified_payment(reference):
     The provider check is deliberately outside the DB transaction. The row
     locks make a callback, manual verification and webhook safe to race.
     """
-    record = BillingRecord.objects.filter(
-        provider=BillingRecord.Provider.DIRECT, external_id=reference
-    ).only("status").first()
+    record = (
+        BillingRecord.objects.filter(
+            provider=BillingRecord.Provider.DIRECT, external_id=reference
+        )
+        .only("status")
+        .first()
+    )
     if record is None:
         return "unknown"
     if record.status == BillingRecord.Status.SUCCEEDED:
@@ -276,7 +308,9 @@ def _reconcile_verified_payment(reference):
             and payment["amount"] == record.amount_minor
             and payment.get("currency") == record.currency
         ):
-            logger.warning("Paystack settlement details do not match the recorded charge.")
+            logger.warning(
+                "Paystack settlement details do not match the recorded charge."
+            )
             return "mismatch"
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
@@ -293,7 +327,9 @@ def _reconcile_verified_payment(reference):
             ProjectSubscription.Provider.DIRECT,
             ProjectSubscription.Provider.MANUAL,
         ):
-            logger.error("A verified direct charge conflicts with the billing provider.")
+            logger.error(
+                "A verified direct charge conflicts with the billing provider."
+            )
             return "conflict"
         if (
             subscription.status == ProjectSubscription.Status.ACTIVE
@@ -301,7 +337,9 @@ def _reconcile_verified_payment(reference):
             and subscription.current_period_end > timezone.now()
             and subscription.plan_code != record.plan_code
         ):
-            logger.error("Verified charge conflicts with active prepaid plan; review refund.")
+            logger.error(
+                "Verified charge conflicts with active prepaid plan; review refund."
+            )
             return "conflict"
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
@@ -315,7 +353,11 @@ def _reconcile_verified_payment(reference):
             subscription.current_period_end = None
             subscription.save(
                 update_fields=[
-                    "provider", "plan_code", "status", "current_period_end", "metadata"
+                    "provider",
+                    "plan_code",
+                    "status",
+                    "current_period_end",
+                    "metadata",
                 ]
             )
         else:
@@ -352,13 +394,17 @@ def _verify_project_payment(request, project, reference):
     # Avoid repeated verify API calls from reloads or concurrent clicks.
     cache_key = f"hookstride:billing:verify:{record.pk}"
     if not cache.add(cache_key, 1, timeout=15):
-        messages.info(request, "Verification is already in progress. Try again shortly.")
+        messages.info(
+            request, "Verification is already in progress. Try again shortly."
+        )
         return
     try:
         result = _reconcile_verified_payment(reference)
     except ValueError:
         cache.delete(cache_key)
-        messages.error(request, "Paystack verification is temporarily unavailable. Retry later.")
+        messages.error(
+            request, "Paystack verification is temporarily unavailable. Retry later."
+        )
         return
 
     if result in ("succeeded", "already"):
@@ -411,7 +457,7 @@ def paystack_webhook(request):
         reference = body["data"]["reference"]
         if not isinstance(reference, str) or not reference.startswith("whr_"):
             return JsonResponse({"ok": True})
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+    except KeyError, TypeError, ValueError, json.JSONDecodeError:
         return HttpResponse(status=400)
     try:
         result = _reconcile_verified_payment(reference)

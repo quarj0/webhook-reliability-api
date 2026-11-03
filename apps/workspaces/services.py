@@ -24,7 +24,9 @@ def register_account(data):
                 password=data["password"],
             )
     except IntegrityError as exc:
-        raise ValidationError({"email": "An account with this email already exists."}) from exc
+        raise ValidationError(
+            {"email": "An account with this email already exists."}
+        ) from exc
 
     slug = slugify(data["account_name"])[:60] or "account"
     account = Account.objects.create(

@@ -50,9 +50,11 @@ class MFARecoveryRotationTests(TestCase):
             with self.assertRaises(ValidationError):
                 check_code(self.user, old)
         self.assertTrue(check_code(self.user, new[0]))
-        self.assertTrue(WorkspaceAuditEvent.objects.filter(
-            actor=self.user, action="mfa.recovery_codes_rotated"
-        ).exists())
+        self.assertTrue(
+            WorkspaceAuditEvent.objects.filter(
+                actor=self.user, action="mfa.recovery_codes_rotated"
+            ).exists()
+        )
 
     def test_rejects_invalid_factor_without_rotating(self):
         response = self.client.post(
@@ -66,7 +68,8 @@ class MFARecoveryRotationTests(TestCase):
 
     def test_rejects_without_authenticated_mfa_session(self):
         response = self.client.post(
-            self.path, json.dumps({"code": self.previous[0]}),
+            self.path,
+            json.dumps({"code": self.previous[0]}),
             content_type="application/json",
         )
         self.assertIn(response.status_code, (401, 403))

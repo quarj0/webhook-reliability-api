@@ -1,6 +1,13 @@
 from rest_framework.test import APITestCase
 
-from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import (
+    Account,
+    APIKey,
+    DeliveryAttempt,
+    Endpoint,
+    Event,
+    Project,
+)
 
 
 class EventListingTests(APITestCase):

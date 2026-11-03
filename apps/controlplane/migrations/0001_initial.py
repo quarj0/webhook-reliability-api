@@ -54,7 +54,10 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("external_customer_id", models.CharField(blank=True, max_length=255)),
-                ("external_subscription_id", models.CharField(blank=True, max_length=255)),
+                (
+                    "external_subscription_id",
+                    models.CharField(blank=True, max_length=255),
+                ),
                 ("current_period_end", models.DateTimeField(blank=True, null=True)),
                 ("metadata", models.JSONField(blank=True, default=dict)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
@@ -236,8 +239,14 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("name", models.CharField(default="Dashboard session", max_length=120)),
-                ("prefix", models.CharField(editable=False, max_length=16, unique=True)),
-                ("token_hash", models.CharField(editable=False, max_length=64, unique=True)),
+                (
+                    "prefix",
+                    models.CharField(editable=False, max_length=16, unique=True),
+                ),
+                (
+                    "token_hash",
+                    models.CharField(editable=False, max_length=64, unique=True),
+                ),
                 ("last_four", models.CharField(editable=False, max_length=4)),
                 ("is_active", models.BooleanField(default=True)),
                 ("expires_at", models.DateTimeField()),

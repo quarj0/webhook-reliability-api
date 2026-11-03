@@ -31,7 +31,9 @@ class NextMFATests(TestCase):
         with patch("apps.controlplane.passwordless._mail") as sent:
             response = self.client.post(
                 "/control/v1/auth/email/start/",
-                {"email": self.user.email}, format="json", secure=True,
+                {"email": self.user.email},
+                format="json",
+                secure=True,
             )
         self.assertEqual(response.status_code, 200, response.data)
         code = re.search(r"code is ([A-Z2-9]{8})", sent.call_args.args[2]).group(1)
@@ -39,7 +41,9 @@ class NextMFATests(TestCase):
         return self.client.post(
             "/control/v1/auth/email/verify/",
             {"challenge": response.data["challenge"], "code": code},
-            format="json", secure=True, **headers,
+            format="json",
+            secure=True,
+            **headers,
         )
 
     def test_owner_can_enroll_then_use_mfa_verified_control_token(self):
@@ -51,14 +55,18 @@ class NextMFATests(TestCase):
         self.assertEqual(self.client.get("/control/v1/me/").status_code, 401)
         start = self.client.post(
             "/control/v1/auth/mfa/enroll/",
-            {"challenge": challenge}, format="json", secure=True,
+            {"challenge": challenge},
+            format="json",
+            secure=True,
         )
         self.assertEqual(start.status_code, 200, start.data)
         self.assertIn("otpauth://", start.data["uri"])
         code = _totp(start.data["secret"], int(time.time()) // 30)
         completed = self.client.post(
             "/control/v1/auth/mfa/complete/",
-            {"challenge": challenge, "code": code}, format="json", secure=True,
+            {"challenge": challenge, "code": code},
+            format="json",
+            secure=True,
         )
         self.assertEqual(completed.status_code, 200, completed.data)
         self.assertEqual(len(completed.data["recovery_codes"]), 10)
@@ -72,7 +80,9 @@ class NextMFATests(TestCase):
         self.assertEqual(
             self.client.post(
                 "/control/v1/auth/mfa/complete/",
-                {"challenge": challenge, "code": code}, format="json", secure=True,
+                {"challenge": challenge, "code": code},
+                format="json",
+                secure=True,
             ).status_code,
             400,
         )
@@ -85,15 +95,20 @@ class NextMFATests(TestCase):
         self.assertEqual(
             self.client.post(
                 "/control/v1/auth/mfa/enroll/",
-                {"challenge": second.data["challenge"]}, format="json", secure=True,
+                {"challenge": second.data["challenge"]},
+                format="json",
+                secure=True,
             ).status_code,
             400,
         )
         verified = self.client.post(
             "/control/v1/auth/mfa/complete/",
-            {"challenge": second.data["challenge"],
-             "code": completed.data["recovery_codes"][0]},
-            format="json", secure=True,
+            {
+                "challenge": second.data["challenge"],
+                "code": completed.data["recovery_codes"][0],
+            },
+            format="json",
+            secure=True,
         )
         self.assertEqual(verified.status_code, 200, verified.data)
         self.assertNotIn("recovery_codes", verified.data)
@@ -105,14 +120,16 @@ class NextMFATests(TestCase):
             result = self.client.post(
                 "/control/v1/auth/mfa/complete/",
                 {"challenge": challenge, "code": "000000"},
-                format="json", secure=True,
+                format="json",
+                secure=True,
             )
             self.assertEqual(result.status_code, 400, result.data)
         self.assertEqual(ControlToken.objects.filter(user=self.user).count(), 0)
         exhausted = self.client.post(
             "/control/v1/auth/mfa/complete/",
             {"challenge": challenge, "code": "000000"},
-            format="json", secure=True,
+            format="json",
+            secure=True,
         )
         self.assertEqual(exhausted.status_code, 400)
 
@@ -127,14 +144,18 @@ class NextMFATests(TestCase):
         self.assertEqual(
             self.client.post(
                 "/control/v1/auth/mfa/enroll/",
-                {"challenge": challenge}, format="json", secure=False,
+                {"challenge": challenge},
+                format="json",
+                secure=False,
             ).status_code,
             400,
         )
         self.assertEqual(
             self.client.post(
                 "/control/v1/auth/mfa/enroll/",
-                {"challenge": "not-a-valid-challenge"}, format="json", secure=True,
+                {"challenge": "not-a-valid-challenge"},
+                format="json",
+                secure=True,
             ).status_code,
             400,
         )

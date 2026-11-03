@@ -36,25 +36,35 @@ class PricingAndMeteringTests(TestCase):
         verified_user(email="prepaid@example.com", workspace_name="Flex Test")
         project = Project.objects.get()
         record = BillingRecord.objects.create(
-            subscription=project.subscription, provider="direct",
-            external_id="whr_flex_purchase", plan_code="flex",
-            amount_minor=3000, currency="GHS", status="pending",
+            subscription=project.subscription,
+            provider="direct",
+            external_id="whr_flex_purchase",
+            plan_code="flex",
+            amount_minor=3000,
+            currency="GHS",
+            status="pending",
             occurred_at=timezone.now(),
         )
         paystack.return_value = {
-            "status": "success", "reference": record.external_id,
-            "amount": 3000, "currency": "GHS",
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
         }
-        body = json.dumps({
-            "event": "charge.success",
-            "data": {"reference": record.external_id},
-        }).encode()
+        body = json.dumps(
+            {
+                "event": "charge.success",
+                "data": {"reference": record.external_id},
+            }
+        ).encode()
         sig = hmac.new(b"ps_test_webhook_secret", body, hashlib.sha512).hexdigest()
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
             for _ in range(2):
                 response = self.client.post(
-                    "/billing/webhooks/paystack/", body,
-                    content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig,
+                    "/billing/webhooks/paystack/",
+                    body,
+                    content_type="application/json",
+                    HTTP_X_PAYSTACK_SIGNATURE=sig,
                 )
                 self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
@@ -93,6 +103,7 @@ class PricingAndMeteringTests(TestCase):
         project.save(update_fields=["monthly_event_quota"])
         consume_event_quota(project)
         from apps.webhooks.usage import EventQuotaExceeded
+
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(project)
 
@@ -111,17 +122,13 @@ class PricingAndMeteringTests(TestCase):
         for text in ("Free", "Team", "Flex", "GHS 99", "GHS 30", "100000"):
             self.assertContains(response, text)
 
-
-
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     def test_billing_history_has_accessible_mobile_labels(self):
         from django.contrib.staticfiles import finders
 
         project = self._setup_paid_checkout_user()
         self._create_direct_charge(project)
-        response = self.client.get(
-            f"/app/projects/{project.pk}/billing/", secure=True
-        )
+        response = self.client.get(f"/app/projects/{project.pk}/billing/", secure=True)
         self.assertContains(response, 'class="workspace-table billing-history-table"')
         self.assertContains(response, 'data-label="Reference"')
         self.assertContains(response, 'data-label="Status"')
@@ -313,9 +320,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(staging_record.status, BillingRecord.Status.PENDING)
         production.subscription.refresh_from_db()
         self.assertEqual(production.subscription.plan_code, "free")
-        self.assertEqual(
-            production.subscription.metadata.get("flex_credits", 0), 0
-        )
+        self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
         paystack.return_value = {
             "status": "success",
@@ -339,9 +344,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(staging_subscription.plan_code, "flex")
         self.assertEqual(staging_subscription.metadata["flex_credits"], 10000)
         self.assertEqual(production.subscription.plan_code, "free")
-        self.assertEqual(
-            production.subscription.metadata.get("flex_credits", 0), 0
-        )
+        self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -394,9 +397,9 @@ class PricingAndMeteringTests(TestCase):
             base_url, {"reference": record.external_id}, secure=True
         )
         self.assertRedirects(response, base_url, fetch_redirect_response=False)
-        signed_body = json.dumps({
-            "event": "charge.success", "data": {"reference": record.external_id}
-        }).encode()
+        signed_body = json.dumps(
+            {"event": "charge.success", "data": {"reference": record.external_id}}
+        ).encode()
         sig = hmac.new(b"sk_test_mock", signed_body, hashlib.sha512).hexdigest()
         webhook = self.client.post(
             "/billing/webhooks/paystack/",
@@ -462,14 +465,16 @@ class PricingAndMeteringTests(TestCase):
         verified_user(email="retry@example.com", workspace_name="Retry")
         project = Project.objects.get()
         record = self._create_direct_charge(project)
-        body = json.dumps({
-            "event": "charge.success", "data": {"reference": record.external_id}
-        }).encode()
+        body = json.dumps(
+            {"event": "charge.success", "data": {"reference": record.external_id}}
+        ).encode()
         sig = hmac.new(b"sk_test_mock", body, hashlib.sha512).hexdigest()
         verify.side_effect = ValueError("provider unavailable")
         response = self.client.post(
-            "/billing/webhooks/paystack/", body,
-            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+            "/billing/webhooks/paystack/",
+            body,
+            content_type="application/json",
+            HTTP_X_PAYSTACK_SIGNATURE=sig,
         )
         self.assertEqual(response.status_code, 503)
         record.refresh_from_db()
@@ -482,8 +487,10 @@ class PricingAndMeteringTests(TestCase):
             "currency": "GHS",
         }
         response = self.client.post(
-            "/billing/webhooks/paystack/", body,
-            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+            "/billing/webhooks/paystack/",
+            body,
+            content_type="application/json",
+            HTTP_X_PAYSTACK_SIGNATURE=sig,
         )
         self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
@@ -518,9 +525,7 @@ class PricingAndMeteringTests(TestCase):
             "currency": "GHS",
         }
         url = f"/app/projects/{project.pk}/billing/"
-        response = self.client.get(
-            url, {"reference": record.external_id}, secure=True
-        )
+        response = self.client.get(url, {"reference": record.external_id}, secure=True)
         self.assertRedirects(response, url, fetch_redirect_response=False)
         project.subscription.refresh_from_db()
         record.refresh_from_db()
@@ -555,7 +560,8 @@ class PricingAndMeteringTests(TestCase):
         from apps.webhooks.usage import EventQuotaExceeded, current_period_start
 
         UsageMonthly.objects.create(
-            project=project, period_start=current_period_start(),
+            project=project,
+            period_start=current_period_start(),
             events_ingested=settings.CONTROL_DEFAULT_EVENT_QUOTA,
         )
         with self.assertRaises(EventQuotaExceeded):
@@ -584,12 +590,15 @@ class PublicContactTests(SimpleTestCase):
     @patch("config.public_pages._mail")
     @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
     def test_public_contact_form_sends_to_configured_mailbox(self, mail):
-        response = self.client.post("/contact/", {
-            "name": "Example",
-            "email": "example@company.com",
-            "topic": "integration",
-            "message": "Please help with a webhook delivery status.",
-        })
+        response = self.client.post(
+            "/contact/",
+            {
+                "name": "Example",
+                "email": "example@company.com",
+                "topic": "integration",
+                "message": "Please help with a webhook delivery status.",
+            },
+        )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Your message has been submitted")
         mail.assert_called_once()
@@ -604,8 +613,10 @@ class PublicContactTests(SimpleTestCase):
     @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
     def test_contact_is_throttled_without_leaking_message(self, mail):
         data = {
-            "name": "Example", "email": "example@company.com",
-            "topic": "security", "message": "Security enquiry concerning webhook deliveries.",
+            "name": "Example",
+            "email": "example@company.com",
+            "topic": "security",
+            "message": "Security enquiry concerning webhook deliveries.",
         }
         self.client.post("/contact/", data)
         result = self.client.post("/contact/", data)
@@ -618,10 +629,15 @@ class PublicContactTests(SimpleTestCase):
     @patch("config.public_pages._mail")
     @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
     def test_contact_honeypot_ignores_bot_submissions(self, mail):
-        response = self.client.post("/contact/", {
-            "name": "Bot", "email": "bot@example.com", "topic": "other",
-            "message": "Some content for hidden form field submission.",
-            "website": "https://spam.example",
-        })
+        response = self.client.post(
+            "/contact/",
+            {
+                "name": "Bot",
+                "email": "bot@example.com",
+                "topic": "other",
+                "message": "Some content for hidden form field submission.",
+                "website": "https://spam.example",
+            },
+        )
         self.assertEqual(response.status_code, 200)
         mail.assert_not_called()

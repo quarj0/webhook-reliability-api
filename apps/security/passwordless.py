@@ -92,7 +92,8 @@ def issue_code(*, email, workspace_name="", request=None):
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     # A new request revokes every previously unconsumed code for this email.
     EmailChallenge.objects.filter(
-        email=address, used_at__isnull=True,
+        email=address,
+        used_at__isnull=True,
     ).update(expires_at=timezone.now())
     challenge = EmailChallenge.objects.create(
         email=address,
@@ -119,13 +120,15 @@ def consume_code(*, challenge_id, code):
     with transaction.atomic():
         try:
             challenge = EmailChallenge.objects.select_for_update().get(pk=challenge_id)
-        except (EmailChallenge.DoesNotExist, ValueError, TypeError):
+        except EmailChallenge.DoesNotExist, ValueError, TypeError:
             raise ValidationError("Invalid or expired code.") from None
         now = timezone.now()
         if challenge.used_at or challenge.expires_at <= now or challenge.attempts >= 5:
             raise ValidationError("Invalid or expired code.")
         challenge.attempts += 1
-        valid_format = len(code) == CODE_LENGTH and all(c in CODE_ALPHABET for c in code)
+        valid_format = len(code) == CODE_LENGTH and all(
+            c in CODE_ALPHABET for c in code
+        )
         correct = valid_format and hmac.compare_digest(
             digest(f"{challenge.email}:{code}"), challenge.code_digest
         )
@@ -138,33 +141,42 @@ def consume_code(*, challenge_id, code):
         raise ValidationError("Invalid or expired code.")
     return challenge
 
+
 def _provision_workspace(user, name):
     label = (name or "My Workspace").strip()[:120]
     root = slugify(label)[:60] or "workspace"
-    account = Account.objects.create(
-        name=label, slug=f"{root}-{uuid.uuid4().hex[:8]}"
-    )
+    account = Account.objects.create(name=label, slug=f"{root}-{uuid.uuid4().hex[:8]}")
     AccountMembership.objects.create(
         account=account, user=user, role=AccountMembership.Role.OWNER
     )
     project = Project.objects.create(
-        account=account, name="Production", slug="production",
+        account=account,
+        name="Production",
+        slug="production",
         monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
     )
     ProjectSubscription.objects.create(
-        project=project, provider=ProjectSubscription.Provider.DIRECT,
-        plan_code="free", status=ProjectSubscription.Status.ACTIVE,
+        project=project,
+        provider=ProjectSubscription.Provider.DIRECT,
+        plan_code="free",
+        status=ProjectSubscription.Status.ACTIVE,
     )
     WorkspaceAuditEvent.objects.create(
-        account=account, actor=user, action="workspace.created",
+        account=account,
+        actor=user,
+        action="workspace.created",
     )
     return account
 
 
 @transaction.atomic
 def verified_user(
-    *, email, workspace_name="", google_subject=None, google_name="",
-    create_workspace=True
+    *,
+    email,
+    workspace_name="",
+    google_subject=None,
+    google_name="",
+    create_workspace=True,
 ):
     """Provision after proof of email; keep existing workspaces intact."""
     from apps.controlplane.models import OAuthIdentity
@@ -173,9 +185,11 @@ def verified_user(
     email = email_address(email)
     user = User.objects.select_for_update().filter(username__iexact=email).first()
     if google_subject:
-        identity = OAuthIdentity.objects.select_related("user").filter(
-            provider="google", subject=google_subject
-        ).first()
+        identity = (
+            OAuthIdentity.objects.select_related("user")
+            .filter(provider="google", subject=google_subject)
+            .first()
+        )
         if identity:
             if email_address(identity.user.email) != email:
                 # Do not silently change the user's primary email.
@@ -192,14 +206,21 @@ def verified_user(
                 user.save()
         except IntegrityError:
             user = User.objects.get(username__iexact=email)
-        if create_workspace and not AccountMembership.objects.filter(user=user).exists():
-            fallback = google_name.strip() or email.split("@")[0].replace(".", " ").title()
+        if (
+            create_workspace
+            and not AccountMembership.objects.filter(user=user).exists()
+        ):
+            fallback = (
+                google_name.strip() or email.split("@")[0].replace(".", " ").title()
+            )
             _provision_workspace(user, workspace_name or fallback)
     elif not AccountMembership.objects.filter(user=user).exists() and workspace_name:
         # Existing users with no membership can explicitly open a workspace.
         _provision_workspace(user, workspace_name)
     if google_subject:
-        OAuthIdentity.objects.create(provider="google", subject=google_subject, user=user)
+        OAuthIdentity.objects.create(
+            provider="google", subject=google_subject, user=user
+        )
     return user
 
 
@@ -218,12 +239,17 @@ def send_invitation(*, account, email, role, invited_by, base_url):
         raise ValidationError("The person is already a workspace member.")
     token = secrets.token_urlsafe(32)
     invitation = WorkspaceInvitation.objects.create(
-        account=account, email=address, role=role, token_digest=digest(token),
-        invited_by=invited_by, expires_at=timezone.now() + INVITE_DURATION,
+        account=account,
+        email=address,
+        role=role,
+        token_digest=digest(token),
+        invited_by=invited_by,
+        expires_at=timezone.now() + INVITE_DURATION,
     )
     try:
         _mail(
-            address, f"Invitation to {account.name} on Hookstride",
+            address,
+            f"Invitation to {account.name} on Hookstride",
             f"You've been invited as {role}. Visit "
             f"{base_url.rstrip('/')}/app/invitations/accept/?token={token} "
             "within 7 days. Sign in with this email address to accept.",
@@ -232,17 +258,22 @@ def send_invitation(*, account, email, role, invited_by, base_url):
         invitation.delete()
         raise
     WorkspaceAuditEvent.objects.create(
-        account=account, actor=invited_by, action="member.invited",
-        subject=str(invitation.pk), metadata={"role": role},
+        account=account,
+        actor=invited_by,
+        action="member.invited",
+        subject=str(invitation.pk),
+        metadata={"role": role},
     )
     return invitation
 
 
 @transaction.atomic
 def accept_invitation(*, token, user):
-    invitation = WorkspaceInvitation.objects.select_for_update().filter(
-        token_digest=digest(token)
-    ).first()
+    invitation = (
+        WorkspaceInvitation.objects.select_for_update()
+        .filter(token_digest=digest(token))
+        .first()
+    )
     if not invitation or invitation.revoked_at or invitation.accepted_at:
         raise ValidationError("This invitation is invalid or already used.")
     if invitation.expires_at <= timezone.now():
@@ -250,7 +281,8 @@ def accept_invitation(*, token, user):
     if email_address(user.email) != email_address(invitation.email):
         raise ValidationError("This invitation was sent to a different email.")
     membership, created = AccountMembership.objects.get_or_create(
-        user=user, account=invitation.account,
+        user=user,
+        account=invitation.account,
         defaults={"role": invitation.role, "is_active": True},
     )
     if not created and not membership.is_active:
@@ -260,7 +292,10 @@ def accept_invitation(*, token, user):
     invitation.accepted_at = timezone.now()
     invitation.save(update_fields=["accepted_at"])
     WorkspaceAuditEvent.objects.create(
-        account=invitation.account, actor=user, action="member.invitation_accepted",
-        subject=str(invitation.pk), metadata={"role": membership.role},
+        account=invitation.account,
+        actor=user,
+        action="member.invitation_accepted",
+        subject=str(invitation.pk),
+        metadata={"role": membership.role},
     )
     return membership

@@ -13,9 +13,7 @@ class SquidDestinationChecks(SimpleTestCase):
     @patch("apps.webhooks.security.socket.getaddrinfo")
     def test_worker_uses_proxy_dns_but_still_checks_url_syntax(self, lookup):
         self.assertEqual(
-            validate_public_webhook_url(
-                "https://example.com/hook", resolve_dns=False
-            ),
+            validate_public_webhook_url("https://example.com/hook", resolve_dns=False),
             "https://example.com/hook",
         )
         lookup.assert_not_called()
@@ -66,7 +64,9 @@ class SquidDestinationChecks(SimpleTestCase):
             with self.subTest(url=url), self.assertRaises(ValidationError):
                 validate_public_webhook_url(url, resolve_dns=False)
         self.assertEqual(
-            validate_public_webhook_url("https://example.com:443/hook", resolve_dns=False),
+            validate_public_webhook_url(
+                "https://example.com:443/hook", resolve_dns=False
+            ),
             "https://example.com:443/hook",
         )
         lookup.assert_not_called()

@@ -22,11 +22,11 @@ class CustomSourceSecretSecurityTests(TestCase):
             email="incoming-security@example.com", workspace_name="Workflow Workspace"
         )
         _, secret = start_enrollment(self.user)
-        check_code(
-            self.user, _totp(secret, int(time.time()) // 30), enrolling=True
-        )
+        check_code(self.user, _totp(secret, int(time.time()) // 30), enrolling=True)
         account = AccountMembership.objects.get(user=self.user).account
-        self.project = Project.objects.create(account=account, name="Staging", slug="staging")
+        self.project = Project.objects.create(
+            account=account, name="Staging", slug="staging"
+        )
         _, control = _issue_control_token(
             self.user, name="Verified dashboard", mfa_verified=True
         )
@@ -38,10 +38,14 @@ class CustomSourceSecretSecurityTests(TestCase):
     def test_dashboard_rejects_user_supplied_custom_secret(self):
         response = self.client.post(
             self.control_url,
-            json.dumps({
-                "name": "Task sender", "provider": "custom", "routing": "rules",
-                "signing_secret": "weak",
-            }),
+            json.dumps(
+                {
+                    "name": "Task sender",
+                    "provider": "custom",
+                    "routing": "rules",
+                    "signing_secret": "weak",
+                }
+            ),
             content_type="application/json",
             **self.control_auth,
         )
@@ -51,7 +55,9 @@ class CustomSourceSecretSecurityTests(TestCase):
     def test_dashboard_issues_random_custom_secret_only_on_creation(self):
         payload = '{"name":"IoT gateway","provider":"custom","routing":"rules"}'
         created = self.client.post(
-            self.control_url, payload, content_type="application/json",
+            self.control_url,
+            payload,
+            content_type="application/json",
             **self.control_auth,
         )
         self.assertEqual(created.status_code, 201, created.content)

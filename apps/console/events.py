@@ -22,7 +22,10 @@ from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota
 def send_test_event(request):
     def action(project, membership, projects):
         endpoint = get_object_or_404(
-            Endpoint, id=request.POST.get("endpoint_id"), project=project, is_active=True
+            Endpoint,
+            id=request.POST.get("endpoint_id"),
+            project=project,
+            is_active=True,
         )
         try:
             with transaction.atomic():
@@ -37,7 +40,11 @@ def send_test_event(request):
                 )
         except EventQuotaExceeded:
             return _render_console(
-                request, project, membership, projects, error="Monthly event limit reached."
+                request,
+                project,
+                membership,
+                projects,
+                error="Monthly event limit reached.",
             )
         messages.success(request, "Test event queued. Check its delivery status below.")
         return redirect(f"/app/?project={project.id}#activity")

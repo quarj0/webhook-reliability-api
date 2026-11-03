@@ -25,7 +25,9 @@ User = get_user_model()
 )
 class DashboardIngressTests(TestCase):
     def setUp(self):
-        self.account = Account.objects.create(name="Account A", slug="account-ingress-a")
+        self.account = Account.objects.create(
+            name="Account A", slug="account-ingress-a"
+        )
         self.project = Project.objects.create(
             account=self.account, name="Production", slug="production"
         )
@@ -49,34 +51,49 @@ class DashboardIngressTests(TestCase):
         self.assertEqual(step_up.status_code, 302)
 
     def test_can_connect_source_and_assign_reference_to_one_destination(self):
-        created = self.client.post(reverse("console-source-create"), {
-            "project_id": str(self.project.id), "name": "Business account",
-            "provider": "paystack", "routing": "reference",
-            "signing_secret": "secret-from-provider",
-        })
+        created = self.client.post(
+            reverse("console-source-create"),
+            {
+                "project_id": str(self.project.id),
+                "name": "Business account",
+                "provider": "paystack",
+                "routing": "reference",
+                "signing_secret": "secret-from-provider",
+            },
+        )
         self.assertEqual(created.status_code, 302)
         source = IncomingSource.objects.get()
         self.assertNotIn("secret-from-provider", source.signing_secret)
         self.assertEqual(source.get_signing_secret(), "secret-from-provider")
-        self.assertIn(str(source.id), self.client.get(reverse("console")).content.decode())
+        self.assertIn(
+            str(source.id), self.client.get(reverse("console")).content.decode()
+        )
 
-        assigned = self.client.post(reverse("console-binding-create"), {
-            "project_id": str(self.project.id), "source_id": str(source.id),
-            "endpoint_id": str(self.destination.id), "reference": "order-a-004",
-        })
+        assigned = self.client.post(
+            reverse("console-binding-create"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "endpoint_id": str(self.destination.id),
+                "reference": "order-a-004",
+            },
+        )
         self.assertEqual(assigned.status_code, 302)
         self.assertEqual(
             ReferenceBinding.objects.get(source=source).endpoint_id, self.destination.id
         )
 
     def test_stripe_source_can_be_created_disabled_before_whsec_exists(self):
-        response = self.client.post(reverse("console-source-create"), {
-            "project_id": str(self.project.id),
-            "name": "Stripe checkout",
-            "provider": "stripe",
-            "routing": "rules",
-            "default_destination": str(self.destination.id),
-        })
+        response = self.client.post(
+            reverse("console-source-create"),
+            {
+                "project_id": str(self.project.id),
+                "name": "Stripe checkout",
+                "provider": "stripe",
+                "routing": "rules",
+                "default_destination": str(self.destination.id),
+            },
+        )
         self.assertEqual(response.status_code, 302)
         source = IncomingSource.objects.get()
         self.assertFalse(source.is_active)
@@ -89,18 +106,22 @@ class DashboardIngressTests(TestCase):
         self.assertContains(dashboard, "Finish setup: enter provider signing secret")
         self.assertNotContains(dashboard, source.get_signing_secret())
 
-        activated = self.client.post(reverse("console-source-secret"), {
-            "project_id": str(self.project.id),
-            "source_id": str(source.id),
-            "signing_secret": "whsec_test_endpoint_secret",
-        })
+        activated = self.client.post(
+            reverse("console-source-secret"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "signing_secret": "whsec_test_endpoint_secret",
+            },
+        )
         self.assertEqual(activated.status_code, 302)
         source.refresh_from_db()
         self.assertTrue(source.is_active)
         self.assertEqual(source.get_signing_secret(), "whsec_test_endpoint_secret")
-        self.assertNotIn("whsec_test_endpoint_secret", self.client.get(
-            reverse("console")
-        ).content.decode())
+        self.assertNotIn(
+            "whsec_test_endpoint_secret",
+            self.client.get(reverse("console")).content.decode(),
+        )
 
     @override_settings(DEBUG=False)
     def test_provider_secret_is_redacted_from_exception_request_data(self):
@@ -125,12 +146,17 @@ class DashboardIngressTests(TestCase):
         prior_setting = self.client.raise_request_exception
         self.client.raise_request_exception = False
         try:
-            with patch.object(IncomingSource, "save", side_effect=RuntimeError("db failure")):
-                response = self.client.post(reverse("console-source-secret"), {
-                    "project_id": str(self.project.id),
-                    "source_id": str(source.id),
-                    "signing_secret": "whsec_super_private_example",
-                })
+            with patch.object(
+                IncomingSource, "save", side_effect=RuntimeError("db failure")
+            ):
+                response = self.client.post(
+                    reverse("console-source-secret"),
+                    {
+                        "project_id": str(self.project.id),
+                        "source_id": str(source.id),
+                        "signing_secret": "whsec_super_private_example",
+                    },
+                )
         finally:
             self.client.raise_request_exception = prior_setting
             got_request_exception.disconnect(capture_request)
@@ -143,14 +169,21 @@ class DashboardIngressTests(TestCase):
 
     def test_source_secret_rejects_invalid_values_and_other_projects(self):
         source = IncomingSource.objects.create(
-            project=self.project, name="Stripe incoming", provider="stripe",
-            routing="rules", signing_secret="placeholder", is_active=False,
+            project=self.project,
+            name="Stripe incoming",
+            provider="stripe",
+            routing="rules",
+            signing_secret="placeholder",
+            is_active=False,
         )
-        bad = self.client.post(reverse("console-source-secret"), {
-            "project_id": str(self.project.id),
-            "source_id": str(source.id),
-            "signing_secret": "sk_test_not_a_webhook_secret",
-        })
+        bad = self.client.post(
+            reverse("console-source-secret"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "signing_secret": "sk_test_not_a_webhook_secret",
+            },
+        )
         self.assertEqual(bad.status_code, 200)
         source.refresh_from_db()
         self.assertFalse(source.is_active)
@@ -162,27 +195,36 @@ class DashboardIngressTests(TestCase):
             account=account_b, name="Staging", slug="staging-b"
         )
         other_source = IncomingSource.objects.create(
-            project=other_project, name="Another tenant", provider="stripe",
-            signing_secret="another-secret", is_active=False,
+            project=other_project,
+            name="Another tenant",
+            provider="stripe",
+            signing_secret="another-secret",
+            is_active=False,
         )
-        forbidden = self.client.post(reverse("console-source-secret"), {
-            "project_id": str(self.project.id),
-            "source_id": str(other_source.id),
-            "signing_secret": "whsec_new",
-        })
+        forbidden = self.client.post(
+            reverse("console-source-secret"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(other_source.id),
+                "signing_secret": "whsec_new",
+            },
+        )
         self.assertEqual(forbidden.status_code, 404)
         other_source.refresh_from_db()
         self.assertEqual(other_source.get_signing_secret(), "another-secret")
         self.assertFalse(other_source.is_active)
 
     def test_basic_setup_creates_catchall_route_in_one_submit(self):
-        response = self.client.post(reverse("console-source-create"), {
-            "project_id": str(self.project.id),
-            "name": "Orders source",
-            "provider": "custom",
-            "routing": "rules",
-            "default_destination": str(self.destination.id),
-        })
+        response = self.client.post(
+            reverse("console-source-create"),
+            {
+                "project_id": str(self.project.id),
+                "name": "Orders source",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": str(self.destination.id),
+            },
+        )
         self.assertEqual(response.status_code, 200)
         source = IncomingSource.objects.get()
         self.assertTrue(source.signing_secret.startswith("enc:v1:"))
@@ -193,41 +235,60 @@ class DashboardIngressTests(TestCase):
 
     def test_event_rules_and_duplicate_bindings_are_restricted(self):
         source = IncomingSource.objects.create(
-            project=self.project, name="Custom", provider="custom",
-            routing="rules", signing_secret="long-secret-string",
+            project=self.project,
+            name="Custom",
+            provider="custom",
+            routing="rules",
+            signing_secret="long-secret-string",
         )
-        response = self.client.post(reverse("console-route-create"), {
-            "project_id": str(self.project.id), "source_id": str(source.id),
-            "endpoint_id": str(self.destination.id), "event_pattern": "order.*",
-        })
+        response = self.client.post(
+            reverse("console-route-create"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "endpoint_id": str(self.destination.id),
+                "event_pattern": "order.*",
+            },
+        )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(EventRoute.objects.get().event_pattern, "order.*")
 
     def test_cannot_assign_another_tenants_destination(self):
         source = IncomingSource.objects.create(
-            project=self.project, name="Business", provider="paystack",
-            routing="reference", signing_secret="merchant-secret",
+            project=self.project,
+            name="Business",
+            provider="paystack",
+            routing="reference",
+            signing_secret="merchant-secret",
         )
         account_b = Account.objects.create(name="B", slug="account-ingress-b")
-        project_b = Project.objects.create(
-            account=account_b, name="B", slug="b"
-        )
+        project_b = Project.objects.create(account=account_b, name="B", slug="b")
         destination_b = Endpoint.objects.create(
             project=project_b, name="Private", url="https://elsewhere.test/hook"
         )
-        response = self.client.post(reverse("console-binding-create"), {
-            "project_id": str(self.project.id), "source_id": str(source.id),
-            "endpoint_id": str(destination_b.id), "reference": "order-1",
-        })
+        response = self.client.post(
+            reverse("console-binding-create"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "endpoint_id": str(destination_b.id),
+                "reference": "order-1",
+            },
+        )
         self.assertEqual(response.status_code, 404)
         self.assertFalse(ReferenceBinding.objects.exists())
 
     def test_invalid_destination_id_fails_safely(self):
-        reply = self.client.post(reverse("console-source-create"), {
-            "project_id": str(self.project.id), "name": "Example",
-            "provider": "custom", "routing": "rules",
-            "default_destination": "not-a-uuid",
-        })
+        reply = self.client.post(
+            reverse("console-source-create"),
+            {
+                "project_id": str(self.project.id),
+                "name": "Example",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": "not-a-uuid",
+            },
+        )
         self.assertEqual(reply.status_code, 404)
         self.assertFalse(IncomingSource.objects.exists())
 
@@ -239,15 +300,19 @@ class DashboardIngressTests(TestCase):
             routing="reference",
             signing_secret="source-secret",
         )
-        response = self.client.post(reverse("console-reg-key-create"), {
-            "project_id": str(self.project.id),
-            "source_id": str(source.id),
-            "endpoint_id": str(self.destination.id),
-            "name": "Voting application",
-        })
+        response = self.client.post(
+            reverse("console-reg-key-create"),
+            {
+                "project_id": str(self.project.id),
+                "source_id": str(source.id),
+                "endpoint_id": str(self.destination.id),
+                "name": "Voting application",
+            },
+        )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Destination registration key")
         from apps.ingress.models import ReferenceRegistrationKey
+
         key = ReferenceRegistrationKey.objects.get()
         self.assertContains(response, key.prefix)
         follow_up = self.client.get(reverse("console"))
@@ -262,27 +327,35 @@ class DashboardIngressTests(TestCase):
         self.assertIsNotNone(match)
         self.assertNotContains(follow_up, match.group(0))
 
-        revoked = self.client.post(reverse("console-reg-key-revoke"), {
-            "project_id": str(self.project.id),
-            "key_id": str(key.id),
-        })
+        revoked = self.client.post(
+            reverse("console-reg-key-revoke"),
+            {
+                "project_id": str(self.project.id),
+                "key_id": str(key.id),
+            },
+        )
         self.assertEqual(revoked.status_code, 302)
         key.refresh_from_db()
         self.assertFalse(key.is_active)
 
     def test_configure_existing_destination_without_learning_a_new_api(self):
-        response = self.client.post(reverse("console-destination-delivery"), {
-            "project_id": str(self.project.id),
-            "endpoint_id": str(self.destination.id),
-            "payload_format": "mapped",
-            "field_map": '{"subscription.ref":"payload.data.reference"}',
-            "auth_mode": "bearer",
-            "credential": "super-private-receiver-token",
-        })
+        response = self.client.post(
+            reverse("console-destination-delivery"),
+            {
+                "project_id": str(self.project.id),
+                "endpoint_id": str(self.destination.id),
+                "payload_format": "mapped",
+                "field_map": '{"subscription.ref":"payload.data.reference"}',
+                "auth_mode": "bearer",
+                "credential": "super-private-receiver-token",
+            },
+        )
         self.assertEqual(response.status_code, 302)
         contract = EndpointDeliveryContract.objects.get(endpoint=self.destination)
         self.assertEqual(contract.payload_format, "mapped")
-        self.assertEqual(contract.field_map["subscription.ref"], "payload.data.reference")
+        self.assertEqual(
+            contract.field_map["subscription.ref"], "payload.data.reference"
+        )
         self.assertEqual(contract.get_credential(), "super-private-receiver-token")
         dashboard = self.client.get(reverse("console"))
         self.assertContains(dashboard, "Custom JSON field mapping")
@@ -297,27 +370,37 @@ class DashboardIngressTests(TestCase):
         endpoint = Endpoint.objects.create(
             project=project, name="Other", url="https://other.example/hooks"
         )
-        unrelated = self.client.post(reverse("console-destination-delivery"), {
-            "project_id": str(self.project.id), "endpoint_id": str(endpoint.id),
-            "payload_format": "raw",
-        })
+        unrelated = self.client.post(
+            reverse("console-destination-delivery"),
+            {
+                "project_id": str(self.project.id),
+                "endpoint_id": str(endpoint.id),
+                "payload_format": "raw",
+            },
+        )
         self.assertEqual(unrelated.status_code, 404)
         self.assertFalse(EndpointDeliveryContract.objects.exists())
 
-        invalid = self.client.post(reverse("console-destination-delivery"), {
-            "project_id": str(self.project.id),
-            "endpoint_id": str(self.destination.id),
-            "payload_format": "mapped",
-            "field_map": '{"__proto__.value":"payload.data.reference"}',
-        })
+        invalid = self.client.post(
+            reverse("console-destination-delivery"),
+            {
+                "project_id": str(self.project.id),
+                "endpoint_id": str(self.destination.id),
+                "payload_format": "mapped",
+                "field_map": '{"__proto__.value":"payload.data.reference"}',
+            },
+        )
         self.assertEqual(invalid.status_code, 200)
         self.assertContains(invalid, "unsupported components")
         self.assertFalse(EndpointDeliveryContract.objects.exists())
 
     def test_dashboard_never_displays_the_provider_secret(self):
         IncomingSource.objects.create(
-            project=self.project, name="Merchant", provider="paystack",
-            routing="reference", signing_secret="high-value-production-key",
+            project=self.project,
+            name="Merchant",
+            provider="paystack",
+            routing="reference",
+            signing_secret="high-value-production-key",
         )
         response = self.client.get(reverse("console"))
         self.assertEqual(response.status_code, 200)

@@ -19,7 +19,11 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
             return None
 
         scheme, separator, raw_token = header.partition(" ")
-        if not separator or scheme.lower() != self.keyword.lower() or not raw_token.strip():
+        if (
+            not separator
+            or scheme.lower() != self.keyword.lower()
+            or not raw_token.strip()
+        ):
             raise AuthenticationFailed("Invalid Authorization header.")
 
         raw_token = raw_token.strip()
@@ -35,7 +39,8 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
         if not token.is_usable() or not token.matches(raw_token):
             raise AuthenticationFailed("Invalid or expired control-plane token.")
         if AccountMembership.objects.filter(
-            user=token.user, is_active=True,
+            user=token.user,
+            is_active=True,
             role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
         ).exists() and (
             token.mfa_verified_at is None
@@ -43,10 +48,14 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
                 user=token.user, confirmed_at__isnull=False
             ).exists()
         ):
-            raise AuthenticationFailed("Privileged API access requires an MFA-verified token.")
+            raise AuthenticationFailed(
+                "Privileged API access requires an MFA-verified token."
+            )
 
         now = timezone.now()
-        if token.last_used_at is None or token.last_used_at < now - timedelta(minutes=5):
+        if token.last_used_at is None or token.last_used_at < now - timedelta(
+            minutes=5
+        ):
             ControlToken.objects.filter(pk=token.pk).update(last_used_at=now)
             token.last_used_at = now
 
@@ -83,7 +92,9 @@ class RapidAPIAuthentication(BaseAuthentication):
 
         received_secret = request.headers.get("X-RapidAPI-Proxy-Secret", "")
         expected_secret = settings.RAPIDAPI_PROXY_SECRET
-        if not received_secret or not secrets.compare_digest(received_secret, expected_secret):
+        if not received_secret or not secrets.compare_digest(
+            received_secret, expected_secret
+        ):
             raise AuthenticationFailed("Invalid RapidAPI proxy secret.")
 
         external_user = request.headers.get("X-RapidAPI-User", "").strip()

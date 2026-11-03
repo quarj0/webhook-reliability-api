@@ -53,9 +53,14 @@ class UniversalIngressAPITests(APITestCase):
             project=self.outside, name="External", url="https://example.org/webhook"
         )
 
-    def make_source(self, provider="custom", routing="rules", secret="test-source-secret"):
+    def make_source(
+        self, provider="custom", routing="rules", secret="test-source-secret"
+    ):
         return IncomingSource.objects.create(
-            project=self.project, name=provider, provider=provider, routing=routing,
+            project=self.project,
+            name=provider,
+            provider=provider,
+            routing=routing,
             signing_secret=secret,
         )
 
@@ -67,23 +72,34 @@ class UniversalIngressAPITests(APITestCase):
             ).hexdigest()
         elif source.provider == "github":
             key = "HTTP_X_HUB_SIGNATURE_256"
-            val = "sha256=" + hmac.new(
-                source.get_signing_secret().encode(), raw, hashlib.sha256
-            ).hexdigest()
+            val = (
+                "sha256="
+                + hmac.new(
+                    source.get_signing_secret().encode(), raw, hashlib.sha256
+                ).hexdigest()
+            )
         elif source.provider == "stripe":
             key = "HTTP_STRIPE_SIGNATURE"
             timestamp = int(time.time())
-            val = f"t={timestamp},v1=" + hmac.new(
-                source.get_signing_secret().encode(), f"{timestamp}.".encode() + raw,
-                hashlib.sha256,
-            ).hexdigest()
+            val = (
+                f"t={timestamp},v1="
+                + hmac.new(
+                    source.get_signing_secret().encode(),
+                    f"{timestamp}.".encode() + raw,
+                    hashlib.sha256,
+                ).hexdigest()
+            )
         else:
             key = "HTTP_X_WEBHOOK_SIGNATURE"
             timestamp = str(int(time.time()))
-            val = "sha256=" + hmac.new(
-                source.get_signing_secret().encode(), timestamp.encode() + b"." + raw,
-                hashlib.sha256,
-            ).hexdigest()
+            val = (
+                "sha256="
+                + hmac.new(
+                    source.get_signing_secret().encode(),
+                    timestamp.encode() + b"." + raw,
+                    hashlib.sha256,
+                ).hexdigest()
+            )
             extra["HTTP_X_WEBHOOK_TIMESTAMP"] = timestamp
         return {key: val, **extra}
 
@@ -91,14 +107,17 @@ class UniversalIngressAPITests(APITestCase):
         raw = json.dumps(payload, separators=(",", ":")).encode()
         return self.client.post(
             f"/ingest/v1/{source.id}/",
-            raw, content_type="application/json", **self.sign(source, raw, **headers)
+            raw,
+            content_type="application/json",
+            **self.sign(source, raw, **headers),
         )
 
     def test_project_key_can_register_source_but_never_reveal_secrets_on_read(self):
         created = self.client.post(
             "/api/v1/sources/",
             {"name": "Custom", "provider": "custom", "routing": "rules"},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(created.status_code, 201, created.data)
         self.assertTrue(created.data["signing_secret"])
@@ -111,7 +130,9 @@ class UniversalIngressAPITests(APITestCase):
         listed = self.client.get("/api/v1/sources/", **self.auth)
         self.assertNotIn("signing_secret", listed.data["results"][0])
         self.assertEqual(
-            self.client.get(f"/api/v1/sources/{source_id}/", **self.other_auth).status_code,
+            self.client.get(
+                f"/api/v1/sources/{source_id}/", **self.other_auth
+            ).status_code,
             404,
         )
         self.assertEqual(self.client.get("/api/v1/sources/").status_code, 401)
@@ -120,26 +141,32 @@ class UniversalIngressAPITests(APITestCase):
         missing = self.client.post(
             "/api/v1/sources/",
             {"name": "Paystack", "provider": "paystack"},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(missing.status_code, 400)
         added = self.client.post(
             "/api/v1/sources/",
             {
-                "name": "Paystack", "provider": "paystack",
+                "name": "Paystack",
+                "provider": "paystack",
                 "signing_secret": "private-merchant-key",
                 "routing": "reference",
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(added.status_code, 201)
         self.assertNotIn("signing_secret", added.data)
 
-    def test_stripe_source_without_secret_starts_disabled_even_if_requested_active(self):
+    def test_stripe_source_without_secret_starts_disabled_even_if_requested_active(
+        self,
+    ):
         response = self.client.post(
             "/api/v1/sources/",
             {"name": "Stripe webhook", "provider": "stripe", "is_active": True},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 201)
         self.assertFalse(response.data["is_active"])
@@ -154,13 +181,15 @@ class UniversalIngressAPITests(APITestCase):
         configured = self.client.post(
             f"/api/v1/sources/{source.id}/rotate-secret/",
             {"signing_secret": "whsec_example"},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(configured.status_code, 200)
         enabled = self.client.patch(
             f"/api/v1/sources/{source.id}/",
             {"is_active": True},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(enabled.status_code, 200)
         source.refresh_from_db()
@@ -175,7 +204,8 @@ class UniversalIngressAPITests(APITestCase):
                 "provider": "stripe",
                 "signing_secret": "sk_test_example",
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(wrong.status_code, 400)
         self.assertIn("signing_secret", wrong.data)
@@ -185,7 +215,8 @@ class UniversalIngressAPITests(APITestCase):
         route = self.client.post(
             "/api/v1/routes/",
             {"source": str(source.id), "endpoint": str(self.other_endpoint.id)},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(route.status_code, 400)
         self.assertEqual(EventRoute.objects.count(), 0)
@@ -197,7 +228,8 @@ class UniversalIngressAPITests(APITestCase):
                 "endpoint": str(self.other_endpoint.id),
                 "reference": "order-1",
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(binding.status_code, 400)
         self.assertEqual(ReferenceBinding.objects.count(), 0)
@@ -208,7 +240,9 @@ class UniversalIngressAPITests(APITestCase):
         self.project.save(update_fields=["monthly_event_quota"])
         source = self.make_source()
         for endpoint in (self.endpoint, self.second_endpoint):
-            EventRoute.objects.create(source=source, endpoint=endpoint, event_pattern="booking.*")
+            EventRoute.objects.create(
+                source=source, endpoint=endpoint, event_pattern="booking.*"
+            )
         payload = {"id": "evt-1", "type": "booking.confirmed", "data": {"room": "B-5"}}
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -224,7 +258,9 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(Event.objects.count(), 2)
         self.assertEqual(IncomingMessage.objects.count(), 1)
         self.assertEqual(IncomingDelivery.objects.count(), 2)
-        self.assertEqual(UsageMonthly.objects.get(project=self.project).events_ingested, 1)
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project).events_ingested, 1
+        )
         self.assertEqual(delay.call_count, 2)
         self.assertEqual(
             len(set(Event.objects.values_list("idempotency_key", flat=True))), 1
@@ -272,20 +308,33 @@ class UniversalIngressAPITests(APITestCase):
     def test_json_field_filter_and_wildcard_only_route_expected_receiver(self):
         source = self.make_source()
         EventRoute.objects.create(
-            source=source, endpoint=self.endpoint, event_pattern="verification.*",
-            match_path="data.result", match_value="approved",
+            source=source,
+            endpoint=self.endpoint,
+            event_pattern="verification.*",
+            match_path="data.result",
+            match_value="approved",
         )
         EventRoute.objects.create(
-            source=source, endpoint=self.second_endpoint, event_pattern="booking.*",
+            source=source,
+            endpoint=self.second_endpoint,
+            event_pattern="booking.*",
         )
-        accepted = self.ingest(source, {
-            "id": "approve-1", "type": "verification.completed",
-            "data": {"result": "approved"},
-        })
-        ignored = self.ingest(source, {
-            "id": "decline-1", "type": "verification.completed",
-            "data": {"result": "declined"},
-        })
+        accepted = self.ingest(
+            source,
+            {
+                "id": "approve-1",
+                "type": "verification.completed",
+                "data": {"result": "approved"},
+            },
+        )
+        ignored = self.ingest(
+            source,
+            {
+                "id": "decline-1",
+                "type": "verification.completed",
+                "data": {"result": "declined"},
+            },
+        )
         self.assertEqual(accepted.data["routed"], 1)
         self.assertEqual(ignored.data["routed"], 0)
         self.assertEqual(Event.objects.count(), 1)
@@ -299,15 +348,21 @@ class UniversalIngressAPITests(APITestCase):
         paystack_payload = {
             "event": "charge.success",
             "data": {
-                "reference": "VE-101", "metadata": {"app_id": "lodvex"},
+                "reference": "VE-101",
+                "metadata": {"app_id": "lodvex"},
             },
         }
         received = self.ingest(source, paystack_payload)
-        unknown = self.ingest(source, {
-            "event": "charge.success", "data": {
-                "reference": "UNKNOWN", "metadata": {"app_id": "voteeasy"},
-            }
-        })
+        unknown = self.ingest(
+            source,
+            {
+                "event": "charge.success",
+                "data": {
+                    "reference": "UNKNOWN",
+                    "metadata": {"app_id": "voteeasy"},
+                },
+            },
+        )
         self.assertEqual(received.status_code, 200, received.data)
         self.assertEqual(received.data["routed"], 1)
         self.assertEqual(unknown.data["routed"], 0)
@@ -321,25 +376,37 @@ class UniversalIngressAPITests(APITestCase):
         ReferenceBinding.objects.create(
             source=source, endpoint=self.second_endpoint, reference="BOOK-2001"
         )
-        delivered = self.ingest(source, {
-            "type": "booking.paid", "context": {"transaction_id": "BOOK-2001"},
-        })
+        delivered = self.ingest(
+            source,
+            {
+                "type": "booking.paid",
+                "context": {"transaction_id": "BOOK-2001"},
+            },
+        )
         self.assertEqual(delivered.status_code, 200, delivered.data)
         self.assertEqual(delivered.data["routed"], 1)
         self.assertEqual(Event.objects.get().endpoint_id, self.second_endpoint.id)
-        unknown = self.ingest(source, {
-            "type": "booking.paid", "context": {"transaction_id": "UNKNOWN"},
-            "data": {"reference": "BOOK-2001"},
-        })
+        unknown = self.ingest(
+            source,
+            {
+                "type": "booking.paid",
+                "context": {"transaction_id": "UNKNOWN"},
+                "data": {"reference": "BOOK-2001"},
+            },
+        )
         self.assertEqual(unknown.data["routed"], 0)
 
     def test_bad_reference_field_selector_rejected(self):
         created = self.client.post(
             "/api/v1/sources/",
             {
-                "name": "Custom", "provider": "custom", "routing": "reference",
+                "name": "Custom",
+                "provider": "custom",
+                "routing": "reference",
                 "reference_path": "__class__.unsafe[0]",
-            }, format="json", **self.auth,
+            },
+            format="json",
+            **self.auth,
         )
         self.assertEqual(created.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 0)
@@ -353,15 +420,14 @@ class UniversalIngressAPITests(APITestCase):
                 "endpoint": str(self.endpoint.id),
                 "name": "Voting app",
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(created.status_code, 201, created.data)
         token = created.data["token"]
         self.assertTrue(token.startswith("whrr_"))
         self.assertNotIn(token, ReferenceRegistrationKey.objects.get().masked_key)
-        listed = self.client.get(
-            "/api/v1/reference-registration-keys/", **self.auth
-        )
+        listed = self.client.get("/api/v1/reference-registration-keys/", **self.auth)
         self.assertNotIn(token, str(listed.data))
         own_only = self.client.get(
             "/api/v1/reference-registration-keys/", **self.other_auth
@@ -371,7 +437,9 @@ class UniversalIngressAPITests(APITestCase):
         limited = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
         registered = self.client.post(
             "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"}, format="json", **limited,
+            {"reference": "PAYMENT-A-101"},
+            format="json",
+            **limited,
         )
         self.assertEqual(registered.status_code, 201, registered.data)
         self.assertEqual(
@@ -380,7 +448,9 @@ class UniversalIngressAPITests(APITestCase):
         )
         retry = self.client.post(
             "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"}, format="json", **limited,
+            {"reference": "PAYMENT-A-101"},
+            format="json",
+            **limited,
         )
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(retry.data["id"], registered.data["id"])
@@ -388,21 +458,26 @@ class UniversalIngressAPITests(APITestCase):
         rejected = self.client.post(
             "/api/v1/routes/",
             {"source": str(source.id), "endpoint": str(self.endpoint.id)},
-            format="json", **limited,
+            format="json",
+            **limited,
         )
         self.assertEqual(rejected.status_code, 401)
 
         other_key = self.client.post(
             "/api/v1/reference-registration-keys/",
             {
-                "source": str(source.id), "endpoint": str(self.second_endpoint.id),
+                "source": str(source.id),
+                "endpoint": str(self.second_endpoint.id),
                 "name": "Marketplace app",
-            }, format="json", **self.auth,
+            },
+            format="json",
+            **self.auth,
         )
         self.assertEqual(other_key.status_code, 201)
         conflict = self.client.post(
             "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-101"}, format="json",
+            {"reference": "PAYMENT-A-101"},
+            format="json",
             HTTP_AUTHORIZATION=f"Bearer {other_key.data['token']}",
         )
         self.assertEqual(conflict.status_code, 409)
@@ -410,28 +485,36 @@ class UniversalIngressAPITests(APITestCase):
 
         revoked = self.client.post(
             f"/api/v1/reference-registration-keys/{created.data['id']}/revoke/",
-            {}, format="json", **self.auth,
+            {},
+            format="json",
+            **self.auth,
         )
         self.assertEqual(revoked.status_code, 200)
         denied = self.client.post(
             "/ingest/v1/register-reference/",
-            {"reference": "PAYMENT-A-102"}, format="json", **limited,
+            {"reference": "PAYMENT-A-102"},
+            format="json",
+            **limited,
         )
         self.assertEqual(denied.status_code, 401)
-        self.assertFalse(ReferenceBinding.objects.filter(reference="PAYMENT-A-102").exists())
+        self.assertFalse(
+            ReferenceBinding.objects.filter(reference="PAYMENT-A-102").exists()
+        )
 
     def test_registration_keys_respect_tenant_and_expiry(self):
         source = self.make_source(routing="reference")
         other_denied = self.client.post(
             "/api/v1/reference-registration-keys/",
             {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "X"},
-            format="json", **self.other_auth,
+            format="json",
+            **self.other_auth,
         )
         self.assertEqual(other_denied.status_code, 404)
         created = self.client.post(
             "/api/v1/reference-registration-keys/",
             {"source": str(source.id), "endpoint": str(self.endpoint.id), "name": "A"},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(created.status_code, 201)
         registration = ReferenceRegistrationKey.objects.get()
@@ -439,7 +522,8 @@ class UniversalIngressAPITests(APITestCase):
         registration.save(update_fields=["expires_at"])
         response = self.client.post(
             "/ingest/v1/register-reference/",
-            {"reference": "EXPIRED-1"}, format="json",
+            {"reference": "EXPIRED-1"},
+            format="json",
             HTTP_AUTHORIZATION=f"Bearer {created.data['token']}",
         )
         self.assertEqual(response.status_code, 401)
@@ -449,15 +533,21 @@ class UniversalIngressAPITests(APITestCase):
         source.reference_path = "data.subscription_code"
         source.save(update_fields=["reference_path"])
         ReferenceBinding.objects.create(
-            source=source, endpoint=self.second_endpoint,
+            source=source,
+            endpoint=self.second_endpoint,
             reference="SUB-MARKETPLACE-77",
         )
-        for index, kind in enumerate(("subscription.renewed", "subscription.cancelled")):
-            response = self.ingest(source, {
-                "id": f"evt-sub-{index}",
-                "type": kind,
-                "data": {"subscription_code": "SUB-MARKETPLACE-77"},
-            })
+        for index, kind in enumerate(
+            ("subscription.renewed", "subscription.cancelled")
+        ):
+            response = self.ingest(
+                source,
+                {
+                    "id": f"evt-sub-{index}",
+                    "type": kind,
+                    "data": {"subscription_code": "SUB-MARKETPLACE-77"},
+                },
+            )
             self.assertEqual(response.status_code, 200, response.data)
             self.assertEqual(response.data["routed"], 1)
         self.assertEqual(
@@ -471,7 +561,8 @@ class UniversalIngressAPITests(APITestCase):
             source=source, endpoint=self.endpoint, event_pattern="github.event"
         )
         reply = self.ingest(
-            source, {"ref": "refs/heads/main"},
+            source,
+            {"ref": "refs/heads/main"},
             HTTP_X_GITHUB_EVENT="push",
             HTTP_X_GITHUB_DELIVERY=str(uuid.uuid4()),
         )
@@ -484,10 +575,14 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"id":"evt_1","type":"charge.succeeded"}'
         stamp = 1000000 - 3600
         signature = hmac.new(
-            source.get_signing_secret().encode(), f"{stamp}.".encode() + raw, hashlib.sha256
+            source.get_signing_secret().encode(),
+            f"{stamp}.".encode() + raw,
+            hashlib.sha256,
         ).hexdigest()
         reply = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_STRIPE_SIGNATURE=f"t={stamp},v1={signature}",
         )
         self.assertEqual(reply.status_code, 401)
@@ -497,9 +592,13 @@ class UniversalIngressAPITests(APITestCase):
         for invalid in ["booking.[abc]", "payment.*.created"]:
             response = self.client.post(
                 "/api/v1/routes/",
-                {"source": str(source.id), "endpoint": str(self.endpoint.id),
-                 "event_pattern": invalid},
-                format="json", **self.auth,
+                {
+                    "source": str(source.id),
+                    "endpoint": str(self.endpoint.id),
+                    "event_pattern": invalid,
+                },
+                format="json",
+                **self.auth,
             )
             self.assertEqual(response.status_code, 400)
         self.assertEqual(EventRoute.objects.count(), 0)
@@ -507,7 +606,8 @@ class UniversalIngressAPITests(APITestCase):
     def test_reference_is_unique_per_source(self):
         source = self.make_source(routing="reference")
         values = {
-            "source": str(source.id), "endpoint": str(self.endpoint.id),
+            "source": str(source.id),
+            "endpoint": str(self.endpoint.id),
             "reference": "ORDER-123",
         }
         first = self.client.post(
@@ -523,7 +623,8 @@ class UniversalIngressAPITests(APITestCase):
         conflicting = self.client.post(
             "/api/v1/reference-bindings/",
             {**values, "endpoint": str(self.second_endpoint.id)},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(conflicting.status_code, 409)
         self.assertEqual(ReferenceBinding.objects.count(), 1)
@@ -533,7 +634,9 @@ class UniversalIngressAPITests(APITestCase):
         self.ingest(source, {"type": "test.event", "id": "evt-1"})
         first = IncomingMessage.objects.get()
         own = self.client.get(f"/api/v1/inbound-events/{first.id}/", **self.auth)
-        outside = self.client.get(f"/api/v1/inbound-events/{first.id}/", **self.other_auth)
+        outside = self.client.get(
+            f"/api/v1/inbound-events/{first.id}/", **self.other_auth
+        )
         self.assertEqual(own.status_code, 200)
         self.assertEqual(outside.status_code, 404)
         self.assertNotIn("payload", own.data)
@@ -541,7 +644,8 @@ class UniversalIngressAPITests(APITestCase):
     def test_redispatch_after_registering_reference_does_not_duplicate(self):
         source = self.make_source(provider="paystack", routing="reference")
         paystack_payload = {
-            "event": "charge.success", "data": {"reference": "VE-NEW-99"}
+            "event": "charge.success",
+            "data": {"reference": "VE-NEW-99"},
         }
         before = self.ingest(source, paystack_payload)
         self.assertEqual(before.status_code, 200)
@@ -554,7 +658,8 @@ class UniversalIngressAPITests(APITestCase):
                 "endpoint": str(self.endpoint.id),
                 "reference": "VE-NEW-99",
             },
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(bound.status_code, 201, bound.data)
         url = f"/api/v1/inbound-events/{before.data['id']}/redispatch/"
@@ -599,7 +704,6 @@ class UniversalIngressAPITests(APITestCase):
         self.assertTrue(repeated.data["duplicate"])
         self.assertEqual(Event.objects.count(), 0)
 
-
     def test_signing_secret_is_encrypted_and_bound_to_source_id(self):
         source = self.make_source(secret="provider-secret-only-in-runtime")
         self.assertTrue(source.signing_secret.startswith("enc:v1:"))
@@ -607,6 +711,7 @@ class UniversalIngressAPITests(APITestCase):
         self.assertEqual(source.get_signing_secret(), "provider-secret-only-in-runtime")
         other = self.make_source(secret="another-provider-secret")
         from apps.ingress.secrets import decrypt_secret
+
         with self.assertRaises(ValueError):
             decrypt_secret(source.signing_secret, other.id)
 
@@ -617,16 +722,22 @@ class UniversalIngressAPITests(APITestCase):
             source.get_signing_secret().encode(), raw, hashlib.sha256
         ).hexdigest()
         absent = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
         )
         self.assertEqual(absent.status_code, 401)
         ts = str(int(time.time()) - 3600)
         sig = hmac.new(
-            source.get_signing_secret().encode(), ts.encode() + b"." + raw, hashlib.sha256
+            source.get_signing_secret().encode(),
+            ts.encode() + b"." + raw,
+            hashlib.sha256,
         ).hexdigest()
         stale = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_X_WEBHOOK_TIMESTAMP=ts,
             HTTP_X_WEBHOOK_SIGNATURE=f"sha256={sig}",
         )
@@ -640,8 +751,11 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"action":"opened","repository":{"id":123}}'
         signed = self.sign(source, raw)
         reply = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
-            HTTP_X_GITHUB_EVENT="push", **signed,
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
+            HTTP_X_GITHUB_EVENT="push",
+            **signed,
         )
         self.assertEqual(reply.status_code, 200)
         self.assertEqual(reply.data["event_type"], "github.event")
@@ -678,7 +792,9 @@ class UniversalIngressAPITests(APITestCase):
 
         retried = self.client.post(
             f"/api/v1/inbound-events/{message.id}/redispatch/",
-            {}, format="json", **self.auth
+            {},
+            format="json",
+            **self.auth,
         )
         self.assertEqual(retried.status_code, 200)
         self.assertTrue(retried.data["duplicate"])
@@ -742,7 +858,8 @@ class UniversalIngressAPITests(APITestCase):
         response = self.client.post(
             f"/api/v1/sources/{source.id}/rotate-secret/",
             {"signing_secret": "weak"},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("signing_secret", response.data)
@@ -753,7 +870,9 @@ class UniversalIngressAPITests(APITestCase):
         source = self.make_source()
         previous = source.get_signing_secret()
         reply = self.client.post(
-            f"/api/v1/sources/{source.id}/rotate-secret/", {}, format="json",
+            f"/api/v1/sources/{source.id}/rotate-secret/",
+            {},
+            format="json",
             **self.auth,
         )
         self.assertEqual(reply.status_code, 200)
@@ -765,7 +884,9 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"id":"old","type":"example"}'
         signature = hmac.new(previous.encode(), raw, hashlib.sha256).hexdigest()
         stale = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_X_WEBHOOK_SIGNATURE=f"sha256={signature}",
         )
         self.assertEqual(stale.status_code, 401)
@@ -775,7 +896,8 @@ class UniversalIngressAPITests(APITestCase):
         created = self.client.post(
             "/api/v1/routes/",
             {"source": str(source.id), "endpoint": str(self.endpoint.id)},
-            format="json", **self.auth,
+            format="json",
+            **self.auth,
         )
         self.assertEqual(created.status_code, 201, created.data)
         self.assertEqual(created.data["event_pattern"], "*")
@@ -785,12 +907,18 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"type":"no.id"}'
         signed = self.sign(source, raw)
         first = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
-            HTTP_X_WEBHOOK_ID="header-1", **signed,
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
+            HTTP_X_WEBHOOK_ID="header-1",
+            **signed,
         )
         replay = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
-            HTTP_X_WEBHOOK_ID="header-2", **signed,
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
+            HTTP_X_WEBHOOK_ID="header-2",
+            **signed,
         )
         self.assertEqual(first.status_code, 200)
         self.assertEqual(replay.status_code, 200)
@@ -802,13 +930,17 @@ class UniversalIngressAPITests(APITestCase):
         raw = b'{"ref":"refs/heads/main"}'
         signed = self.sign(source, raw)
         a = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_X_GITHUB_EVENT="push",
             HTTP_X_GITHUB_DELIVERY="one",
             **signed,
         )
         b = self.client.post(
-            f"/ingest/v1/{source.id}/", raw, content_type="application/json",
+            f"/ingest/v1/{source.id}/",
+            raw,
+            content_type="application/json",
             HTTP_X_GITHUB_EVENT="push",
             HTTP_X_GITHUB_DELIVERY="two",
             **signed,
@@ -834,12 +966,12 @@ class UniversalIngressAPITests(APITestCase):
 @override_settings(WEBHOOK_INGRESS_ENABLED=False)
 class DisabledInboundGatewayTests(APITestCase):
     def test_disabled_gateway_returns_not_found(self):
-        self.assertEqual(
-            self.client.get("/api/v1/sources/").status_code, 404
-        )
+        self.assertEqual(self.client.get("/api/v1/sources/").status_code, 404)
         self.assertEqual(
             self.client.post(
                 "/ingest/v1/00000000-0000-0000-0000-000000000001/",
-                b"{}", content_type="application/json"
-            ).status_code, 404
+                b"{}",
+                content_type="application/json",
+            ).status_code,
+            404,
         )

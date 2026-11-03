@@ -36,7 +36,9 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
-        queryset = Event.objects.select_related("endpoint").filter(endpoint__project=project)
+        queryset = Event.objects.select_related("endpoint").filter(
+            endpoint__project=project
+        )
         state = request.query_params.get("status", "")
         if state:
             if state not in Event.Status.values:
@@ -52,11 +54,15 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
             try:
                 endpoint_id = uuid.UUID(endpoint)
             except (ValueError, AttributeError) as exc:
-                raise ValidationError({"endpoint": "Invalid destination UUID."}) from exc
+                raise ValidationError(
+                    {"endpoint": "Invalid destination UUID."}
+                ) from exc
             queryset = queryset.filter(endpoint_id=endpoint_id)
         paginator = EventPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(EventListSerializer(page, many=True).data)
+        return paginator.get_paginated_response(
+            EventListSerializer(page, many=True).data
+        )
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):
@@ -77,21 +83,29 @@ class ProjectEventReplayView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         source = get_object_or_404(
-            Event.objects.select_related("endpoint"), pk=event_id, endpoint__project=project
+            Event.objects.select_related("endpoint"),
+            pk=event_id,
+            endpoint__project=project,
         )
         if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return Response(
-                {"detail": "Only delivered or failed events can be replayed.",
-                 "code": "EVENT_NOT_REPLAYABLE"},
+                {
+                    "detail": "Only delivered or failed events can be replayed.",
+                    "code": "EVENT_NOT_REPLAYABLE",
+                },
                 status=status.HTTP_409_CONFLICT,
             )
         with transaction.atomic():
             consume_event_quota(project)
             replay = Event.objects.create(
-                endpoint=source.endpoint, replayed_from=source,
-                event_type=source.event_type, payload=source.payload,
+                endpoint=source.endpoint,
+                replayed_from=source,
+                event_type=source.event_type,
+                payload=source.payload,
             )
-            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)), robust=True)
+            transaction.on_commit(
+                lambda: deliver_event.delay(str(replay.id)), robust=True
+            )
         return Response(EventSerializer(replay).data, status=status.HTTP_201_CREATED)
 
 
@@ -103,10 +117,18 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
         total = events.count()
         delivered = events.filter(status=Event.Status.DELIVERED).count()
         failed = events.filter(status=Event.Status.FAILED).count()
-        pending = events.filter(status__in=[Event.Status.PENDING, Event.Status.DELIVERING]).count()
+        pending = events.filter(
+            status__in=[Event.Status.PENDING, Event.Status.DELIVERING]
+        ).count()
         return Response(
-            {"project": str(project.pk),
-             "events": {"total": total, "delivered": delivered,
-                        "failed": failed, "pending": pending,
-                        "success_rate": round(delivered / total * 100, 2) if total else 0.0}}
+            {
+                "project": str(project.pk),
+                "events": {
+                    "total": total,
+                    "delivered": delivered,
+                    "failed": failed,
+                    "pending": pending,
+                    "success_rate": round(delivered / total * 100, 2) if total else 0.0,
+                },
+            }
         )

@@ -60,7 +60,6 @@ def create_project(request):
     return redirect(f"/app/?project={created.id}")
 
 
-
 # An explicit duration allows the operator to choose without exposing an
 # unbounded server-configurable lifetime. Zero means no expiration and is an
 # intentional user selection, never the default.

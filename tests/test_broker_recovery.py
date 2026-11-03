@@ -21,7 +21,10 @@ class BrokerRecoveryTests(APITestCase):
             url="https://example.com/webhooks",
         )
 
-    @patch("apps.webhooks.views.deliver_event.delay", side_effect=RuntimeError("broker down"))
+    @patch(
+        "apps.webhooks.views.deliver_event.delay",
+        side_effect=RuntimeError("broker down"),
+    )
     def test_event_remains_accepted_when_initial_publish_fails(self, delay):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(

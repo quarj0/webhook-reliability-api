@@ -2,6 +2,7 @@
 
 Run python manage.py makemigrations && python manage.py migrate after copying it.
 """
+
 from django.db import models
 
 
