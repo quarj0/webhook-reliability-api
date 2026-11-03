@@ -29,6 +29,7 @@ from apps.security.account_security_api import (
 )
 from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
+from apps.security.support_api import SupportContactView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
@@ -58,6 +59,7 @@ urlpatterns = [
     path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
+    path("support/contact/", SupportContactView.as_view(), name="control-support-contact"),
     path("security/authenticator/", AuthenticatorStatusView.as_view(),
          name="control-authenticator-status"),
     path("security/management-token/", ManagementTokenIssueView.as_view(),
