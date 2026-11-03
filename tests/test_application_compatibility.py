@@ -105,6 +105,7 @@ class OutgoingApplicationCompatibilityTests(APITestCase):
                 self.assertEqual(kwargs["proxy"], "http://egress-proxy:3128")
                 self.assertFalse(kwargs["follow_redirects"])
                 self.assertFalse(kwargs["trust_env"])
+                self.assertEqual(kwargs["headers"]["User-Agent"], "Hookstride/0.3")
                 self.assertEqual(kwargs["headers"]["X-Webhook-Event"], event_type)
                 self.assertEqual(kwargs["headers"]["X-Webhook-Id"], str(event.id))
                 envelope = json.loads(kwargs["content"])
