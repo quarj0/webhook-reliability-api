@@ -91,6 +91,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("heading", { name: "Example: task.updated" })).toBeVisible();
   await expect(page.locator(".incoming-sample pre")).toContainText("X-Webhook-Signature");
   await expect(page.locator(".incoming-sample pre")).not.toContainText("whrr_");
+  await page.getByRole("button", { name: "Add event route" }).click();
+  await expect(page.getByText("A matching route or binding exists")).toBeVisible();
 
   await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing", exact: true }).click();
