@@ -25,9 +25,18 @@ export function PublicShell({ children }: { children: ReactNode }) {
     {children}
     <footer className="site-footer"><div className="container footer-inner">
       <div><Link href="/" className="footer-brand">Hookstride<span>.</span></Link><p>Reliable delivery for the events that matter.</p></div>
-      <nav aria-label="Footer navigation"><Link href="/how-it-works">What is Hookstride?</Link>
-        <Link href="/docs">Developer docs</Link><Link href="/privacy">Privacy</Link>
-        <Link href="/terms">Terms</Link><Link href="/support">Contact</Link></nav>
+      <nav aria-label="Resources"><Link href="/how-it-works">What is Hookstride?</Link>
+        <Link href="/docs">Developer docs</Link><Link href="/support">Support</Link></nav>
+      <nav aria-label="Legal and policies">
+        <Link href="/terms">Terms</Link>
+        <Link href="/privacy">Privacy</Link>
+        <Link href="/billing-policy">Billing &amp; refunds</Link>
+        <Link href="/acceptable-use">Acceptable use</Link>
+        <Link href="/cookies">Cookies</Link>
+        <Link href="/data-processing">Data processing</Link>
+        <Link href="/subprocessors">Service providers</Link>
+        <Link href="/security-policy">Security</Link>
+      </nav>
     </div></footer>
   </div>;
 }
