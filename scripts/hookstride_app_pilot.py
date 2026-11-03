@@ -15,7 +15,7 @@ import time
 import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SCENARIOS = {
     "collaboration": ("task.updated", {"task_id": "TEST-104", "status": "done"}),
@@ -40,6 +40,14 @@ class ProbeError(Exception):
     pass
 
 
+class RejectRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ProbeError("Unexpected API redirect; refusing to forward credentials.")
+
+
+OPENER = build_opener(RejectRedirects())
+
+
 def request_json(base, path, key, *, data=None, idempotency=None):
     headers = {
         "Authorization": "Bearer " + key,
@@ -56,7 +64,7 @@ def request_json(base, path, key, *, data=None, idempotency=None):
         data=json.dumps(data).encode("utf-8") if data is not None else None,
     )
     try:
-        with urlopen(req, timeout=15) as response:
+        with OPENER.open(req, timeout=15) as response:
             return response.status, json.load(response)
     except HTTPError as exc:
         raise ProbeError(f"{path} returned HTTP {exc.code}") from exc
