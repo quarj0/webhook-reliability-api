@@ -32,10 +32,15 @@ export default async function DestinationsPage({ params }: { params: Promise<{ p
       <div><Link href={"/dashboard/projects/" + projectId} className="workspace-back">← Overview</Link>
         <p className="kicker">PROJECT DESTINATIONS</p>
         <h1>Webhook destinations</h1>
-        <p>Configure the receiving URLs for {project.name}. Each destination has its own signing secret.</p>
+        <p>Destinations are where Hookstride sends events. Add an HTTPS receiver for your app, IoT gateway, notification service, or task workflow. Each receiver has its own signing secret.</p>
       </div>
       <span className="workspace-badge">{destinations.results.length} destinations</span>
     </header>
+    <div className="workspace-note mb-5">
+      <strong>Where events come from vs. where they go:</strong> Destinations receive signed HTTP deliveries.
+      To receive provider events (such as GitHub updates, automation alerts, or sensor notifications),
+      <Link className="ml-1 underline" href={"/dashboard/projects/" + projectId + "/incoming"}>set up an incoming connection →</Link>
+    </div>
     <DestinationManager projectId={projectId} initial={destinations.results} canManage={canManage}/>
     {destinations.next && <p className="muted mt-4 text-sm">Showing the first 50 destinations. Additional pages will be available in the completed dashboard.</p>}
   </div>;
