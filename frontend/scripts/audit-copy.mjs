@@ -1,0 +1,80 @@
+#!/usr/bin/env node
+/**
+ * Text-only release copy guard. Deliberately checks actual route and component
+ * source, not generated artifacts or historical Django templates.
+ *
+ * This catches wording regressions; it is not legal approval, accessibility
+ * certification, or a substitute for browser-based editorial review.
+ */
+import { readFileSync, readdirSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const sourceRoot = resolve(root, "src");
+const failures = [];
+const routes = [];
+const targets = [];
+
+function walk(folder) {
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
+    const path = join(folder, entry.name);
+    if (entry.isDirectory()) {
+      walk(path);
+    } else if (entry.name.endsWith(".tsx")) {
+      const rel = relative(root, path);
+      if (rel.startsWith("src/app/") && /\/(page|layout)\.tsx$/.test(rel)) {
+        routes.push(rel);
+      }
+      if (rel.startsWith("src/app/") || rel.startsWith("src/components/")) {
+        targets.push({ path: rel, text: readFileSync(path, "utf8") });
+      }
+    }
+  }
+}
+walk(join(sourceRoot, "app"));
+walk(join(sourceRoot, "components"));
+
+const obsoletePhrases = [
+  /Connections are not available yet/i,
+  /our public support mailbox isn.t configured yet/i,
+  /additional pages will be available in the completed dashboard/i,
+  /inbound gateway is being developed to accept/i,
+  /Everything after <code>POST<\/code>, handled/i,
+  /lorem ipsum/i,
+  /under construction/i,
+];
+for (const target of targets) {
+  for (const phrase of obsoletePhrases) {
+    if (phrase.test(target.text)) {
+      failures.push(target.path + ": obsolete public wording " + phrase);
+    }
+  }
+}
+function expectIncludes(path, value) {
+  const text = readFileSync(join(root, path), "utf8");
+  if (!text.includes(value)) {
+    failures.push(path + ": required customer-facing statement missing: " + value);
+  }
+}
+expectIncludes("src/app/page.tsx", "asynchronous delivery");
+expectIncludes("src/app/how-it-works/page.tsx", "at least once");
+expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
+expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
+expectIncludes("src/app/dashboard/projects/[projectId]/page.tsx", "task.updated");
+expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");
+expectIncludes("src/app/dashboard/security/page.tsx", "this invalidates the previous codes");
+expectIncludes("src/app/support/page.tsx", "Do not include passwords");
+expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");
+expectIncludes("src/app/terms/page.tsx", "Terms of Service");
+
+if (routes.length < 23) failures.push("Page inventory unexpectedly shrank below 23 routes.");
+if (failures.length) {
+  console.error("Customer copy check failed:");
+  for (const issue of failures) console.error(" - " + issue);
+  process.exitCode = 1;
+} else {
+  console.log("Copy guard passed across " + routes.length + " page/layout modules and " +
+    targets.length + " total page/component files.");
+  console.log("Operator, legal, privacy, retention and live integration sign-off remain separate.");
+}
