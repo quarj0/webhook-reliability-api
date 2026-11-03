@@ -1,9 +1,12 @@
 """Protect source credentials in both workspace and project-key APIs."""
 
+import time
+
 from django.test import TestCase, override_settings
 
 from apps.controlplane.base import _issue_control_token
 from apps.controlplane.models import AccountMembership
+from apps.security.mfa import _totp, check_code, start_enrollment
 from apps.security.passwordless import verified_user
 from apps.webhooks.models import APIKey, Project
 
@@ -16,6 +19,10 @@ class CustomSourceSecretSecurityTests(TestCase):
     def setUp(self):
         self.user = verified_user(
             email="incoming-security@example.com", workspace_name="Workflow Workspace"
+        )
+        _, secret = start_enrollment(self.user)
+        check_code(
+            self.user, _totp(secret, int(time.time()) // 30), enrolling=True
         )
         account = AccountMembership.objects.get(user=self.user).account
         self.project = Project.objects.create(account=account, name="Staging", slug="staging")
