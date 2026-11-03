@@ -57,6 +57,12 @@ export function SupportContactForm({ initialTopic }: { initialTopic?: string }) 
           {topics.map(([value,label])=><option key={value} value={value}>{label}</option>)}
         </select>
       </label>
+      {topic === "account" && <p className="contact-recovery-guidance">
+        For lost authenticator access, include the email on your account and
+        the name of a destination or app you remember. These details help support
+        locate your workspace but do not replace independent identity verification.
+        Never send passwords, authenticator secrets or recovery codes.
+      </p>}
       <label>Message
         <textarea name="message" required minLength={15} maxLength={4000} rows={7}
           placeholder="Describe the issue, include a project name or event ID if helpful."/>
