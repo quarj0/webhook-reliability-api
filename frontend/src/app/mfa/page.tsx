@@ -114,7 +114,12 @@ export default function MFAPage() {
         <ul aria-label="Recovery codes" className="mfa-recovery-codes grid grid-cols-1 gap-3 rounded-lg p-5 font-mono text-sm font-semibold leading-6 tracking-wide sm:grid-cols-2">{recovery.map(key=><li className="min-w-0 break-all select-all" key={key}>{key}</li>)}</ul>
         <div className="mt-6 flex flex-wrap gap-3"><button className="btn" onClick={download}>Download recovery codes</button><button className="btn secondary" onClick={()=>{router.replace("/dashboard");router.refresh();}}>I have saved these</button></div>
       </div>}
-      <div className="mt-7 text-sm"><Link className="muted underline" href="/login">Return to sign in</Link></div>
+      <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
+        <Link className="muted underline" href="/login">Return to sign in</Link>
+        {!recovery.length && <Link className="muted underline" href="/support?topic=account#send-message">
+          Lost your authenticator and recovery codes? Get account recovery help
+        </Link>}
+      </div>
     </div>
   </main>;
 }
