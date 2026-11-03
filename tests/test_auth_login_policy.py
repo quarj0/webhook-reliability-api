@@ -5,6 +5,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from apps.controlplane.models import EmailChallenge
 from apps.security.passwordless import verified_user
@@ -173,7 +174,6 @@ class AuthenticationIntentTests(TestCase):
         from apps.controlplane.models import WorkspaceInvitation
         from apps.security.passwordless import send_invitation
         from apps.webhooks.models import Account
-        from django.utils import timezone
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
@@ -202,7 +202,6 @@ class AuthenticationIntentTests(TestCase):
         from apps.controlplane.models import WorkspaceInvitation
         from apps.security.passwordless import send_invitation
         from apps.webhooks.models import Account
-        from django.utils import timezone
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
