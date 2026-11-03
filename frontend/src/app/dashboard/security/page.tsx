@@ -39,9 +39,9 @@ export default async function AuthenticatorSecurityPage() {
     {status.enabled && <RecoveryCodeRotation />}
     <section className="workspace-card">
       <div className="workspace-card-head"><div><h2>Recovery and account access</h2>
-        <p>Recovery codes are shown once during setup and cannot be retrieved here.</p></div></div>
+        <p>Existing recovery codes cannot be retrieved after they are shown. You can generate a replacement set after MFA verification; this invalidates the previous codes.</p></div></div>
       <p>If you saved your recovery codes, keep them in a password manager or other secure location.
-        If your device and recovery codes are unavailable, contact support for identity review.
+        If both your authenticator and recovery codes are unavailable, contact support for independent identity review.
         Email sign-in by itself cannot reset MFA.</p>
       <Link className="workspace-button" href="/support?topic=account#send-message">Contact account support →</Link>
     </section>
