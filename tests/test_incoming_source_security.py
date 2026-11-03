@@ -1,5 +1,6 @@
 """Protect source credentials in both workspace and project-key APIs."""
 
+import json
 import time
 
 from django.test import TestCase, override_settings
@@ -37,8 +38,10 @@ class CustomSourceSecretSecurityTests(TestCase):
     def test_dashboard_rejects_user_supplied_custom_secret(self):
         response = self.client.post(
             self.control_url,
-            {"name": "Task sender", "provider": "custom", "routing": "rules",
-             "signing_secret": "weak"},
+            json.dumps({
+                "name": "Task sender", "provider": "custom", "routing": "rules",
+                "signing_secret": "weak",
+            }),
             content_type="application/json",
             **self.control_auth,
         )
