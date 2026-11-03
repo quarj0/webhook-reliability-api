@@ -11,6 +11,7 @@ from apps.destinations.api_views import (
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectEventDetailView,
+    ProjectEventExportView,
     ProjectEventReplayView,
     ProjectEventsView,
 )
@@ -93,6 +94,8 @@ urlpatterns = [
          DestinationRotateSecretView.as_view(), name="control-destination-rotate"),
     path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
          DestinationDeliveryContractView.as_view(), name="control-destination-delivery"),
+    path("projects/<uuid:project_id>/events/export/", ProjectEventExportView.as_view(),
+         name="control-project-event-export"),
     path("projects/<uuid:project_id>/events/", ProjectEventsView.as_view(),
          name="control-project-events"),
     path("projects/<uuid:project_id>/events/<uuid:event_id>/",
