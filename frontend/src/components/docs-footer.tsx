@@ -11,6 +11,9 @@ export function DocsFooter({ overviewHref = "#overview" }: { overviewHref?: stri
     <span>Built for dependable systems · {catalog.version}</span>
     <Link href="/privacy">Privacy</Link>
     <Link href="/terms">Terms</Link>
+    <Link href="/billing-policy">Billing</Link>
+    <Link href="/cookies">Cookies</Link>
+    <Link href="/security-policy">Security</Link>
     <Link href="/support">Support</Link>
     <a href={overviewHref}>Back to top ↑</a>
   </footer>;
