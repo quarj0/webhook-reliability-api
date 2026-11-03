@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, _issue_control_token
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
@@ -50,7 +51,8 @@ class RecoveryCodeRotationInput(serializers.Serializer):
 class RecoveryCodeRotationView(ControlPlaneAuthenticatedView):
     """Rotate recovery codes only with an MFA-verified token and a fresh factor."""
 
-    throttle_scope = "control_auth"
+    throttle_scope = "mfa_rotation"
+    throttle_classes = [ScopedRateThrottle]
 
     @extend_schema(request=RecoveryCodeRotationInput, responses={200: OpenApiTypes.OBJECT})
     def post(self, request):
