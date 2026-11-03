@@ -1,5 +1,10 @@
 name: Next.js frontend CI
 on:
+  push:
+    branches: [frontend-dev]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     paths:
       - 'frontend/**'
