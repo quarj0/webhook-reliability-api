@@ -33,12 +33,10 @@ export default defineConfig({
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(
         process.env.HOOKSTRIDE_LEGAL_NAME || "Hookstride",
       ),
-      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS: bindings.text(
-        process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS || "",
-      ),
-      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: bindings.text(
-        process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL || "",
-      ),
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS: process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS) : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL) : undefined,
     },
   }),
 });
