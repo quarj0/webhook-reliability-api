@@ -13,7 +13,9 @@ from apps.security.mfa import _totp, check_code, rotate_recovery_codes, start_en
 from apps.security.passwordless import verified_user
 
 
-@override_settings(DEBUG=True, SECRET_KEY="test-security-key-with-sufficient-length-for-rotation-tests")
+@override_settings(
+    DEBUG=True, SECRET_KEY="test-security-key-with-sufficient-length-for-rotation-tests"
+)
 class MFARecoveryRotationTests(TestCase):
     def setUp(self):
         self.user = verified_user(
