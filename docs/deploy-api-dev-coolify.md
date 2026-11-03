@@ -60,41 +60,95 @@ Optional environment variables for full integration:
 - `PAYSTACK_SECRET_KEY`: **test/sandbox** key only, never a live key.
 - `HOOKSTRIDE_SUPPORT_EMAIL`: monitored beta support mailbox if desired.
 
-Webhook ingress and RapidAPI are disabled; enable neither for initial beta
-testing. Production-style HTTPS redirects and secure cookies remain enabled.
+Webhook ingress is off until Squid's network and ACL security checks pass;
+RapidAPI stays disabled. Production-style HTTPS redirects remain enabled.
 
-## Enable incoming provider connections in development
+## Squid egress proxy and incoming provider connections
 
-The beta Compose stack defaults inbound ingress to **off**. This is why the
-Connections dashboard reports that incoming integrations are unavailable:
-Django intentionally returns 404 for disabled ingress endpoints.
+The `backend-dev` Compose stack now includes a **private Squid service**,
+`egress-proxy`. It uses Canonical's maintained Squid 6 image and the committed
+`deploy/egress/squid.conf` policy. There is **no public port, DNS name,
+separate proxy resource, or additional proxy API key**.
 
-To enable provider webhook receivers, first provision a **dedicated egress
-proxy** that blocks loopback, private-network, link-local and cloud-metadata
-destinations. The proxy must be reachable from the `api` and `worker`
-containers. Keep credentials isolated from production.
+The required environment value is supplied by the Compose stack itself:
 
-Then configure these on the **backend-dev Coolify application only**:
+```dotenv
+WEBHOOK_EGRESS_PROXY=http://egress-proxy:3128
+```
+
+Do **not** add this value to Cloudflare. Do not create a public DNS record or
+expose port 3128 on the VPS. It is an internal Docker service address.
+
+### Network boundaries
+
+- `api`: default network (for Coolify HTTPS routing) + private `backend`
+  network, so email/OAuth/payment APIs remain reachable.
+- `postgres`, `redis`, `migrate`, `beat`: private `backend` network only.
+- `worker`: private `backend` and isolated `egress` networks only; neither
+  gives it a direct Internet route.
+- `egress-proxy`: `egress` (worker connection) + `default` (public Internet).
+  It is **not** connected to the database/Redis network.
+
+The `egress` network uses `10.240.241.0/29` with worker `.2` and Squid `.3`.
+If this overlaps an existing Docker/VPS network, change the subnet, both
+service IPs and the Squid source/bind ACLs *together* before deploying.
+Coolify sometimes adjusts generated Compose networking; verify the **deployed**
+worker has only these internal networks and no unexpected external route.
+
+The Squid policy allows **CONNECT to TCP 443 only**, for the worker source IP,
+and blocks private, loopback, link-local, multicast, documentation and common
+metadata ranges (IPv4 + IPv6). It denies unauthorized clients and caching.
+Delivery requests still enforce Hookstride's URL checks and disallow redirects.
+Network restrictions and DNS rebinding behavior require live verification;
+the presence of a proxy URL alone is not proof of isolation.
+
+### Validate the running proxy before enabling ingress
+
+Deploy the latest `backend-dev` resource first with
+`WEBHOOK_INGRESS_ENABLED=0` (its default). Confirm `egress-proxy` is healthy
+and that the `api`, `worker` and `beat` services are healthy.
+
+Run these commands inside the correct backend-dev Compose project (or use
+Coolify's service terminal):
+
+```bash
+docker compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
+docker compose -f docker-compose.api-dev.yml exec -T worker \
+  python deploy/egress/smoke_check.py
+```
+
+The smoke check requires private destinations to return proxy **403**,
+requires a public HTTPS request to succeed, and verifies that direct worker
+Internet access fails. Also inspect `docker inspect` for the worker's actual
+network memberships after Coolify deployment. **Do not enable ingress when
+any of these tests fail.**
+
+### Activate incoming connections
+
+Once proxy/network checks pass and the inbound gateway security review is
+accepted, configure **these two values only** on the backend-dev Coolify app:
 
 ```dotenv
 WEBHOOK_INGRESS_ENABLED=1
-WEBHOOK_INGRESS_ENCRYPTION_KEY=<URL-safe base64 encoding of exactly 32 random bytes>
-WEBHOOK_EGRESS_PROXY=<URL of the configured, SSRF-restricting egress proxy>
+WEBHOOK_INGRESS_ENCRYPTION_KEY=<URL-safe base64 of exactly 32 random bytes>
 ```
 
-Generate a distinct encryption key privately with:
+Generate an independent key privately on your own Ubuntu machine:
 
 ```bash
 python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'
 ```
 
-**Never reuse a production encryption key, and never rotate this key without a
-plan to re-encrypt existing source secrets.** Do not set
-`WEBHOOK_INGRESS_ENABLED=1` until the other two values are configured:
-production-mode Django refuses to start without them. The defaults remain
-securely disabled until the environment is ready. Redeploy the dev Compose
-application after changing its environment. The frontend will then load the
-incoming source/route/binding APIs.
+**Do not reuse any production secret or change an existing encryption key
+without re-encrypting stored provider secrets.** A missing or invalid key causes
+Django to refuse startup when ingress is enabled.
+
+Redeploy `backend-dev` and check `/ready/`, `/status/`, project-level incoming
+sources/routes/bindings APIs, then test a signed inbound request to an
+externally reachable HTTPS receiver you control. Leave `main` untouched.
+The gateway's independent security review and adversarial staging tests
+remain prerequisites before any public production rollout (see
+`docs/SECURITY_REVIEW_INBOUND.md`).
 
 ## API-only routes
 
@@ -106,7 +160,7 @@ of rendering the old Django marketing/dashboard/templates. This backend offers:
 - `GET /status/`: database, Redis, and Celery pipeline status
 - `/control/v1/...`: account login, MFA, projects, keys, billing, team, etc.
 - `/api/v1/...`: webhook delivery API
-- `/ingest/v1/...`: ingress URLs (feature remains disabled)
+- `/ingest/v1/...`: ingress URLs (enabled only after secure gateway activation)
 - `/billing/webhooks/paystack/`: signed Paystack webhook receiver
 - `/rapidapi/v1/...`: endpoints disabled by default
 
