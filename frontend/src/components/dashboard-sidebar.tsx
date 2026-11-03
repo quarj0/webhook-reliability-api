@@ -30,10 +30,9 @@ export function DashboardSidebar({ email, workspaceName, projects = [] }: Props)
       { label: "Destinations", icon: "↗", href: projectBase + "/destinations" },
       { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
       { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
-      { label: "Integration", icon: "{ }", href: "/docs#send-events" },
       { label: "Activity", icon: "◴", href: projectBase + "/events" },
     ] : []),
-    { label: "Documentation", icon: "▤", href: "/docs" },
+    { label: "Documentation", icon: "▤", href: "/docs#send-events" },
     { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
     { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
     ...(projectBase && ["owner", "admin"].includes(role)
