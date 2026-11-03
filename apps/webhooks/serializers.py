@@ -165,9 +165,17 @@ class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
     class Meta:
         model = DeliveryAttempt
         fields = [
-            "attempt_number", "status_code", "duration_ms", "created_at",
-            "request_method", "request_url", "request_headers", "request_body",
-            "response_headers", "response_body", "error",
+            "attempt_number",
+            "status_code",
+            "duration_ms",
+            "created_at",
+            "request_method",
+            "request_url",
+            "request_headers",
+            "request_body",
+            "response_headers",
+            "response_body",
+            "error",
         ]
 
     def get_request_url(self, obj) -> str:
@@ -207,10 +215,21 @@ class SafeEventListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Event
         fields = [
-            "id", "endpoint", "destination_name", "replayed_from",
-            "event_type", "status", "attempt_count", "last_error",
-            "next_attempt_at", "created_at", "delivered_at",
-            "origin", "api_key_name", "api_key_identifier", "client_user_agent",
+            "id",
+            "endpoint",
+            "destination_name",
+            "replayed_from",
+            "event_type",
+            "status",
+            "attempt_count",
+            "last_error",
+            "next_attempt_at",
+            "created_at",
+            "delivered_at",
+            "origin",
+            "api_key_name",
+            "api_key_identifier",
+            "client_user_agent",
         ]
 
     def get_origin(self, obj) -> str:
@@ -235,7 +254,10 @@ class SafeEventDetailSerializer(SafeEventListSerializer):
     class Meta(SafeEventListSerializer.Meta):
         fields = [
             *SafeEventListSerializer.Meta.fields,
-            "payload", "endpoint_url", "attempts", "inbound",
+            "payload",
+            "endpoint_url",
+            "attempts",
+            "inbound",
         ]
 
     @extend_schema_field(OpenApiTypes.OBJECT)

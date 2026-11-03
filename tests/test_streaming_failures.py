@@ -48,7 +48,9 @@ class StreamingFailureTests(TestCase):
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
     def test_escaped_lone_surrogate_does_not_resend_successful_delivery(
-        self, stream, validate,
+        self,
+        stream,
+        validate,
     ):
         from apps.webhooks.models import DeliveryAttempt
 

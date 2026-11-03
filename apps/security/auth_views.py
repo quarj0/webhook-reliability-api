@@ -167,22 +167,25 @@ def verify_email(request):
             user = verified_user(
                 email=challenge.email,
                 workspace_name=challenge.workspace_name,
-                create_workspace=not bool(request.session.get("workspace_invite_token")),
+                create_workspace=not bool(
+                    request.session.get("workspace_invite_token")
+                ),
             )
         else:
             user = registered_user(challenge.email)
             if user is None:
                 invite_token = request.session.get("workspace_invite_token")
-                if active_invitation_for_email(
-                    token=invite_token, email=challenge.email
-                ) is None:
+                if (
+                    active_invitation_for_email(
+                        token=invite_token, email=challenge.email
+                    )
+                    is None
+                ):
                     raise ValidationError("Invalid or expired code.")
                 # The invitation is checked again at verification, then
                 # membership creation is atomic with account provisioning.
                 with transaction.atomic():
-                    user = verified_user(
-                        email=challenge.email, create_workspace=False
-                    )
+                    user = verified_user(email=challenge.email, create_workspace=False)
                     accept_invitation(token=invite_token, user=user)
                 request.session.pop("workspace_invite_token", None)
         pending_google = request.session.pop("pending_google_link", None)
