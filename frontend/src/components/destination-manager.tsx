@@ -85,11 +85,11 @@ export function DestinationManager({ projectId, initial, canManage }: {
     {canManage && <section className="workspace-card" aria-labelledby="destination-create-heading">
       <div className="workspace-card-head"><div>
         <h2 id="destination-create-heading">Add a destination</h2>
-        <p>Use a reachable HTTPS endpoint that accepts signed HTTP POST requests, not your homepage.</p>
+        <p>Use a reachable HTTPS endpoint that accepts signed HTTP POST requests from Hookstride, not your homepage.</p>
       </div><span className="workspace-badge">STEP 01</span></div>
       <form className="workspace-form-grid" onSubmit={create}>
         <label className="workspace-field"><span>Destination name</span>
-          <input maxLength={120} required value={name} onChange={e=>setName(e.target.value)} placeholder="Booking receiver"/></label>
+          <input maxLength={120} required value={name} onChange={e=>setName(e.target.value)} placeholder="Task update receiver"/></label>
         <label className="workspace-field"><span>HTTPS webhook URL</span>
           <input type="url" required value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://api.example.com/webhooks/hookstride/"/></label>
         <div className="workspace-actions workspace-full"><button className="workspace-button" type="submit" disabled={busy}>
@@ -99,7 +99,7 @@ export function DestinationManager({ projectId, initial, canManage }: {
     <section className="workspace-card" aria-labelledby="destinations-heading">
       <div className="workspace-card-head"><div>
         <h2 id="destinations-heading">Your destinations</h2>
-        <p>Each receiver has an independently managed signing secret and delivery contract.</p>
+        <p>Each receiver has its own signing secret. Verify Hookstride signatures before processing events.</p>
       </div><span className="workspace-badge">{items.length} destinations</span></div>
       {items.length ? <div className="workspace-scroll"><table className="workspace-table">
         <thead><tr><th>Destination</th><th>Receiving URL</th><th>Status</th><th>Actions</th></tr></thead>
