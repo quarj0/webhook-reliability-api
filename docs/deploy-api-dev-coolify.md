@@ -63,6 +63,39 @@ Optional environment variables for full integration:
 Webhook ingress and RapidAPI are disabled; enable neither for initial beta
 testing. Production-style HTTPS redirects and secure cookies remain enabled.
 
+## Enable incoming provider connections in development
+
+The beta Compose stack defaults inbound ingress to **off**. This is why the
+Connections dashboard reports that incoming integrations are unavailable:
+Django intentionally returns 404 for disabled ingress endpoints.
+
+To enable provider webhook receivers, first provision a **dedicated egress
+proxy** that blocks loopback, private-network, link-local and cloud-metadata
+destinations. The proxy must be reachable from the `api` and `worker`
+containers. Keep credentials isolated from production.
+
+Then configure these on the **backend-dev Coolify application only**:
+
+```dotenv
+WEBHOOK_INGRESS_ENABLED=1
+WEBHOOK_INGRESS_ENCRYPTION_KEY=<URL-safe base64 encoding of exactly 32 random bytes>
+WEBHOOK_EGRESS_PROXY=<URL of the configured, SSRF-restricting egress proxy>
+```
+
+Generate a distinct encryption key privately with:
+
+```bash
+python3 -c 'import base64,os; print(base64.urlsafe_b64encode(os.urandom(32)).decode())'
+```
+
+**Never reuse a production encryption key, and never rotate this key without a
+plan to re-encrypt existing source secrets.** Do not set
+`WEBHOOK_INGRESS_ENABLED=1` until the other two values are configured:
+production-mode Django refuses to start without them. The defaults remain
+securely disabled until the environment is ready. Redeploy the dev Compose
+application after changing its environment. The frontend will then load the
+incoming source/route/binding APIs.
+
 ## API-only routes
 
 With `HOOKSTRIDE_API_DEV=1`, Django selects `config.api_urls` instead
