@@ -156,7 +156,7 @@ services:
       egress:
         ipv4_address: 10.240.241.3
     healthcheck:
-      test: ["CMD", "pebble", "health"]
+      test: ["CMD", "squid", "-k", "check"]
       interval: 15s
       timeout: 5s
       retries: 8
