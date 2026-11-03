@@ -736,6 +736,19 @@ class UniversalIngressAPITests(APITestCase):
         self.assertTrue(repeated.data["duplicate"])
         self.assertEqual(IncomingMessage.objects.filter(source=source).count(), 1)
 
+    def test_custom_source_rotation_rejects_weak_caller_chosen_secret(self):
+        source = self.make_source()
+        previous = source.get_signing_secret()
+        response = self.client.post(
+            f"/api/v1/sources/{source.id}/rotate-secret/",
+            {"signing_secret": "weak"},
+            format="json", **self.auth,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("signing_secret", response.data)
+        source.refresh_from_db()
+        self.assertEqual(source.get_signing_secret(), previous)
+
     def test_source_secret_rotation_rejects_previous_sender_signature(self):
         source = self.make_source()
         previous = source.get_signing_secret()
