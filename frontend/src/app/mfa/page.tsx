@@ -111,7 +111,7 @@ export default function MFAPage() {
         <button className="btn w-full" disabled={busy}>{busy ? "Verifying…" : "Verify and continue"}</button>
       </form>}
       {recovery.length>0 && <div className="mt-7">
-        <ul className="grid grid-cols-2 gap-3 rounded-lg bg-slate-950 p-5 font-mono text-sm">{recovery.map(key=><li key={key}>{key}</li>)}</ul>
+        <ul aria-label="Recovery codes" className="mfa-recovery-codes grid grid-cols-1 gap-3 rounded-lg p-5 font-mono text-sm font-semibold leading-6 tracking-wide sm:grid-cols-2">{recovery.map(key=><li className="min-w-0 break-all select-all" key={key}>{key}</li>)}</ul>
         <div className="mt-6 flex flex-wrap gap-3"><button className="btn" onClick={download}>Download recovery codes</button><button className="btn secondary" onClick={()=>{router.replace("/dashboard");router.refresh();}}>I have saved these</button></div>
       </div>}
       <div className="mt-7 text-sm"><Link className="muted underline" href="/login">Return to sign in</Link></div>
