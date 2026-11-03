@@ -72,6 +72,35 @@ def _mail(to, subject, body):
         raise ValidationError("Could not send verification email. Try again.") from None
 
 
+def registered_user(email):
+    """Return only an existing active workspace member; never provision at sign-in."""
+    User = get_user_model()
+    address = email_address(email)
+    user = User.objects.filter(username__iexact=address, is_active=True).first()
+    if user is None:
+        return None
+    if not AccountMembership.objects.filter(
+        user=user, is_active=True, account__is_active=True
+    ).exists():
+        return None
+    return user
+
+
+def issue_login_code(*, email, request=None):
+    """Identical response shape for nonexistent emails, with zero email delivery.
+
+    A random nonexistent challenge intentionally cannot be redeemed or enroll MFA.
+    Registration uses explicit workspace_name and never enters this function.
+    """
+    address = email_address(email)
+    if request is not None:
+        require_secure_transport(request)
+    if registered_user(address) is None:
+        return uuid.uuid4()
+    challenge = issue_code(email=address, request=request)
+    return challenge.pk
+
+
 def issue_code(*, email, workspace_name="", request=None):
     address = email_address(email)
     workspace_name = workspace_name.strip()
