@@ -171,8 +171,8 @@ class EventListView(ListCreateAPIView):
                     defaults={
                         "event_type": validated["event_type"],
                         "payload": validated["payload"],
-                        "api_key_name": request.auth.name,
-                        "api_key_prefix": request.auth.prefix,
+                        "api_key_name": getattr(request.auth, "name", ""),
+                        "api_key_prefix": getattr(request.auth, "prefix", ""),
                         "client_user_agent": safe_text(
                             request.headers.get("User-Agent", ""), limit=240
                         ),
@@ -192,8 +192,8 @@ class EventListView(ListCreateAPIView):
             else:
                 event = Event.objects.create(
                     **validated,
-                    api_key_name=request.auth.name,
-                    api_key_prefix=request.auth.prefix,
+                    api_key_name=getattr(request.auth, "name", ""),
+                    api_key_prefix=getattr(request.auth, "prefix", ""),
                     client_user_agent=safe_text(request.headers.get("User-Agent", ""), limit=240),
                 )
                 created = True

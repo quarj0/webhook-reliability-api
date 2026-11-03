@@ -73,8 +73,7 @@ export default async function AuthenticatorSecurityPage() {
             <h2>Recovery and account access</h2>
             <p>
               Existing recovery codes cannot be retrieved after they are shown.
-              You can generate a replacement set after MFA verification; this
-              invalidates the previous codes.
+              You can generate a replacement set after MFA verification; this invalidates the previous codes.
             </p>
           </div>
         </div>

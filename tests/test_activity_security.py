@@ -160,7 +160,10 @@ class SecureActivityAPITests(TestCase):
     def test_export_respects_project_and_roles_and_never_exposes_secrets(self):
         for fmt in ("csv", "json"):
             response = self.client.get(self.path("export/"), {"format": fmt})
-            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.status_code, 200,
+                getattr(response, "data", response.content[:500]),
+            )
             self.assertIn("attachment;", response["Content-Disposition"])
             self.assertEqual(response["Cache-Control"], "private, no-store")
             self.assertNotIn(b"TOPSECRET", response.content)
@@ -178,7 +181,9 @@ class SecureActivityAPITests(TestCase):
             endpoint=self.endpoint, event_type="=HYPERLINK('https://bad')", payload={}
         )
         response = self.client.get(self.path("export/"), {"format": "csv"})
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.status_code, 200, getattr(response, "data", response.content[:500])
+        )
         self.assertIn(b"'=HYPERLINK", response.content)
 
     @patch("apps.webhooks.views.deliver_event.delay")

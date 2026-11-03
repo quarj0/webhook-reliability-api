@@ -108,9 +108,9 @@ def safe_headers(headers, *, response: bool = False) -> dict:
     result = {}
     for name, value in headers.items():
         normalized = str(name).lower()
-        if normalized in PRIVATE_HEADERS or sensitive_key(normalized):
+        if normalized in PRIVATE_HEADERS:
             result[str(name)] = REDACTED
-        elif normalized in allowed:
+        elif normalized in allowed and not sensitive_key(normalized):
             result[str(name)] = safe_text(value, limit=300)
     return result
 

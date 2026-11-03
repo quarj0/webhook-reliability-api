@@ -290,6 +290,9 @@ def deliver_event(self, event_id: str) -> None:
     except ValidationError:
         error = "Destination URL validation failed."
         retryable = False
+    except httpx.ReadTimeout:
+        error = "Destination response read timed out."
+        retryable = True
     except httpx.HTTPError as exc:
         error = f"{type(exc).__name__} while contacting destination."
         retryable = True
