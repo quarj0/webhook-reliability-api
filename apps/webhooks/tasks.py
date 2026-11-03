@@ -18,6 +18,7 @@ from django.utils import timezone
 from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
 from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 
+from .log_redaction import safe_body, safe_headers, safe_text, safe_url
 from .models import DeliveryAttempt, Event
 from .security import validate_public_webhook_url
 from .usage import record_delivery_attempt, record_terminal_event
@@ -258,6 +259,7 @@ def deliver_event(self, event_id: str) -> None:
     started = time.monotonic()
     status_code = None
     response_body = ""
+    response_headers = {}
     error = ""
     retryable = True
     retry_after = None
@@ -275,6 +277,7 @@ def deliver_event(self, event_id: str) -> None:
             proxy=settings.WEBHOOK_EGRESS_PROXY or None,
         ) as response:
             status_code = response.status_code
+            response_headers = safe_headers(response.headers, response=True)
             response_body = _response_preview(
                 response,
                 deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
@@ -284,11 +287,11 @@ def deliver_event(self, event_id: str) -> None:
                 retryable = _is_retryable_status(response.status_code)
                 if retryable:
                     retry_after = _retry_after_seconds(response)
-    except ValidationError as exc:
-        error = "; ".join(exc.messages)
+    except ValidationError:
+        error = "Destination URL validation failed."
         retryable = False
     except httpx.HTTPError as exc:
-        error = str(exc)
+        error = f"{type(exc).__name__} while contacting destination."
         retryable = True
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -308,8 +311,13 @@ def deliver_event(self, event_id: str) -> None:
             attempt_number=attempt_number,
             status_code=status_code,
             duration_ms=duration_ms,
-            response_body=response_body,
-            error=error,
+            request_method="POST",
+            request_url=safe_url(endpoint_url),
+            request_headers=safe_headers(headers),
+            request_body=safe_body(body),
+            response_headers=response_headers,
+            response_body=safe_body(response_body),
+            error=safe_text(error),
         )
         record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
