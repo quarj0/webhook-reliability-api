@@ -14,7 +14,7 @@ export const metadata: Metadata = {
 const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"name":"Booking receiver","url":"https://your-app.example.com/webhooks/hookstride"}'`;
+  -d '{"name":"Task notifications","url":"https://your-app.example.com/webhooks/hookstride"}'`;
 function productionExample(id: keyof typeof djangoDocsExamples, baseUrl: string) {
   return djangoDocsExamples[id].replaceAll("__HOOKSTRIDE_BASE_URL__", baseUrl);
 }
@@ -34,7 +34,7 @@ export default async function DocsPage() {
         <div className="hero-copy">
           <div className="eyebrow"><span className="eyebrow-line"/> BUILD WITHOUT THE DELIVERY HEADACHE</div>
           <h1>Every event.<br/><em>Accounted for.</em></h1>
-          <p>From chat notification triggers to booking confirmations and SaaS workflows: send an event with one API request. We handle signing, retries, delivery history, and recovery in the background.</p>
+          <p>From device alerts and task updates to notification triggers and bookings: send an event with one API request. We handle signing, retries, delivery history, and recovery in the background.</p>
           <div className="hero-actions">
             <Link className="btn-primary" href="/login">Create free account <span aria-hidden="true">→</span></Link>
             <Link className="btn-outline" href="/how-it-works">What is Hookstride? <span aria-hidden="true">↗</span></Link>
@@ -44,7 +44,7 @@ export default async function DocsPage() {
         <div className="hero-art" aria-hidden="true">
           <div className="art-orbit orbit-one"/><div className="art-orbit orbit-two"/>
           <div className="art-card art-event"><span className="art-kicker">01 / EVENT ACCEPTED</span>
-            <span className="art-event-name">booking.confirmed</span>
+            <span className="art-event-name">task.updated</span>
             <span className="art-mini">POST /api/v1/events/</span></div>
           <div className="art-connector"><i/><i/><i/></div>
           <div className="art-card art-delivered"><span className="art-success">● 200 OK</span>
@@ -66,7 +66,7 @@ export default async function DocsPage() {
           <div className="guide-grid">
             <article className="info-card"><span className="kicker">WHAT</span>
               <h3>Webhook delivery infrastructure</h3>
-              <p>Hookstride accepts custom events such as booking.confirmed, message.created or task.updated, stores them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are retried and attempts are recorded.</p>
+              <p>Hookstride accepts custom events such as sensor.temperature.high, message.created or task.updated, stores them, and delivers signed HTTP POST requests to your registered destinations. Eligible failures are retried and attempts are recorded.</p>
             </article>
             <article className="info-card"><span className="kicker">WHY</span>
               <h3>Receivers are not always available</h3>
@@ -86,10 +86,12 @@ export default async function DocsPage() {
           </SectionHead>
           <div className="guide-grid">
             {[
-              ["MESSAGING","message.created","Notify a downstream push or email service when a message is saved."],
-              ["BOOKINGS","booking.confirmed","Trigger fulfillment or scheduling when a reservation changes state."],
-              ["SAAS","task.updated","Send workflow changes to other backend integrations."],
-              ["COMMERCE","order.paid","Notify your services after the source confirms payment."],
+              ["IOT & MONITORING","sensor.temperature.high","Deliver a device-gateway alert to your monitoring backend; MQTT-to-HTTP bridging remains outside Hookstride."],
+              ["TEAM COLLABORATION","task.updated","Notify a task automation or audit service after a committed change; your app still manages live collaboration."],
+              ["NOTIFICATIONS","notification.requested","Signal an email, SMS, or push worker; Hookstride is not the message sender."],
+              ["AI & AUTOMATION","document.processed","Trigger downstream processing when a service finishes a job."],
+              ["LOGISTICS","vehicle.arrived","Update a tracking service when a vehicle reaches a checkpoint."],
+              ["BOOKINGS","booking.confirmed","Notify scheduling or operations after a reservation changes state."],
             ].map(([label,event,description])=><article className="info-card" key={event}>
               <span className="kicker">{label}</span><h3><code>{event}</code></h3><p>{description}</p></article>)}
           </div>
@@ -138,11 +140,15 @@ export default async function DocsPage() {
           <CodeBlock id="code-receiver">{receiver.replaceAll("https://api.example.com", baseUrl)}</CodeBlock>
           <h3 className="guide-subheading">cURL: send a booking-confirmed event <button type="button" className="mini-copy" data-copy-target="guide-send-curl" aria-label="Copy sending cURL example">Copy</button></h3>
           <CodeBlock id="guide-send-curl">{productionExample("guide-send-curl", baseUrl)}</CodeBlock>
-          <h3 className="guide-subheading">Python / Django backend <button type="button" className="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
+          <h3 className="guide-subheading">cURL: task collaboration event <button type="button" className="mini-copy" data-copy-target="guide-send-task" aria-label="Copy task update cURL example">Copy</button></h3>
+           <CodeBlock id="guide-send-task">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: task-T-104-updated' -d '{"endpoint":"DESTINATION_UUID","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}'`}</CodeBlock>
+           <h3 className="guide-subheading">cURL: IoT gateway alert <button type="button" className="mini-copy" data-copy-target="guide-send-sensor" aria-label="Copy IoT event cURL example">Copy</button></h3>
+           <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
+           <h3 className="guide-subheading">Python / Django backend <button type="button" className="mini-copy" data-copy-target="guide-send-python" aria-label="Copy Python / Django backend example">Copy</button></h3>
           <CodeBlock id="guide-send-python">{productionExample("guide-send-python", baseUrl)}</CodeBlock>
           <h3 className="guide-subheading">JavaScript / Node.js backend <button type="button" className="mini-copy" data-copy-target="guide-send-javascript" aria-label="Copy JavaScript backend example">Copy</button></h3>
           <CodeBlock id="guide-send-javascript">{productionExample("guide-send-javascript", baseUrl)}</CodeBlock>
-          <p className="muted-caption">Call this only after the booking is confirmed and committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
+          <p className="muted-caption">Call these examples only after the business state is committed. For critical events, use a durable outbox in your own database so a temporary network failure while calling Hookstride can be retried safely.</p>
         </section>
         <section className="doc-section" id="receive-webhooks">
           <SectionHead kicker="RECEIVING" title="Build the destination that gets the webhook">
