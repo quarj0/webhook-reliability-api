@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
-from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from apps.webhooks.models import APIKey, Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import deliver_event
 
 
