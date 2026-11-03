@@ -213,8 +213,11 @@ function LoginContent() {
           {step === "email" && (
             <>
               <div className="auth-divider">or</div>
-              <a className="oauth-button" href={googleLoginUrl}>
-                Continue with Google
+              <a
+                className="oauth-button"
+                href={signup ? googleLoginUrl + "?intent=signup" : googleLoginUrl}
+              >
+                {signup ? "Create account with Google" : "Continue with Google"}
               </a>
             </>
           )}
