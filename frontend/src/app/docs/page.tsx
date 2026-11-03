@@ -34,7 +34,7 @@ export default async function DocsPage() {
         <div className="hero-copy">
           <div className="eyebrow"><span className="eyebrow-line"/> BUILD WITHOUT THE DELIVERY HEADACHE</div>
           <h1>Every event.<br/><em>Accounted for.</em></h1>
-          <p>From device alerts and task updates to notification triggers and bookings: send an event with one API request. We handle signing, retries, delivery history, and recovery in the background.</p>
+          <p>From device alerts and task updates to notification triggers and bookings: send an event with one API request. Hookstride signs outgoing requests, retries eligible failures, and records delivery attempts. Receivers must handle duplicates.</p>
           <div className="hero-actions">
             <Link className="btn-primary" href="/login">Create free account <span aria-hidden="true">→</span></Link>
             <Link className="btn-outline" href="/how-it-works">What is Hookstride? <span aria-hidden="true">↗</span></Link>
@@ -81,7 +81,7 @@ export default async function DocsPage() {
           <p className="muted-caption"><strong>Your responsibility:</strong> decide when events happen, create or choose receiving endpoints, verify delivery signatures, and process events idempotently. <strong>Hookstride&apos;s responsibility:</strong> reliably attempt delivery and show you the outcome. <Link href="/how-it-works" className="guide-link">Read the plain-English explanation →</Link></p>
         </section>
         <section className="doc-section" id="event-use-cases">
-          <SectionHead kicker="BUSINESS EVENTS" title="Use Hookstride for any backend event">
+          <SectionHead kicker="APPLICATION EVENTS" title="Use Hookstride for events across your systems">
             Your systems decide what constitutes an event and how to process it.
           </SectionHead>
           <div className="guide-grid">
@@ -107,7 +107,7 @@ export default async function DocsPage() {
         </section>
         <section className="doc-section" id="quickstart">
           <SectionHead kicker="GET STARTED" title="Integrate in three steps">
-            Everything you need to send your first webhook.
+            The core flow for sending your first signed webhook. You own the receiver and its business logic.
           </SectionHead>
           <div className="steps">
             <article className="step"><span className="step-number">01</span>
