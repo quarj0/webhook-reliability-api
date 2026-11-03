@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { RecoveryCodeRotation } from "@/components/recovery-code-rotation";
 import { redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
@@ -35,6 +36,7 @@ export default async function AuthenticatorSecurityPage() {
         ? "For security, Hookstride never displays your enrolled authenticator secret after setup. You'll use the authenticator or an unused recovery code during a new privileged sign-in."
         : "Owner and administrator operations require authenticator verification. You must complete the verified enrollment flow at sign-in before accessing privileged operations."}</p>
     </section>
+    {status.enabled && <RecoveryCodeRotation />}
     <section className="workspace-card">
       <div className="workspace-card-head"><div><h2>Recovery and account access</h2>
         <p>Recovery codes are shown once during setup and cannot be retrieved here.</p></div></div>
@@ -46,7 +48,7 @@ export default async function AuthenticatorSecurityPage() {
     <section className="workspace-card">
       <div className="workspace-card-head"><div><h2>Security guidance</h2>
         <p>Keep recovery codes private and never paste them into a support message.</p></div></div>
-      <p>Authenticator replacement and self-service MFA reset are not available from this dashboard.
+      <p>If you still have an authenticator or unused recovery code, you can rotate recovery codes above. Authenticator replacement and MFA reset after loss of both factors require verified support recovery.
         Your account protection remains active until an authorised recovery process is completed.</p>
     </section>
   </div>;
