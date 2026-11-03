@@ -1,19 +1,17 @@
-"""Read-only account authenticator status for the authenticated Next.js workspace.
+"""Authenticated account security operations for the Next.js workspace.
 
-No TOTP secret or recovery codes are returned. Enrollment and recovery remain
-behind their existing verification workflows.
+Enrolled TOTP secrets and existing recovery codes are never returned.
 """
+from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied
-from rest_framework import serializers
-from django.db import transaction
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView, _issue_control_token
-from apps.security.mfa import has_mfa, rotate_recovery_codes
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
+from apps.security.mfa import has_mfa, rotate_recovery_codes
 
 
 class AuthenticatorStatusView(ControlPlaneAuthenticatedView):
