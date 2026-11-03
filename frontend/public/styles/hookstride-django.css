@@ -723,6 +723,14 @@ code {overflow-wrap:anywhere;}
 
 /* Source: src/app/globals.css (without build-time imports) */
 
+/* MFA recovery codes must contrast with their dark surface in either theme.
+   Do not rely on the panel's inherited dark text color. */
+.mfa-recovery-codes {
+  background: #0f172a;
+  color: #f8fafc;
+}
+.mfa-recovery-codes li { color: #f8fafc; }
+
 /* Bridge existing React controls to the production Django visual system. */
 :root { color-scheme: light; --bg: #f6f8f7; --surface: #fff; --edge: #e0e9e8; --text: #172532; --accent: #198579; }
 body { background: var(--bg); color: var(--text); min-height: 100vh; }
@@ -1239,5 +1247,66 @@ html[data-theme="dark"] .auth-page .auth-card :is(input,textarea)::placeholder {
 html[data-theme="dark"] .public-site .contact-form label {color:#e2f0f3;}
 html[data-theme="dark"] .public-site .contact-form :is(input,textarea)::placeholder {
   color:#b5c9d3;opacity:1;
+}
+
+
+/* Console layout: keep navigation reachable at all viewport sizes. */
+.console-shell { min-width:0; min-height:100dvh; align-items:stretch; }
+.console-shell .console-content {
+  display:flex; flex-direction:column; min-width:0; min-height:100dvh;
+}
+.console-shell .console-main {
+  width:100%; max-width:1510px; min-width:0; flex:1;
+  display:flex; flex-direction:column;
+}
+.console-shell .console-main > :first-child { min-width:0; }
+.console-shell .console-footer { margin-top:auto; padding-top:23px; }
+.console-shell .console-sidebar {
+  min-height:0; overflow:hidden; max-height:100dvh;
+}
+.console-shell .console-nav {
+  min-height:0; overflow-x:hidden; overflow-y:auto;
+  overscroll-behavior:contain; scrollbar-width:thin;
+}
+.console-shell .console-nav a { flex-shrink:0; }
+.console-shell .console-brand { flex-shrink:0; }
+.console-shell .console-sidebar-bottom { flex-shrink:0; }
+.console-shell .console-brand .auth-mark {
+  background:#f4f7f4; color:#172532;
+  flex-shrink:0;
+}
+.console-shell .console-brand .auth-mark span { color:#ee7857; }
+html[data-theme="dark"] .console-shell .console-brand .auth-mark {
+  background:#f4f7f4; color:#172532;
+}
+@media(max-width:790px) {
+  .console-shell .console-content { min-height:calc(100dvh - 75px); }
+  .console-shell .console-sidebar {
+    position:relative; top:auto; z-index:15; height:auto;
+    max-height:none; overflow:visible; display:flex; flex-direction:column;
+  }
+  .console-shell .console-sidebar .console-mobile-menu {
+    display:flex; margin:0 16px 14px; align-self:stretch;
+    width:calc(100% - 32px);
+  }
+  .console-shell .console-sidebar .console-nav { display:none; flex:none; }
+  .console-shell .console-sidebar .console-nav.is-open {
+    display:flex; flex-direction:column; max-height:55dvh;
+    overflow-y:auto; margin:0 0 12px;
+  }
+  .console-shell .console-sidebar:has(.console-nav.is-open) .sidebar-workspace {
+    display:flex; margin-bottom:12px;
+  }
+  .console-shell .console-sidebar:has(.console-nav.is-open) .side-label {
+    display:block; padding:10px 23px;
+  }
+  .console-shell .console-topbar { padding:0 16px; gap:12px; }
+  .console-shell .topbar-links { gap:12px; flex-wrap:wrap; justify-content:flex-end; }
+}
+@media(max-width:480px) {
+  .console-shell .console-topbar { height:auto; min-height:70px; padding:12px 14px; }
+  .console-shell .topbar-links { font-size:11px; }
+  .console-shell .console-main { padding:18px 14px 28px; }
+  .console-shell .console-footer { flex-wrap:wrap; gap:8px; }
 }
 
