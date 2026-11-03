@@ -16,7 +16,6 @@ from rest_framework.test import APITestCase
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import deliver_event
 
-
 SCENARIOS = (
     (
         "collaboration",
