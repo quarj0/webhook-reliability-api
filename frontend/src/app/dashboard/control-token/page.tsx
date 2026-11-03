@@ -7,7 +7,7 @@ export default function ControlTokenPage() {
         <p className="kicker">SECURITY &amp; INTEGRATIONS</p>
         <h1>Control API access</h1>
         <p>Use a management token to automate project administration securely.</p>
-      </div><span className="workspace-badge">MFA protected</span>
+      </div><span className="workspace-badge">MFA verification required</span>
     </header>
     <section className="workspace-card" style={{maxWidth:790}}>
       <div className="workspace-card-head"><div><h2>Generate a management token</h2>
