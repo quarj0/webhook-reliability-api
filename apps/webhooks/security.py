@@ -2,6 +2,7 @@ import ipaddress
 import socket
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 
 
@@ -26,6 +27,12 @@ def validate_public_webhook_url(value: str, *, resolve_dns: bool = True) -> str:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as exc:
         raise ValidationError("Webhook URL has an invalid port.") from exc
+    # The isolated dev Celery worker can only send HTTPS through Squid on 443.
+    # Reject unsupported HTTP and custom ports at destination creation time
+    # rather than saving a destination that will always fail to deliver.
+    if settings.WEBHOOK_EGRESS_PROXY and (parsed.scheme != "https" or port != 443):
+        raise ValidationError("This environment requires HTTPS destinations on port 443.")
+
     # IP literal checks never depend on a DNS lookup, even when a trusted
     # proxy performs the final destination resolution.
     try:
