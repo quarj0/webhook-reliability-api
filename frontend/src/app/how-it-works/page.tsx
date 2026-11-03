@@ -20,10 +20,10 @@ export default function HowPage(){return <PublicShell><main id="main">
   <section className="explainer-section" id="what">
     <span className="eyebrow">01 / UNDERSTAND THE PRODUCT</span>
     <h2>Webhooks connect applications. Hookstride makes delivery reliable.</h2>
-    <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a booking platform can notify its scheduling service when a reservation is confirmed, while a messaging app can notify its push-notification service after a message is saved.</p>
+    <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a collaboration app can notify an automation service after a task changes, while a messaging app can notify a separate push-notification service after saving a message.</p>
     <p>Without a delivery layer, the app must manage failures, timeouts, retry schedules, signatures, and delivery logs. <strong>Hookstride accepts your event, stores it, and delivers a signed HTTP POST to your chosen receiving URL.</strong> It tracks attempts and retries transient failures.</p>
     <div className="explainer-flow" role="img" aria-label="Your backend sends an event to Hookstride, which delivers it to your receiving application">
-      <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Booking confirmed</span></div>
+      <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Task updated</span></div>
       <b aria-hidden="true">→</b>
       <div className="flow-focus"><small>DELIVERY INFRASTRUCTURE</small><strong>Hookstride</strong><span>Queue · Sign · Retry · Track</span></div>
       <b aria-hidden="true">→</b>
@@ -34,7 +34,7 @@ export default function HowPage(){return <PublicShell><main id="main">
   <section className="explainer-section" id="why">
     <span className="eyebrow">02 / WHY DEVELOPERS USE IT</span>
     <h2>What if the destination is down?</h2>
-    <p>Imagine a booking platform at <code>reservations.example</code> confirms a room reservation. Its backend sends <code>booking.confirmed</code> through Hookstride to a scheduling service, but the receiver returns <code>503 Service Unavailable</code>. Without a reliable delivery layer, the scheduling update could be lost unless you build your own queue, retries, and monitoring.</p>
+    <p>Imagine a task-management application updates an assigned task. Its backend sends <code>task.updated</code> through Hookstride to an automation service, but the receiver returns <code>503 Service Unavailable</code>. Without a delivery layer, the notification could be lost unless you build your own queue, retries, and monitoring.</p>
     <div className="explainer-cards">
       <article><span className="eyebrow">WITHOUT HOOKSTRIDE</span><h3>Build every delivery concern</h3><p>Persist events, schedule retries, handle duplicate sends, secure each request, and troubleshoot errors across services.</p></article>
       <article><span className="eyebrow">WITH HOOKSTRIDE</span><h3>Focus on the business event</h3><p>Send one authenticated API request. Inspect delivery history; Hookstride retries supported transient failures and signs each delivery.</p></article>
@@ -54,10 +54,10 @@ export default function HowPage(){return <PublicShell><main id="main">
   </section>
   <section className="explainer-section" id="flow">
     <span className="eyebrow">04 / FOLLOW ONE EVENT</span>
-    <h2>A confirmed booking, step by step</h2>
+    <h2>A task update, step by step</h2>
     <ol className="explainer-list">
-      <li><strong>The booking platform confirms a reservation.</strong> Its backend commits booking <code>BK-1042</code> as confirmed.</li>
-      <li><strong>The platform sends an event.</strong> It submits <code>booking.confirmed</code> to <code>POST /api/v1/events/</code>, authenticated with a Hookstride project API key and targeting a scheduling destination UUID.</li>
+      <li><strong>The collaboration app updates a task.</strong> Its backend commits task <code>T-104</code> with its new status.</li>
+      <li><strong>The app sends an event.</strong> It submits <code>task.updated</code> to <code>POST /api/v1/events/</code>, using its Hookstride project API key and the destination UUID of an automation service.</li>
       <li><strong>Hookstride accepts the event.</strong> It persists the event, checks the project's quota, and queues a delivery.</li>
       <li><strong>Hookstride calls the destination.</strong> It sends signed JSON to the HTTPS URL the developer registered.</li>
       <li><strong>The receiver checks and processes it.</strong> It verifies the signature and timestamp, prevents duplicate processing, safely records work, and returns HTTP 2xx.</li>
@@ -89,7 +89,7 @@ export default function HowPage(){return <PublicShell><main id="main">
         <tr><td>Track delivery attempts and manual replay</td><td>Use dashboard/API</td><td>Yes</td></tr>
       </tbody>
     </table></div>
-    <p className="explainer-note">A destination is <strong>not</strong> your homepage. For example, <code>reservations.example</code> might implement <code>https://api.reservations.example/webhooks/hookstride/</code>. That sample receiving endpoint must be created by the application owner; Hookstride does not create it automatically.</p>
+    <p className="explainer-note">A destination is <strong>not</strong> your homepage. A task application might implement <code>https://api.tasks.example/webhooks/hookstride/</code>. That illustrative receiving endpoint must be created by the application owner; Hookstride does not create it automatically.</p>
   </section>
 
   <section className="explainer-section" id="credentials">
@@ -115,7 +115,7 @@ export default function HowPage(){return <PublicShell><main id="main">
   </section>
 
   <section className="explainer-section" id="setup">
-    <span className="eyebrow">08 / HOOKSTRIDE YOUR APPLICATION</span>
+    <span className="eyebrow">08 / CONNECT YOUR APPLICATION</span>
     <h2>From dashboard to your first delivery</h2>
     <ol className="explainer-list">
       <li><strong>Build or choose a receiver.</strong> Create an HTTP POST route in Django, FastAPI, Express, Laravel, or use a supported external webhook listener. Respond with 2xx only when the event is safely accepted.</li>
@@ -137,7 +137,7 @@ export default function HowPage(){return <PublicShell><main id="main">
       <details><summary>Can I start without creating a receiver?</summary><p>Yes. Register a temporary webhook testing service URL and send a sample event. Replace it with your production HTTPS endpoint before handling real events; never send sensitive user data to public testing URLs.</p></details>
       <details><summary>Can I send one event to multiple destinations?</summary><p>The standard outgoing API targets one destination UUID per event. Create an event for each destination you want to notify. An optional inbound gateway supports routing a verified upstream webhook to one or more destinations, but that gateway is disabled by default.</p></details>
       <details><summary>Should I paste my Stripe or Paystack secret API key into Hookstride?</summary><p>Not to send your own events. Your checkout API credentials belong on your backend. The optional Stripe incoming connection needs its endpoint signing secret—not its API key. Paystack is different: its webhook HMAC uses the full-access Paystack secret API key, so only configure that connection after reviewing the security implications.</p></details>
-      <details><summary>Does Hookstride receive external provider webhooks too?</summary><p>A separate inbound gateway is being developed to accept verified webhooks from configured providers and route them to destinations. It is disabled by default and should not be assumed available in your workspace. Sending your own events through the core API is the standard integration.</p></details>
+      <details><summary>Does Hookstride receive external provider webhooks too?</summary><p>Yes, where the optional inbound gateway is enabled. Configure an incoming source, the provider's signing secret, and a route to an active destination. The core events API remains available without incoming connections. The gateway supports Stripe, Paystack, GitHub, and custom HMAC senders; other providers need their own verified receiver or adapter.</p></details>
     </div>
   </section>
 </div>
