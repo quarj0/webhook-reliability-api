@@ -235,6 +235,9 @@ test("Django parity: passwordless screen reproduces content and registration flo
   await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Workspace name" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Workspace name" })).toHaveAttribute("required", "");
+  await expect(page.getByRole("link", { name: "Terms of Service" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Acceptable Use Policy" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Privacy Policy" })).toBeVisible();
 });
 
 test("Django parity: full documentation and original quickstart appear on one page", async ({ page }) => {
