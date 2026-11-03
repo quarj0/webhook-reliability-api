@@ -141,5 +141,5 @@ def safe_body(value: object, *, limit: int = 8192) -> str:
         except (json.JSONDecodeError, ValueError, TypeError):
             plain = str(value).strip()
             return plain if plain.lower() in SAFE_SHORT_RESPONSE else OMITTED
-    result = json.dumps(safe_value(data), ensure_ascii=False, separators=(",", ":"))
+    result = json.dumps(safe_value(data), ensure_ascii=True, separators=(",", ":"))
     return result[:limit] + ("[TRUNCATED]" if len(result) > limit else "")

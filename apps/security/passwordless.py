@@ -86,7 +86,21 @@ def registered_user(email):
     return user
 
 
-def issue_login_code(*, email, request=None):
+def active_invitation_for_email(*, token, email):
+    """Only the email named in an unexpired invitation can use invite onboarding."""
+    if not isinstance(token, str) or not token or len(token) > 128:
+        return None
+    return WorkspaceInvitation.objects.filter(
+        token_digest=digest(token),
+        email__iexact=email_address(email),
+        accepted_at__isnull=True,
+        revoked_at__isnull=True,
+        expires_at__gt=timezone.now(),
+        account__is_active=True,
+    ).first()
+
+
+def issue_login_code(*, email, request=None, invitation_token=None):
     """Identical response shape for nonexistent emails, with zero email delivery.
 
     A random nonexistent challenge intentionally cannot be redeemed or enroll MFA.
@@ -95,7 +109,10 @@ def issue_login_code(*, email, request=None):
     address = email_address(email)
     if request is not None:
         require_secure_transport(request)
-    if registered_user(address) is None:
+    if (
+        registered_user(address) is None
+        and active_invitation_for_email(token=invitation_token, email=address) is None
+    ):
         return uuid.uuid4()
     challenge = issue_code(email=address, request=request)
     return challenge.pk

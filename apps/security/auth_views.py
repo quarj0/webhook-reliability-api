@@ -19,6 +19,7 @@ from apps.security.google_oidc import finish_google, start_google
 from apps.security.mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from apps.security.passwordless import (
     accept_invitation,
+    active_invitation_for_email,
     consume_code,
     email_address,
     issue_code,
@@ -95,7 +96,11 @@ def sign_in(request):
     if not form.is_valid():
         return _auth_page(request, signup=False, form=form)
     try:
-        challenge_id = issue_login_code(email=form.cleaned_data["email"], request=request)
+        challenge_id = issue_login_code(
+            email=form.cleaned_data["email"],
+            request=request,
+            invitation_token=request.session.get("workspace_invite_token"),
+        )
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, form=form, error=_message(exc))
     return redirect(f"/app/verify/?challenge={challenge_id}")
@@ -159,7 +164,20 @@ def verify_email(request):
         else:
             user = registered_user(challenge.email)
             if user is None:
-                raise ValidationError("Invalid or expired code.")
+                invite_token = request.session.get("workspace_invite_token")
+                if active_invitation_for_email(
+                    token=invite_token, email=challenge.email
+                ) is None:
+                    raise ValidationError("Invalid or expired code.")
+                # Verification proves control over exactly the invited email.
+                # Revalidate and accept inside one transaction so no uninvited
+                # account or empty workspace can be left behind.
+                with transaction.atomic():
+                    user = verified_user(
+                        email=challenge.email, create_workspace=False
+                    )
+                    accept_invitation(token=invite_token, user=user)
+                request.session.pop("workspace_invite_token", None)
         pending_google = request.session.pop("pending_google_link", None)
         if (isinstance(pending_google, dict)
                 and email_address(pending_google.get("email", "")) == challenge.email):
