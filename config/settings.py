@@ -272,6 +272,7 @@ REST_FRAMEWORK = {
         "webhook_ingress": env_optional_text("WEBHOOK_INGEST_RATE", "300/min"),
         "webhook_ingress_ip": env_optional_text("WEBHOOK_INGEST_IP_RATE", "1200/min"),
         "webhook_registration": env_optional_text("WEBHOOK_REGISTRATION_RATE", "120/min"),
+        "mfa_rotation": "5/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
