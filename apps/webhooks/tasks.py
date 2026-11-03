@@ -218,7 +218,7 @@ def deliver_event(self, event_id: str) -> None:
             timestamp = str(int(time.time()))
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "WebhookReliability/0.3",
+                "User-Agent": "Hookstride/0.3",
                 "X-Webhook-Id": str(event.id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
