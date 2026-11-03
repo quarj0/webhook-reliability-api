@@ -19,6 +19,8 @@ def status_through_proxy(url):
     except httpx.ProxyError as exc:
         if "403" in str(exc):
             return 403
+        if "400" in str(exc):
+            return 400
         raise
     return response.status_code
 
@@ -35,13 +37,18 @@ def main():
         "https://10.0.0.1/",
         "https://169.254.169.254/",
         "https://192.168.1.1/",
-        "https://[::1]/",
         "http://example.com/",
         "https://example.com:8443/",
     ):
         code = status_through_proxy(url)
         assert code == 403, f"Proxy failed to reject {url}: {code}"
         print("PASS: denied", url)
+
+    # Squid may reject a bracketed IPv6 CONNECT authority as malformed (400)
+    # before its private-IP ACL produces a 403. Both block the connection.
+    ipv6_status = status_through_proxy("https://[::1]/")
+    assert ipv6_status in (400, 403), f"IPv6 loopback accepted: {ipv6_status}"
+    print("PASS: denied IPv6 loopback", ipv6_status)
 
     code = status_through_proxy("https://example.com/")
     assert code == 200, f"Proxy failed to reach public HTTPS destination: {code}"
