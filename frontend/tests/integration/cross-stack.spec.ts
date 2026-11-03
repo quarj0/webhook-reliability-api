@@ -76,9 +76,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Incoming webhooks" }).click();
+  const flow = page.getByRole("navigation", { name: "Set up a connection" });
+  await expect(flow.getByRole("link")).toHaveCount(4);
+  await expect(flow).toContainText("Connect a sender");
+  await expect(flow).toContainText("Choose a destination");
+  await expect(flow).toContainText("Configure routing");
+  await expect(flow).toContainText("Test the webhook");
+  await expect(page.getByText(/Hookstride generates a strong signing secret/)).toBeVisible();
+  await expect(page.getByLabel(/Provider verification secret/)).toHaveCount(0);
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("button", { name: "Create incoming source" }).click();
-  await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
+  await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Confirm a real delivery" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Example: task.updated" })).toBeVisible();
+  await expect(page.locator(".incoming-sample pre")).toContainText("X-Webhook-Signature");
+  await expect(page.locator(".incoming-sample pre")).not.toContainText("whrr_");
 
   await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing", exact: true }).click();
