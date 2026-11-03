@@ -72,22 +72,70 @@ def _mail(to, subject, body):
         raise ValidationError("Could not send verification email. Try again.") from None
 
 
+def registered_user(email):
+    """Return only an existing active workspace member; never provision at sign-in."""
+    User = get_user_model()
+    address = email_address(email)
+    user = User.objects.filter(username__iexact=address, is_active=True).first()
+    if user is None:
+        return None
+    if not AccountMembership.objects.filter(
+        user=user, is_active=True, account__is_active=True
+    ).exists():
+        return None
+    return user
+
+
+def active_invitation_for_email(*, token, email):
+    """Only the email named in an unexpired invitation can use invite onboarding."""
+    if not isinstance(token, str) or not token or len(token) > 128:
+        return None
+    return WorkspaceInvitation.objects.filter(
+        token_digest=digest(token),
+        email__iexact=email_address(email),
+        accepted_at__isnull=True,
+        revoked_at__isnull=True,
+        expires_at__gt=timezone.now(),
+        account__is_active=True,
+    ).first()
+
+
+def _limit_email_code_request(*, address, request):
+    """Same rate limit for genuine and decoy sign-in attempts."""
+    if request is not None:
+        require_secure_transport(request)
+        source = request.META.get("REMOTE_ADDR", "")
+        ip_key = f"auth:ip:window:{digest(source)}"
+        # Shared proxy IP budgets still apply to decoy/nonexistent accounts.
+        if not cache.add(ip_key, 1, timeout=60) and cache.incr(ip_key) > 120:
+            raise ValidationError("Too many requests. Try again shortly.")
+    if not throttle(f"auth:email:{digest(address)}", seconds=60):
+        raise ValidationError("Wait a minute before requesting another code.")
+
+
+def issue_login_code(*, email, request=None, invitation_token=None):
+    """Identical response shape for nonexistent emails, with zero email delivery.
+
+    A random nonexistent challenge intentionally cannot be redeemed or enroll MFA.
+    Registration uses explicit workspace_name and never enters this function.
+    """
+    address = email_address(email)
+    if (
+        registered_user(address) is None
+        and active_invitation_for_email(token=invitation_token, email=address) is None
+    ):
+        _limit_email_code_request(address=address, request=request)
+        return uuid.uuid4()
+    challenge = issue_code(email=address, request=request)
+    return challenge.pk
+
+
 def issue_code(*, email, workspace_name="", request=None):
     address = email_address(email)
     workspace_name = workspace_name.strip()
     if len(workspace_name) > 120:
         raise ValidationError("Workspace name is too long.")
-    if request:
-        require_secure_transport(request)
-        source = request.META.get("REMOTE_ADDR", "")
-        # Limit by both client IP and target email without trusting spoofable headers.
-        ip_key = f"auth:ip:window:{digest(source)}"
-        # Coolify may forward all traffic from one proxy address: permit a
-        # sensible shared budget, but bound attempts across arbitrary emails.
-        if not cache.add(ip_key, 1, timeout=60) and cache.incr(ip_key) > 120:
-            raise ValidationError("Too many requests. Try again shortly.")
-    if not throttle(f"auth:email:{digest(address)}", seconds=60):
-        raise ValidationError("Wait a minute before requesting another code.")
+    _limit_email_code_request(address=address, request=request)
 
     code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
     # A new request revokes every previously unconsumed code for this email.

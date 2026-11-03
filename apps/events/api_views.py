@@ -1,9 +1,14 @@
 """Tenant-isolated event history, delivery diagnostics and controlled replay."""
 
+import csv
 import uuid
+from datetime import UTC, datetime, time, timedelta
 
 from django.db import transaction
+from django.db.models import Q
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_date
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import status
@@ -15,7 +20,11 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.webhooks.models import Event
-from apps.webhooks.serializers import EventListSerializer, EventSerializer
+from apps.webhooks.serializers import (
+    EventSerializer,
+    SafeEventDetailSerializer,
+    SafeEventListSerializer,
+)
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
 
@@ -24,58 +33,160 @@ class EventPagination(PageNumberPagination):
     page_size = 25
 
 
+def _filtered_events(request, project):
+    """A single bounded filter contract shared by table, CSV and JSON export."""
+    query = Event.objects.select_related("endpoint").filter(endpoint__project=project)
+    state = request.query_params.get("status", "")
+    if state:
+        if state not in Event.Status.values:
+            raise ValidationError({"status": "Invalid delivery status."})
+        query = query.filter(status=state)
+    event_type = request.query_params.get("event_type", "").strip()
+    if event_type:
+        if len(event_type) > 160:
+            raise ValidationError({"event_type": "Event type is too long."})
+        query = query.filter(event_type=event_type)
+    endpoint = request.query_params.get("endpoint", "")
+    if endpoint:
+        try:
+            endpoint_id = uuid.UUID(endpoint)
+        except (ValueError, AttributeError) as exc:
+            raise ValidationError({"endpoint": "Invalid destination UUID."}) from exc
+        query = query.filter(endpoint_id=endpoint_id)
+    origin = request.query_params.get("origin", "")
+    if origin:
+        if origin not in {"api", "incoming", "replay"}:
+            raise ValidationError({"origin": "Unknown source type."})
+        if origin == "replay":
+            query = query.filter(replayed_from__isnull=False)
+        elif origin == "incoming":
+            query = query.filter(replayed_from__isnull=True, idempotency_key__startswith="inbound:")
+        else:
+            query = query.filter(replayed_from__isnull=True).exclude(
+                idempotency_key__startswith="inbound:"
+            )
+    source_id = request.query_params.get("source_id", "")
+    if source_id:
+        try:
+            source_id = uuid.UUID(source_id)
+        except (ValueError, AttributeError) as exc:
+            raise ValidationError({"source_id": "Invalid source UUID."}) from exc
+        query = query.filter(inbound_delivery__message__source_id=source_id)
+    code = request.query_params.get("http_status", "")
+    if code:
+        if not code.isascii() or not code.isdecimal() or not 100 <= int(code) <= 599:
+            raise ValidationError({"http_status": "Use an HTTP status between 100 and 599."})
+        query = query.filter(attempts__status_code=int(code)).distinct()
+    q = request.query_params.get("q", "").strip()
+    if q:
+        if len(q) > 120:
+            raise ValidationError({"q": "Search is too long."})
+        try:
+            event_id = uuid.UUID(q)
+        except ValueError:
+            query = query.filter(
+                Q(event_type__icontains=q) | Q(endpoint__name__icontains=q)
+            )
+        else:
+            query = query.filter(id=event_id)
+    for key, lookup in (("from_date", "gte"), ("to_date", "lt")):
+        raw = request.query_params.get(key, "")
+        if raw:
+            parsed = parse_date(raw)
+            if parsed is None:
+                raise ValidationError({key: "Use YYYY-MM-DD."})
+            instant = datetime.combine(parsed, time.min, tzinfo=UTC)
+            if key == "to_date":
+                instant += timedelta(days=1)
+            query = query.filter(**{"created_at__" + lookup: instant})
+    return query.order_by("-created_at")
+
+
 class ProjectEventsView(ControlPlaneAuthenticatedView):
     @extend_schema(
         parameters=[
-            OpenApiParameter("status", str, required=False),
-            OpenApiParameter("event_type", str, required=False),
-            OpenApiParameter("endpoint", OpenApiTypes.UUID, required=False),
-            OpenApiParameter("page", int, required=False),
+            OpenApiParameter(key, str, required=False) for key in (
+                "status", "event_type", "endpoint", "origin", "source_id",
+                "http_status", "q", "from_date", "to_date", "page",
+            )
         ],
-        responses=EventListSerializer(many=True),
+        responses=SafeEventListSerializer(many=True),
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
-        queryset = Event.objects.select_related("endpoint").filter(
-            endpoint__project=project
-        )
-        state = request.query_params.get("status", "")
-        if state:
-            if state not in Event.Status.values:
-                raise ValidationError({"status": "Invalid delivery status."})
-            queryset = queryset.filter(status=state)
-        event_type = request.query_params.get("event_type", "").strip()
-        if event_type:
-            if len(event_type) > 160:
-                raise ValidationError({"event_type": "Event type is too long."})
-            queryset = queryset.filter(event_type=event_type)
-        endpoint = request.query_params.get("endpoint", "")
-        if endpoint:
-            try:
-                endpoint_id = uuid.UUID(endpoint)
-            except (ValueError, AttributeError) as exc:
-                raise ValidationError(
-                    {"endpoint": "Invalid destination UUID."}
-                ) from exc
-            queryset = queryset.filter(endpoint_id=endpoint_id)
+        queryset = _filtered_events(request, project)
         paginator = EventPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(
-            EventListSerializer(page, many=True).data
+            SafeEventListSerializer(page, many=True).data
         )
 
 
 class ProjectEventDetailView(ControlPlaneAuthenticatedView):
-    @extend_schema(responses=EventSerializer)
+    @extend_schema(responses=SafeEventDetailSerializer)
     def get(self, request, project_id, event_id):
         project, _ = get_project_membership(request.user, project_id)
         event = get_object_or_404(
-            Event.objects.select_related("endpoint").prefetch_related("attempts"),
+            Event.objects.select_related(
+                "endpoint", "inbound_delivery__message__source",
+            ).prefetch_related("attempts"),
             pk=event_id,
             endpoint__project=project,
         )
-        return Response(EventSerializer(event).data)
+        return Response(SafeEventDetailSerializer(event).data)
 
+
+def _csv_safe(value):
+    text = str(value or "")
+    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
+
+
+class ProjectEventExportView(ControlPlaneAuthenticatedView):
+    """Export the exact filtered project; CSV summaries or redacted JSON details."""
+
+    @extend_schema(responses={200: OpenApiTypes.BINARY})
+    def get(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        fmt = request.query_params.get("export_type", "csv")
+        if fmt not in {"csv", "json"}:
+            raise ValidationError({"export_type": "Choose csv or json."})
+        limit = 200 if fmt == "json" else 2000
+        queryset = _filtered_events(request, project)
+        if fmt == "json":
+            queryset = queryset.select_related(
+                "inbound_delivery__message__source",
+            ).prefetch_related("attempts")
+        records = list(queryset[: limit + 1])
+        truncated = len(records) > limit
+        records = records[:limit]
+        if fmt == "json":
+            response = JsonResponse({
+                "results": SafeEventDetailSerializer(records, many=True).data,
+                "truncated": truncated, "limit": limit,
+            })
+        else:
+            response = HttpResponse(content_type="text/csv; charset=utf-8")
+            writer = csv.writer(response)
+            writer.writerow([
+                "event_id", "event_type", "origin", "destination",
+                "status", "attempts", "api_key", "created_at", "last_error",
+            ])
+            for event in SafeEventListSerializer(records, many=True).data:
+                writer.writerow([
+                    _csv_safe(event["id"]), _csv_safe(event["event_type"]),
+                    event["origin"], _csv_safe(event["destination_name"]),
+                    event["status"], event["attempt_count"],
+                    _csv_safe(event["api_key_identifier"]),
+                    event["created_at"], _csv_safe(event["last_error"]),
+                ])
+            response["X-Hookstride-Export-Truncated"] = str(truncated).lower()
+        response["Cache-Control"] = "private, no-store"
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Content-Disposition"] = (
+            "attachment; filename=hookstride-activity." + fmt
+        )
+        return response
 
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={201: EventSerializer})
@@ -83,29 +194,21 @@ class ProjectEventReplayView(ControlPlaneAuthenticatedView):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         source = get_object_or_404(
-            Event.objects.select_related("endpoint"),
-            pk=event_id,
-            endpoint__project=project,
+            Event.objects.select_related("endpoint"), pk=event_id, endpoint__project=project
         )
         if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return Response(
-                {
-                    "detail": "Only delivered or failed events can be replayed.",
-                    "code": "EVENT_NOT_REPLAYABLE",
-                },
+                {"detail": "Only delivered or failed events can be replayed.",
+                 "code": "EVENT_NOT_REPLAYABLE"},
                 status=status.HTTP_409_CONFLICT,
             )
         with transaction.atomic():
             consume_event_quota(project)
             replay = Event.objects.create(
-                endpoint=source.endpoint,
-                replayed_from=source,
-                event_type=source.event_type,
-                payload=source.payload,
+                endpoint=source.endpoint, replayed_from=source,
+                event_type=source.event_type, payload=source.payload,
             )
-            transaction.on_commit(
-                lambda: deliver_event.delay(str(replay.id)), robust=True
-            )
+            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)), robust=True)
         return Response(EventSerializer(replay).data, status=status.HTTP_201_CREATED)
 
 
@@ -117,18 +220,10 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
         total = events.count()
         delivered = events.filter(status=Event.Status.DELIVERED).count()
         failed = events.filter(status=Event.Status.FAILED).count()
-        pending = events.filter(
-            status__in=[Event.Status.PENDING, Event.Status.DELIVERING]
-        ).count()
+        pending = events.filter(status__in=[Event.Status.PENDING, Event.Status.DELIVERING]).count()
         return Response(
-            {
-                "project": str(project.pk),
-                "events": {
-                    "total": total,
-                    "delivered": delivered,
-                    "failed": failed,
-                    "pending": pending,
-                    "success_rate": round(delivered / total * 100, 2) if total else 0.0,
-                },
-            }
+            {"project": str(project.pk),
+             "events": {"total": total, "delivered": delivered,
+                        "failed": failed, "pending": pending,
+                        "success_rate": round(delivered / total * 100, 2) if total else 0.0}}
         )

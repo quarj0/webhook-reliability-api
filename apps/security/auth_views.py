@@ -19,9 +19,12 @@ from apps.security.google_oidc import finish_google, start_google
 from apps.security.mfa import has_mfa, session_mfa_verified, start_session_mfa_challenge
 from apps.security.passwordless import (
     accept_invitation,
+    active_invitation_for_email,
     consume_code,
     email_address,
     issue_code,
+    issue_login_code,
+    registered_user,
     require_secure_transport,
     verified_user,
 )
@@ -97,10 +100,14 @@ def sign_in(request):
     if not form.is_valid():
         return _auth_page(request, signup=False, form=form)
     try:
-        challenge = issue_code(email=form.cleaned_data["email"], request=request)
+        challenge_id = issue_login_code(
+            email=form.cleaned_data["email"],
+            request=request,
+            invitation_token=request.session.get("workspace_invite_token"),
+        )
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, form=form, error=_message(exc))
-    return redirect(f"/app/verify/?challenge={challenge.pk}")
+    return redirect(f"/app/verify/?challenge={challenge_id}")
 
 
 def _pending_invitation(request, user):
@@ -156,11 +163,28 @@ def verify_email(request):
         challenge = consume_code(
             challenge_id=challenge_id, code=form.cleaned_data["code"].strip().upper()
         )
-        user = verified_user(
-            email=challenge.email,
-            workspace_name=challenge.workspace_name,
-            create_workspace=not bool(request.session.get("workspace_invite_token")),
-        )
+        if challenge.workspace_name:
+            user = verified_user(
+                email=challenge.email,
+                workspace_name=challenge.workspace_name,
+                create_workspace=not bool(request.session.get("workspace_invite_token")),
+            )
+        else:
+            user = registered_user(challenge.email)
+            if user is None:
+                invite_token = request.session.get("workspace_invite_token")
+                if active_invitation_for_email(
+                    token=invite_token, email=challenge.email
+                ) is None:
+                    raise ValidationError("Invalid or expired code.")
+                # The invitation is checked again at verification, then
+                # membership creation is atomic with account provisioning.
+                with transaction.atomic():
+                    user = verified_user(
+                        email=challenge.email, create_workspace=False
+                    )
+                    accept_invitation(token=invite_token, user=user)
+                request.session.pop("workspace_invite_token", None)
         pending_google = request.session.pop("pending_google_link", None)
         if (
             isinstance(pending_google, dict)
@@ -192,6 +216,7 @@ def google_begin(request):
     if request.user.is_authenticated:
         return redirect("console")
     try:
+        request.session["google_signup_intent"] = request.GET.get("intent") == "signup"
         return start_google(request)
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, error=_message(exc))
@@ -204,27 +229,53 @@ def google_callback(request):
         return redirect("console")
     try:
         claims = finish_google(request)
-        try:
-            user = verified_user(
-                email=claims["email"],
-                google_subject=claims["sub"],
-                google_name=claims.get("name", ""),
-                create_workspace=not bool(
-                    request.session.get("workspace_invite_token")
-                ),
-            )
-        except ValidationError:
-            # Existing email account must prove control via one-time email code.
-            request.session["pending_google_link"] = {
-                "email": email_address(claims["email"]),
-                "sub": claims["sub"],
-            }
+        is_signup = request.session.pop("google_signup_intent", False)
+        invite_token = request.session.get("workspace_invite_token")
+        invitation = active_invitation_for_email(
+            token=invite_token, email=claims["email"]
+        )
+        if (
+            not is_signup
+            and registered_user(claims["email"]) is None
+            and invitation is None
+        ):
             return _auth_page(
                 request,
                 signup=False,
-                form=EmailForm(initial={"email": claims["email"]}),
-                error="Verify your email once to link Google sign-in.",
+                error=(
+                    "This email isn't associated with a Hookstride account. "
+                    "Create an account first."
+                ),
             )
+        with transaction.atomic():
+            try:
+                user = verified_user(
+                    email=claims["email"],
+                    google_subject=claims["sub"],
+                    google_name=claims.get("name", ""),
+                    create_workspace=is_signup and invitation is None,
+                )
+            except ValidationError:
+                # An existing email-only account must verify its email before
+                # linking to a new Google subject; never silently take it over.
+                request.session["pending_google_link"] = {
+                    "email": email_address(claims["email"]),
+                    "sub": claims["sub"],
+                }
+                return _auth_page(
+                    request,
+                    signup=False,
+                    form=EmailForm(initial={"email": claims["email"]}),
+                    error="Verify your email once to link Google sign-in.",
+                )
+            if invitation is not None and not has_mfa(user):
+                # New invitees have no existing MFA to challenge. Accept the
+                # exact verified-email invitation atomically with creation.
+                # Owners/admins still must enroll MFA before dashboard access.
+                accept_invitation(token=invite_token, user=user)
+                request.session.pop("workspace_invite_token", None)
+            # For an existing MFA user, keep the token in the session until
+            # _pending_invitation runs *after* successful MFA verification.
         return _finalize_login(request, user)
     except (ValidationError, ImproperlyConfigured) as exc:
         return _auth_page(request, signup=False, error=_message(exc))

@@ -161,6 +161,9 @@ class Event(models.Model):
     )
     event_type = models.CharField(max_length=160, db_index=True)
     payload = models.JSONField()
+    api_key_name = models.CharField(max_length=120, blank=True)
+    api_key_prefix = models.CharField(max_length=16, blank=True)
+    client_user_agent = models.CharField(max_length=240, blank=True)
     idempotency_key = models.CharField(max_length=255, null=True, blank=True)
     status = models.CharField(
         max_length=20,
@@ -215,6 +218,11 @@ class DeliveryAttempt(models.Model):
     attempt_number = models.PositiveIntegerField()
     status_code = models.PositiveSmallIntegerField(null=True, blank=True)
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    request_method = models.CharField(max_length=8, blank=True)
+    request_url = models.CharField(max_length=600, blank=True)
+    request_headers = models.JSONField(default=dict, blank=True)
+    request_body = models.TextField(blank=True)
+    response_headers = models.JSONField(default=dict, blank=True)
     response_body = models.TextField(blank=True)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

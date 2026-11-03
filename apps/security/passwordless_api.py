@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -21,6 +22,8 @@ from apps.security.mfa_api import issue_api_challenge
 from apps.security.passwordless import (
     consume_code,
     issue_code,
+    issue_login_code,
+    registered_user,
     require_secure_transport,
     verified_user,
 )
@@ -45,17 +48,24 @@ class EmailCodeStartView(APIView):
         serializer = self.serializer_class(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            challenge = issue_code(
-                email=serializer.validated_data["email"],
-                workspace_name=serializer.validated_data.get("workspace_name", ""),
-                request=request._request,
-            )
+            workspace_name = serializer.validated_data.get("workspace_name", "")
+            if workspace_name:
+                challenge = issue_code(
+                    email=serializer.validated_data["email"],
+                    workspace_name=workspace_name,
+                    request=request._request,
+                ).pk
+            else:
+                challenge = issue_login_code(
+                    email=serializer.validated_data["email"],
+                    request=request._request,
+                )
         except ImproperlyConfigured:
             return Response(
                 {"detail": "Email verification is not configured."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
-        return Response({"challenge": str(challenge.pk), "expires_in": 600})
+        return Response({"challenge": str(challenge), "expires_in": 600})
 
 
 class EmailCodeVerifyView(APIView):
@@ -85,9 +95,14 @@ class EmailCodeVerifyView(APIView):
             challenge_id=serializer.validated_data["challenge"],
             code=serializer.validated_data["code"].upper(),
         )
-        user = verified_user(
-            email=challenge.email, workspace_name=challenge.workspace_name
-        )
+        if challenge.workspace_name:
+            user = verified_user(
+                email=challenge.email, workspace_name=challenge.workspace_name
+            )
+        else:
+            user = registered_user(challenge.email)
+            if user is None:
+                raise ValidationError("Invalid or expired code.")
         # Never bypass privileged MFA by issuing a long-lived API token from
         # proof of email alone. Privileged members must enroll/verify in browser.
         privileged = (
