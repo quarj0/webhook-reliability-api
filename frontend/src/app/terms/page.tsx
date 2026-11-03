@@ -166,11 +166,31 @@ export default function TermsPage() {
         error-free, or loss-free transmission. We do not promise successful
         downstream business processing, regulatory compliance of your workflows,
         or fitness for safety-critical use.</p>
-      <p>Neither party excludes liability that cannot lawfully be excluded,
-        including liability for fraud, intentional wrongdoing, or rights
-        protected by mandatory law. Any other limitation, indemnity, or
-        enterprise-specific service commitment must be agreed in a separate
-        written contract; these Terms do not silently override statutory rights.</p>
+      <p>To the extent permitted by law, neither party is liable for
+        indirect or consequential loss, lost profit, lost opportunity,
+        or loss of business data caused by the other party's ordinary
+        breach of these Terms, except where such an exclusion is
+        prohibited or a separate written agreement provides otherwise.
+        Hookstride's aggregate contractual liability for a claim
+        related to the Services is limited to the greater of
+        (a) the amount paid for the affected Services during
+        the 12 months before the event giving rise to the claim
+        or (b) GHS 500, to the extent the law permits such a cap.</p>
+      <p>Nothing excludes or restricts liability for fraud,
+        deliberate misconduct, death or personal injury caused
+        by negligence where law prohibits exclusion,
+        or any other responsibility that cannot lawfully
+        be limited. Consumer and data-protection rights
+        under mandatory law remain unaffected.
+        Enterprise-specific commitments may be agreed
+        in a separate signed contract.</p>
+      <p>You agree to compensate Hookstride for reasonable
+        third-party claims and direct losses caused by
+        your intentionally unlawful payloads, unauthorized
+        destination use, or material violation of the
+        Acceptable Use Policy, except to the extent caused
+        by Hookstride's own breach, negligence or
+        unlawful conduct and subject to applicable law.</p>
     </LegalSection>
     <LegalSection title="15. Governing law and disputes">
       <p>These Terms are interpreted under the laws of the Republic of Ghana,
