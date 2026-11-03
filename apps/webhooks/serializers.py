@@ -1,8 +1,11 @@
 import json
 
 from django.conf import settings
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .security import validate_public_webhook_url
 
@@ -147,6 +150,115 @@ class EventSerializer(serializers.ModelSerializer):
             "delivered_at",
             "attempts",
         ]
+
+
+class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
+    """Customer-visible diagnostics; legacy unredacted rows are filtered too."""
+
+    request_url = serializers.SerializerMethodField()
+    request_headers = serializers.SerializerMethodField()
+    request_body = serializers.SerializerMethodField()
+    response_headers = serializers.SerializerMethodField()
+    response_body = serializers.SerializerMethodField()
+    error = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DeliveryAttempt
+        fields = [
+            "attempt_number", "status_code", "duration_ms", "created_at",
+            "request_method", "request_url", "request_headers", "request_body",
+            "response_headers", "response_body", "error",
+        ]
+
+    def get_request_url(self, obj) -> str:
+        return safe_url(obj.request_url) if obj.request_url else ""
+
+    def get_request_headers(self, obj) -> dict:
+        return safe_headers(obj.request_headers)
+
+    def get_request_body(self, obj) -> str:
+        return safe_body(obj.request_body)
+
+    def get_response_headers(self, obj) -> dict:
+        return safe_headers(obj.response_headers, response=True)
+
+    def get_response_body(self, obj) -> str:
+        return safe_body(obj.response_body)
+
+    def get_error(self, obj) -> str:
+        return safe_text(obj.error)
+
+
+def event_origin(event):
+    if event.replayed_from_id:
+        return "replay"
+    if event.idempotency_key and event.idempotency_key.startswith("inbound:"):
+        return "incoming"
+    return "api"
+
+
+class SafeEventListSerializer(serializers.ModelSerializer):
+    destination_name = serializers.CharField(source="endpoint.name", read_only=True)
+    origin = serializers.SerializerMethodField()
+    last_error = serializers.SerializerMethodField()
+    api_key_identifier = serializers.SerializerMethodField()
+    client_user_agent = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Event
+        fields = [
+            "id", "endpoint", "destination_name", "replayed_from",
+            "event_type", "status", "attempt_count", "last_error",
+            "next_attempt_at", "created_at", "delivered_at",
+            "origin", "api_key_name", "api_key_identifier", "client_user_agent",
+        ]
+
+    def get_origin(self, obj) -> str:
+        return event_origin(obj)
+
+    def get_last_error(self, obj) -> str:
+        return safe_text(obj.last_error)
+
+    def get_api_key_identifier(self, obj) -> str:
+        return ("whrk_" + obj.api_key_prefix + "_…") if obj.api_key_prefix else ""
+
+    def get_client_user_agent(self, obj) -> str:
+        return safe_text(obj.client_user_agent, limit=240)
+
+
+class SafeEventDetailSerializer(SafeEventListSerializer):
+    payload = serializers.SerializerMethodField()
+    endpoint_url = serializers.SerializerMethodField()
+    attempts = SafeDeliveryAttemptSerializer(many=True, read_only=True)
+    inbound = serializers.SerializerMethodField()
+
+    class Meta(SafeEventListSerializer.Meta):
+        fields = [
+            *SafeEventListSerializer.Meta.fields,
+            "payload", "endpoint_url", "attempts", "inbound",
+        ]
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_payload(self, obj) -> object:
+        return safe_value(obj.payload)
+
+    def get_endpoint_url(self, obj) -> str:
+        return safe_url(obj.endpoint.url)
+
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_inbound(self, obj) -> dict | None:
+        try:
+            relation = obj.inbound_delivery
+        except Event.inbound_delivery.RelatedObjectDoesNotExist:
+            return None
+        message = relation.message
+        return {
+            "message_id": str(message.id),
+            "source_name": safe_text(message.source.name, limit=120),
+            "provider": message.source.provider,
+            "received_at": message.created_at,
+            "route_count": message.route_count,
+        }
 
 
 class EventCreateSerializer(serializers.ModelSerializer):

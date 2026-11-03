@@ -45,6 +45,27 @@ class StreamingFailureTests(TestCase):
         self.assertEqual(retry.call_args.kwargs["countdown"], 30)
         self.assertFalse(stream.call_args.kwargs["trust_env"])
 
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_escaped_lone_surrogate_does_not_resend_successful_delivery(
+        self, stream, validate,
+    ):
+        from apps.webhooks.models import DeliveryAttempt
+
+        response = Mock(status_code=200, headers={"Content-Type": "application/json"})
+        response.iter_bytes.return_value = [b'{"message":"\\ud800"}']
+        stream.return_value.__enter__.return_value = response
+
+        deliver_event.run(str(self.event.pk))
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.DELIVERED)
+        self.assertEqual(self.event.attempt_count, 1)
+        self.assertIsNone(self.event.delivery_lease_id)
+        attempt = DeliveryAttempt.objects.get(event=self.event)
+        attempt.response_body.encode("utf-8")  # Must be PostgreSQL-safe.
+        self.assertIn(r"\ud800", attempt.response_body)
+        self.assertEqual(stream.call_count, 1)
+
     def test_dripped_response_exceeding_total_budget_raises_timeout(self):
         response = Mock()
         response.iter_bytes.return_value = [b"one-byte"]

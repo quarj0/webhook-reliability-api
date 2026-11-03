@@ -182,7 +182,10 @@ class DeliveryTaskTests(TestCase):
 
         deliver_event.run(str(event.id))
 
-        self.assertEqual(event.attempts.get().response_body, "abcd")
+        self.assertEqual(
+            event.attempts.get().response_body,
+            "[Non-JSON response omitted for credential safety]",
+        )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
