@@ -172,6 +172,16 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
                 "inbound_delivery__message__source",
             ).prefetch_related("attempts")
         records = list(queryset[: limit + 1])
+        if not records:
+            response = Response(
+                {
+                    "detail": "No events match the selected filters. Nothing to export.",
+                    "code": "NO_EVENTS_TO_EXPORT",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+            response["Cache-Control"] = "private, no-store"
+            return response
         truncated = len(records) > limit
         records = records[:limit]
         if fmt == "json":

@@ -251,6 +251,31 @@ class SecureActivityAPITests(TestCase):
             404,
         )
 
+    def test_export_empty_result_is_not_a_download_for_csv_or_json(self):
+        for fmt in ("csv", "json"):
+            for filters in (
+                {"status": Event.Status.DELIVERED},
+                {"from_date": "2099-01-01"},
+            ):
+                response = self.client.get(
+                    self.path("export/"),
+                    {**filters, "export_type": fmt},
+                )
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.data["code"], "NO_EVENTS_TO_EXPORT")
+                self.assertNotIn("Content-Disposition", response)
+                self.assertEqual(response["Cache-Control"], "private, no-store")
+
+            empty_project_url = (
+                "/control/v1/projects/" + str(self.staging.pk) + "/events/export/"
+            )
+            response = self.client.get(
+                empty_project_url, {"export_type": fmt}
+            )
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.data["code"], "NO_EVENTS_TO_EXPORT")
+            self.assertNotIn("Content-Disposition", response)
+
     def test_csv_export_prevents_spreadsheet_formula_injection(self):
         Event.objects.create(
             endpoint=self.endpoint, event_type="=HYPERLINK('https://bad')", payload={}
