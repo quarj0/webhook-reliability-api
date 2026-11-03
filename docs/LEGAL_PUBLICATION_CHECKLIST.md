@@ -77,12 +77,16 @@ The Worker configuration accepts these optional PUBLIC build variables:
 HOOKSTRIDE_LEGAL_NAME=<actual contracting registered legal name>
 HOOKSTRIDE_LEGAL_POSTAL_ADDRESS=<registered notice address>
 HOOKSTRIDE_LEGAL_NOTICE_EMAIL=<staffed public legal/privacy email>
+HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER=<verified business registration ID, if applicable>
+HOOKSTRIDE_DPC_REGISTRATION_NUMBER=<verified DPC registration ID, if obtained>
 ```
 
 They map to the public runtime bindings:
 `NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME`,
 `NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS`,
-and `NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL`.
+`NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL`,
+`NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER`, and
+`NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER`.
 
 Set them under the Cloudflare Git **build variables** for the isolated
 `hookstride-dev` Worker and redeploy. These are intentionally PUBLIC
