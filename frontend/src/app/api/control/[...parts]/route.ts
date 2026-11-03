@@ -7,6 +7,7 @@ const uuid = "[a-f0-9-]{36}";
 const allowed = [
   /^projects\/$/,
   /^security\/management-token\/$/,
+  /^security\/authenticator\/recovery-codes\/rotate\/$/,
   new RegExp("^projects/" + uuid + "/destinations/" + uuid + "/delivery/$", "i"),
   new RegExp("^workspaces/" + uuid + "/team/$", "i"),
   new RegExp("^workspaces/" + uuid + "/members/" + uuid + "/$", "i"),
