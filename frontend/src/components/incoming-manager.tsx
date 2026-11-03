@@ -154,7 +154,7 @@ export function IncomingManager({ projectId, canManage, destinations,
   const configured = (routes.length + bindings.length) > 0;
   const providerInstructions: Record<string, string> = {
     custom: "Hookstride generates a strong signing secret and shows it only once. Use it in your server, IoT gateway or automation; do not invent a weak secret.",
-    paystack: "Use your Paystack test secret key to verify X-Paystack-Signature. The provider key is not your Hookstride API key.",
+    paystack: "Paystack signs webhooks with its full-access API secret key. Use a dedicated test account for a pilot, protect this high-trust credential, and consider verifying Paystack in your own backend instead. It is not your Hookstride API key.",
     github: "Use the webhook secret configured in your GitHub repository. Set content type to application/json. Events normalize to github.event.",
     stripe: "Use the webhook endpoint signing secret beginning whsec_. You can create the source first, register its URL with Stripe, then return to set the secret.",
   };
