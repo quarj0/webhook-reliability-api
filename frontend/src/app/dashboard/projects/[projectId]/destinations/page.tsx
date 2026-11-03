@@ -42,6 +42,6 @@ export default async function DestinationsPage({ params }: { params: Promise<{ p
       <Link className="ml-1 underline" href={"/dashboard/projects/" + projectId + "/incoming"}>set up an incoming connection →</Link>
     </div>
     <DestinationManager projectId={projectId} initial={destinations.results} canManage={canManage}/>
-    {destinations.next && <p className="muted mt-4 text-sm">Showing the first 50 destinations. Additional pages will be available in the completed dashboard.</p>}
+    {destinations.next && <p className="muted mt-4 text-sm">Showing the first 50 destinations. Additional results are not displayed on this page.</p>}
   </div>;
 }
