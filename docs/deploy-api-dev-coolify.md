@@ -9,7 +9,7 @@ worker. Production `main` remains untouched.
 | Component | Configuration |
 | --- | --- |
 | Git repository | `quarj0/webhook-reliability-api` |
-| Git branch | **`backend-dev`** (NOT `main` or frontend `dev`) |
+| Git branch | **`backend-dev`** (NOT `main` or frontend `frontend-dev`) |
 | Coolify resource | **New** Git-based Docker Compose app, independent of production |
 | Compose file | `/docker-compose.api-dev.yml` |
 | Base directory | `/` |
@@ -66,9 +66,17 @@ RapidAPI stays disabled. Production-style HTTPS redirects remain enabled.
 ## Squid egress proxy and incoming provider connections
 
 The `backend-dev` Compose stack now includes a **private Squid service**,
-`egress-proxy`. It uses Canonical's maintained Squid 6 image and the committed
-`deploy/egress/squid.conf` policy. There is **no public port, DNS name,
-separate proxy resource, or additional proxy API key**.
+`egress-proxy`. It builds `deploy/egress/Dockerfile` on top of Canonical's
+Squid 6 image and copies the committed `deploy/egress/squid.conf` policy
+**inside the image**. There is **no host bind mount**, public port, DNS name,
+separate proxy resource, or additional proxy API key.
+
+**Coolify deployment detail:** do not add `./deploy/egress/squid.conf` as
+persistent storage or a volume mount in the Coolify UI. Docker Compose resolves
+relative bind-mount sources on the Docker host, while Coolify clones the
+repository into temporary build paths. Earlier versions consequently failed
+with `not a directory` at `/etc/squid/squid.conf`. A custom Squid image
+avoids that path mismatch and survives redeployment.
 
 The required environment value is supplied by the Compose stack itself:
 
