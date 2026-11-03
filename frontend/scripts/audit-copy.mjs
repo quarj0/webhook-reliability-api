@@ -67,6 +67,20 @@ expectIncludes("src/app/dashboard/security/page.tsx", "this invalidates the prev
 expectIncludes("src/app/support/page.tsx", "Leave out passwords");
 expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");
 expectIncludes("src/app/terms/page.tsx", "Terms of Service");
+expectIncludes("src/app/terms/page.tsx", "Governing law and disputes");
+expectIncludes("src/app/terms/page.tsx", "at least once");
+expectIncludes("src/app/privacy/page.tsx", "30 days");
+expectIncludes("src/app/privacy/page.tsx", "365-day");
+expectIncludes("src/app/billing-policy/page.tsx", "14 calendar days");
+expectIncludes("src/app/billing-policy/page.tsx", "Paystack");
+expectIncludes("src/app/acceptable-use/page.tsx", "Prohibited content and activities");
+expectIncludes("src/app/cookies/page.tsx", "hookstride_web_session");
+expectIncludes("src/app/cookies/page.tsx", "hookstride_mfa_pending");
+expectIncludes("src/app/data-processing/page.tsx", "Subprocessors");
+expectIncludes("src/app/subprocessors/page.tsx", "Cloudflare");
+expectIncludes("src/app/security-policy/page.tsx", "Report a vulnerability");
+expectIncludes("src/components/public-shell.tsx", "/security-policy");
+expectIncludes("src/components/public-shell.tsx", "/data-processing");
 
 if (routes.length < 23) failures.push("Page inventory unexpectedly shrank below 23 routes.");
 if (failures.length) {
