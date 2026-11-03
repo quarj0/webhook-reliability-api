@@ -64,7 +64,7 @@ expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
 expectIncludes("src/app/dashboard/projects/[projectId]/page.tsx", "task.updated");
 expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");
 expectIncludes("src/app/dashboard/security/page.tsx", "this invalidates the previous codes");
-expectIncludes("src/app/support/page.tsx", "Do not include passwords");
+expectIncludes("src/app/support/page.tsx", "Leave out passwords");
 expectIncludes("src/app/privacy/page.tsx", "Privacy Policy");
 expectIncludes("src/app/terms/page.tsx", "Terms of Service");
 
