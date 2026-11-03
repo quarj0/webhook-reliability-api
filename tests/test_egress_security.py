@@ -4,7 +4,7 @@ import socket
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from apps.webhooks.security import validate_public_webhook_url
 
@@ -54,3 +54,19 @@ class SquidDestinationChecks(SimpleTestCase):
         ]
         with self.assertRaises(ValidationError):
             validate_public_webhook_url("https://example.com/hook")
+
+    @override_settings(WEBHOOK_EGRESS_PROXY="http://egress-proxy:3128")
+    @patch("apps.webhooks.security.socket.getaddrinfo")
+    def test_proxied_destinations_require_https_and_standard_port(self, lookup):
+        for url in (
+            "http://example.com/",
+            "http://example.com:80/hook",
+            "https://example.com:8443/hook",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                validate_public_webhook_url(url, resolve_dns=False)
+        self.assertEqual(
+            validate_public_webhook_url("https://example.com:443/hook", resolve_dns=False),
+            "https://example.com:443/hook",
+        )
+        lookup.assert_not_called()
