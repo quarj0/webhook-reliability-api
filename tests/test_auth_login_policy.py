@@ -228,6 +228,162 @@ class AuthenticationIntentTests(TestCase):
             get_user_model().objects.filter(email="invitee@example.com").exists()
         )
 
+    @patch("apps.security.passwordless._mail")
+    def test_registered_and_unknown_email_share_cooldown_response(self, mail):
+        verified_user(email="member@example.com", workspace_name="Team")
+        known = {"email": "member@example.com"}
+        unknown = {"email": "nobody@example.com"}
+        url = "/control/v1/auth/email/start/"
+        known_first = self.client.post(
+            url, known, content_type="application/json", secure=True
+        )
+        known_second = self.client.post(
+            url, known, content_type="application/json", secure=True
+        )
+        self.assertEqual(known_first.status_code, 200)
+        self.assertEqual(known_second.status_code, 400)
+        self.assertEqual(mail.call_count, 1)
+
+        unknown_first = self.client.post(
+            url, unknown, content_type="application/json", secure=True
+        )
+        unknown_second = self.client.post(
+            url, unknown, content_type="application/json", secure=True
+        )
+        self.assertEqual(unknown_first.status_code, known_first.status_code)
+        self.assertEqual(unknown_second.status_code, known_second.status_code)
+        self.assertEqual(unknown_second.json(), known_second.json())
+        self.assertEqual(mail.call_count, 1)
+        self.assertFalse(
+            EmailChallenge.objects.filter(email="nobody@example.com").exists()
+        )
+
+    @patch("apps.security.passwordless._mail")
+    @patch("apps.security.auth_views.finish_google")
+    def test_new_invitee_can_google_signin_into_invited_workspace(
+        self, finish_google, mail,
+    ):
+        from apps.controlplane.models import AccountMembership, WorkspaceInvitation
+        from apps.security.passwordless import send_invitation
+        from apps.webhooks.models import Account
+
+        owner = verified_user(email="owner@example.com", workspace_name="Team")
+        account = Account.objects.get()
+        send_invitation(
+            account=account, email="invitee@example.com", role="developer",
+            invited_by=owner, base_url="https://example.com",
+        )
+        token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        entry = self.client.get(
+            "/app/invitations/accept/", {"token": token}, secure=True
+        )
+        self.assertEqual(entry.status_code, 302)
+        finish_google.return_value = {
+            "email": "invitee@example.com",
+            "sub": "google-invite-subject",
+            "name": "Invited Developer",
+        }
+        response = self.client.get("/app/google/callback/", secure=True)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(Account.objects.count(), 1)
+        member = get_user_model().objects.get(email="invitee@example.com")
+        self.assertTrue(AccountMembership.objects.filter(
+            user=member, account=account, is_active=True, role="developer"
+        ).exists())
+        invite = WorkspaceInvitation.objects.get(email=member.email)
+        self.assertIsNotNone(invite.accepted_at)
+        self.assertNotIn("workspace_invite_token", self.client.session)
+
+    @patch("apps.security.passwordless._mail")
+    @patch("apps.security.auth_views.finish_google")
+    def test_mismatched_google_email_cannot_accept_invitation(
+        self, finish_google, mail,
+    ):
+        from apps.security.passwordless import send_invitation
+        from apps.webhooks.models import Account
+
+        owner = verified_user(email="owner@example.com", workspace_name="Team")
+        send_invitation(
+            account=Account.objects.get(), email="invitee@example.com",
+            role="developer", invited_by=owner, base_url="https://example.com",
+        )
+        token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
+        finish_google.return_value = {
+            "email": "wrong@example.com", "sub": "attacker-google-subject",
+        }
+        response = self.client.get("/app/google/callback/", secure=True)
+        self.assertContains(response, "associated with a Hookstride account")
+        self.assertFalse(
+            get_user_model().objects.filter(email="wrong@example.com").exists()
+        )
+
+    @patch("apps.security.passwordless._mail")
+    @patch("apps.security.auth_views.finish_google")
+    def test_revoked_google_invite_cannot_provision(
+        self, finish_google, mail,
+    ):
+        from apps.controlplane.models import WorkspaceInvitation
+        from apps.security.passwordless import send_invitation
+        from apps.webhooks.models import Account
+
+        owner = verified_user(email="owner@example.com", workspace_name="Team")
+        send_invitation(
+            account=Account.objects.get(), email="invitee@example.com",
+            role="developer", invited_by=owner, base_url="https://example.com",
+        )
+        token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
+        WorkspaceInvitation.objects.filter(email="invitee@example.com").update(
+            revoked_at=timezone.now()
+        )
+        finish_google.return_value = {
+            "email": "invitee@example.com", "sub": "revoked-subject",
+        }
+        response = self.client.get("/app/google/callback/", secure=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(
+            get_user_model().objects.filter(email="invitee@example.com").exists()
+        )
+
+    @patch("apps.security.passwordless._mail")
+    @patch("apps.security.auth_views.finish_google")
+    def test_existing_mfa_member_defers_invitation_until_mfa(
+        self, finish_google, mail,
+    ):
+        from apps.controlplane.models import AccountMembership, WorkspaceInvitation
+        from apps.security.passwordless import send_invitation
+        from apps.webhooks.models import Account
+
+        owner = verified_user(email="owner@example.com", workspace_name="Team")
+        account = Account.objects.get()
+        user = verified_user(
+            email="member@example.com", google_subject="linked-google-sub",
+            google_name="Existing member",
+        )
+        send_invitation(
+            account=account, email=user.email, role="admin",
+            invited_by=owner, base_url="https://example.com",
+        )
+        token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
+        self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
+        finish_google.return_value = {
+            "email": user.email, "sub": "linked-google-sub",
+        }
+        with (
+            patch("apps.security.auth_views.has_mfa", return_value=True),
+            patch("apps.security.auth_views.start_session_mfa_challenge"),
+        ):
+            response = self.client.get("/app/google/callback/", secure=True)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/app/mfa/", response["Location"])
+        self.assertFalse(
+            AccountMembership.objects.filter(user=user, account=account).exists()
+        )
+        invite = WorkspaceInvitation.objects.get(email=user.email)
+        self.assertIsNone(invite.accepted_at)
+        self.assertEqual(self.client.session["workspace_invite_token"], token)
+
     @patch("apps.security.google_api.verify_id_token")
     def test_unregistered_google_signin_rejected_without_mfa_or_user(self, verify):
         verify.return_value = {
