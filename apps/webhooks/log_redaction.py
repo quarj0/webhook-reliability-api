@@ -42,8 +42,30 @@ SAFE_SHORT_RESPONSE = {"ok", "accepted", "success", "received", "no content", "w
 
 
 def sensitive_key(key: str) -> bool:
-    normalized = re.sub(r"(?<!^)(?=[A-Z])", "_", str(key)).lower().replace("-", "_")
+    # Handle API_KEY, APIKey, apiKey, and ACCESS_TOKEN consistently.
+    normalized = str(key).replace("-", "_")
+    normalized = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", normalized)
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", normalized).lower()
     return normalized in SENSITIVE_NAMES or normalized.endswith(SENSITIVE_SUFFIXES)
+
+
+def bounded(value: str, limit: int) -> str:
+    """Include the truncation marker in the DB column's max_length."""
+    marker = "[TRUNCATED]"
+    if len(value) <= limit:
+        return value
+    if limit <= len(marker):
+        return marker[:limit]
+    return value[: limit - len(marker)] + marker
+
+
+# Log URL paths are untrusted credentials by default. Keep only structural
+# route segments, never opaque per-tenant IDs or capability-bearing paths.
+SAFE_PATH_SEGMENTS = {
+    "api", "v1", "v2", "v3", "webhook", "webhooks", "hook", "hooks",
+    "events", "event", "receive", "ingest", "callback", "callbacks",
+    "delivery", "deliveries", "stripe", "github", "paystack",
+}
 
 
 def safe_url(raw: str) -> str:
@@ -51,28 +73,18 @@ def safe_url(raw: str) -> str:
         parts = urlsplit(str(raw))
         if parts.scheme not in {"http", "https"} or not parts.hostname:
             return "[Invalid URL]"
-        # Never expose username:password@host or port-embedded credentials.
         host = parts.hostname
         if ":" in host:
             host = "[" + host + "]"
         if parts.port:
             host += ":" + str(parts.port)
-        path_parts = []
-        previous = ""
-        for segment in parts.path.split("/"):
-            if (
-                sensitive_key(previous)
-                or len(segment) >= 24
-                or CREDENTIAL_PATTERN.search(segment)
-            ):
-                segment = REDACTED
-            path_parts.append(segment)
-            previous = segment
-        path = "/".join(path_parts)
-        # Query and fragment values can be tokens, including unknown custom names.
+        path = "/".join(
+            segment if segment.lower() in SAFE_PATH_SEGMENTS or not segment else REDACTED
+            for segment in parts.path.split("/")
+        )
         if parts.query:
             path += "?[REDACTED]"
-        return urlunsplit((parts.scheme, host, path, "", ""))
+        return bounded(urlunsplit((parts.scheme, host, path, "", "")), 600)
     except (ValueError, TypeError):
         return "[Invalid URL]"
 
@@ -81,7 +93,7 @@ def safe_text(value: object, *, limit: int = 1024) -> str:
     raw = str(value or "")
     raw = URL_PATTERN.sub(lambda m: safe_url(m.group(0)), raw)
     raw = CREDENTIAL_PATTERN.sub(REDACTED, raw)
-    return raw[:limit] + ("[TRUNCATED]" if len(raw) > limit else "")
+    return bounded(raw, limit)
 
 
 def safe_value(value: object, *, depth: int = 0):

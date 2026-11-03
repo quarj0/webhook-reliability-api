@@ -5,7 +5,7 @@ import { sessionToken } from "@/lib/session";
 
 const allowed = new Set([
   "q", "status", "event_type", "endpoint", "origin",
-  "source_id", "http_status", "from_date", "to_date", "format",
+  "source_id", "http_status", "from_date", "to_date", "export_type",
 ]);
 
 export async function GET(
@@ -24,10 +24,10 @@ export async function GET(
       continue;
     query.set(key, value);
   }
-  const fmt = query.get("format") ?? "csv";
+  const fmt = query.get("export_type") ?? "csv";
   if (fmt !== "csv" && fmt !== "json")
     return NextResponse.json({ detail: "Invalid export format." }, { status: 400 });
-  query.set("format", fmt);
+  query.set("export_type", fmt);
   try {
     const response = await djangoFetch(
       "/control/v1/projects/" + projectId + "/events/export/?" + query.toString(),

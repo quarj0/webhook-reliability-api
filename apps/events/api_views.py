@@ -148,9 +148,9 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        fmt = request.query_params.get("format", "csv")
+        fmt = request.query_params.get("export_type", "csv")
         if fmt not in {"csv", "json"}:
-            raise ValidationError({"format": "Choose csv or json."})
+            raise ValidationError({"export_type": "Choose csv or json."})
         limit = 200 if fmt == "json" else 2000
         queryset = _filtered_events(request, project)
         if fmt == "json":

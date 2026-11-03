@@ -203,11 +203,11 @@ export default async function EventsPage({
           {canExport && (
             <div className="activity-export-actions">
               <a className="workspace-button workspace-button-alt"
-                href={exportBase + exportParams + (exportParams ? "&" : "") + "format=csv"}>
+                href={exportBase + exportParams + (exportParams ? "&" : "") + "export_type=csv"}>
                 Export CSV
               </a>
               <a className="workspace-button workspace-button-alt"
-                href={exportBase + exportParams + (exportParams ? "&" : "") + "format=json"}>
+                href={exportBase + exportParams + (exportParams ? "&" : "") + "export_type=json"}>
                 Export JSON
               </a>
             </div>

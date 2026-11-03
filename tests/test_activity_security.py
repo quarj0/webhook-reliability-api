@@ -71,6 +71,29 @@ class LogRedactionTests(TestCase):
         )
         self.assertEqual(safe_text("Bearer TOPSECRET"), REDACTED)
 
+    def test_acronym_credentials_are_redacted_before_storage(self):
+        value = safe_body(
+            '{"API_KEY":"opaque-secret","APIKey":"second-secret",'
+            '"ACCESS_TOKEN":"third-secret","status":"ok"}'
+        )
+        for secret in ("opaque-secret", "second-secret", "third-secret"):
+            self.assertNotIn(secret, value)
+        self.assertEqual(json.loads(value)["API_KEY"], REDACTED)
+
+    def test_short_capability_paths_and_expanded_paths_are_safe_and_bounded(self):
+        path = "https://receiver.example/hooks/0123456789abcdefabcd"
+        self.assertNotIn("0123456789abcdefabcd", safe_url(path))
+        url = "https://receiver.example/" + "/".join(["secret", "x"] * 80)
+        result = safe_url(url)
+        self.assertLessEqual(len(result), 600)
+        self.assertNotIn("/secret/x", result)
+
+    def test_bounded_text_includes_marker_inside_column_width(self):
+        value = safe_text("Z" * 1000, limit=240)
+        self.assertEqual(len(value), 240)
+        self.assertTrue(value.endswith("[TRUNCATED]"))
+
+
 
 class SecureActivityAPITests(TestCase):
     def setUp(self):
@@ -159,7 +182,7 @@ class SecureActivityAPITests(TestCase):
 
     def test_export_respects_project_and_roles_and_never_exposes_secrets(self):
         for fmt in ("csv", "json"):
-            response = self.client.get(self.path("export/"), {"format": fmt})
+            response = self.client.get(self.path("export/"), {"export_type": fmt})
             self.assertEqual(
                 response.status_code, 200,
                 getattr(response, "data", response.content[:500]),
@@ -180,7 +203,7 @@ class SecureActivityAPITests(TestCase):
         Event.objects.create(
             endpoint=self.endpoint, event_type="=HYPERLINK('https://bad')", payload={}
         )
-        response = self.client.get(self.path("export/"), {"format": "csv"})
+        response = self.client.get(self.path("export/"), {"export_type": "csv"})
         self.assertEqual(
             response.status_code, 200, getattr(response, "data", response.content[:500])
         )
