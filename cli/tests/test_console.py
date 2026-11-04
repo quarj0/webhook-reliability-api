@@ -354,3 +354,21 @@ def test_auth_login_refuses_getpass_visible_fallback(shell, monkeypatch):
     assert DEV_TOKEN not in output
     assert shell._current_token() is None
     assert shell.tokens == {}
+
+
+
+def test_console_status_offline_returns_to_prompt_without_duplicate_error(
+    shell, monkeypatch,
+):
+    def fake_request(_session, path, **_kwargs):
+        if path == "/health/":
+            return {"status": "ok"}
+        raise cli.CLIError("Unable to connect")
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    assert shell.execute_line("status")
+    text = shell.test_output.getvalue()
+    assert "● Offline" in text
+    assert "Invalid command arguments" not in text
+    assert "Unable to connect" not in text
+    assert shell.execute_line("help")
