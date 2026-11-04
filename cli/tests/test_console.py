@@ -36,9 +36,10 @@ def shell(monkeypatch, tmp_path):
 def test_help_is_plain_and_console_returns_to_prompt(shell):
     assert shell.execute_line("help")
     rendered = shell.test_output.getvalue()
-    assert "HOOKSTRIDE CONSOLE" in rendered
+    assert "HOOKSTRIDE CONSOLE" not in rendered
+    assert "read-only" not in rendered
     assert "set env production" in rendered
-    assert "No shell commands" in rendered
+    assert "No shell commands" not in rendered
     assert shell.execute_line("exit") is False
 
 
@@ -306,7 +307,8 @@ def test_interactive_loop_handles_interrupt_then_exits(shell, monkeypatch):
     shell.run()
     out = shell.test_output.getvalue()
     assert "Interrupted" in out
-    assert "HOOKSTRIDE CONSOLE" in out
+    assert out.count("HOOKSTRIDE CONSOLE") == 1
+    assert "● read-only" not in out
     assert "Session options" in out
     assert "Console closed" in out
 

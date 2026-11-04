@@ -190,7 +190,7 @@ class HookstrideConsole:
 
     def _show_help(self) -> None:
         self._write(
-            "\n[bold cyan]HOOKSTRIDE CONSOLE[/bold cyan]  [dim]read-only[/dim]\n"
+            "\n"
             "[bold]help[/bold]                  Show console help\n"
             "[bold]show options[/bold]          Display environment, project and authentication\n"
             "[bold]show projects[/bold]         List accessible projects\n"
@@ -209,12 +209,11 @@ class HookstrideConsole:
             "[bold]show payments[/bold]         View payment history\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
             "[bold]show keys[/bold]             List masked keys\n"
-            "[bold]json projects list[/bold]    Full JSON output for a read-only command\n"
+            "[bold]json projects list[/bold]    Print the complete JSON response\n"
             "[bold]history[/bold]               Recall recognized safe commands (memory only)\n"
             "[bold]clear[/bold]                 Clear screen\n"
             "[bold]exit[/bold]                  Close this console\n\n"
-            "[dim]All existing read-only CLI commands are also accepted. "
-            "No shell commands or write operations are available.[/dim]\n"
+
         )
 
     def _show_options(self) -> None:
@@ -377,8 +376,7 @@ class HookstrideConsole:
 
     def run(self) -> None:
         self._write(
-            "\n[bold cyan]HOOKSTRIDE[/bold cyan] [dim]CONSOLE v0.2[/dim]  "
-            "[green]●[/green] read-only\n"
+            "\n[bold cyan]HOOKSTRIDE[/bold cyan] [dim]CONSOLE v0.2[/dim]\n"
             "[dim]Type 'help' for commands, 'auth login' for a token, "
             "or 'exit' to quit.[/dim]\n"
         )
