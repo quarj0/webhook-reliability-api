@@ -31,6 +31,7 @@ app = typer.Typer(
     help="Hookstride · inspect your projects and webhook deliveries.",
     add_completion=False,
     no_args_is_help=False,
+    pretty_exceptions_show_locals=False,
 )
 auth_app = typer.Typer(help="Check Control API authentication.")
 projects_app = typer.Typer(help="List and select a workspace project.")
@@ -72,14 +73,20 @@ class Session:
 
 
 def _origin(value: str) -> str:
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+        # urlsplit accepts malformed ports unless the port property is accessed.
+        port = parts.port
+        hostname = parts.hostname
+    except ValueError as exc:
+        raise CLIError("Invalid API origin. Specify a hostname and valid port.") from None
     if (
-        not parts.hostname or parts.username or parts.password
+        not hostname or port == 0 or parts.username or parts.password
         or parts.query or parts.fragment or parts.path not in ("", "/")
     ):
         raise CLIError("API URL must be an origin, without path, credentials or query.")
     if parts.scheme != "https" and not (
-        parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1", "::1")
+        parts.scheme == "http" and hostname in ("localhost", "127.0.0.1", "::1")
     ):
         raise CLIError("Use HTTPS for remote APIs; HTTP is allowed only on loopback.")
     return value.rstrip("/")
@@ -174,8 +181,9 @@ def _request(
             follow_redirects=False,
         ) as client:
             response = client.get(path, params=params)
-    except httpx.RequestError as exc:
-        raise CLIError("Unable to reach the Hookstride API. Check the URL and connection.") from exc
+    except (httpx.HTTPError, ValueError):
+        # Never print provider errors: transport exceptions may include headers.
+        raise CLIError("Unable to reach the Hookstride API. Check the URL and connection.") from None
     if response.status_code == 401:
         raise CLIError("Authentication rejected. Check that your control token is valid.")
     if response.status_code == 403:
