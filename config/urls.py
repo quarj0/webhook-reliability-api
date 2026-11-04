@@ -1,164 +1,176 @@
-from django.contrib import admin
-from django.urls import include, path
+"""Route only APIs in production, without changing settings or Compose.
 
-from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
-from apps.ingress.registration import RegisterReferenceView
-from apps.ingress.views import IncomingWebhookView
+The DEBUG-only legacy URL table is retained temporarily for the existing
+Django-template regression tests while the frontend migration is validated.
+It is unreachable in production, where Django serves API routes exclusively.
+"""
 
-from .docs import documentation
-from .health import health, operational_status, readiness
-from .public_pages import home, how_it_works, privacy, support, terms
+from django.conf import settings
 
-urlpatterns = [
-    path("", home, name="home"),
-    path("how-it-works/", how_it_works, name="how-it-works"),
-    path("privacy/", privacy, name="privacy"),
-    path("terms/", terms, name="terms"),
-    path("support/", support, name="support"),
-    path("contact/", support, name="contact"),
-    path("app/", dashboard.console, name="console"),
-    path("app/register/", auth_views.sign_up, name="console-register"),
-    path("app/login/", auth_views.sign_in, name="console-login"),
-    path("app/verify/", auth_views.verify_email, name="console-verify"),
-    path("app/tokens/new/", auth_views.control_token, name="console-control-token"),
-    path("app/google/start/", auth_views.google_begin, name="console-google-start"),
-    path(
-        "app/google/callback/",
-        auth_views.google_callback,
-        name="console-google-callback",
-    ),
-    path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
-    path("app/mfa/setup/", mfa_views.mfa_setup, name="console-mfa-setup"),
-    path("app/security/pending/", mfa_views.mfa_deferred, name="console-mfa-deferred"),
-    path(
-        "app/mfa/setup/start/", mfa_views.mfa_enrollment_start, name="console-mfa-start"
-    ),
-    path(
-        "app/mfa/setup/confirm/",
-        mfa_views.mfa_enrollment_confirm,
-        name="console-mfa-confirm",
-    ),
-    path("app/logout/", auth_views.sign_out, name="console-logout"),
-    path(
-        "app/invitations/accept/",
-        workspace_views.accept_team_invite,
-        name="console-invite-accept",
-    ),
-    path(
-        "app/workspaces/<uuid:account_id>/team/",
-        workspace_views.team,
-        name="console-team",
-    ),
-    path(
-        "app/workspaces/<uuid:account_id>/team/<uuid:member_id>/",
-        workspace_views.update_member,
-        name="console-team-member",
-    ),
-    path(
-        "app/workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
-        workspace_views.revoke_invite,
-        name="console-invite-revoke",
-    ),
-    path(
-        "app/projects/create/", dashboard.create_project, name="console-create-project"
-    ),
-    path("app/keys/create/", dashboard.create_key, name="console-create-key"),
-    path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
-    path("app/keys/rotate/", dashboard.rotate_key, name="console-rotate-key"),
-    path("app/keys/delete/", dashboard.delete_key, name="console-delete-key"),
-    path(
-        "app/endpoints/create/",
-        dashboard.create_endpoint,
-        name="console-create-endpoint",
-    ),
-    path(
-        "app/endpoints/update/",
-        dashboard.update_endpoint,
-        name="console-update-endpoint",
-    ),
-    path(
-        "app/endpoints/status/",
-        dashboard.set_endpoint_status,
-        name="console-endpoint-status",
-    ),
-    path(
-        "app/endpoints/delete/",
-        dashboard.delete_endpoint,
-        name="console-delete-endpoint",
-    ),
-    path(
-        "app/destinations/delivery/",
-        dashboard.configure_destination_delivery,
-        name="console-destination-delivery",
-    ),
-    path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
-    path(
-        "app/sources/create/",
-        dashboard.create_incoming_source,
-        name="console-source-create",
-    ),
-    path(
-        "app/sources/secret/",
-        dashboard.configure_incoming_source_secret,
-        name="console-source-secret",
-    ),
-    path(
-        "app/routes/create/",
-        dashboard.create_incoming_route,
-        name="console-route-create",
-    ),
-    path(
-        "app/bindings/create/",
-        dashboard.create_incoming_binding,
-        name="console-binding-create",
-    ),
-    path(
-        "app/registration-keys/create/",
-        dashboard.create_registration_key,
-        name="console-reg-key-create",
-    ),
-    path(
-        "app/registration-keys/revoke/",
-        dashboard.revoke_registration_key,
-        name="console-reg-key-revoke",
-    ),
-    path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
-    path(
-        "app/projects/<uuid:project_id>/billing/",
-        billing.billing_page,
-        name="console-billing",
-    ),
-    path(
-        "app/projects/<uuid:project_id>/billing/checkout/",
-        billing.paystack_checkout,
-        name="console-billing-checkout",
-    ),
-    path(
-        "app/projects/<uuid:project_id>/billing/verify/",
-        billing.paystack_verify_payment,
-        name="console-billing-verify",
-    ),
-    path(
-        "billing/webhooks/paystack/",
-        billing.paystack_webhook,
-        name="billing-paystack-webhook",
-    ),
-    path("admin/", admin.site.urls),
-    path("health/", health, name="health"),
-    path("ready/", readiness, name="readiness"),
-    path("status/", operational_status, name="operational-status"),
-    path("docs/", documentation, name="docs"),
-    path(
-        "ingest/v1/<uuid:source_id>/",
-        IncomingWebhookView.as_view(),
-        name="webhook-ingest",
-    ),
-    path(
-        "ingest/v1/register-reference/",
-        RegisterReferenceView.as_view(),
-        name="reference-register",
-    ),
-    path("api/v1/", include("apps.webhooks.urls")),
-    path("control/v1/", include("apps.controlplane.urls")),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
-]
+if not settings.DEBUG:
+    from .api_urls import urlpatterns
+else:
+    from django.contrib import admin
+    from django.urls import include, path
+    
+    from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
+    from apps.ingress.registration import RegisterReferenceView
+    from apps.ingress.views import IncomingWebhookView
+    
+    from .docs import documentation
+    from .health import health, operational_status, readiness
+    from .public_pages import home, how_it_works, privacy, support, terms
+    
+    urlpatterns = [
+        path("", home, name="home"),
+        path("how-it-works/", how_it_works, name="how-it-works"),
+        path("privacy/", privacy, name="privacy"),
+        path("terms/", terms, name="terms"),
+        path("support/", support, name="support"),
+        path("contact/", support, name="contact"),
+        path("app/", dashboard.console, name="console"),
+        path("app/register/", auth_views.sign_up, name="console-register"),
+        path("app/login/", auth_views.sign_in, name="console-login"),
+        path("app/verify/", auth_views.verify_email, name="console-verify"),
+        path("app/tokens/new/", auth_views.control_token, name="console-control-token"),
+        path("app/google/start/", auth_views.google_begin, name="console-google-start"),
+        path(
+            "app/google/callback/",
+            auth_views.google_callback,
+            name="console-google-callback",
+        ),
+        path("app/mfa/", mfa_views.mfa_challenge, name="console-mfa-challenge"),
+        path("app/mfa/setup/", mfa_views.mfa_setup, name="console-mfa-setup"),
+        path("app/security/pending/", mfa_views.mfa_deferred, name="console-mfa-deferred"),
+        path(
+            "app/mfa/setup/start/", mfa_views.mfa_enrollment_start, name="console-mfa-start"
+        ),
+        path(
+            "app/mfa/setup/confirm/",
+            mfa_views.mfa_enrollment_confirm,
+            name="console-mfa-confirm",
+        ),
+        path("app/logout/", auth_views.sign_out, name="console-logout"),
+        path(
+            "app/invitations/accept/",
+            workspace_views.accept_team_invite,
+            name="console-invite-accept",
+        ),
+        path(
+            "app/workspaces/<uuid:account_id>/team/",
+            workspace_views.team,
+            name="console-team",
+        ),
+        path(
+            "app/workspaces/<uuid:account_id>/team/<uuid:member_id>/",
+            workspace_views.update_member,
+            name="console-team-member",
+        ),
+        path(
+            "app/workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
+            workspace_views.revoke_invite,
+            name="console-invite-revoke",
+        ),
+        path(
+            "app/projects/create/", dashboard.create_project, name="console-create-project"
+        ),
+        path("app/keys/create/", dashboard.create_key, name="console-create-key"),
+        path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
+        path("app/keys/rotate/", dashboard.rotate_key, name="console-rotate-key"),
+        path("app/keys/delete/", dashboard.delete_key, name="console-delete-key"),
+        path(
+            "app/endpoints/create/",
+            dashboard.create_endpoint,
+            name="console-create-endpoint",
+        ),
+        path(
+            "app/endpoints/update/",
+            dashboard.update_endpoint,
+            name="console-update-endpoint",
+        ),
+        path(
+            "app/endpoints/status/",
+            dashboard.set_endpoint_status,
+            name="console-endpoint-status",
+        ),
+        path(
+            "app/endpoints/delete/",
+            dashboard.delete_endpoint,
+            name="console-delete-endpoint",
+        ),
+        path(
+            "app/destinations/delivery/",
+            dashboard.configure_destination_delivery,
+            name="console-destination-delivery",
+        ),
+        path("app/events/test/", dashboard.send_test_event, name="console-send-test"),
+        path(
+            "app/sources/create/",
+            dashboard.create_incoming_source,
+            name="console-source-create",
+        ),
+        path(
+            "app/sources/secret/",
+            dashboard.configure_incoming_source_secret,
+            name="console-source-secret",
+        ),
+        path(
+            "app/routes/create/",
+            dashboard.create_incoming_route,
+            name="console-route-create",
+        ),
+        path(
+            "app/bindings/create/",
+            dashboard.create_incoming_binding,
+            name="console-binding-create",
+        ),
+        path(
+            "app/registration-keys/create/",
+            dashboard.create_registration_key,
+            name="console-reg-key-create",
+        ),
+        path(
+            "app/registration-keys/revoke/",
+            dashboard.revoke_registration_key,
+            name="console-reg-key-revoke",
+        ),
+        path("app/events/<uuid:event_id>/", dashboard.event_details, name="console-event"),
+        path(
+            "app/projects/<uuid:project_id>/billing/",
+            billing.billing_page,
+            name="console-billing",
+        ),
+        path(
+            "app/projects/<uuid:project_id>/billing/checkout/",
+            billing.paystack_checkout,
+            name="console-billing-checkout",
+        ),
+        path(
+            "app/projects/<uuid:project_id>/billing/verify/",
+            billing.paystack_verify_payment,
+            name="console-billing-verify",
+        ),
+        path(
+            "billing/webhooks/paystack/",
+            billing.paystack_webhook,
+            name="billing-paystack-webhook",
+        ),
+        path("admin/", admin.site.urls),
+        path("health/", health, name="health"),
+        path("ready/", readiness, name="readiness"),
+        path("status/", operational_status, name="operational-status"),
+        path("docs/", documentation, name="docs"),
+        path(
+            "ingest/v1/<uuid:source_id>/",
+            IncomingWebhookView.as_view(),
+            name="webhook-ingest",
+        ),
+        path(
+            "ingest/v1/register-reference/",
+            RegisterReferenceView.as_view(),
+            name="reference-register",
+        ),
+        path("api/v1/", include("apps.webhooks.urls")),
+        path("control/v1/", include("apps.controlplane.urls")),
+        path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
+    ]
