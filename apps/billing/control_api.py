@@ -46,6 +46,27 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = _owner(request.user, project_id)
         subscription = project.subscription
+        # A user can leave checkout without a callback. Paystack sends no
+        # failure/abandonment webhook, so refresh the latest pending charge
+        # when the owner opens billing. A short lock bounds provider calls.
+        if settings.PAYSTACK_SECRET_KEY:
+            latest_pending = (
+                BillingRecord.objects.filter(
+                    subscription=subscription,
+                    provider=BillingRecord.Provider.DIRECT,
+                    status=BillingRecord.Status.PENDING,
+                )
+                .order_by("-created_at")
+                .first()
+            )
+            if latest_pending:
+                lock = f"hookstride:billing:verify:{latest_pending.pk}"
+                if cache.add(lock, 1, timeout=15):
+                    try:
+                        _reconcile_verified_payment(latest_pending.external_id)
+                    except ValueError:
+                        # Provider outage must not make the billing page fail.
+                        cache.delete(lock)
         records = BillingRecord.objects.filter(
             subscription=subscription,
         ).order_by(
