@@ -14,7 +14,7 @@ echo "[3/5] Lint"
 uv run --project cli ruff check cli/src cli/tests
 
 echo "[4/5] Offline, mock-network tests (no live tokens)"
-uv run --project cli pytest -q cli/tests
+uv run --project cli pytest -c cli/pyproject.toml -q cli/tests
 
 echo "[5/5] Command smoke tests"
 uv run --project cli hookstride --version
