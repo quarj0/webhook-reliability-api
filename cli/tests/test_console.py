@@ -330,4 +330,4 @@ def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
     monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
     assert shell.execute_line("use " + DEV_TOKEN)
     assert DEV_TOKEN not in shell.test_output.getvalue()
-    assert "Expected a valid project UUID" in shell.test_output.getvalue()
+    assert "Expected a valid project or event UUID" in shell.test_output.getvalue()
