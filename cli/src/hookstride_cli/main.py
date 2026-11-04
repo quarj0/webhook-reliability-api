@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -115,16 +116,25 @@ def _save_project(env: str, project_id: str) -> None:
         profiles = settings["projects"] = {}
     profiles[env] = project_id
     path = _config_file()
+    temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Explicitly owner-only. Only project UUIDs are saved; never tokens.
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        # Replace atomically: don't truncate a working config if interrupted.
+        # The temporary file is owner-only, and never contains auth tokens.
+        fd, temporary = tempfile.mkstemp(prefix=".settings-", dir=path.parent)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             os.fchmod(stream.fileno(), 0o600)
             json.dump(settings, stream, indent=2, sort_keys=True)
             stream.write("\n")
+        os.replace(temporary, path)
     except OSError as exc:
         raise CLIError("Cannot save Hookstride CLI settings.") from exc
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
 
 
 def _session(ctx: typer.Context) -> Session:
