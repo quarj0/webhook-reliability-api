@@ -274,3 +274,60 @@ def test_json_console_not_accepted(shell):
     session = cli.Session("dev", None, None, True, True)
     with pytest.raises(cli.CLIError, match="does not support --json"):
         shell_module.run_console(session)
+
+
+
+def test_cancelled_secret_prompt_is_safe(shell, monkeypatch):
+    def cancel(_message):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(shell_module.getpass, "getpass", cancel)
+    assert shell.execute_line("auth login")
+    assert "Authentication cancelled" in shell.test_output.getvalue()
+    assert "Traceback" not in shell.test_output.getvalue()
+    assert shell._current_token() is None
+
+
+def test_interactive_loop_handles_interrupt_then_exits(shell, monkeypatch):
+    commands = iter([KeyboardInterrupt(), "help", "show options", "exit"])
+
+    class FakePromptSession:
+        def __init__(self, **kwargs):
+            assert kwargs["history"] is shell.history
+            assert kwargs["completer"] is shell.completer
+
+        def prompt(self, prompt):
+            command = next(commands)
+            if isinstance(command, BaseException):
+                raise command
+            return command
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    shell.run()
+    out = shell.test_output.getvalue()
+    assert "Interrupted" in out
+    assert "HOOKSTRIDE CONSOLE" in out
+    assert "Session options" in out
+    assert "Console closed" in out
+
+
+def test_interactive_loop_clears_volatile_tokens_on_eof(shell, monkeypatch):
+    shell.tokens["dev"] = DEV_TOKEN
+
+    class FakePromptSession:
+        def __init__(self, **kwargs):
+            pass
+
+        def prompt(self, prompt):
+            raise EOFError
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    shell.run()
+    assert shell.tokens == {}
+    assert "Console closed" in shell.test_output.getvalue()
+
+
+def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    assert shell.execute_line("use " + DEV_TOKEN)
+    assert DEV_TOKEN not in shell.test_output.getvalue()
+    assert "Expected a valid project UUID" in shell.test_output.getvalue()
