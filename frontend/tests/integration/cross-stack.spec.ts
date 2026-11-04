@@ -90,7 +90,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("combobox", { name: "Default destination" })
     .selectOption({ label: "CI Receiver" });
   await page.getByRole("button", { name: "Create incoming source" }).click();
-  await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
+  await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
+  ).toContainText("*");
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
