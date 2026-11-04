@@ -90,6 +90,19 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
         self.assertEqual(self.client.post("/how-it-works/").status_code, 405)
 
+    def test_docs_include_cli_and_console_quickstart(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, 'id="cli-console"')
+        self.assertContains(response, 'href="#cli-console"')
+        self.assertContains(response, 'id="guide-cli-install"')
+        self.assertContains(response, 'id="guide-cli-commands"')
+        self.assertContains(response, 'id="guide-console-commands"')
+        self.assertContains(response, "uv tool install")
+        self.assertContains(response, "backend-dev#subdirectory=cli")
+        self.assertContains(response, "hookstride --env production projects list")
+        self.assertContains(response, "hookstride --env production console")
+        self.assertContains(response, "Control API token")
+
     def test_quickstart_uses_neutral_booking_event(self):
         response = self.client.get("/docs/")
         self.assertContains(response, "booking-BK-1042-confirmed")
