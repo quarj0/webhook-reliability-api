@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import uuid
 from pathlib import Path
@@ -494,7 +493,7 @@ def main() -> None:
             typer.echo(json.dumps({"error": str(exc)}), err=True)
         else:
             Console(stderr=True).print(f"[red]✗[/red] {exc}")
-        raise typer.Exit(1) from exc
+        raise SystemExit(1) from exc
 
 
 if __name__ == "__main__":
