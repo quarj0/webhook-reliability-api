@@ -1,5 +1,6 @@
 """Google sign-in must reuse Django's verified identity and MFA protections."""
 
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -80,6 +81,16 @@ class NextGoogleLoginTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["token"])
+
+    def test_nextjs_google_signup_intent_is_preserved(self):
+        root = Path(__file__).resolve().parents[1] / "frontend" / "src"
+        login = (root / "app/login/page.tsx").read_text()
+        start = (root / "app/api/auth/google/start/route.ts").read_text()
+        callback = (root / "app/api/auth/google/callback/route.ts").read_text()
+        self.assertIn("googleLoginUrl}?signup=1", login)
+        self.assertIn('searchParams.get("signup") === "1"', start)
+        self.assertIn("createdAt: Date.now(), signup", start)
+        self.assertIn("signup: state.signup === true", callback)
 
     def test_unconfigured_or_malformed_login_is_rejected(self):
         response = self.client.post(
