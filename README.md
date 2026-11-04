@@ -66,6 +66,8 @@ delivery attempts, activity summaries, and project-isolated billing status.
 
 ```bash
 uv tool install ./cli
+# Launch the interactive operator console
+hookstride console
 hookstride projects list
 hookstride --json projects list
 ```

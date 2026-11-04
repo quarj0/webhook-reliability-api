@@ -24,7 +24,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ORIGINS = {
     "dev": "https://api-dev.hookstride.voteeasy.net",
     "production": "https://hookstride.voteeasy.net",
@@ -336,6 +336,14 @@ def _print_or_table(
         _print(ctx, data)
     else:
         _table(ctx, title, columns, rows, status_column=status_column)
+
+
+@app.command("console")
+def console_entry(ctx: typer.Context) -> None:
+    """Start the interactive read-only Hookstride operator console."""
+    from .console import run_console
+
+    run_console(_session(ctx))
 
 
 @app.callback(invoke_without_command=True)
