@@ -19,6 +19,7 @@ uv run --project cli pytest -c cli/pyproject.toml -q cli/tests
 echo "[5/5] Command smoke tests"
 uv run --project cli hookstride --version
 uv run --project cli hookstride --help >/dev/null
+uv run --project cli hookstride console --help >/dev/null
 uv run --project cli hookstride --json config show
 
 echo "CLI checks passed. No live account or payment data was modified."
