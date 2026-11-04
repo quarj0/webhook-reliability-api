@@ -28,11 +28,17 @@ function date(value: string | null): string {
 export function ManagementTokenManager({
   initialTokens,
   hasMore,
+  nextPage,
+  legacyMode,
 }: {
   initialTokens: ManagementCredential[];
   hasMore: boolean;
+  nextPage: number | null;
+  legacyMode: boolean;
 }) {
   const [tokens, setTokens] = useState(initialTokens);
+  const [more, setMore] = useState(hasMore);
+  const [page, setPage] = useState(nextPage);
   const [label, setLabel] = useState("");
   const [days, setDays] = useState("30");
   const [issued, setIssued] = useState("");
@@ -61,13 +67,18 @@ export function ManagementTokenManager({
         token?: string;
         credential?: ManagementCredential;
       };
-      if (!response.ok || !body.token || !body.credential) {
+      if (!response.ok || !body.token) {
         throw new Error(body.detail || "Could not generate the management token.");
       }
       setIssued(body.token);
-      setTokens((current) => [body.credential!, ...current]);
+      if (body.credential) {
+        setTokens((current) => [body.credential!, ...current]);
+      }
       setLabel("");
-      setNotice("Token created. Store its secret now; it will not be shown again.");
+      setNotice(body.credential
+        ? "Token created. Store its secret now; it will not be shown again."
+        : "Token issued by the older backend. Save it now; history and naming will become available after the backend upgrade."
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -106,10 +117,47 @@ export function ManagementTokenManager({
     }
   }
 
+  async function loadOlder() {
+    if (busy || !page) return;
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(
+        "/api/control/security/management-tokens?page=" + page + "&page_size=50",
+        { cache: "no-store" },
+      );
+      const body = (await response.json()) as {
+        detail?: string;
+        tokens?: ManagementCredential[];
+        has_more?: boolean;
+        next_page?: number | null;
+      };
+      if (!response.ok || !Array.isArray(body.tokens)) {
+        throw new Error(body.detail || "Could not load older management tokens.");
+      }
+      setTokens((current) => {
+        const known = new Set(current.map((token) => token.id));
+        return [...current, ...body.tokens!.filter((token) => !known.has(token.id))];
+      });
+      setMore(Boolean(body.has_more));
+      setPage(body.next_page ?? null);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="workspace-panels">
       {error && <p className="inline-error" role="alert">{error}</p>}
       {notice && <p className="workspace-note" role="status">{notice}</p>}
+      {legacyMode && (
+        <p className="workspace-note" role="status">
+          Token history is temporarily unavailable while the development backend
+          is upgrading. You can still generate a token and copy it once.
+        </p>
+      )}
       {issued && (
         <section className="workspace-card" aria-label="One-time management token">
           <h2>Your new management token</h2>
@@ -198,9 +246,12 @@ export function ManagementTokenManager({
             </table>
           </div>
         ) : <p className="workspace-empty">No management tokens have been generated yet.</p>}
-        {hasMore && <p className="workspace-note">
-          Showing the latest 100 tokens. Older records remain stored.
-        </p>}
+        {more && page && <div className="workspace-actions">
+          <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void loadOlder()}>
+            {busy ? "Loading…" : "Load older tokens"}
+          </button>
+        </div>}
       </section>
     </div>
   );
