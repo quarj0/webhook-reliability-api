@@ -1,0 +1,111 @@
+name: Publish Hookstride CLI
+
+on:
+  pull_request:
+    paths:
+      - "cli/**"
+      - ".github/workflows/publish-hookstride-cli.yml"
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Validate and package CLI
+    if: >-
+      github.event_name != 'release' ||
+      (!github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'cli-v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require release commit on main
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::Release tag must point to a commit on main."
+            exit 1
+          }
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          project = tomllib.loads(Path("cli/pyproject.toml").read_text())["project"]
+          expected = f"cli-v{project['version']}"
+          actual = os.environ["GITHUB_REF_NAME"]
+          if actual != expected or project["name"] != "hookstride-cli":
+              raise SystemExit(f"Release tag must match package name/version: {expected}")
+          PY
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v7
+      - name: Validate CLI
+        run: |
+          uv sync --project cli --group dev
+          uv run --project cli ruff check cli/src cli/tests
+          uv run --project cli pytest -c cli/pyproject.toml -q cli/tests
+      - name: Build wheel and source distribution
+        run: uv build cli --out-dir dist
+      - name: Validate package metadata and artifacts
+        shell: bash
+        run: |
+          uvx --from twine twine check dist/*
+          python - <<'PY'
+          import pathlib
+          import tomllib
+
+          project = tomllib.loads(pathlib.Path("cli/pyproject.toml").read_text())["project"]
+          normalized = project["name"].replace("-", "_")
+          version = project["version"]
+          wheel = list(pathlib.Path("dist").glob(f"{normalized}-{version}-*.whl"))
+          sdist = list(pathlib.Path("dist").glob(f"{normalized}-{version}.tar.gz"))
+          if len(wheel) != 1 or len(sdist) != 1:
+              raise SystemExit("Expected exactly one wheel and one source distribution")
+          print("Package name/version:", project["name"], version)
+          PY
+      - name: Install built wheel and smoke test
+        shell: bash
+        run: |
+          uv venv /tmp/hookstride-cli-smoke --python 3.12
+          uv pip install --python /tmp/hookstride-cli-smoke/bin/python dist/*.whl
+          /tmp/hookstride-cli-smoke/bin/hookstride --version
+          /tmp/hookstride-cli-smoke/bin/hookstride --help > /dev/null
+          /tmp/hookstride-cli-smoke/bin/hookstride console --help > /dev/null
+      - name: Upload release distribution artifacts
+        uses: actions/upload-artifact@v5
+        with:
+          name: hookstride-cli-dist
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish to PyPI
+    if: >-
+      github.event_name == 'release' &&
+      !github.event.release.prerelease &&
+      startsWith(github.event.release.tag_name, 'cli-v')
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/hookstride-cli/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          name: hookstride-cli-dist
+          path: dist/
+      - name: Publish via PyPI Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1
