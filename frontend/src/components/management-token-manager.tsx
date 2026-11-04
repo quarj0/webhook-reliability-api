@@ -149,7 +149,7 @@ export function ManagementTokenManager({
   }
 
   return (
-    <div className="workspace-panels">
+    <div className="workspace-panels management-token-manager">
       {error && <p className="inline-error" role="alert">{error}</p>}
       {notice && <p className="workspace-note" role="status">{notice}</p>}
       {legacyMode && (
@@ -159,7 +159,7 @@ export function ManagementTokenManager({
         </p>
       )}
       {issued && (
-        <section className="workspace-card" aria-label="One-time management token">
+        <section className="workspace-card management-token-secret-card" aria-label="One-time management token">
           <h2>Your new management token</h2>
           <p>Copy this credential now. Only its masked identifier will be available later.</p>
           <code className="workspace-secret" id="issued-management-token">{issued}</code>
@@ -172,7 +172,7 @@ export function ManagementTokenManager({
           </div>
         </section>
       )}
-      <section className="workspace-card" aria-labelledby="issue-token-heading">
+      <section className="workspace-card management-token-create-card" aria-labelledby="issue-token-heading">
         <div className="workspace-card-head">
           <div>
             <h2 id="issue-token-heading">Generate a management token</h2>
@@ -184,10 +184,10 @@ export function ManagementTokenManager({
           or destination. The name is a label, not an access restriction. For
           event delivery, prefer a project-scoped API key.
         </p>
-        <form onSubmit={(event) => void issue(event)} className="grid gap-3 md:grid-cols-2">
-          <label className="block">
-            <span className="block mb-2">App or purpose</span>
-            <input className="workspace-input" type="text" maxLength={80}
+        <form onSubmit={(event) => void issue(event)} className="management-token-create-form">
+          <label className="management-token-field">
+            <span className="management-token-field-label">App or purpose</span>
+            <input className="management-token-input" type="text" maxLength={80}
               value={label} onChange={(event) => setLabel(event.target.value)}
               placeholder="e.g. GitHub Actions QA" required />
           </label>
@@ -201,14 +201,14 @@ export function ManagementTokenManager({
               <option value="365">1 year</option>
             </select>
           </label>
-          <div className="md:col-span-2 workspace-actions">
+          <div className="workspace-actions management-token-create-actions">
             <button className="workspace-button" type="submit" disabled={busy}>
               {busy ? "Generating…" : "Generate token →"}
             </button>
           </div>
         </form>
       </section>
-      <section className="workspace-card" aria-labelledby="token-history-heading">
+      <section className="workspace-card management-token-history" aria-labelledby="token-history-heading">
         <div className="workspace-card-head">
           <div>
             <h2 id="token-history-heading">Previously generated tokens</h2>
@@ -217,8 +217,8 @@ export function ManagementTokenManager({
           <span className="workspace-badge">{tokens.length} shown</span>
         </div>
         {tokens.length ? (
-          <div className="workspace-scroll">
-            <table className="workspace-table">
+          <div className="workspace-scroll management-token-scroll" tabIndex={0} role="region" aria-label="Management token history">
+            <table className="workspace-table management-token-table">
               <thead><tr>
                 <th>App / purpose</th><th>Identifier</th><th>Created</th>
                 <th>Last used</th><th>Expires</th><th>Status</th><th>Action</th>
@@ -226,15 +226,15 @@ export function ManagementTokenManager({
               <tbody>
                 {tokens.map((token) => (
                   <tr key={token.id}>
-                    <td><strong>{token.name}</strong></td>
-                    <td><code>{token.masked_token}</code></td>
-                    <td>{date(token.created_at)}</td>
-                    <td>{date(token.last_used_at)}</td>
-                    <td>{date(token.expires_at)}</td>
-                    <td><span className="workspace-badge">{token.status}</span></td>
-                    <td>
+                    <td data-label="App / purpose" className="management-token-name"><strong>{token.name}</strong></td>
+                    <td data-label="Identifier" className="management-token-identifier"><code>{token.masked_token}</code></td>
+                    <td data-label="Created">{date(token.created_at)}</td>
+                    <td data-label="Last used">{date(token.last_used_at)}</td>
+                    <td data-label="Expires">{date(token.expires_at)}</td>
+                    <td data-label="Status" className="management-token-status-cell"><span className={"management-token-status management-token-status-" + token.status}>{token.status}</span></td>
+                    <td data-label="Action" className="management-token-action">
                       {token.status === "active" ? (
-                        <button type="button" className="workspace-button workspace-button-alt"
+                        <button type="button" className="workspace-button workspace-button-alt management-token-revoke"
                           disabled={busy} onClick={() => void revoke(token)}>
                           Revoke
                         </button>

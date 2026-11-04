@@ -77,6 +77,34 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.reload();
   await expect(page.getByText("Integration CI")).toBeVisible();
   await expect(page.locator("#issued-management-token")).toHaveCount(0);
+
+  // Regression for the 1024px screenshot: the status and Revoke button must
+  // remain readable with the sidebar; on phones, each token becomes a card.
+  const priorViewport = page.viewportSize();
+  for (const width of [320, 390, 430, 768, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const history = page.locator(".management-token-history");
+    const status = history.locator(".management-token-status").first();
+    const revokeButton = history.getByRole("button", { name: "Revoke" }).first();
+    await expect(status).toBeVisible();
+    await expect(status).toHaveCSS("white-space", "nowrap");
+    await expect(revokeButton).toBeVisible();
+    await expect(revokeButton).toHaveCSS("white-space", "nowrap");
+    const layout = await page.evaluate(() => ({
+      documentWidth: document.documentElement.scrollWidth,
+      viewportWidth: window.innerWidth,
+      statusClipped: [...document.querySelectorAll(".management-token-status")]
+        .some(node => node.scrollWidth > node.clientWidth + 2),
+      actionClipped: [...document.querySelectorAll(".management-token-revoke")]
+        .some(node => node.scrollWidth > node.clientWidth + 2),
+    }));
+    expect(layout.documentWidth, "Control tokens page must fit " + width + "px")
+      .toBeLessThanOrEqual(width + 3);
+    expect(layout.statusClipped, "Token status cannot break/clip").toBe(false);
+    expect(layout.actionClipped, "Revoke button cannot break/clip").toBe(false);
+  }
+  if (priorViewport) await page.setViewportSize(priorViewport);
+
   page.once("dialog", dialog => void dialog.accept());
   await page.locator("tbody tr").filter({ hasText: "Integration CI" })
     .getByRole("button", { name: "Revoke" }).click();
