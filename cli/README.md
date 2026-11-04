@@ -42,7 +42,11 @@ hookstride projects list
 hookstride projects use 00000000-0000-0000-0000-000000000000
 
 hookstride destinations list
+hookstride keys list
 hookstride incoming sources
+hookstride incoming routes
+hookstride incoming bindings
+hookstride incoming registration-keys
 hookstride events list --status failed
 hookstride events show 00000000-0000-0000-0000-000000000000
 hookstride stats
@@ -56,6 +60,19 @@ Replace the sample UUIDs with your own project/event IDs.
 The CLI starts on `https://api-dev.hookstride.voteeasy.net`. Use `--env production` (before the command) to target `https://hookstride.voteeasy.net`; configure each environment with its own corresponding Control token. You can also use `--api-url https://your-api-host` for a custom origin, or HTTP on loopback for local testing.
 
 **Project selection is environment-specific.** The only persisted data is a project UUID in `~/.config/hookstride/settings.json`, owner-readable; not your credentials. Override temporarily with `--project PROJECT_UUID`.
+
+## Development checks
+
+When the GitHub Actions runner is unavailable, run the **same** CLI tests locally
+without sending anything to the live Hookstride API:
+
+```bash
+bash cli/scripts/check.sh
+```
+
+This checks Python syntax, Ruff, isolated unit tests using mocked HTTP responses,
+and basic commands. A successful local run is not a substitute for a live
+read-only smoke test against the deployed development API.
 
 ## Output for scripts
 
