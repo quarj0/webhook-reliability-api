@@ -8,7 +8,7 @@ import type {
 import type { Destination } from "@/lib/types";
 
 const providers = ["custom", "paystack", "github", "stripe"] as const;
-type Reply = { detail?: string; id?: string; signing_secret?: string; key?: string; created?: boolean };
+type Reply = { detail?: string; id?: string; signing_secret?: string; key?: string; created?: boolean; default_route?: IncomingRoute };
 
 export function IncomingManager({ projectId, canManage, destinations,
   initialSources, initialRoutes, initialBindings, initialKeys,
@@ -22,6 +22,7 @@ export function IncomingManager({ projectId, canManage, destinations,
   const [bindings, setBindings] = useState(initialBindings);
   const [keys, setKeys] = useState(initialKeys);
   const [sourceName, setSourceName] = useState("");
+  const [defaultDestinationId, setDefaultDestinationId] = useState("");
   const [referencePath, setReferencePath] = useState("");
   const [provider, setProvider] = useState<string>("custom");
   const [routing, setRouting] = useState<string>("rules");
@@ -56,15 +57,20 @@ export function IncomingManager({ projectId, canManage, destinations,
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setNotice(""); setNewCredential("");
     try {
+      if (routing === "rules" && !defaultDestinationId) {
+        throw new Error("Select a destination for incoming events.");
+      }
       const payload = { name: sourceName, provider, routing, signing_secret: secret,
-        reference_path: referencePath };
+        reference_path: referencePath,
+        ...(routing === "rules" ? { default_destination: defaultDestinationId } : {}) };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
       setSources(old=>[{ id: response.id!, name: sourceName, provider, routing,
         reference_path: "", is_active: provider !== "stripe" || Boolean(secret),
         created_at: new Date().toISOString() }, ...old]);
       setNewCredential(response.signing_secret ?? "");
-      setSourceName(""); setSecret(""); setReferencePath("");
+      if (response.default_route) setRoutes(old => [response.default_route!, ...old]);
+      setSourceName(""); setSecret(""); setReferencePath(""); setDefaultDestinationId("");
       setNotice(provider === "stripe" && !secret
         ? "Source created inactive. Set the provider secret after registering its ingest URL."
         : "Incoming source created.");
@@ -157,6 +163,14 @@ export function IncomingManager({ projectId, canManage, destinations,
         <label><span className="mb-2 block text-sm">Routing mode</span>
           <select className="field" value={routing} onChange={e=>setRouting(e.target.value)}>
             <option value="rules">Event rules</option><option value="reference">Reference binding</option></select></label>
+        {routing === "rules" && <label><span className="mb-2 block text-sm">Default destination</span>
+          <select className="field" required value={defaultDestinationId}
+            onChange={e=>setDefaultDestinationId(e.target.value)}>
+            <option value="">Select a destination</option>
+            {destinations.filter(d=>d.is_active).map(d=><option key={d.id} value={d.id}>{d.name}</option>)}
+          </select>
+          {!destinations.some(d=>d.is_active) && <a className="guide-link text-sm" href={"/dashboard/projects/"+projectId+"/destinations"}>Add a destination first →</a>}
+        </label>}
         <label><span className="mb-2 block text-sm">Provider signing secret {provider==="stripe"?"(can be added later)":""}</span>
           <input className="field" type="password" value={secret} onChange={e=>setSecret(e.target.value)} placeholder="Paste the secret from your provider"/></label>
         <label className="md:col-span-2"><span className="mb-2 block text-sm">Reference JSON field (optional)</span>
