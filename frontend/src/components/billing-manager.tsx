@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { BillingResponse } from "@/lib/console-entities";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
@@ -27,6 +28,19 @@ export function BillingManager({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
+  const router = useRouter();
+  const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
+  useEffect(() => {
+    const refreshAfterCheckout = () => {
+      if (sessionStorage.getItem(checkoutReturnKey) === "1") {
+        sessionStorage.removeItem(checkoutReturnKey);
+        router.refresh();
+      }
+    };
+    window.addEventListener("pageshow", refreshAfterCheckout);
+    refreshAfterCheckout();
+    return () => window.removeEventListener("pageshow", refreshAfterCheckout);
+  }, [checkoutReturnKey, router]);
   const base = "/api/control/projects/" + projectId + "/billing";
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
@@ -69,6 +83,7 @@ export function BillingManager({
       ) {
         throw new Error("Unexpected payment destination.");
       }
+      sessionStorage.setItem(checkoutReturnKey, "1");
       window.location.assign(url.toString());
     } catch (e) {
       setError((e as Error).message);
@@ -82,11 +97,18 @@ export function BillingManager({
     setResult("");
     try {
       const reply = await act("/verify", { reference: ref });
+      const messages: Record<string, string> = {
+        abandoned: "Checkout abandoned. No plan or credits were added.",
+        failed: "Payment failed. No plan or credits were added.",
+        succeeded: "Payment confirmed. Your billing has been updated.",
+        already: "Payment was already applied.",
+        unpaid: "Paystack has not completed this transaction.",
+        pending: "Verification is in progress. Please retry shortly.",
+      };
       setResult(
-        "Provider verification: " +
-          (reply.status || "unknown") +
-          ". Refresh to see the latest subscription.",
+        messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown"),
       );
+      router.refresh();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -297,14 +319,14 @@ export function BillingManager({
                       </span>
                     </td>
                     <td>
-                      {item.status === "pending" ? (
+                      {["pending", "abandoned", "failed"].includes(item.status) ? (
                         <button
                           type="button"
                           disabled={busy}
                           className="workspace-button workspace-button-alt"
                           onClick={() => void verify(item.reference)}
                         >
-                          Verify
+                          {item.status === "pending" ? "Verify" : "Recheck"}
                         </button>
                       ) : (
                         "—"

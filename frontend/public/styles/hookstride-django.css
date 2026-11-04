@@ -3179,6 +3179,7 @@ code {
 .billing-status{display:inline-block;font-weight:700;font-size:11px;border-radius:20px;padding:5px 10px}
 .billing-status-succeeded{background:#e7f6ec;color:#11744e}
 .billing-status-failed{background:#ffefeb;color:#ab4238}
+.billing-status-abandoned{background:#fff3db;color:#815b12}
 .billing-status-pending{background:#fff3db;color:#815b12}
 .billing-status-refunded{background:#e9eef2;color:#536b79}
 @media(max-width:900px){

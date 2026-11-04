@@ -81,7 +81,7 @@ try {
   for (const row of billing.records) {
     assert(typeof row.reference === "string");
     assert(Number.isInteger(row.amount_minor));
-    assert(["pending", "succeeded", "failed", "refunded"].includes(row.status));
+    assert(["pending", "succeeded", "failed", "abandoned", "refunded"].includes(row.status));
   }
   noPlainSecrets(billing, "billing");
   passed("Billing subscription, plans and scoped payment history",
