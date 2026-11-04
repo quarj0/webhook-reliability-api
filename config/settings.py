@@ -129,8 +129,13 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
+# Development's isolated database mode and production API-only routing are
+# separate switches. Never set HOOKSTRIDE_API_DEV on a production database.
 ROOT_URLCONF = (
-    "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
+    "config.api_urls"
+    if env_bool("HOOKSTRIDE_API_DEV", False)
+    or env_bool("HOOKSTRIDE_API_ONLY", False)
+    else "config.urls"
 )
 
 TEMPLATES = [
