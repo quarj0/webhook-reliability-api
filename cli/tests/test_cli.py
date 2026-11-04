@@ -51,6 +51,8 @@ def test_selected_project_is_separate_by_environment(monkeypatch, tmp_path):
     assert json.loads(dev.stdout)["project"] == PROJECT
     assert json.loads(production.stdout)["project"] is None
     assert "whrctl" not in (tmp_path / "hookstride.json").read_text()
+    assert (tmp_path / "hookstride.json").stat().st_mode & 0o077 == 0
+    assert list(tmp_path.glob(".settings-*")) == []
 
 
 def test_projects_and_events_json_output(monkeypatch, tmp_path):
