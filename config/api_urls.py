@@ -1,8 +1,7 @@
-"""API-only URL configuration shared by production and isolated development.
+"""API-only routes for the isolated Coolify backend-dev deployment.
 
-Production uses HOOKSTRIDE_API_ONLY=1 with its existing production database.
-Development uses HOOKSTRIDE_API_DEV=1 with its isolated Compose database.
-Neither configuration exposes the Django-template website or dashboard.
+The production Django template site on main remains untouched. Next.js/Vinext
+is hosted separately on Cloudflare and accesses the control API server-side.
 """
 
 from django.urls import include, path
