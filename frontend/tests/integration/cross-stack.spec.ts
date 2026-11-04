@@ -26,8 +26,9 @@ function codeFor(secret: string): string {
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
   const email = "integration.owner." + randomUUID() + "@example.test";
-  await page.goto("/login");
+  await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("Integration Workspace");
   const start = page.waitForResponse(response => response.url().includes("/api/auth/start"));
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
   const startResponse = await start;
