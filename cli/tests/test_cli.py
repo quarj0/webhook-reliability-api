@@ -399,3 +399,109 @@ def test_json_mode_retains_original_data_but_emits_no_raw_terminal_controls(
     assert "\x1b" not in result.stdout
     assert "\u202e" not in result.stdout
     assert json.loads(result.stdout)["results"][0]["event_type"] == hostile
+
+
+
+def test_status_online_shows_one_compact_indicator(monkeypatch):
+    called = []
+
+    def fake_request(_session, path, **kwargs):
+        called.append((path, kwargs.get("authenticate")))
+        return (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "ready", "checks": {"database": True, "cache": True}}
+        )
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 0
+    assert called == [("/health/", False), ("/ready/", False)]
+    assert "Hookstride" in result.stdout
+    assert "● Online" in result.stdout
+    assert "Hookstride API" not in result.stdout
+    assert "Health endpoint responded" not in result.stdout
+    assert "Readiness endpoint responded" not in result.stdout
+    assert "api-dev.hookstride" not in result.stdout
+
+
+def test_status_offline_on_unreachable_api(monkeypatch):
+    def fake_request(_session, path, **_kwargs):
+        if path == "/health/":
+            return {"status": "ok"}
+        raise cli.CLIError("Unable to reach the Hookstride API.")
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 1
+    assert "● Offline" in result.stdout
+    assert "Health endpoint responded" not in result.stdout
+    assert "Unable to reach" not in result.stdout
+
+
+def test_status_offline_when_not_ready_despite_healthy(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, path, **_kwargs: (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "not_ready", "checks": {"database": False}}
+        ),
+    )
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 1
+    assert "● Offline" in result.stdout
+    assert "● Online" not in result.stdout
+
+
+def test_status_offline_when_dependency_check_fails(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, path, **_kwargs: (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "ready", "checks": {"database": True, "cache": False}}
+        ),
+    )
+    result = runner.invoke(cli.app, ["status"])
+    assert result.exit_code == 1
+    assert "● Offline" in result.stdout
+
+
+def test_status_json_remains_unchanged(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, path, **_kwargs: (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "ready", "checks": {"database": True}}
+        ),
+    )
+    result = runner.invoke(cli.app, ["--json", "status"])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == {
+        "health": {"status": "ok"},
+        "ready": {"status": "ready", "checks": {"database": True}},
+    }
+
+
+def test_status_json_unready_is_nonzero_but_keeps_original_checks(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, path, **_kwargs: (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "not_ready", "checks": {"cache": False}}
+        ),
+    )
+    result = runner.invoke(cli.app, ["--json", "status"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "health": {"status": "ok"},
+        "ready": {"status": "not_ready", "checks": {"cache": False}},
+    }
+
+
+def test_status_json_unreachable_is_nonzero(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(cli.CLIError("Disconnected")),
+    )
+    result = runner.invoke(cli.app, ["--json", "status"])
+    assert result.exit_code != 0
+    assert "● Offline" not in result.stdout

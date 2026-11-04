@@ -315,7 +315,13 @@ class HookstrideConsole:
                     prog_name="hookstride",
                     standalone_mode=False,
                 )
-        except (click.ClickException, click.Abort, click.exceptions.Exit):
+        except click.exceptions.Exit as exc:
+            # 'status' already displayed a red Offline panel. Do not add an
+            # unrelated error when returning to the interactive prompt.
+            if group == "status" and not json_output and exc.exit_code == 1:
+                return
+            raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
+        except (click.ClickException, click.Abort):
             # Click errors can quote user-provided arguments; don't echo them.
             raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
         if args[:2] == ["projects", "use"]:
