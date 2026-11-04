@@ -78,7 +78,7 @@ def _origin(value: str) -> str:
         # urlsplit accepts malformed ports unless the port property is accessed.
         port = parts.port
         hostname = parts.hostname
-    except ValueError as exc:
+    except ValueError:
         raise CLIError("Invalid API origin. Specify a hostname and valid port.") from None
     if (
         not hostname or port == 0 or parts.username or parts.password
