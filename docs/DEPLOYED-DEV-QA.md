@@ -66,16 +66,11 @@ or screenshots containing it through chat or put it in GitHub secrets/logs.
 From the repository root, on the branch containing this QA runner:
 
 ```bash
-cd frontend
-read -r -s -p 'Temporary management token: ' HOOKSTRIDE_QA_CONTROL_TOKEN; echo
-read -r -p 'QA project UUID: ' HOOKSTRIDE_QA_PROJECT_ID
-read -r -p 'Existing account email: ' HOOKSTRIDE_QA_EMAIL
-HOOKSTRIDE_QA_CONTROL_TOKEN="$HOOKSTRIDE_QA_CONTROL_TOKEN" \
-HOOKSTRIDE_QA_PROJECT_ID="$HOOKSTRIDE_QA_PROJECT_ID" \
-HOOKSTRIDE_QA_EMAIL="$HOOKSTRIDE_QA_EMAIL" \
-node scripts/live-account-qa.mjs
-unset HOOKSTRIDE_QA_CONTROL_TOKEN
+bash frontend/scripts/run-live-account-qa.sh
 ```
+
+The script asks for the MFA-verified token without echoing it, a QA project UUID,
+and the account email. It works from zsh/fish because it executes in Bash.
 
 The script requires the token to match the nominated account, checks
 billing plans/history, destination listing and safe details, incoming sources,

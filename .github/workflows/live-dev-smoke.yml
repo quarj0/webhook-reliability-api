@@ -39,6 +39,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
         run: pnpm exec playwright install --with-deps chromium
+      - name: Validate authenticated local QA runner syntax (no credentials)
+        run: |
+          node --check scripts/live-account-qa.mjs
+          bash -n scripts/run-live-account-qa.sh
       - name: Test deployed development services (no email)
         run: pnpm exec playwright test --config=playwright.live.config.ts
       - name: Attach browser traces on failure
