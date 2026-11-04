@@ -72,12 +72,24 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
   );
+  const destinationCreated = page.waitForResponse(response =>
+    response.url().includes("/api/projects/") &&
+    response.url().endsWith("/destinations") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Add destination" }).click();
+  const destinationResponse = await destinationCreated;
+  expect(destinationResponse.status(), await destinationResponse.text()).toBe(201);
+  // Verify durable backend persistence rather than a transient dev-server
+  // optimistic state during Next.js Fast Refresh.
+  await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
   await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Incoming webhooks" }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("combobox", { name: "Default destination" })
+    .selectOption({ label: "CI Receiver" });
   await page.getByRole("button", { name: "Create incoming source" }).click();
   await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
 
