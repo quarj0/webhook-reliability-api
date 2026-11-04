@@ -30,6 +30,8 @@ from apps.ingress.control_api import (
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
+    ManagementTokenListView,
+    ManagementTokenRevokeView,
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
@@ -82,6 +84,16 @@ urlpatterns = [
         "security/management-token/",
         ManagementTokenIssueView.as_view(),
         name="control-management-token",
+    ),
+    path(
+        "security/management-tokens/",
+        ManagementTokenListView.as_view(),
+        name="control-management-tokens",
+    ),
+    path(
+        "security/management-tokens/<uuid:token_id>/revoke/",
+        ManagementTokenRevokeView.as_view(),
+        name="control-management-token-revoke",
     ),
     path(
         "security/authenticator/recovery-codes/rotate/",
