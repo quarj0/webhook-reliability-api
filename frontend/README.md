@@ -58,8 +58,11 @@ pnpm run e2e
 Development CI checks backend and frontend changes independently. Frontend CI
 uses pnpm, TypeScript, Next.js/Vinext builds, and desktop/mobile browser tests.
 For Cloudflare Git-connected **production** builds, select `main` with
-root directory `frontend`, build command `pnpm run build:prod:vinext`,
-and deploy command `pnpm run deploy:prod:vinext`.
+root directory `frontend`, build command `pnpm build:vinext`,
+and deploy command `pnpm deploy:vinext`. Set the production Cloudflare
+Git build variable `HOOKSTRIDE_CF_WORKER_NAME=hookstride`; this ensures
+both the build and deployment use the production API origin and Worker.
+The development Worker continues using `hookstride-dev`.
 For the separate beta Worker use `frontend-dev`; see `CLOUDFLARE_BETA.md`.
 
 ## Production release gates
