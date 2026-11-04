@@ -233,3 +233,42 @@ class WorkspaceAccountSecurityTests(TestCase):
                 **self.auth(self.verified_raw),
             )
             self.assertEqual(response.status_code, 400, response.content)
+
+    @patch("apps.controlplane.authentication.UserMFA.objects.filter")
+    @patch("apps.security.account_security_api.has_mfa", return_value=True)
+    def test_management_token_pagination_keeps_old_credentials_revocable(
+        self, _has_mfa, mfa_filter,
+    ):
+        mfa_filter.return_value.exists.return_value = True
+        ids = []
+        for i in range(102):
+            token, _ = _issue_control_token(
+                self.user, name=f"Management API access · App {i}", mfa_verified=True,
+            )
+            ids.append(str(token.pk))
+        path = "/control/v1/security/management-tokens/"
+        first = self.client.get(
+            path, {"page": 1, "page_size": 100}, **self.auth(self.verified_raw),
+        )
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(len(first.json()["tokens"]), 100)
+        self.assertTrue(first.json()["has_more"])
+        self.assertEqual(first.json()["next_page"], 2)
+        second = self.client.get(
+            path, {"page": 2, "page_size": 100}, **self.auth(self.verified_raw),
+        )
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(len(second.json()["tokens"]), 2)
+        self.assertIsNone(second.json()["next_page"])
+        found = {row["id"] for row in first.json()["tokens"] + second.json()["tokens"]}
+        self.assertEqual(found, set(ids))
+        oldest = ids[0]
+        revoke = self.client.post(
+            f"{path}{oldest}/revoke/", {}, content_type="application/json",
+            **self.auth(self.verified_raw),
+        )
+        self.assertEqual(revoke.status_code, 200, revoke.content)
+        self.assertEqual(revoke.json()["credential"]["status"], "revoked")
+        for query in ({"page": 0}, {"page": -1}, {"page_size": 101}, {"page": "bad"}):
+            invalid = self.client.get(path, query, **self.auth(self.verified_raw))
+            self.assertEqual(invalid.status_code, 400, invalid.content)

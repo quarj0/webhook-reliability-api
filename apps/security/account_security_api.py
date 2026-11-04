@@ -93,16 +93,32 @@ class ManagementTokenIssueView(ControlPlaneAuthenticatedView):
         return response
 
 
+class ManagementTokenListQuery(serializers.Serializer):
+    page = serializers.IntegerField(min_value=1, max_value=10000, default=1)
+    page_size = serializers.IntegerField(min_value=1, max_value=100, default=50)
+
+
 class ManagementTokenListView(ControlPlaneAuthenticatedView):
     """List only this user's management tokens, never raw secrets."""
 
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
         _require_verified_mfa(request)
-        tokens = list(_owned_tokens(request).order_by("-created_at")[:101])
+        query = ManagementTokenListQuery(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        page = query.validated_data["page"]
+        page_size = query.validated_data["page_size"]
+        offset = (page - 1) * page_size
+        tokens = list(
+            _owned_tokens(request).order_by("-created_at", "-pk")[
+                offset : offset + page_size + 1
+            ]
+        )
+        has_more = len(tokens) > page_size
         response = Response({
-            "tokens": [_summary(token) for token in tokens[:100]],
-            "has_more": len(tokens) > 100,
+            "tokens": [_summary(token) for token in tokens[:page_size]],
+            "has_more": has_more,
+            "next_page": page + 1 if has_more else None,
         })
         response["Cache-Control"] = "private, no-store"
         return response
