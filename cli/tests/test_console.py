@@ -358,7 +358,7 @@ def test_auth_login_refuses_getpass_visible_fallback(shell, monkeypatch):
 
 
 def test_console_status_offline_returns_to_prompt_without_duplicate_error(
-    shell, monkeypatch,
+    shell, monkeypatch, capsys,
 ):
     def fake_request(_session, path, **_kwargs):
         if path == "/health/":
@@ -367,8 +367,10 @@ def test_console_status_offline_returns_to_prompt_without_duplicate_error(
 
     monkeypatch.setattr(cli, "_request", fake_request)
     assert shell.execute_line("status")
-    text = shell.test_output.getvalue()
+    # The invoked CLI renders through its own Rich stdout, not the shell's
+    # synthetic session Console.
+    text = capsys.readouterr().out
     assert "● Offline" in text
-    assert "Invalid command arguments" not in text
-    assert "Unable to connect" not in text
+    assert "Invalid command arguments" not in shell.test_output.getvalue()
+    assert "Unable to connect" not in shell.test_output.getvalue()
     assert shell.execute_line("help")
