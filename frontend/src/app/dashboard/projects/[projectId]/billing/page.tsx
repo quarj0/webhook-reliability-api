@@ -7,7 +7,10 @@ import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 
-export default async function BillingPage({ params, searchParams }: {
+export default async function BillingPage({
+  params,
+  searchParams,
+}: {
   params: Promise<{ projectId: string }>;
   searchParams: Promise<{ reference?: string; trxref?: string }>;
 }) {
@@ -20,24 +23,48 @@ export default async function BillingPage({ params, searchParams }: {
     djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
     djangoFetch("/control/v1/projects/" + projectId + "/billing/", {}, token),
   ]);
-  if (projectResponse.status === 401 || billingResponse.status === 401) redirect("/login");
-  if (projectResponse.status === 404 || billingResponse.status === 404) notFound();
-  if (!projectResponse.ok || !billingResponse.ok) return <p className="error">Billing unavailable.</p>;
+  if (projectResponse.status === 401 || billingResponse.status === 401)
+    redirect("/login");
+  if (projectResponse.status === 404 || billingResponse.status === 404)
+    notFound();
+  if (!projectResponse.ok || !billingResponse.ok)
+    return <p className="error">Billing unavailable.</p>;
   const [project, billing] = await Promise.all([
     projectResponse.json() as Promise<Project>,
     billingResponse.json() as Promise<BillingResponse>,
   ]);
-  if (project.role !== "owner") return <p className="error">Only owners can manage billing.</p>;
-  const reference = (paramsQuery.reference || paramsQuery.trxref || "").slice(0, 100);
-  return <div className="workspace-main">
-    <header className="workspace-heading">
-      <div><Link className="workspace-back" href={"/dashboard/projects/"+projectId}>← Overview</Link>
-        <p className="kicker">PROJECT BILLING</p>
-        <h1>Billing for {project.name}</h1>
-        <p><strong>{project.account_name} / {project.name}</strong> · Plans, credits, and payments are kept separate for each project.</p>
-      </div>
-      <span className="workspace-badge">{billing.subscription.status}</span>
-    </header>
-    <BillingManager projectId={projectId} initial={billing} reference={reference} projectLabel={project.account_name + " / " + project.name}/>
-  </div>;
+  if (project.role !== "owner")
+    return <p className="error">Only owners can manage billing.</p>;
+  const reference = (paramsQuery.reference || paramsQuery.trxref || "").slice(
+    0,
+    100,
+  );
+  return (
+    <div className="workspace-main">
+      <header className="workspace-heading">
+        <div>
+          <Link
+            className="workspace-back"
+            href={"/dashboard/projects/" + projectId}
+          >
+            ← Overview
+          </Link>
+          <p className="kicker">PROJECT BILLING</p>
+          <h1>Billing for {project.name}</h1>
+          <p>
+            <strong>
+              {project.account_name} / {project.name}
+            </strong>
+          </p>
+        </div>
+        <span className="workspace-badge">{billing.subscription.status}</span>
+      </header>
+      <BillingManager
+        projectId={projectId}
+        initial={billing}
+        reference={reference}
+        projectLabel={project.account_name + " / " + project.name}
+      />
+    </div>
+  );
 }

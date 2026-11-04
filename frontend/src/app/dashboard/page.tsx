@@ -38,35 +38,8 @@ export default async function DashboardPage() {
   }
   if (unauthorized) redirect("/login");
 
-  const selected = projects[0];
-  const base = selected ? "/dashboard/projects/" + selected.id : "";
-
   return (
     <div>
-      <section className="console-hero" id="overview">
-        <div>
-          <span className="hero-eyebrow">DEVELOPER DASHBOARD</span>
-          <h1>
-            Make every event count<span>.</span>
-          </h1>
-          <p>
-            Send events from any application—booking confirmations, message
-            notifications, task updates, device alerts and more. Hookstride
-            reliably delivers webhooks to your backend services.
-          </p>
-        </div>
-        <div className="hero-side">
-          <span className="pill">
-            <i /> {projects.length}{" "}
-            {projects.length === 1 ? "project" : "projects"}
-          </span>
-          {selected && (
-            <Link className="step-link" href={base}>
-              Open {selected.name} ↗
-            </Link>
-          )}
-        </div>
-      </section>
       {!loadError && (
         <div className="setup-section">
           <div className="section-line">
@@ -75,10 +48,6 @@ export default async function DashboardPage() {
               <h2>Choose a project</h2>
             </div>
           </div>
-          <p className="setup-explainer">
-            Workspaces can contain multiple projects. Open a project to manage
-            its destinations, API keys, delivery history, team and billing.{" "}
-          </p>
           {projects.length === 0 ? (
             <div className="workspace-card">
               <Boxes size={25} />
@@ -117,48 +86,9 @@ export default async function DashboardPage() {
           )}
         </div>
       )}
-      {!loadError && (
-        <section className="setup-section">
-          <div className="section-line">
-            <div>
-              <span className="kicker">GET STARTED</span>
-              <h2>Three steps to your first webhook</h2>
-            </div>
-            <span className="muted">Requires a receiving URL</span>
-          </div>
-          <div className="setup-grid">
-            <Link
-              className="setup-step"
-              href={base ? base + "/destinations" : "/dashboard"}
-            >
-              <span className="step-index">01</span>
-              <h3>Add a destination</h3>
-              <p>Register a URL that accepts signed HTTP POST requests.</p>
-              <span className="step-link">Add your URL ↗</span>
-            </Link>
-            <Link
-              className="setup-step"
-              href={base ? base + "#keys" : "/dashboard"}
-            >
-              <span className="step-index">02</span>
-              <h3>Get your API key</h3>
-              <p>Keep the project key in your backend secrets.</p>
-              <span className="step-link">Manage API keys ↗</span>
-            </Link>
-            <Link className="setup-step" href="/docs#send-events">
-              <span className="step-index">03</span>
-              <h3>Send your first event</h3>
-              <p>
-                Send one authenticated request. We handle delivery and retries.
-              </p>
-              <span className="step-link">See example ↗</span>
-            </Link>
-          </div>
-        </section>
-      )}
       {loadError && (
         <p role="alert" className="error">
-          Projects could not be loaded. Please refresh the page later.
+          Projects could not be loaded. The backend may be unavailable.
         </p>
       )}
       {!loadError && (
@@ -166,7 +96,9 @@ export default async function DashboardPage() {
           <div className="section-line">
             <div>
               <span className="kicker">WORKSPACE</span>
-              <h2>Add another project</h2>
+              <h2>
+                {projects.length ? "Add another project" : "Create a project"}
+              </h2>
             </div>
           </div>
           <CreateProject

@@ -87,9 +87,9 @@ class NextGoogleLoginTests(TestCase):
         login = (root / "app/login/page.tsx").read_text()
         start = (root / "app/api/auth/google/start/route.ts").read_text()
         callback = (root / "app/api/auth/google/callback/route.ts").read_text()
-        self.assertIn("googleLoginUrl}?signup=1", login)
-        self.assertIn('searchParams.get("signup") === "1"', start)
-        self.assertIn("createdAt: Date.now(), signup", start)
+        self.assertIn('googleLoginUrl + "?intent=signup"', login)
+        self.assertIn('searchParams.get("intent") === "signup"', start)
+        self.assertIn("signup,\n        createdAt: Date.now()", start)
         self.assertIn("signup: state.signup === true", callback)
 
     def test_unconfigured_or_malformed_login_is_rejected(self):

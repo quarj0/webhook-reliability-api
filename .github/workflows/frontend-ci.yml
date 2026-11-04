@@ -1,5 +1,10 @@
 name: Next.js frontend CI
 on:
+  push:
+    branches: [frontend-dev]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-ci.yml'
   pull_request:
     paths:
       - 'frontend/**'
@@ -28,6 +33,8 @@ jobs:
         run: node scripts/sync-django-styles.mjs --check
       - name: Check documentation catalog sync
         run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
+      - name: Audit customer-facing copy
+        run: node scripts/audit-copy.mjs
       - name: TypeScript
         run: pnpm run typecheck
       - name: Build

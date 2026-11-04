@@ -1,8 +1,9 @@
 # Hookstride Next.js 16 frontend — staging only
 
-This replacement UI is developed together with the modular Django backend under
-`refactor/modular-backend-nextjs-staging` (draft PR #32). It does **not** deploy
-to production. Current Django pages and all database migrations remain intact.
+This Next.js frontend is maintained on **`frontend-dev`** (previously `dev`). The
+separate Django development backend is maintained on **`backend-dev`**. Neither
+development branch is production `main`; keep the production Django deployment
+and database unchanged.
 
 ## Features
 
@@ -24,12 +25,14 @@ are displayed to the requesting user only during the issuance response.
 
 ## Development
 
-Use Node.js 22+. In `frontend/`:
+Use Node.js 22+ and the committed pnpm 11 lockfile. In `frontend/`:
 
 ```sh
 cp .env.example .env.local
-npm ci
-npm run dev
+corepack enable
+corepack prepare pnpm@11.28.7 --activate
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 Provide `HOOKSTRIDE_BACKEND_ORIGIN` (HTTPS for production builds),
@@ -44,14 +47,16 @@ Also configure `PAYSTACK_SECRET_KEY`, `WEBHOOK_INGRESS_ENABLED`,
 Do **not** reuse production provider keys in a staging environment.
 
 ```sh
-npm run typecheck
-npm run build
-npm run e2e
+pnpm run typecheck
+pnpm run build
+pnpm run build:vinext
+pnpm run e2e
 ```
 
-CI runs both Python tests (Django checks, no migration drift, schema, lint,
-unit tests, Docker image) and frontend checks (locked `npm ci`, TypeScript,
-production build and Chromium browser smoke tests on desktop and mobile).
+Development CI checks backend and frontend changes independently. Frontend CI
+uses pnpm, TypeScript, Next.js/Vinext builds, and desktop/mobile browser tests.
+For Cloudflare Git-connected builds, select the `frontend-dev` deployment branch;
+see `CLOUDFLARE_BETA.md`.
 
 ## Staging release gates (not yet cleared)
 
@@ -76,5 +81,5 @@ Redis namespace, Resend configuration and Paystack test keys), then verify:
    rate limits and full responsive UI parity without changing the live Django site.
 6. Confirm all green CI checks, review findings resolved and user approval.
 
-Do not merge PR #32, alter production routing or trigger a Coolify production
-deployment until every gate passes.
+Do not merge development changes to `main`, alter production routing, or
+trigger a Coolify production deployment until every gate passes.

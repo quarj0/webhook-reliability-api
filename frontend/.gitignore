@@ -12,3 +12,6 @@ out/
 .dev.vars
 .dev.vars.*
 dist/
+
+# Generated Vinext dev cache; never commit worker-local state
+.vinext/
