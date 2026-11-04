@@ -515,6 +515,99 @@ class PricingAndMeteringTests(TestCase):
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
+    def test_abandoned_checkout_is_displayed_and_never_credits_plan(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "abandoned",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.ABANDONED)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
+        self.assertEqual(verify.call_count, 1)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_abandoned_status_requires_matching_provider_details(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "abandoned",
+            "reference": record.external_id,
+            "amount": 4000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_failed_status_is_recorded_without_crediting_plan(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "failed",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/verify/",
+            {"reference": record.external_id},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.FAILED)
+        self.assertEqual(project.subscription.plan_code, "free")
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_api_billing_overview_refreshes_abandoned_checkout(self, verify):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.billing.control_api import BillingOverviewView
+
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "abandoned",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        request = APIRequestFactory().get(
+            f"/control/v1/projects/{project.pk}/billing/"
+        )
+        user = project.account.memberships.get(is_active=True).user
+        force_authenticate(request, user=user)
+        response = BillingOverviewView.as_view()(request, project_id=project.pk)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["records"][0]["status"], "abandoned")
+        self.assertEqual(verify.call_count, 1)
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.ABANDONED)
+        project.subscription.refresh_from_db()
+        self.assertEqual(project.subscription.plan_code, "free")
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
     def test_unpaid_transaction_remains_pending_on_callback(self, verify):
         project = self._setup_paid_checkout_user()
         record = self._create_direct_charge(project)
