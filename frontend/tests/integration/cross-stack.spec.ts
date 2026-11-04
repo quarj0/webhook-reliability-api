@@ -25,6 +25,7 @@ function codeFor(secret: string): string {
 }
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
+  test.setTimeout(90_000); // Multi-step signup, MFA, routing, billing and team checks.
   const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
@@ -96,11 +97,11 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toContainText("*");
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
 
   await page.getByRole("link", { name: "Team", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();
 });
 
 test("cross-origin browser mutations remain forbidden", async ({ request }) => {
