@@ -193,7 +193,7 @@ def test_invalid_port_rejected_before_auth_header_is_built(monkeypatch, tmp_path
     )
     assert result.exit_code != 0
     assert "whrctl_test_not_real" not in result.stdout
-    assert "Invalid API origin" in result.stdout
+    assert "Invalid API origin" in result.output
 
 
 def test_malformed_ipv6_origin_rejected_safely(monkeypatch, tmp_path):
