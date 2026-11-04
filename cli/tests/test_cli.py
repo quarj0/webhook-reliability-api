@@ -481,6 +481,22 @@ def test_status_json_remains_unchanged(monkeypatch):
     }
 
 
+def test_status_json_unready_is_nonzero_but_keeps_original_checks(monkeypatch):
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, path, **_kwargs: (
+            {"status": "ok"} if path == "/health/"
+            else {"status": "not_ready", "checks": {"cache": False}}
+        ),
+    )
+    result = runner.invoke(cli.app, ["--json", "status"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "health": {"status": "ok"},
+        "ready": {"status": "not_ready", "checks": {"cache": False}},
+    }
+
+
 def test_status_json_unreachable_is_nonzero(monkeypatch):
     monkeypatch.setattr(
         cli, "_request",
