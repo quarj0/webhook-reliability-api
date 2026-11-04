@@ -379,20 +379,39 @@ def root(
 
 @app.command("status")
 def status(ctx: typer.Context) -> None:
-    """Check public API health and readiness."""
+    """Check whether Hookstride is online."""
     session = _session(ctx)
-    checks = {}
-    for label in ("health", "ready"):
-        checks[label] = _request(session, f"/{label}/", authenticate=False)
+    try:
+        checks = {
+            label: _request(session, f"/{label}/", authenticate=False)
+            for label in ("health", "ready")
+        }
+        health = checks["health"]
+        readiness = checks["ready"]
+        online = (
+            isinstance(health, dict)
+            and health.get("status") in {"ok", "healthy"}
+            and isinstance(readiness, dict)
+            and readiness.get("status") == "ready"
+            and (
+                not isinstance(readiness.get("checks"), dict)
+                or all(value is True for value in readiness["checks"].values())
+            )
+        )
+    except CLIError:
+        if session.json_output:
+            raise
+        online = False
     if session.json_output:
         _print(ctx, checks)
-    else:
-        session.console.print(Panel.fit(
-            f"[bold]API[/bold]  {_escaped(session.origin)}\n"
-            "[green]●[/green] Health endpoint responded\n"
-            "[green]●[/green] Readiness endpoint responded",
-            title="Hookstride API", border_style="green",
-        ))
+        return
+    color = "green" if online else "red"
+    label = "Online" if online else "Offline"
+    session.console.print(
+        Panel.fit(f"[{color}]● {label}[/{color}]", title="Hookstride", border_style=color)
+    )
+    if not online:
+        raise typer.Exit(code=1)
 
 
 @auth_app.command("status")
