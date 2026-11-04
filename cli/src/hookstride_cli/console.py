@@ -10,11 +10,9 @@ from __future__ import annotations
 import contextlib
 import getpass
 import os
-import re
 import shlex
 import uuid
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
 
 import click
 from prompt_toolkit import PromptSession
@@ -24,9 +22,6 @@ from prompt_toolkit.history import InMemoryHistory
 from typer.main import get_command
 
 from . import main as cli
-
-if TYPE_CHECKING:
-    from typing import Any
 
 # Only these typed commands may execute through the console.
 # Future write actions must be explicitly reviewed, not implicitly unlocked.
@@ -410,7 +405,7 @@ class _FakeContext:
 
 
 def _env_hint(token: str | None) -> str:
-    return "authenticated" if token else "run 'auth login' to authenticate"
+    return "token configured" if token else "run 'auth login' to authenticate"
 
 
 def _allowed_cli(parts: list[str]) -> bool:
