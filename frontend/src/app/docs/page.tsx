@@ -305,6 +305,78 @@ export default async function DocsPage() {
               </article>
             </div>
           </section>
+          <section className="doc-section" id="cli-console">
+            <SectionHead kicker="DEVELOPER TOOLS" title="CLI & interactive console">
+              Inspect projects and deliveries from your terminal.
+            </SectionHead>
+            <div className="info-card">
+              <h3 className="guide-subheading">
+                Install{" "}
+                <button
+                  type="button"
+                  className="mini-copy"
+                  data-copy-target="guide-cli-install"
+                  aria-label="Copy CLI install command"
+                >
+                  Copy
+                </button>
+              </h3>
+              <CodeBlock id="guide-cli-install">
+                {"uv tool install 'git+https://github.com/quarj0/webhook-reliability-api.git@backend-dev#subdirectory=cli'"}
+              </CodeBlock>
+              <h3 className="guide-subheading">
+                CLI: run a command{" "}
+                <button
+                  type="button"
+                  className="mini-copy"
+                  data-copy-target="guide-cli-commands"
+                  aria-label="Copy CLI commands"
+                >
+                  Copy
+                </button>
+              </h3>
+              <CodeBlock id="guide-cli-commands">
+                {[
+                  "printf 'Control token: '",
+                  "read -rs HOOKSTRIDE_CONTROL_TOKEN",
+                  "printf '\\n'",
+                  "export HOOKSTRIDE_CONTROL_TOKEN",
+                  "hookstride --env production projects list",
+                  "hookstride --env production projects use PROJECT_UUID",
+                  "hookstride --env production events list",
+                ].join("\n")}
+              </CodeBlock>
+              <h3 className="guide-subheading">
+                Interactive console{" "}
+                <button
+                  type="button"
+                  className="mini-copy"
+                  data-copy-target="guide-console-commands"
+                  aria-label="Copy console commands"
+                >
+                  Copy
+                </button>
+              </h3>
+              <CodeBlock id="guide-console-commands">
+                {[
+                  "hookstride --env production console",
+                  "auth login",
+                  "show projects",
+                  "use PROJECT_UUID",
+                  "show events",
+                  "exit",
+                ].join("\n")}
+              </CodeBlock>
+              <p className="muted-caption">
+                Use a <strong>Control API token</strong> from your dashboard, not
+                a webhook API key. The CLI defaults to development;{" "}
+                <code>--env production</code> selects production. The console
+                prompt shows <code>[production]</code> or{" "}
+                <code>[production:project-id]</code>. Installation currently
+                tracks the public <code>backend-dev</code> release.
+              </p>
+            </div>
+          </section>
           <section className="doc-section" id="send-events">
             <SectionHead
               kicker="SENDING"
