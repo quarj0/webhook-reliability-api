@@ -23,8 +23,9 @@ In the Hookstride dashboard, generate an MFA-verified **Control API / Management
 The CLI reads `HOOKSTRIDE_CONTROL_TOKEN` from your current shell; it **does not persist tokens** on disk. For a Bash/Zsh terminal, paste interactively without writing the token in your command history:
 
 ```bash
-read -rs "HOOKSTRIDE_CONTROL_TOKEN?Control token: "
-echo
+printf "Control token: "
+read -rs HOOKSTRIDE_CONTROL_TOKEN
+printf "\\n"
 export HOOKSTRIDE_CONTROL_TOKEN
 
 hookstride auth status
