@@ -17,9 +17,9 @@ from urllib.parse import urlsplit
 
 import httpx
 import typer
+from rich.cells import cell_len
 from rich.console import Console
 from rich.panel import Panel
-from rich.cells import cell_len
 from rich.text import Text
 
 VERSION = "0.1.0"
