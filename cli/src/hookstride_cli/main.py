@@ -19,6 +19,7 @@ import httpx
 import typer
 from rich.cells import cell_len
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
@@ -210,6 +211,11 @@ def _plain(value: Any) -> Text:
     return Text("—" if value is None or value == "" else str(value))
 
 
+def _escaped(value: Any) -> str:
+    """Render API-controlled values literally inside Rich markup templates."""
+    return escape(str(_plain(value)))
+
+
 def _colored_status(value: Any) -> Text:
     label = str(value or "unknown")
     style = {
@@ -349,7 +355,7 @@ def status(ctx: typer.Context) -> None:
         _print(ctx, checks)
     else:
         session.console.print(Panel.fit(
-            f"[bold]API[/bold]  {session.origin}\n"
+            f"[bold]API[/bold]  {_escaped(session.origin)}\n"
             "[green]●[/green] Health endpoint responded\n"
             "[green]●[/green] Readiness endpoint responded",
             title="Hookstride API", border_style="green",
@@ -367,7 +373,7 @@ def auth_status(ctx: typer.Context) -> None:
     user = data.get("user", {})
     _session(ctx).console.print(Panel.fit(
         f"[green]✓ Authenticated[/green]\n"
-        f"Account: {_plain(user.get('email'))}\n"
+        f"Account: {_escaped(user.get('email'))}\n"
         f"Workspace memberships: {len(data.get('memberships', []))}",
         title="Control API", border_style="green",
     ))
@@ -397,7 +403,7 @@ def projects_use(ctx: typer.Context, project_id: str = typer.Argument(..., help=
         _print(ctx, {"selected_project": project_id, "name": data.get("name")})
     else:
         session.console.print(
-            f"[green]✓[/green] Using [bold]{_plain(data.get('name'))}[/bold] "
+            f"[green]✓[/green] Using [bold]{_escaped(data.get('name'))}[/bold] "
             f"({project_id}) in {session.environment}."
         )
 
@@ -468,10 +474,10 @@ def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None
         return
     session = _session(ctx)
     session.console.print(Panel.fit(
-        f"[bold]{_plain(data.get('event_type'))}[/bold]\n"
-        f"Status: {_colored_status(data.get('status'))}\n"
-        f"Destination: {_plain(data.get('destination_name'))}\n"
-        f"Event ID: {_plain(data.get('id'))}",
+        f"[bold]{_escaped(data.get('event_type'))}[/bold]\n"
+        f"Status: {_escaped(str(_colored_status(data.get('status'))))}\n"
+        f"Destination: {_escaped(data.get('destination_name'))}\n"
+        f"Event ID: {_escaped(data.get('id'))}",
         title="Delivery", border_style="cyan",
     ))
     _table(
@@ -491,10 +497,10 @@ def billing_status(ctx: typer.Context) -> None:
         return
     plan = data.get("subscription") or {}
     _session(ctx).console.print(Panel.fit(
-        f"Plan: [bold]{_plain(plan.get('plan_code'))}[/bold]\n"
-        f"Status: {_colored_status(plan.get('status'))}\n"
-        f"Flex credits: {_plain(plan.get('flex_credits'))}\n"
-        f"Current period ends: {_date(plan.get('current_period_end'))}\n"
+        f"Plan: [bold]{_escaped(plan.get('plan_code'))}[/bold]\n"
+        f"Status: {_escaped(str(_colored_status(plan.get('status'))))}\n"
+        f"Flex credits: {_escaped(plan.get('flex_credits'))}\n"
+        f"Current period ends: {_escaped(_date(plan.get('current_period_end')))}\n"
         f"Payment attempts: {len(data.get('records', []))}",
         title="Project Billing", border_style="cyan",
     ))
