@@ -1,9 +1,10 @@
-# Hookstride Next.js 16 frontend — staging only
+# Hookstride Next.js 16 frontend
 
-This Next.js frontend is maintained on **`frontend-dev`** (previously `dev`). The
-separate Django development backend is maintained on **`backend-dev`**. Neither
-development branch is production `main`; keep the production Django deployment
-and database unchanged.
+The production site deploys from **`main/frontend`** to Cloudflare Workers at
+`hookstride.voteeasy.net`. The existing Django service in Coolify becomes
+API-only at `api.hookstride.voteeasy.net` and retains its existing database,
+Redis and environment. Development remains separate on `frontend-dev` and
+`backend-dev`. See `../docs/PRODUCTION_CUTOVER.md` for the release order.
 
 ## Features
 
@@ -36,9 +37,10 @@ pnpm dev
 ```
 
 Provide `HOOKSTRIDE_BACKEND_ORIGIN` (HTTPS for production builds),
-`HOOKSTRIDE_SESSION_SECRET` (32+ unpredictable characters),
-`NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN` (public backend gateway URL), and
-`NEXT_PUBLIC_LEGACY_DASHBOARD_URL` (fallback).
+`HOOKSTRIDE_SESSION_SECRET` (32+ unpredictable characters), and
+`NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN` (public backend gateway URL).
+`NEXT_PUBLIC_LEGACY_DASHBOARD_URL` is a development/migration fallback
+and must not point production users to the removed Django templates.
 
 In Django, configure `HOOKSTRIDE_FRONTEND_ORIGIN` to the **exact HTTPS origin**
 of this frontend. The Paystack checkout callback uses that trusted origin.
@@ -55,10 +57,12 @@ pnpm run e2e
 
 Development CI checks backend and frontend changes independently. Frontend CI
 uses pnpm, TypeScript, Next.js/Vinext builds, and desktop/mobile browser tests.
-For Cloudflare Git-connected builds, select the `frontend-dev` deployment branch;
-see `CLOUDFLARE_BETA.md`.
+For Cloudflare Git-connected **production** builds, select `main` with
+root directory `frontend`, build command `pnpm run build:prod:vinext`,
+and deploy command `pnpm run deploy:prod:vinext`.
+For the separate beta Worker use `frontend-dev`; see `CLOUDFLARE_BETA.md`.
 
-## Staging release gates (not yet cleared)
+## Production release gates
 
 The Chromium tests use mocked browser responses for OTP/MFA screen flows;
 the Django suite separately tests the real authentication and payment contracts.
@@ -81,5 +85,7 @@ Redis namespace, Resend configuration and Paystack test keys), then verify:
    rate limits and full responsive UI parity without changing the live Django site.
 6. Confirm all green CI checks, review findings resolved and user approval.
 
-Do not merge development changes to `main`, alter production routing, or
-trigger a Coolify production deployment until every gate passes.
+Do not merge an API-only cutover PR until the production Cloudflare Worker
+and the replacement API domain are provisioned. Merging to `main` can trigger
+Coolify auto-deployment and remove Django's legacy page routes.
+See `../docs/PRODUCTION_CUTOVER.md` for the precise handoff.
