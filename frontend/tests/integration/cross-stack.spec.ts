@@ -61,6 +61,30 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole("heading", { name: /Make every event count/i })).toBeVisible();
 
+  // Management tokens are labelled and shown once, with a masked, revocable history.
+  await page.goto("/dashboard/control-token");
+  await expect(page.getByRole("heading", { name: "Previously generated tokens" })).toBeVisible();
+  await page.getByRole("textbox", { name: "App or purpose" }).fill("Integration CI");
+  await page.getByRole("combobox", { name: "Expiry" }).selectOption("7");
+  await page.getByRole("button", { name: "Generate token →" }).click();
+  await expect(page.getByRole("heading", { name: "Your new management token" })).toBeVisible();
+  const secretValue = await page.locator("#issued-management-token").innerText();
+  expect(secretValue).toMatch(/^whrctl_/);
+  await page.getByRole("button", { name: /hide secret/i }).click();
+  await expect(page.locator("#issued-management-token")).toHaveCount(0);
+  await expect(page.getByText("Integration CI")).toBeVisible();
+  await expect(page.locator("tbody tr").first()).toContainText(/whrctl_.*\.{3}/);
+  await page.reload();
+  await expect(page.getByText("Integration CI")).toBeVisible();
+  await expect(page.locator("#issued-management-token")).toHaveCount(0);
+  page.once("dialog", dialog => void dialog.accept());
+  await page.locator("tbody tr").filter({ hasText: "Integration CI" })
+    .getByRole("button", { name: "Revoke" }).click();
+  await expect(page.locator("tbody tr").filter({ hasText: "Integration CI" }))
+    .toContainText("revoked");
+  await page.goto("/dashboard");
+
+
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
