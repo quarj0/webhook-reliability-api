@@ -31,6 +31,10 @@ export default defineConfig({
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
+      // Production Google sign-in secrets remain on the Worker, never in Git.
+      // Development retains its existing independently configured bindings.
+      GOOGLE_OAUTH_CLIENT_ID: workerName === "hookstride" ? bindings.secret() : undefined,
+      GOOGLE_OAUTH_CLIENT_SECRET: workerName === "hookstride" ? bindings.secret() : undefined,
       // These are optional PUBLIC business particulars, not private credentials.
       // Set Cloudflare Git build variables only after verifying registered details.
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(
