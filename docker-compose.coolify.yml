@@ -1,6 +1,8 @@
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
-# domain https://hookstride.voteeasy.net to 'api' (internal port 8000).
+# API domain https://api.hookstride.voteeasy.net to 'api' (internal port 8000).
+# Keep the existing Coolify application, DB and Redis; reassign the public
+# website hostname to Cloudflare only after the frontend is ready.
 # Do NOT use Raw deployment.
 #
 # All secrets are supplied via Coolify Environment Variables. No local
@@ -26,8 +28,14 @@ x-app-env: &app-env
   GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
   BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
-  # Keep inbound disabled until its encryption key and egress controls exist.
-  WEBHOOK_INGRESS_ENABLED: "0"
+  # Used for secure Paystack redirects back to Next.js on Cloudflare.
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.voteeasy.net}"
+  # Preserve disabled ingress by default. Enable after configuring a new
+  # production encryption key and verifying Squid ACLs and delivery tests.
+  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
+  WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # Destination delivery uses this internal proxy instead of direct requests.
+  WEBHOOK_EGRESS_PROXY: "http://egress-proxy:3128"
   RAPIDAPI_ENABLED: "0"
 
 x-app: &app
@@ -85,11 +93,19 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+    # Retain the default network: production uses an external DATABASE_URL.
+    # A separate internal network reaches Squid for webhook delivery.
+    networks:
+      default: {}
+      egress:
+        ipv4_address: 10.240.242.2
     depends_on:
       redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
 
   beat:
     <<: *app
@@ -99,6 +115,34 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.production
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # No host port; only an internal address accepts proxy connections.
+    networks:
+      default: {}
+      egress:
+        ipv4_address: 10.240.242.3
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+networks:
+  default:
+    driver: bridge
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.242.0/29
 
 volumes:
   redis_data:
