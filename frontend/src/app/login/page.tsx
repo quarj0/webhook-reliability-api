@@ -95,7 +95,7 @@ function LoginContent() {
         </form>
         {step === "email" && <>
           <div className="auth-divider">or</div>
-          <a className="oauth-button" href={googleLoginUrl}>Continue with Google</a>
+          <a className="oauth-button" href={signup ? `${googleLoginUrl}?signup=1` : googleLoginUrl}>Continue with Google</a>
         </>}
         {step === "verify" ? <button type="button" className="auth-switch auth-switch-button"
           onClick={()=>{setStep("email");setError("");setRequiresMfa(false);}}>Use a different email</button>
