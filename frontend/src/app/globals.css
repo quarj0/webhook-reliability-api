@@ -2337,3 +2337,241 @@ html[data-theme="dark"] .console-shell .activity-inbound {
     min-width: 0;
   }
 }
+
+
+/* Management-token inventory: an accessible table on wide panels and
+   readable credential cards when the *workspace content* gets narrow.
+   Container queries also cover desktop windows with a persistent sidebar. */
+.console-shell .management-token-manager,
+.console-shell .management-token-history,
+.console-shell .management-token-create-card,
+.console-shell .management-token-secret-card {
+  min-width: 0;
+  max-width: 100%;
+}
+.console-shell .management-token-create-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 16px;
+}
+.console-shell .management-token-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 8px;
+}
+.console-shell .management-token-field-label {
+  display: block;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+.console-shell .management-token-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+.console-shell .management-token-input:focus-visible,
+.console-shell .management-token-scroll:focus-visible {
+  outline: 3px solid var(--coral);
+  outline-offset: 2px;
+}
+.console-shell .management-token-create-actions {
+  grid-column: 1 / -1;
+  margin-top: 2px;
+}
+.console-shell .management-token-secret-card .workspace-secret {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.console-shell .management-token-history {
+  container: management-history / inline-size;
+}
+.console-shell .management-token-history .workspace-card-head {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.console-shell .management-token-scroll {
+  max-width: 100%;
+  min-width: 0;
+  overscroll-behavior-x: contain;
+}
+.console-shell .management-token-table {
+  width: 100%;
+  min-width: 970px;
+  table-layout: auto;
+}
+.console-shell .management-token-table :is(th, td) {
+  vertical-align: middle;
+  padding: 12px 9px;
+}
+.console-shell .management-token-table :is(th, td):not(:first-child) {
+  white-space: nowrap;
+}
+.console-shell .management-token-table .management-token-name {
+  min-width: 130px;
+  max-width: 210px;
+  overflow-wrap: break-word;
+}
+.console-shell .management-token-table .management-token-identifier {
+  min-width: 180px;
+}
+.console-shell .management-token-identifier code {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.console-shell .management-token-table .management-token-status,
+.console-shell .management-token-table .management-token-revoke {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+  width: auto;
+  max-width: none;
+  flex-shrink: 0;
+}
+.console-shell .management-token-table .management-token-status {
+  min-height: 28px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: #e8f6f0;
+  color: #17654d;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.console-shell .management-token-table .management-token-status-revoked {
+  background: #f8e9e5;
+  color: #873e32;
+}
+.console-shell .management-token-table .management-token-status-expired {
+  background: #edf1f4;
+  color: #516471;
+}
+.console-shell .management-token-table .management-token-revoke {
+  min-width: 82px;
+  min-height: 40px;
+  padding: 8px 12px;
+}
+html[data-theme="dark"] .console-shell .management-token-input {
+  background: #142938;
+  border-color: #4d6a7b;
+  color: #e8f2f5;
+}
+html[data-theme="dark"] .console-shell .management-token-field-label {
+  color: #dbe9ef;
+}
+html[data-theme="dark"] .console-shell .management-token-status-active {
+  background: #234e43;
+  color: #b6f3db;
+}
+html[data-theme="dark"] .console-shell .management-token-status-revoked {
+  background: #532f31;
+  color: #ffd0cc;
+}
+html[data-theme="dark"] .console-shell .management-token-status-expired {
+  background: #344552;
+  color: #d5e3e9;
+}
+
+@container management-history (max-width: 960px) {
+  .console-shell .management-token-scroll {
+    overflow-x: hidden;
+  }
+  .console-shell .management-token-table,
+  .console-shell .management-token-table tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .console-shell .management-token-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .console-shell .management-token-table tbody {
+    display: grid;
+    gap: 12px;
+  }
+  .console-shell .management-token-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px 20px;
+    min-width: 0;
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .console-shell .management-token-table td,
+  .console-shell .management-token-table td:not(:first-child) {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    min-width: 0;
+    width: 100%;
+    border: 0;
+    padding: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .console-shell .management-token-table td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .console-shell .management-token-table td:first-child {
+    grid-column: 1 / -1;
+    max-width: none;
+  }
+  .console-shell .management-token-table .management-token-identifier {
+    min-width: 0;
+  }
+  .console-shell .management-token-table .management-token-identifier code {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+  }
+}
+@container management-history (max-width: 530px) {
+  .console-shell .management-token-table tbody tr {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px;
+  }
+}
+@media (max-width: 650px) {
+  .console-shell .management-token-create-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .console-shell .management-token-create-actions,
+  .console-shell .management-token-create-actions .workspace-button {
+    width: 100%;
+  }
+  .console-shell .management-token-history .workspace-card-head {
+    align-items: flex-start;
+  }
+  .console-shell .management-token-history .workspace-card-head h2 {
+    overflow-wrap: normal;
+  }
+}
