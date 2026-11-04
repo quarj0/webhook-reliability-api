@@ -12,6 +12,7 @@ import getpass
 import os
 import shlex
 import uuid
+import warnings
 from collections.abc import Iterator
 
 import click
@@ -250,7 +251,15 @@ class HookstrideConsole:
     def _login(self) -> None:
         # getpass does not echo, and is not part of the PromptSession history.
         try:
-            token = getpass.getpass("Control token (hidden): ").strip()
+            # getpass normally degrades to VISIBLE input on unsupported terminals.
+            # Treat that warning as an exception before it can read a credential.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                token = getpass.getpass("Control token (hidden): ").strip()
+        except getpass.GetPassWarning:
+            raise cli.CLIError(
+                "Cannot hide token input on this terminal. Authentication cancelled."
+            ) from None
         except (KeyboardInterrupt, EOFError):
             raise cli.CLIError("Authentication cancelled.") from None
         if (
