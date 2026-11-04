@@ -74,6 +74,10 @@ This checks Python syntax, Ruff, isolated unit tests using mocked HTTP responses
 and basic commands. A successful local run is not a substitute for a live
 read-only smoke test against the deployed development API.
 
+Tables use compact, borderless columns. Identifiers and long URLs are shortened
+only when necessary to fit the terminal; the actual API response is not changed.
+Use `--json` to copy complete project IDs, payment references and destination URLs.
+
 ## Output for scripts
 
 Pass `--json` **before** the command:
