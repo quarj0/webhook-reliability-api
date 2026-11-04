@@ -9,8 +9,8 @@ from io import StringIO
 import pytest
 from rich.console import Console
 
-from hookstride_cli import main as cli
 from hookstride_cli import console as shell_module
+from hookstride_cli import main as cli
 
 PROJECT = "ddc21845-d0f1-49af-8d35-2719dc641f69"
 EVENT = "22222222-2222-4222-8222-222222222222"
