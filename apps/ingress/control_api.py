@@ -29,6 +29,7 @@ class SourceInput(serializers.Serializer):
     name = serializers.CharField(max_length=120)
     provider = serializers.ChoiceField(choices=IncomingSource.Provider.choices)
     routing = serializers.ChoiceField(choices=IncomingSource.Routing.choices)
+    default_destination = serializers.UUIDField(required=False)
     reference_path = serializers.CharField(
         max_length=160, required=False, allow_blank=True
     )
@@ -141,18 +142,49 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer = SourceInput(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
+        default_destination = data.pop("default_destination", None)
+        if default_destination and data["routing"] != IncomingSource.Routing.RULES:
+            raise ValidationError({
+                "default_destination": "Choose event-rule routing to use a default destination."
+            })
+        endpoint = (
+            get_object_or_404(
+                Endpoint,
+                pk=default_destination,
+                project=project,
+                is_active=True,
+            )
+            if default_destination else None
+        )
         secret = data.pop("signing_secret", "") or new_source_secret()
         active = not (
             data["provider"] == "stripe"
             and not serializer.validated_data.get("signing_secret")
         )
-        source = IncomingSource.objects.create(
-            project=project,
-            signing_secret=secret,
-            is_active=active,
-            **data,
-        )
+        with transaction.atomic():
+            source = IncomingSource.objects.create(
+                project=project,
+                signing_secret=secret,
+                is_active=active,
+                **data,
+            )
+            route = (
+                EventRoute.objects.create(
+                    source=source, endpoint=endpoint, event_pattern="*"
+                )
+                if endpoint else None
+            )
         result = _source_dict(source)
+        if route:
+            result["default_route"] = {
+                "id": str(route.pk),
+                "source": str(source.pk),
+                "endpoint": str(endpoint.pk),
+                "event_pattern": "*",
+                "match_path": "",
+                "match_value": "",
+                "is_active": True,
+            }
         if source.provider == "custom":
             result["signing_secret"] = source.get_signing_secret()
         return Response(result, status=status.HTTP_201_CREATED)
