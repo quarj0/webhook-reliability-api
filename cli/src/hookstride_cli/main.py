@@ -36,6 +36,7 @@ destinations_app = typer.Typer(help="Inspect configured webhook destinations.")
 events_app = typer.Typer(help="Inspect delivery history and attempts.")
 billing_app = typer.Typer(help="Inspect project-isolated billing.")
 incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
+keys_app = typer.Typer(help="Inspect masked project API keys.")
 config_app = typer.Typer(help="Inspect local CLI configuration.")
 app.add_typer(auth_app, name="auth")
 app.add_typer(projects_app, name="projects")
@@ -43,6 +44,7 @@ app.add_typer(destinations_app, name="destinations")
 app.add_typer(events_app, name="events")
 app.add_typer(billing_app, name="billing")
 app.add_typer(incoming_app, name="incoming")
+app.add_typer(keys_app, name="keys")
 app.add_typer(config_app, name="config")
 
 
@@ -350,6 +352,22 @@ def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) ->
     )
 
 
+@keys_app.command("list")
+def keys_list(ctx: typer.Context) -> None:
+    """List API key metadata; the server never returns the raw secret."""
+    project = _project(ctx)
+    data = _request(_session(ctx), f"/control/v1/projects/{project}/api-keys/")
+    items = _entries(data, "API keys")
+    _print_or_table(
+        ctx, data, "API keys",
+        ["Name", "Masked key", "Enabled", "Expires", "Key ID"],
+        [[key.get("name"), key.get("masked_key"),
+          "yes" if key.get("is_active") else "no",
+          _date(key.get("expires_at")), key.get("id")]
+         for key in items],
+    )
+
+
 @events_app.command("list")
 def events_list(
     ctx: typer.Context,
@@ -445,6 +463,52 @@ def incoming_sources(ctx: typer.Context) -> None:
         ctx, data, "Incoming sources", ["Name", "Provider", "Routing", "Active", "Source ID"],
         [[s.get("name"), s.get("provider"), s.get("routing"),
           "yes" if s.get("is_active") else "no", s.get("id")] for s in items],
+    )
+
+
+@incoming_app.command("routes")
+def incoming_routes(ctx: typer.Context) -> None:
+    """List incoming event-routing rules for the selected project."""
+    project = _project(ctx)
+    data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/routes/")
+    routes = data.get("routes", [])
+    _print_or_table(
+        ctx, data, "Incoming routes",
+        ["Source", "Destination", "Pattern", "Active", "Route ID"],
+        [[route.get("source"), route.get("endpoint"),
+          route.get("event_pattern"), "yes" if route.get("is_active") else "no",
+          route.get("id")] for route in routes],
+    )
+
+
+@incoming_app.command("bindings")
+def incoming_bindings(ctx: typer.Context) -> None:
+    """List existing reference-to-destination bindings."""
+    project = _project(ctx)
+    data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/bindings/")
+    bindings = data.get("bindings", [])
+    _print_or_table(
+        ctx, data, "Incoming bindings",
+        ["Reference", "Source", "Destination", "Binding ID"],
+        [[item.get("reference"), item.get("source"),
+          item.get("endpoint"), item.get("id")] for item in bindings],
+    )
+
+
+@incoming_app.command("registration-keys")
+def incoming_registration_keys(ctx: typer.Context) -> None:
+    """List masked incoming registration keys (never raw credentials)."""
+    project = _project(ctx)
+    data = _request(
+        _session(ctx), f"/control/v1/projects/{project}/incoming/registration-keys/"
+    )
+    keys = data.get("keys", [])
+    _print_or_table(
+        ctx, data, "Registration keys",
+        ["Name", "Masked key", "Active", "Expiry", "Key ID"],
+        [[item.get("name"), item.get("masked_key"),
+          "yes" if item.get("is_active") else "no",
+          _date(item.get("expires_at")), item.get("id")] for item in keys],
     )
 
 
