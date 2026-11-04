@@ -1,20 +1,19 @@
-# Hookstride CLI (preview)
+# Hookstride CLI
 
 A fast, colorful, read-only terminal for the Hookstride Control API. Inspired by the clarity of tools like Nmap, it keeps ordinary REST responses unchanged for apps and integrations.
 
 ## Install
 
-From the Hookstride repository root:
+Once the first package release is available on PyPI, install with:
 
 ```bash
-uv tool install ./cli
+uv tool install hookstride-cli
 hookstride --version
-hookstride --help
+hookstride console
 ```
 
-Or with pipx: `pipx install ./cli`.
-
-Requires Python 3.11 or newer. Installing the CLI does not install or run the Django backend.
+Alternative: `pipx install hookstride-cli`. Update with `uv tool upgrade hookstride-cli`.
+Requires Python 3.11 or newer. No checkout or Django backend installation is needed.
 
 ## Authentication
 
@@ -83,7 +82,6 @@ Use `--json` to copy complete project IDs, payment references and destination UR
 Start a lightweight, Metasploit-inspired, **read-only** interactive console:
 
 ```bash
-uv tool install ./cli --force
 hookstride console
 ```
 
@@ -92,7 +90,7 @@ available commands, use Tab for completion, Ctrl+C to cancel the current line,
 and Ctrl+D or `exit` to close the console.
 
 ```text
-HOOKSTRIDE CONSOLE v0.2 ● read-only
+HOOKSTRIDE CONSOLE v0.2
 hookstride [dev] > auth login
 Control token (hidden):
 ✓ Authenticated as developer@example.com
