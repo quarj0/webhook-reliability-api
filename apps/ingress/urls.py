@@ -34,7 +34,9 @@ urlpatterns = [
     ),
     path("ingress-stats/", IngressStatsView.as_view(), name="ingress-stats"),
     path("sources/", SourceListCreateView.as_view(), name="ingress-sources"),
-    path("sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"),
+    path(
+        "sources/<uuid:id>/", SourceDetailView.as_view(), name="ingress-source-detail"
+    ),
     path(
         "sources/<uuid:id>/rotate-secret/",
         SourceRotateSecretView.as_view(),
@@ -42,7 +44,9 @@ urlpatterns = [
     ),
     path("routes/", RouteListCreateView.as_view(), name="ingress-routes"),
     path("routes/<uuid:id>/", RouteDetailView.as_view(), name="ingress-route-detail"),
-    path("reference-bindings/", BindingListCreateView.as_view(), name="ingress-bindings"),
+    path(
+        "reference-bindings/", BindingListCreateView.as_view(), name="ingress-bindings"
+    ),
     path(
         "reference-bindings/<uuid:id>/",
         BindingDetailView.as_view(),

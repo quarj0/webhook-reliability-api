@@ -23,7 +23,9 @@ class EventQuotaExceeded(APIException):
 class EventCreditsExhausted(APIException):
     status_code = 402
     default_code = "EVENT_CREDITS_EXHAUSTED"
-    default_detail = "Your Flex event credits are exhausted. Add more credits in billing."
+    default_detail = (
+        "Your Flex event credits are exhausted. Add more credits in billing."
+    )
 
 
 def current_period_start():
@@ -44,9 +46,11 @@ def consume_event_quota(project: Project) -> UsageMonthly:
     # used by Paystack settlement to avoid double-spend of Flex credits.
     from apps.controlplane.models import ProjectSubscription
 
-    subscription = ProjectSubscription.objects.select_for_update().filter(
-        project_id=project.pk
-    ).first()
+    subscription = (
+        ProjectSubscription.objects.select_for_update()
+        .filter(project_id=project.pk)
+        .first()
+    )
     is_direct = bool(
         subscription and subscription.provider == ProjectSubscription.Provider.DIRECT
     )

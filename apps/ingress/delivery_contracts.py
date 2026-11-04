@@ -16,7 +16,9 @@ class InvalidDeliveryContract(ValueError):
 
 def _segments(value, *, maximum=6):
     if not isinstance(value, str) or not value or len(value) > 160:
-        raise InvalidDeliveryContract("Field path must be a nonempty string under 161 characters.")
+        raise InvalidDeliveryContract(
+            "Field path must be a nonempty string under 161 characters."
+        )
     parts = value.split(".")
     if not 1 <= len(parts) <= maximum or any(
         not SEGMENT.fullmatch(part) or part in FORBIDDEN for part in parts
@@ -34,8 +36,10 @@ def validate_field_map(value):
     for destination, expression in value.items():
         target = _segments(destination, maximum=5)
         for existing in output_paths:
-            if target[:len(existing)] == existing or existing[:len(target)] == target:
-                raise InvalidDeliveryContract("Destination mapping fields cannot overlap.")
+            if target[: len(existing)] == existing or existing[: len(target)] == target:
+                raise InvalidDeliveryContract(
+                    "Destination mapping fields cannot overlap."
+                )
         output_paths.append(target)
         if isinstance(expression, str):
             parts = _segments(expression, maximum=8)
@@ -50,7 +54,9 @@ def validate_field_map(value):
             if isinstance(literal, str) and len(literal) > 255:
                 raise InvalidDeliveryContract("Constant text is too long.")
         else:
-            raise InvalidDeliveryContract("Map each field to a source path or scalar constant.")
+            raise InvalidDeliveryContract(
+                "Map each field to a source path or scalar constant."
+            )
         result[destination] = expression
     if len(json.dumps(result, allow_nan=False)) > 4096:
         raise InvalidDeliveryContract("Field map is too large.")
@@ -103,8 +109,14 @@ def render_body(event, payload_format="envelope", field_map=None):
         raise InvalidDeliveryContract("Unsupported destination payload format.")
 
     body = json.dumps(
-        content, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        content,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
     ).encode("utf-8")
     if len(body) > settings.WEBHOOK_MAX_PAYLOAD_BYTES + 1024:
-        raise InvalidDeliveryContract("Rendered delivery exceeds the maximum body size.")
+        raise InvalidDeliveryContract(
+            "Rendered delivery exceeds the maximum body size."
+        )
     return body

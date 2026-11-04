@@ -18,7 +18,8 @@ class Command(BaseCommand):
         )
         parser.add_argument("--batch-size", type=int, default=500)
         parser.add_argument(
-            "--receipt-days", type=int,
+            "--receipt-days",
+            type=int,
             default=settings.WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS,
             help="Longer retention for payload-free deduplication receipts.",
         )

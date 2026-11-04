@@ -1,0 +1,43 @@
+import { createHash, randomBytes } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { sealToken } from "@/lib/session";
+
+const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
+export const runtime = "nodejs";
+
+export async function GET(request: NextRequest) {
+  const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
+  const secret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
+  const redirect = new URL("/login", request.url);
+  if (!clientId || !secret) {
+    redirect.searchParams.set("google_error", "Google sign-in is not configured for this environment.");
+    return NextResponse.redirect(redirect);
+  }
+  const redirectUri = process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI ||
+    new URL("/api/auth/google/callback", request.url).href;
+  const callback = new URL(redirectUri);
+  if (callback.pathname !== "/api/auth/google/callback" ||
+      (process.env.NODE_ENV === "production" && callback.protocol !== "https:")) {
+    redirect.searchParams.set("google_error", "Google sign-in callback is incorrectly configured.");
+    return NextResponse.redirect(redirect);
+  }
+
+  const signup = request.nextUrl.searchParams.get("signup") === "1";
+  const state = randomBytes(32).toString("base64url");
+  const nonce = randomBytes(32).toString("base64url");
+  const verifier = randomBytes(48).toString("base64url");
+  const challenge = createHash("sha256").update(verifier).digest("base64url");
+  const query = new URL(GOOGLE_AUTHORIZE);
+  for (const [name, value] of Object.entries({
+    client_id: clientId, redirect_uri: callback.href, response_type: "code",
+    scope: "openid email profile", state, nonce, code_challenge: challenge,
+    code_challenge_method: "S256", prompt: "select_account",
+  })) query.searchParams.set(name, value);
+
+  const result = NextResponse.redirect(query, { headers: { "Cache-Control": "no-store" } });
+  result.cookies.set("hookstride_google_oauth",
+    sealToken(JSON.stringify({ state, nonce, verifier, redirectUri: callback.href, createdAt: Date.now(), signup })),
+    { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax",
+      path: "/api/auth/google", maxAge: 600 });
+  return result;
+}

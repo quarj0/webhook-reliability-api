@@ -48,7 +48,9 @@ class RapidAPIIngressTests(APITestCase):
         response = self.client.get("/rapidapi/v1/project/", **self.headers())
 
         self.assertEqual(response.status_code, 200)
-        identity = ExternalConsumerIdentity.objects.select_related("project__account").get()
+        identity = ExternalConsumerIdentity.objects.select_related(
+            "project__account"
+        ).get()
         subscription = ProjectSubscription.objects.get(project=identity.project)
         self.assertEqual(identity.provider, ExternalConsumerIdentity.Provider.RAPIDAPI)
         self.assertEqual(identity.external_id, "rapid-user")
@@ -59,8 +61,12 @@ class RapidAPIIngressTests(APITestCase):
         self.assertEqual(response.data["id"], str(identity.project_id))
 
     def test_plan_header_updates_internal_quota_and_audit_event(self):
-        first = self.client.get("/rapidapi/v1/project/", **self.headers(subscription="PRO"))
-        second = self.client.get("/rapidapi/v1/project/", **self.headers(subscription="ULTRA"))
+        first = self.client.get(
+            "/rapidapi/v1/project/", **self.headers(subscription="PRO")
+        )
+        second = self.client.get(
+            "/rapidapi/v1/project/", **self.headers(subscription="ULTRA")
+        )
 
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)

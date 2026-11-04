@@ -26,7 +26,10 @@ def _sync_existing_identity(
 ) -> ExternalConsumerIdentity:
     project = identity.project
     now = timezone.now()
-    subscription, created = ProjectSubscription.objects.select_for_update().get_or_create(
+    (
+        subscription,
+        created,
+    ) = ProjectSubscription.objects.select_for_update().get_or_create(
         project=project,
         defaults={
             "provider": ProjectSubscription.Provider.RAPIDAPI,

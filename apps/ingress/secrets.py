@@ -29,7 +29,9 @@ def encrypt_secret(secret: str, source_id) -> str:
     if not secret:
         raise ValueError("A webhook signing secret is required.")
     nonce = os.urandom(12)
-    data = AESGCM(_key()).encrypt(nonce, secret.encode("utf-8"), str(source_id).encode())
+    data = AESGCM(_key()).encrypt(
+        nonce, secret.encode("utf-8"), str(source_id).encode()
+    )
     return PREFIX + base64.urlsafe_b64encode(nonce + data).decode("ascii")
 
 
@@ -37,9 +39,11 @@ def decrypt_secret(ciphertext: str, source_id) -> str:
     if not ciphertext.startswith(PREFIX):
         raise ValueError("Refusing to read a plaintext or unsupported signing secret.")
     try:
-        raw = base64.urlsafe_b64decode(ciphertext[len(PREFIX):].encode("ascii"))
+        raw = base64.urlsafe_b64decode(ciphertext[len(PREFIX) :].encode("ascii"))
         if len(raw) < 29:
             raise ValueError("Invalid encrypted secret.")
-        return AESGCM(_key()).decrypt(raw[:12], raw[12:], str(source_id).encode()).decode()
+        return (
+            AESGCM(_key()).decrypt(raw[:12], raw[12:], str(source_id).encode()).decode()
+        )
     except (InvalidTag, ValueError, UnicodeError, binascii.Error) as exc:
         raise ValueError("Could not decrypt stored webhook credential.") from exc

@@ -27,7 +27,9 @@ class AccountMembership(models.Model):
         VIEWER = "viewer", "Viewer"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="memberships")
+    account = models.ForeignKey(
+        Account, on_delete=models.CASCADE, related_name="memberships"
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -72,7 +74,9 @@ class ControlToken(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["user", "created_at"], name="ctl_token_user_created_idx"),
+            models.Index(
+                fields=["user", "created_at"], name="ctl_token_user_created_idx"
+            ),
         ]
 
     @classmethod
@@ -137,7 +141,9 @@ class ProjectSubscription(models.Model):
     )
     provider = models.CharField(max_length=20, choices=Provider.choices)
     plan_code = models.CharField(max_length=80)
-    status = models.CharField(max_length=20, choices=Status.choices, default=Status.ACTIVE)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.ACTIVE
+    )
     external_customer_id = models.CharField(max_length=255, blank=True)
     external_subscription_id = models.CharField(max_length=255, blank=True)
     current_period_end = models.DateTimeField(null=True, blank=True)
@@ -148,8 +154,12 @@ class ProjectSubscription(models.Model):
     class Meta:
         ordering = ["-updated_at"]
         indexes = [
-            models.Index(fields=["provider", "plan_code"], name="ctl_sub_provider_plan_idx"),
-            models.Index(fields=["status", "updated_at"], name="ctl_sub_status_updated_idx"),
+            models.Index(
+                fields=["provider", "plan_code"], name="ctl_sub_provider_plan_idx"
+            ),
+            models.Index(
+                fields=["status", "updated_at"], name="ctl_sub_status_updated_idx"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -209,7 +219,9 @@ class ExternalConsumerIdentity(models.Model):
             ),
         ]
         indexes = [
-            models.Index(fields=["provider", "last_seen_at"], name="ctl_ext_provider_seen_idx"),
+            models.Index(
+                fields=["provider", "last_seen_at"], name="ctl_ext_provider_seen_idx"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -230,7 +242,9 @@ class EmailChallenge(models.Model):
 
     class Meta:
         indexes = [
-            models.Index(fields=["email", "-created_at"], name="ctl_email_chal_recent_idx"),
+            models.Index(
+                fields=["email", "-created_at"], name="ctl_email_chal_recent_idx"
+            ),
         ]
 
 
@@ -241,7 +255,9 @@ class OAuthIdentity(models.Model):
     provider = models.CharField(max_length=32, default="google")
     subject = models.CharField(max_length=255)
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="webhook_oauth_identities"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="webhook_oauth_identities",
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -262,7 +278,9 @@ class WorkspaceInvitation(models.Model):
     role = models.CharField(max_length=20, choices=AccountMembership.Role.choices)
     token_digest = models.CharField(max_length=64, unique=True)
     invited_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="sent_webhook_invites"
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="sent_webhook_invites",
     )
     expires_at = models.DateTimeField()
     accepted_at = models.DateTimeField(null=True, blank=True)
@@ -271,7 +289,9 @@ class WorkspaceInvitation(models.Model):
 
     class Meta:
         indexes = [
-            models.Index(fields=["account", "email"], name="ctl_invite_account_email_idx"),
+            models.Index(
+                fields=["account", "email"], name="ctl_invite_account_email_idx"
+            ),
         ]
 
 
@@ -300,6 +320,7 @@ class BillingRecord(models.Model):
         PENDING = "pending", "Pending"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
+        ABANDONED = "abandoned", "Abandoned"
         REFUNDED = "refunded", "Refunded"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -331,8 +352,11 @@ class WorkspaceAuditEvent(models.Model):
         "webhooks.Account", on_delete=models.PROTECT, related_name="security_events"
     )
     actor = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="webhook_security_events",
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="webhook_security_events",
     )
     action = models.CharField(max_length=80)
     subject = models.CharField(max_length=255, blank=True)

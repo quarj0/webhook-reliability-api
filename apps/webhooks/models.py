@@ -36,7 +36,9 @@ class Account(models.Model):
 
 class Project(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
+    account = models.ForeignKey(
+        Account, on_delete=models.CASCADE, related_name="projects"
+    )
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
@@ -59,7 +61,9 @@ class Project(models.Model):
 
 class APIKey(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="api_keys")
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="api_keys"
+    )
     name = models.CharField(max_length=120)
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
@@ -111,7 +115,9 @@ class APIKey(models.Model):
 
 class Endpoint(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
+    project = models.ForeignKey(
+        Project, on_delete=models.PROTECT, related_name="endpoints"
+    )
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
     signing_secret = models.CharField(
@@ -126,7 +132,9 @@ class Endpoint(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
+            models.Index(
+                fields=["project", "created_at"], name="wh_ep_proj_created_idx"
+            ),
         ]
 
     def __str__(self) -> str:
@@ -141,7 +149,9 @@ class Event(models.Model):
         FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    endpoint = models.ForeignKey(Endpoint, on_delete=models.PROTECT, related_name="events")
+    endpoint = models.ForeignKey(
+        Endpoint, on_delete=models.PROTECT, related_name="events"
+    )
     replayed_from = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,
@@ -151,6 +161,9 @@ class Event(models.Model):
     )
     event_type = models.CharField(max_length=160, db_index=True)
     payload = models.JSONField()
+    api_key_name = models.CharField(max_length=120, blank=True)
+    api_key_prefix = models.CharField(max_length=16, blank=True)
+    client_user_agent = models.CharField(max_length=240, blank=True)
     idempotency_key = models.CharField(max_length=255, null=True, blank=True)
     status = models.CharField(
         max_length=20,
@@ -169,8 +182,12 @@ class Event(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
-            models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
+            models.Index(
+                fields=["status", "created_at"], name="wh_event_status_created_idx"
+            ),
+            models.Index(
+                fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"
+            ),
             models.Index(
                 fields=["status", "next_attempt_at"],
                 name="wh_event_status_next_idx",
@@ -201,6 +218,11 @@ class DeliveryAttempt(models.Model):
     attempt_number = models.PositiveIntegerField()
     status_code = models.PositiveSmallIntegerField(null=True, blank=True)
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    request_method = models.CharField(max_length=8, blank=True)
+    request_url = models.CharField(max_length=600, blank=True)
+    request_headers = models.JSONField(default=dict, blank=True)
+    request_body = models.TextField(blank=True)
+    response_headers = models.JSONField(default=dict, blank=True)
     response_body = models.TextField(blank=True)
     error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -219,7 +241,9 @@ class DeliveryAttempt(models.Model):
 
 
 class UsageMonthly(models.Model):
-    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="usage_months")
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="usage_months"
+    )
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
     delivery_attempts = models.PositiveBigIntegerField(default=0)

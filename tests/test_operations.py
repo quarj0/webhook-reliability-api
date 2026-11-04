@@ -53,7 +53,9 @@ class OperationalTests(TestCase):
             status=Event.Status.PENDING,
         )
         old_date = timezone.now() - timedelta(days=60)
-        Event.objects.filter(id__in=[old_terminal.id, old_pending.id]).update(created_at=old_date)
+        Event.objects.filter(id__in=[old_terminal.id, old_pending.id]).update(
+            created_at=old_date
+        )
 
         dry_run_output = StringIO()
         call_command("prune_webhook_data", days=30, dry_run=True, stdout=dry_run_output)

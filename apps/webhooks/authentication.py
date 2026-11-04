@@ -36,7 +36,11 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
             return None
 
         scheme, separator, raw_key = header.partition(" ")
-        if not separator or scheme.lower() != self.keyword.lower() or not raw_key.strip():
+        if (
+            not separator
+            or scheme.lower() != self.keyword.lower()
+            or not raw_key.strip()
+        ):
             raise AuthenticationFailed("Invalid Authorization header.")
 
         raw_key = raw_key.strip()
@@ -55,7 +59,9 @@ class ProjectAPIKeyAuthentication(BaseAuthentication):
             raise AuthenticationFailed("Invalid or inactive API key.")
 
         now = timezone.now()
-        if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(minutes=5):
+        if api_key.last_used_at is None or api_key.last_used_at < now - timedelta(
+            minutes=5
+        ):
             APIKey.objects.filter(pk=api_key.pk).update(last_used_at=now)
             api_key.last_used_at = now
 

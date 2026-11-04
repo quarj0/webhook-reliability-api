@@ -31,7 +31,11 @@ urlpatterns = [
         name="rapidapi-endpoint-rotate-secret",
     ),
     path("events/", RapidEventListView.as_view(), name="rapidapi-event-list-create"),
-    path("events/<uuid:id>/", RapidEventDetailView.as_view(), name="rapidapi-event-detail"),
+    path(
+        "events/<uuid:id>/",
+        RapidEventDetailView.as_view(),
+        name="rapidapi-event-detail",
+    ),
     path(
         "events/<uuid:id>/replay/",
         RapidEventReplayView.as_view(),

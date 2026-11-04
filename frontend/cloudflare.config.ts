@@ -1,0 +1,25 @@
+import { bindings, defineConfig, defineWorker } from "cf/config";
+
+// Beta deployment is isolated. Refuse accidental production worker name overrides.
+const betaWorkerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || "hookstride-dev";
+if (betaWorkerName !== "hookstride-dev") {
+  throw new Error("The dev deployment may only target hookstride-dev.");
+}
+
+export default defineConfig({
+  worker: defineWorker({
+    name: betaWorkerName,
+    entrypoint: "vinext/server/fetch-handler",
+    // Match the tested Marketlift dev runtime; current pinned workerd supports dates through 2026-10-26.
+    compatibilityDate: "2026-10-23",
+    compatibilityFlags: ["nodejs_compat"],
+    assets: {
+      htmlHandling: "none",
+      notFoundHandling: "none",
+      runWorkerFirst: ["/*", "!/_next/static/*", "!/*/_next/static/*"],
+    },
+    env: {
+      ASSETS: bindings.assets(),
+    },
+  }),
+});

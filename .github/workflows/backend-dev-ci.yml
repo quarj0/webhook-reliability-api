@@ -1,0 +1,89 @@
+name: Backend dev API + Docker Compose checks
+
+on:
+  push:
+    branches: [backend-dev]
+    paths:
+      - 'apps/**'
+      - 'config/**'
+      - 'tests/**'
+      - 'docker-compose.api-dev.yml'
+      - 'deploy/egress/**'
+      - 'scripts/hookstride_app_pilot.py'
+      - 'Dockerfile'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.github/workflows/backend-dev-ci.yml'
+  pull_request:
+    branches: [backend-dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python 3.14.6
+        run: uv python install 3.14.6
+      - name: Install locked dependencies
+        run: uv sync --frozen --all-groups
+      - name: Django system checks and migrations
+        run: |
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Validate API schema
+        run: uv run python manage.py spectacular --file /tmp/hookstride-api-dev-schema.yml --validate --fail-on-warn
+      - name: Validate isolated Compose services
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          DJANGO_ALLOWED_HOSTS: api-dev.example.com
+          POSTGRES_PASSWORD: ci-only-docker-postgres-password
+        run: |
+          docker compose -f docker-compose.api-dev.yml config --quiet
+          # Coolify must not require a host bind mount for squid.conf.
+          docker compose -f docker-compose.api-dev.yml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
+          docker compose -f docker-compose.api-dev.yml config --services | sort > /tmp/services.txt
+          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
+          diff -u /tmp/expected.txt /tmp/services.txt
+      - name: Smoke test dry-run application pilot (no network)
+        run: uv run python scripts/hookstride_app_pilot.py
+      - name: Lint backend
+        run: uv run ruff check .
+      - name: Unit tests
+        run: uv run pytest -q
+      - name: Offline static compilation
+        run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: api
+    env:
+      COMPOSE_PROJECT_NAME: hookstride-squid-ci
+      DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+      DJANGO_ALLOWED_HOSTS: api-dev.example.com
+      POSTGRES_PASSWORD: ci-only-docker-postgres-password
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Coolify API image
+        run: docker build -t hookstride-api-dev:ci .
+      - name: Validate running Squid policy and network isolation
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
+          docker compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
+          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.2 \
+            hookstride-api-dev:ci python deploy/egress/smoke_check.py
+          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.4 \
+            hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
+      - name: Show Squid diagnostics on failure
+        if: failure()
+        run: docker compose -f docker-compose.api-dev.yml logs --tail=120 egress-proxy || true
+      - name: Remove isolated CI stack
+        if: always()
+        run: docker compose -f docker-compose.api-dev.yml down --remove-orphans || true

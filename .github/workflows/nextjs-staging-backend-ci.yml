@@ -1,0 +1,36 @@
+name: Next.js staging backend checks
+
+on:
+  pull_request:
+    branches: [refactor/modular-backend-nextjs-staging]
+    paths:
+      - 'apps/**'
+      - 'config/**'
+      - 'tests/**'
+      - '.github/workflows/nextjs-staging-backend-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  django:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install Python 3.14.6
+        run: uv python install 3.14.6
+      - name: Install locked dependencies
+        run: uv sync --frozen --all-groups
+      - name: Django configuration and migrations
+        run: |
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Validate API schema
+        run: uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Django tests
+        run: uv run pytest -q

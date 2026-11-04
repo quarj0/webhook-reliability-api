@@ -58,6 +58,24 @@ possible, but latency and immediate arrival are not guaranteed.
 The standard outgoing API targets one destination per event. Optional inbound
 routing has additional security controls and remains disabled by default.
 
+## Hookstride CLI (preview)
+
+Use the optional terminal client to explore your workspace without reading
+unformatted JSON. It shows readable projects, destinations, incoming sources,
+delivery attempts, activity summaries, and project-isolated billing status.
+
+```bash
+uv tool install ./cli
+# Launch the interactive operator console
+hookstride console
+hookstride projects list
+hookstride --json projects list
+```
+
+See [`cli/README.md`](cli/README.md) for secure Control API token setup,
+project selection, and environment options. This is a standalone, **read-only**
+client; it does not alter the REST API responses or the production backend.
+
 ## Current capabilities
 
 - Multi-tenant `Account -> Project -> API key` isolation

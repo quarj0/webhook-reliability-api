@@ -34,7 +34,9 @@ from apps.controlplane.passwordless import (
 from apps.webhooks.models import Account, Project
 
 
-@override_settings(DEBUG=True, SECRET_KEY="test-signing-key-with-enough-entropy-for-tests")
+@override_settings(
+    DEBUG=True, SECRET_KEY="test-signing-key-with-enough-entropy-for-tests"
+)
 class PasswordlessTestCase(TestCase):
     def setUp(self):
         cache.clear()
@@ -44,7 +46,8 @@ class PasswordlessTestCase(TestCase):
     def test_signup_provisions_workspace_only_after_verification(self, mail):
         request = self.factory.post("/app/register/")
         challenge = issue_code(
-            email="Test@example.com", workspace_name="Launch Studio",
+            email="Test@example.com",
+            workspace_name="Launch Studio",
             request=request,
         )
         self.assertEqual(get_user_model().objects.count(), 0)
@@ -85,16 +88,13 @@ class PasswordlessTestCase(TestCase):
 
     def test_google_login_creates_workspace_and_reuses_subject(self):
         user = verified_user(
-            email="new@gmail.com", google_subject="unique-sub",
+            email="new@gmail.com",
+            google_subject="unique-sub",
             google_name="Amazing Developer",
         )
         self.assertEqual(Account.objects.get().name, "Amazing Developer")
-        self.assertEqual(
-            OAuthIdentity.objects.get(user=user).subject, "unique-sub"
-        )
-        same = verified_user(
-            email="new@gmail.com", google_subject="unique-sub"
-        )
+        self.assertEqual(OAuthIdentity.objects.get(user=user).subject, "unique-sub")
+        same = verified_user(email="new@gmail.com", google_subject="unique-sub")
         self.assertEqual(same.pk, user.pk)
 
     def test_google_does_not_take_over_existing_email(self):
@@ -107,9 +107,13 @@ class PasswordlessTestCase(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         account = Account.objects.get()
         from apps.controlplane.passwordless import send_invitation
+
         invitation = send_invitation(
-            account=account, email="dev@example.com", role="developer",
-            invited_by=owner, base_url="https://hooks.example.com",
+            account=account,
+            email="dev@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://hooks.example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         other = verified_user(email="other@example.com", workspace_name="Other")
@@ -130,6 +134,7 @@ class PasswordlessTestCase(TestCase):
         self.assertTrue(uri.startswith("otpauth://"))
         self.assertFalse(has_mfa(user))
         from apps.controlplane.models import UserMFA
+
         device = UserMFA.objects.get(user=user)
         self.assertNotIn(secret, device.encrypted_secret)
         code = _totp(secret, int(time.time()) // 30)
@@ -144,6 +149,7 @@ class PasswordlessTestCase(TestCase):
 
     def test_privileged_control_tokens_require_mfa_issuance(self):
         from apps.controlplane.models import ControlToken
+
         user = verified_user(email="owner@example.com", workspace_name="Company")
         expires = timezone.now() + timedelta(hours=2)
         _, old_token = ControlToken.issue(
@@ -155,10 +161,13 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(response.status_code, 401)
 
         from apps.controlplane.mfa import _totp, check_code, start_enrollment
+
         _, secret = start_enrollment(user)
         check_code(user, _totp(secret, int(time.time()) // 30), enrolling=True)
         _, verified_token = ControlToken.issue(
-            user=user, name="Verified token", expires_at=expires,
+            user=user,
+            name="Verified token",
+            expires_at=expires,
             mfa_verified=True,
         )
         response = self.client.get(
@@ -176,11 +185,15 @@ class PasswordlessTestCase(TestCase):
         )
         # Simulate an invitation already pending before a member was removed.
         invitation = WorkspaceInvitation.objects.create(
-            account=account, email=target.email, role="viewer",
+            account=account,
+            email=target.email,
+            role="viewer",
             token_digest=digest("test-invite"),
-            invited_by=owner, expires_at=timezone.now() + timedelta(days=1),
+            invited_by=owner,
+            expires_at=timezone.now() + timedelta(days=1),
         )
         from apps.controlplane.workspace_views import update_member
+
         request = self.factory.post(
             "/app/workspaces/team/member/", {"action": "remove"}
         )
@@ -206,7 +219,9 @@ class PasswordlessTestCase(TestCase):
     def test_mfa_assurance_is_session_bound_and_controls_token_issuance(self):
         from django.test import Client
 
-        user = verified_user(email="owner-two-sessions@example.com", workspace_name="Team")
+        user = verified_user(
+            email="owner-two-sessions@example.com", workspace_name="Team"
+        )
         second_browser = Client()
         self.client.force_login(user)
         second_browser.force_login(user)
@@ -225,12 +240,8 @@ class PasswordlessTestCase(TestCase):
         )
 
         blocked = second_browser.get("/app/tokens/new/", secure=True)
-        self.assertRedirects(
-            blocked, "/app/mfa/", fetch_redirect_response=False
-        )
-        self.assertFalse(
-            second_browser.session.get("auth_mfa_verified_user_id")
-        )
+        self.assertRedirects(blocked, "/app/mfa/", fetch_redirect_response=False)
+        self.assertFalse(second_browser.session.get("auth_mfa_verified_user_id"))
         # A TOTP from the first session is consumed; one-use recovery works.
         recovery = confirmed.json()["recovery_codes"][0]
         response = second_browser.post("/app/mfa/", {"code": recovery}, secure=True)
@@ -238,9 +249,7 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(
             second_browser.get("/app/tokens/new/", secure=True).status_code, 200
         )
-        self.assertEqual(
-            self.client.session["auth_mfa_verified_user_id"], str(user.pk)
-        )
+        self.assertEqual(self.client.session["auth_mfa_verified_user_id"], str(user.pk))
 
     def test_privileged_session_without_mfa_cannot_access_dashboard(self):
         user = verified_user(email="needs-mfa@example.com", workspace_name="Team")
@@ -252,7 +261,9 @@ class PasswordlessTestCase(TestCase):
         )
 
     def test_dashboard_brand_links_to_dashboard_not_docs(self):
-        user = verified_user(email="logo-navigation@example.com", workspace_name="Example")
+        user = verified_user(
+            email="logo-navigation@example.com", workspace_name="Example"
+        )
         self.client.force_login(user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         code = _totp(started.json()["secret"], int(time.time()) // 30)
@@ -345,6 +356,7 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "otpauth://")
         from apps.controlplane.models import UserMFA
+
         self.assertFalse(UserMFA.objects.filter(user=user).exists())
 
     @patch("apps.controlplane.billing._plan_catalog")
@@ -357,8 +369,10 @@ class PasswordlessTestCase(TestCase):
         subscription.save(update_fields=["plan_code", "current_period_end"])
         catalog.return_value = {
             "pro": {
-                "amount_minor": 2000, "amount_major": 20,
-                "currency": "GHS", "monthly_event_quota": 20000,
+                "amount_minor": 2000,
+                "amount_major": 20,
+                "currency": "GHS",
+                "monthly_event_quota": 20000,
             }
         }
         self.client.force_login(owner)
@@ -371,7 +385,8 @@ class PasswordlessTestCase(TestCase):
         self.assertEqual(enrolled.status_code, 200)
         response = self.client.post(
             f"/app/projects/{project.pk}/billing/checkout/",
-            data={"plan_code": "pro"}, secure=True,
+            data={"plan_code": "pro"},
+            secure=True,
         )
         self.assertEqual(response.status_code, 403)
         self.assertEqual(BillingRecord.objects.count(), 0)
@@ -387,30 +402,44 @@ class PasswordlessTestCase(TestCase):
     @override_settings(PAYSTACK_SECRET_KEY="ps_test_signing_key")
     @patch("apps.controlplane.billing._paystack")
     @patch("apps.controlplane.billing._plan_catalog")
-    def test_paid_plan_requires_verified_amount_and_is_idempotent(self, catalog, verify):
+    def test_paid_plan_requires_verified_amount_and_is_idempotent(
+        self, catalog, verify
+    ):
         catalog.return_value = {
-            "pro": {"amount_minor": 2000, "currency": "GHS", "monthly_event_quota": 20000}
+            "pro": {
+                "amount_minor": 2000,
+                "currency": "GHS",
+                "monthly_event_quota": 20000,
+            }
         }
         verified_user(email="payer@example.com", workspace_name="Company")
         project = Project.objects.get()
         record = BillingRecord.objects.create(
-            subscription=project.subscription, provider="direct",
-            external_id="whr_1234", plan_code="pro", amount_minor=2000,
-            currency="GHS", status="pending", occurred_at=timezone.now(),
+            subscription=project.subscription,
+            provider="direct",
+            external_id="whr_1234",
+            plan_code="pro",
+            amount_minor=2000,
+            currency="GHS",
+            status="pending",
+            occurred_at=timezone.now(),
         )
         verify.return_value = {
-            "status": "success", "reference": "whr_1234",
-            "amount": 2000, "currency": "GHS",
+            "status": "success",
+            "reference": "whr_1234",
+            "amount": 2000,
+            "currency": "GHS",
         }
-        payload = json.dumps({
-            "event": "charge.success", "data": {"reference": "whr_1234"}
-        }).encode()
+        payload = json.dumps(
+            {"event": "charge.success", "data": {"reference": "whr_1234"}}
+        ).encode()
         signature = hmac.new(
             b"ps_test_signing_key", payload, hashlib.sha512
         ).hexdigest()
         for _ in range(2):
             response = self.client.post(
-                "/billing/webhooks/paystack/", data=payload,
+                "/billing/webhooks/paystack/",
+                data=payload,
                 content_type="application/json",
                 HTTP_X_PAYSTACK_SIGNATURE=signature,
             )
@@ -432,24 +461,34 @@ class GoogleIdTokenTestCase(TestCase):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pub = key.public_key().public_numbers()
         kid = "rotated-key"
-        good_jwks = {"keys": [{
-            "kty": "RSA", "kid": kid, "alg": "RS256", "use": "sig",
-            "n": _b64(pub.n.to_bytes((pub.n.bit_length() + 7) // 8, "big")),
-            "e": _b64(pub.e.to_bytes((pub.e.bit_length() + 7) // 8, "big")),
-        }]}
+        good_jwks = {
+            "keys": [
+                {
+                    "kty": "RSA",
+                    "kid": kid,
+                    "alg": "RS256",
+                    "use": "sig",
+                    "n": _b64(pub.n.to_bytes((pub.n.bit_length() + 7) // 8, "big")),
+                    "e": _b64(pub.e.to_bytes((pub.e.bit_length() + 7) // 8, "big")),
+                }
+            ]
+        }
         cache.set("auth:google:jwks", {"keys": []}, timeout=1800)
         fetch.return_value.json.return_value = good_jwks
         now = int(time.time())
         claims = {
-            "iss": "https://accounts.google.com", "aud": "client-id",
-            "nonce": "nonce", "exp": now + 300, "iat": now,
-            "sub": "stable-id", "email": "user@gmail.com", "email_verified": True,
+            "iss": "https://accounts.google.com",
+            "aud": "client-id",
+            "nonce": "nonce",
+            "exp": now + 300,
+            "iat": now,
+            "sub": "stable-id",
+            "email": "user@gmail.com",
+            "email_verified": True,
         }
         head = _b64(json.dumps({"alg": "RS256", "kid": kid}).encode())
         body = _b64(json.dumps(claims).encode())
-        sig = key.sign(
-            f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256()
-        )
+        sig = key.sign(f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256())
         token = f"{head}.{body}.{_b64(sig)}"
         result = verify_id_token(token, audience="client-id", nonce="nonce")
         self.assertEqual(result["sub"], "stable-id")
@@ -467,22 +506,31 @@ class GoogleIdTokenTestCase(TestCase):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         pub = key.public_key().public_numbers()
         kid = "test-kid"
-        jwks = {"keys": [{
-            "kty": "RSA", "kid": kid, "alg": "RS256", "use": "sig",
-            "n": _b64(pub.n.to_bytes((pub.n.bit_length() + 7) // 8, "big")),
-            "e": _b64(pub.e.to_bytes((pub.e.bit_length() + 7) // 8, "big")),
-        }]}
+        jwks = {
+            "keys": [
+                {
+                    "kty": "RSA",
+                    "kid": kid,
+                    "alg": "RS256",
+                    "use": "sig",
+                    "n": _b64(pub.n.to_bytes((pub.n.bit_length() + 7) // 8, "big")),
+                    "e": _b64(pub.e.to_bytes((pub.e.bit_length() + 7) // 8, "big")),
+                }
+            ]
+        }
         claims = {
-            "iss": "https://accounts.google.com", "aud": "client-id",
-            "nonce": "expected-nonce", "exp": int(time.time()) + 300,
-            "iat": int(time.time()), "sub": "google-stable-sub",
-            "email": "user@gmail.com", "email_verified": True,
+            "iss": "https://accounts.google.com",
+            "aud": "client-id",
+            "nonce": "expected-nonce",
+            "exp": int(time.time()) + 300,
+            "iat": int(time.time()),
+            "sub": "google-stable-sub",
+            "email": "user@gmail.com",
+            "email_verified": True,
         }
         head = _b64(json.dumps({"alg": "RS256", "kid": kid}).encode())
         body = _b64(json.dumps(claims).encode())
-        sig = key.sign(
-            f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256()
-        )
+        sig = key.sign(f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256())
         token = f"{head}.{body}.{_b64(sig)}"
         cache.set("auth:google:jwks", jwks, timeout=120)
         self.assertEqual(

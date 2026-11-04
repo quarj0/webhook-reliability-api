@@ -1,0 +1,98 @@
+export type Membership = {
+  role: string;
+  account: { id: string; name: string };
+};
+
+export type CurrentUser = {
+  user: { id: number | string; email: string; username?: string };
+  memberships: Membership[];
+};
+
+export type Subscription = {
+  provider: string;
+  plan_code: string;
+  status: string;
+  current_period_end?: string | null;
+};
+
+export type Project = {
+  id: string;
+  account_id: string;
+  account_name: string;
+  name: string;
+  slug: string;
+  role: string | null;
+  is_active: boolean;
+  monthly_event_quota: number | null;
+  subscription: Subscription | null;
+};
+
+export type ApiKey = {
+  id: string;
+  name: string;
+  masked_key: string;
+  is_active: boolean;
+  expires_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+};
+
+export type Usage = {
+  current: { accepted_events?: number; event_count?: number; [key: string]: unknown };
+  history: unknown[];
+  subscription: Subscription | null;
+};
+
+export type PageResult<T> = {
+  count: number;
+  next: string | null;
+  previous: string | null;
+  results: T[];
+};
+
+export type Destination = {
+  id: string;
+  name: string;
+  url: string;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DeliveryEvent = {
+  id: string;
+  endpoint: string;
+  replayed_from: string | null;
+  event_type: string;
+  status: "pending" | "delivering" | "delivered" | "failed";
+  attempt_count: number;
+  last_error: string;
+  next_attempt_at: string | null;
+  created_at: string;
+  delivered_at: string | null;
+};
+
+export type DeliveryAttempt = {
+  attempt_number: number;
+  status_code: number | null;
+  duration_ms: number | null;
+  response_body: string;
+  error: string;
+  created_at: string;
+};
+
+export type DeliveryEventDetail = DeliveryEvent & {
+  payload: unknown;
+  attempts: DeliveryAttempt[];
+};
+
+export type DeliveryStats = {
+  project: string;
+  events: {
+    total: number;
+    delivered: number;
+    failed: number;
+    pending: number;
+    success_rate: number;
+  };
+};

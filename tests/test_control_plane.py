@@ -39,9 +39,7 @@ class ControlPlaneTests(APITestCase):
             )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["expires_in"], 600)
-        code_match = re.search(
-            r"code is ([A-Z2-9]{8})", mail.call_args.args[2]
-        )
+        code_match = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2])
         self.assertIsNotNone(code_match)
         return response.data["challenge"], code_match.group(1)
 
@@ -69,7 +67,9 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(start.status_code, 200)
         self.assertIn("otpauth://", start.json()["uri"])
         code = _totp(start.json()["secret"], int(time.time()) // 30)
-        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        result = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
         self.assertEqual(result.status_code, 200)
         self.recovery_codes = result.json()["recovery_codes"]
         self.assertEqual(len(self.recovery_codes), 10)

@@ -97,8 +97,14 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("name", models.CharField(max_length=120)),
-                ("prefix", models.CharField(editable=False, max_length=16, unique=True)),
-                ("key_hash", models.CharField(editable=False, max_length=64, unique=True)),
+                (
+                    "prefix",
+                    models.CharField(editable=False, max_length=16, unique=True),
+                ),
+                (
+                    "key_hash",
+                    models.CharField(editable=False, max_length=64, unique=True),
+                ),
                 ("last_four", models.CharField(editable=False, max_length=4)),
                 ("is_active", models.BooleanField(default=True)),
                 ("expires_at", models.DateTimeField(blank=True, null=True)),

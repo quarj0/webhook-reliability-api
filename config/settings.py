@@ -72,7 +72,9 @@ if not SECRET_KEY:
         SECRET_KEY = "dev-only-change-me"
     else:
         raise ImproperlyConfigured("DJANGO_SECRET_KEY is required when DJANGO_DEBUG=0.")
-if not DEBUG and (len(SECRET_KEY) < 50 or SECRET_KEY in {"change-me", "dev-only-change-me"}):
+if not DEBUG and (
+    len(SECRET_KEY) < 50 or SECRET_KEY in {"change-me", "dev-only-change-me"}
+):
     raise ImproperlyConfigured(
         "DJANGO_SECRET_KEY must be a strong, unique value of at least 50 characters in production."
     )
@@ -82,10 +84,16 @@ if not allowed_hosts_value:
     if DEBUG:
         allowed_hosts_value = "localhost,127.0.0.1"
     else:
-        raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS is required when DJANGO_DEBUG=0.")
-ALLOWED_HOSTS = [host.strip() for host in allowed_hosts_value.split(",") if host.strip()]
+        raise ImproperlyConfigured(
+            "DJANGO_ALLOWED_HOSTS is required when DJANGO_DEBUG=0."
+        )
+ALLOWED_HOSTS = [
+    host.strip() for host in allowed_hosts_value.split(",") if host.strip()
+]
 if not DEBUG and "*" in ALLOWED_HOSTS:
-    raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS must not contain '*' in production.")
+    raise ImproperlyConfigured(
+        "DJANGO_ALLOWED_HOSTS must not contain '*' in production."
+    )
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -98,6 +106,14 @@ INSTALLED_APPS = [
     "drf_spectacular",
     "apps.webhooks",
     "apps.controlplane",
+    "apps.security",
+    "apps.workspaces",
+    "apps.console",
+    "apps.projects",
+    "apps.api_keys",
+    "apps.destinations",
+    "apps.events",
+    "apps.billing",
     "apps.ingress",
 ]
 
@@ -113,7 +129,9 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = "config.urls"
+ROOT_URLCONF = (
+    "config.api_urls" if env_bool("HOOKSTRIDE_API_DEV", False) else "config.urls"
+)
 
 TEMPLATES = [
     {
@@ -132,11 +150,38 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "config.wsgi.application"
 
-# DATABASE_URL is the only database credential needed in Coolify. Keep the
-# legacy POSTGRES_* configuration for local development only.
+# Backend beta uses only a private, Docker-network PostgreSQL service.
+# This mode is deliberately opt-in and rejects external DATABASE_URL values:
+# never connect a disposable beta backend to a production Neon database.
+API_DEV = env_bool("HOOKSTRIDE_API_DEV", False)
 database_url = os.getenv("DATABASE_URL", "").strip()
 postgres_host = os.getenv("POSTGRES_HOST", "").strip()
-if database_url:
+if API_DEV:
+    if database_url:
+        raise ImproperlyConfigured("HOOKSTRIDE_API_DEV cannot use DATABASE_URL.")
+    if postgres_host != "postgres":
+        raise ImproperlyConfigured(
+            "HOOKSTRIDE_API_DEV requires the private Compose postgres service."
+        )
+    docker_password = os.getenv("POSTGRES_PASSWORD", "")
+    if len(docker_password) < 16:
+        raise ImproperlyConfigured(
+            "POSTGRES_PASSWORD must contain at least 16 characters in API dev."
+        )
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": "hookstride_dev",
+            "USER": "hookstride_dev",
+            "PASSWORD": docker_password,
+            "HOST": "postgres",
+            "PORT": 5432,
+            "CONN_MAX_AGE": env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
+            # Postgres is only accessible on this application's Docker network.
+            "OPTIONS": {"sslmode": "disable"},
+        }
+    }
+elif database_url:
     DATABASES = {
         "default": parse_postgres_url(
             database_url,
@@ -174,9 +219,7 @@ else:
 
 # Production Compose provides a private Redis service on its own network.
 # Nonsecret Redis connection addresses are defaults, not Coolify secrets.
-CACHE_URL = os.getenv("CACHE_URL") or (
-    "redis://redis:6379/2" if not DEBUG else ""
-)
+CACHE_URL = os.getenv("CACHE_URL") or ("redis://redis:6379/2" if not DEBUG else "")
 if CACHE_URL:
     CACHES = {
         "default": {
@@ -193,7 +236,9 @@ else:
     }
 
 AUTH_PASSWORD_VALIDATORS = [
-    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
+    },
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
@@ -236,7 +281,10 @@ REST_FRAMEWORK = {
         "project": env_optional_text("WEBHOOK_API_RATE", "600/min"),
         "webhook_ingress": env_optional_text("WEBHOOK_INGEST_RATE", "300/min"),
         "webhook_ingress_ip": env_optional_text("WEBHOOK_INGEST_IP_RATE", "1200/min"),
-        "webhook_registration": env_optional_text("WEBHOOK_REGISTRATION_RATE", "120/min"),
+        "webhook_registration": env_optional_text(
+            "WEBHOOK_REGISTRATION_RATE", "120/min"
+        ),
+        "mfa_rotation": "5/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -283,21 +331,31 @@ SPECTACULAR_SETTINGS = {
 # these URLs only for a different (e.g. managed) Redis deployment.
 _redis_host = "localhost" if DEBUG else "redis"
 CELERY_BROKER_URL = os.getenv("CELERY_BROKER_URL") or f"redis://{_redis_host}:6379/0"
-CELERY_RESULT_BACKEND = os.getenv("CELERY_RESULT_BACKEND") or f"redis://{_redis_host}:6379/1"
+CELERY_RESULT_BACKEND = (
+    os.getenv("CELERY_RESULT_BACKEND") or f"redis://{_redis_host}:6379/1"
+)
 
 CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TRACK_STARTED = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
-CELERY_WORKER_PREFETCH_MULTIPLIER = env_optional_int("CELERY_WORKER_PREFETCH_MULTIPLIER", 1)
+CELERY_WORKER_PREFETCH_MULTIPLIER = env_optional_int(
+    "CELERY_WORKER_PREFETCH_MULTIPLIER", 1
+)
 
 WEBHOOK_MAX_ATTEMPTS = env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6)
-WEBHOOK_REQUEST_TIMEOUT_SECONDS = env_optional_float("WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0)
+WEBHOOK_REQUEST_TIMEOUT_SECONDS = env_optional_float(
+    "WEBHOOK_REQUEST_TIMEOUT_SECONDS", 10.0
+)
 WEBHOOK_DELIVERY_LEASE_SECONDS = env_optional_int("WEBHOOK_DELIVERY_LEASE_SECONDS", 60)
 WEBHOOK_MAX_PAYLOAD_BYTES = env_optional_int("WEBHOOK_MAX_PAYLOAD_BYTES", 256 * 1024)
-WEBHOOK_MAX_RESPONSE_BODY_BYTES = env_optional_int("WEBHOOK_MAX_RESPONSE_BODY_BYTES", 4096)
+WEBHOOK_MAX_RESPONSE_BODY_BYTES = env_optional_int(
+    "WEBHOOK_MAX_RESPONSE_BODY_BYTES", 4096
+)
 WEBHOOK_EVENT_RETENTION_DAYS = env_optional_int("WEBHOOK_EVENT_RETENTION_DAYS", 30)
-WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int("WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60)
+WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
+    "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
+)
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
@@ -309,23 +367,30 @@ CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 10
 HOOKSTRIDE_FREE_PLAN = {"code": "free", "monthly_event_quota": 1000, "currency": "GHS"}
 HOOKSTRIDE_DIRECT_PLANS = {
     "team": {
-        "amount_minor": 9900, "currency": "GHS",
-        "monthly_event_quota": 100000, "billing_kind": "period",
+        "amount_minor": 9900,
+        "currency": "GHS",
+        "monthly_event_quota": 100000,
+        "billing_kind": "period",
         "description": "100,000 events per calendar month during the 30-day pass.",
     },
     "flex": {
-        "amount_minor": 3000, "currency": "GHS",
-        "monthly_event_quota": None, "billing_kind": "credits",
+        "amount_minor": 3000,
+        "currency": "GHS",
+        "monthly_event_quota": None,
+        "billing_kind": "credits",
         "credits_per_purchase": 10000,
         "description": "10,000 prepaid event credits with no automatic renewal.",
     },
 }
-CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90)
+CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS = env_optional_int(
+    "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS", 90
+)
 CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 
 # Passwordless sign-in and Google OpenID Connect; deploy with trusted HTTPS.
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 AUTH_EMAIL_FROM = os.getenv("AUTH_EMAIL_FROM", "")
+HOOKSTRIDE_SUPPORT_EMAIL = os.getenv("HOOKSTRIDE_SUPPORT_EMAIL", "").strip()
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
@@ -344,7 +409,9 @@ RAPIDAPI_PLAN_EVENT_QUOTAS = {
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
 if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
-    raise ImproperlyConfigured("WEBHOOK_REQUEST_TIMEOUT_SECONDS must be greater than 0.")
+    raise ImproperlyConfigured(
+        "WEBHOOK_REQUEST_TIMEOUT_SECONDS must be greater than 0."
+    )
 if WEBHOOK_DELIVERY_LEASE_SECONDS < 1:
     raise ImproperlyConfigured("WEBHOOK_DELIVERY_LEASE_SECONDS must be at least 1.")
 if WEBHOOK_MAX_PAYLOAD_BYTES < 1:
@@ -354,7 +421,9 @@ if WEBHOOK_MAX_RESPONSE_BODY_BYTES < 0:
 if WEBHOOK_EVENT_RETENTION_DAYS < 1:
     raise ImproperlyConfigured("WEBHOOK_EVENT_RETENTION_DAYS must be at least 1.")
 if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
-    raise ImproperlyConfigured("WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10.")
+    raise ImproperlyConfigured(
+        "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
+    )
 if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
 if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
@@ -362,7 +431,9 @@ if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
 if CONTROL_TOKEN_TTL_HOURS < 1:
     raise ImproperlyConfigured("CONTROL_TOKEN_TTL_HOURS must be at least 1.")
 if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
-    raise ImproperlyConfigured("CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative.")
+    raise ImproperlyConfigured(
+        "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative."
+    )
 if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     raise ImproperlyConfigured(
         "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
@@ -445,3 +516,6 @@ LOGGING = {
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
 }
+
+# Exact externally configured origin used for Paystack's Next.js callback.
+HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")

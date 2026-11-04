@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from .models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+from .models import (
+    Account,
+    APIKey,
+    DeliveryAttempt,
+    Endpoint,
+    Event,
+    Project,
+    UsageMonthly,
+)
 
 
 @admin.register(Account)
@@ -125,7 +133,13 @@ class EventAdmin(admin.ModelAdmin):
 
 @admin.register(DeliveryAttempt)
 class DeliveryAttemptAdmin(admin.ModelAdmin):
-    list_display = ("event", "attempt_number", "status_code", "duration_ms", "created_at")
+    list_display = (
+        "event",
+        "attempt_number",
+        "status_code",
+        "duration_ms",
+        "created_at",
+    )
     readonly_fields = (
         "event",
         "attempt_number",

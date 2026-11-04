@@ -11,24 +11,44 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="ReferenceRegistrationKey",
             fields=[
-                ("id", models.UUIDField(
-                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
-                )),
+                (
+                    "id",
+                    models.UUIDField(
+                        primary_key=True,
+                        default=uuid.uuid4,
+                        editable=False,
+                        serialize=False,
+                    ),
+                ),
                 ("name", models.CharField(max_length=120)),
-                ("prefix", models.CharField(max_length=16, unique=True, editable=False)),
-                ("key_hash", models.CharField(max_length=64, unique=True, editable=False)),
+                (
+                    "prefix",
+                    models.CharField(max_length=16, unique=True, editable=False),
+                ),
+                (
+                    "key_hash",
+                    models.CharField(max_length=64, unique=True, editable=False),
+                ),
                 ("last_four", models.CharField(max_length=4, editable=False)),
                 ("expires_at", models.DateTimeField()),
                 ("is_active", models.BooleanField(default=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("source", models.ForeignKey(
-                    to="ingress.incomingsource", related_name="registration_keys",
-                    on_delete=django.db.models.deletion.PROTECT,
-                )),
-                ("endpoint", models.ForeignKey(
-                    to="webhooks.endpoint", related_name="reference_registration_keys",
-                    on_delete=django.db.models.deletion.PROTECT,
-                )),
+                (
+                    "source",
+                    models.ForeignKey(
+                        to="ingress.incomingsource",
+                        related_name="registration_keys",
+                        on_delete=django.db.models.deletion.PROTECT,
+                    ),
+                ),
+                (
+                    "endpoint",
+                    models.ForeignKey(
+                        to="webhooks.endpoint",
+                        related_name="reference_registration_keys",
+                        on_delete=django.db.models.deletion.PROTECT,
+                    ),
+                ),
             ],
         ),
         migrations.AddIndex(

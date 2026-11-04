@@ -305,14 +305,16 @@ PAGES = {
 class ContactForm(forms.Form):
     name = forms.CharField(max_length=120, strip=True)
     email = forms.EmailField(max_length=254)
-    topic = forms.ChoiceField(choices=[
-        ("integration", "API & integrations"),
-        ("billing", "Payments & billing"),
-        ("account", "Account access"),
-        ("security", "Report a security concern"),
-        ("privacy", "Privacy & data requests"),
-        ("other", "Other question"),
-    ])
+    topic = forms.ChoiceField(
+        choices=[
+            ("integration", "API & integrations"),
+            ("billing", "Payments & billing"),
+            ("account", "Account access"),
+            ("security", "Report a security concern"),
+            ("privacy", "Privacy & data requests"),
+            ("other", "Other question"),
+        ]
+    )
     message = forms.CharField(min_length=15, max_length=4000, widget=forms.Textarea)
     website = forms.CharField(required=False, widget=forms.HiddenInput)
 
@@ -363,12 +365,16 @@ def support(request):
             return render(request, "site/contact.html", context)
         recipient = context["support_email"]
         if not recipient or not settings.RESEND_API_KEY or not settings.AUTH_EMAIL_FROM:
-            form.add_error(None, "Support is temporarily unavailable. Please retry later.")
+            form.add_error(
+                None, "Support is temporarily unavailable. Please retry later."
+            )
         else:
             ip = request.META.get("REMOTE_ADDR", "")
             digest = hashlib.sha256(ip.encode()).hexdigest()
             if not cache.add(f"hookstride:contact:{digest}", 1, timeout=60):
-                form.add_error(None, "Please wait a minute before sending another message.")
+                form.add_error(
+                    None, "Please wait a minute before sending another message."
+                )
             else:
                 topic = form.cleaned_data["topic"]
                 user_email = form.cleaned_data["email"]
@@ -381,9 +387,11 @@ def support(request):
                 )
                 try:
                     _mail(recipient, f"Hookstride support: {topic}", body)
-                except (ImproperlyConfigured, ValidationError):
+                except ImproperlyConfigured, ValidationError:
                     cache.delete(f"hookstride:contact:{digest}")
-                    form.add_error(None, "Could not send the message. Please retry later.")
+                    form.add_error(
+                        None, "Could not send the message. Please retry later."
+                    )
                 else:
                     context["contact_sent"] = True
                     context["form"] = ContactForm()

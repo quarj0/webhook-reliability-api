@@ -41,7 +41,9 @@ class RegistrationSerializer(serializers.Serializer):
     def validate_email(self, value: str) -> str:
         email = User.objects.normalize_email(value).lower()
         if User.objects.filter(username__iexact=email).exists():
-            raise serializers.ValidationError("An account with this email already exists.")
+            raise serializers.ValidationError(
+                "An account with this email already exists."
+            )
         return email
 
     def validate(self, attrs):
@@ -98,7 +100,14 @@ class ControlTokenSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ControlToken
-        fields = ["id", "name", "masked_token", "expires_at", "last_used_at", "created_at"]
+        fields = [
+            "id",
+            "name",
+            "masked_token",
+            "expires_at",
+            "last_used_at",
+            "created_at",
+        ]
 
 
 class AuthTokenResponseSerializer(serializers.Serializer):

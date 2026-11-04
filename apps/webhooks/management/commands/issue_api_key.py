@@ -22,7 +22,9 @@ class Command(BaseCommand):
                 slug=options["project_slug"],
             )
         except Project.DoesNotExist as exc:
-            raise CommandError("Project not found for the supplied account/project slugs.") from exc
+            raise CommandError(
+                "Project not found for the supplied account/project slugs."
+            ) from exc
 
         expires_days = options["expires_days"]
         if expires_days is not None and expires_days < 1:
@@ -37,5 +39,7 @@ class Command(BaseCommand):
         self.stdout.write(f"API key id: {api_key.id}")
         if api_key.expires_at:
             self.stdout.write(f"Expires at: {api_key.expires_at.isoformat()}")
-        self.stdout.write(self.style.WARNING("Copy this key now; it cannot be recovered:"))
+        self.stdout.write(
+            self.style.WARNING("Copy this key now; it cannot be recovered:")
+        )
         self.stdout.write(raw_key)
