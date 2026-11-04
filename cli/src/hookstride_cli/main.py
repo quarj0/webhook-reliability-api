@@ -5,6 +5,7 @@ Read-only commands use control tokens. This module never persists a token.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -131,10 +132,8 @@ def _save_project(env: str, project_id: str) -> None:
         raise CLIError("Cannot save Hookstride CLI settings.") from exc
     finally:
         if temporary is not None:
-            try:
+            with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary)
-            except FileNotFoundError:
-                pass
 
 
 def _session(ctx: typer.Context) -> Session:
