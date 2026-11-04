@@ -29,6 +29,10 @@ RUN python manage.py collectstatic \
     --settings=config.static_build_settings \
     --noinput --traceback --verbosity 2
 
+# Next.js owns all production HTML. Keep historical Django templates in source
+# only for DEBUG-mode regression tests; do not package them into the API image.
+RUN find apps config -type d -name templates -prune -exec rm -rf {} +
+
 # Runtime contains only application artifacts and libffi runtime, not gcc or headers.
 FROM python:3.14.6-slim AS runtime
 
