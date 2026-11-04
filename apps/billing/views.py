@@ -300,8 +300,8 @@ def _reconcile_verified_payment(reference):
             return "conflict"
         if not isinstance(payment, dict):
             return "mismatch"
-        if payment.get("status") != "success":
-            return "unpaid"
+        # Validate all provider responses before changing *any* local status.
+        # A callback or browser navigation is never proof of payment.
         if not (
             payment.get("reference") == reference
             and type(payment.get("amount")) is int
@@ -309,9 +309,23 @@ def _reconcile_verified_payment(reference):
             and payment.get("currency") == record.currency
         ):
             logger.warning(
-                "Paystack settlement details do not match the recorded charge."
+                "Paystack verification details do not match the recorded charge."
             )
             return "mismatch"
+        provider_status = payment.get("status")
+        if provider_status in ("abandoned", "failed"):
+            local_status = (
+                BillingRecord.Status.ABANDONED
+                if provider_status == "abandoned"
+                else BillingRecord.Status.FAILED
+            )
+            if record.status != local_status:
+                record.status = local_status
+                record.save(update_fields=["status"])
+            return provider_status
+        if provider_status != "success":
+            # pending, ongoing and processing are not final payment outcomes.
+            return "unpaid"
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
@@ -414,6 +428,10 @@ def _verify_project_payment(request, project, reference):
             request,
             "Paystack has not confirmed this transaction yet. Try again shortly.",
         )
+    elif result == "abandoned":
+        messages.info(request, "Checkout was abandoned. No plan or credits were added.")
+    elif result == "failed":
+        messages.warning(request, "Paystack reports that this payment failed.")
     elif result == "conflict":
         messages.error(
             request,
