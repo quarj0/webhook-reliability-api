@@ -66,6 +66,10 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                         _reconcile_verified_payment(latest_pending.external_id)
                     except ValueError:
                         # Provider outage must not make the billing page fail.
+                        pass
+                    finally:
+                        # The lock only prevents concurrent provider calls;
+                        # a finished check must not block a manual recheck.
                         cache.delete(lock)
         records = BillingRecord.objects.filter(
             subscription=subscription,

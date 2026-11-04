@@ -608,6 +608,42 @@ class PricingAndMeteringTests(TestCase):
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
+    def test_pending_overview_recheck_is_not_blocked_by_stale_lock(self, verify):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.billing.control_api import BillingOverviewView
+
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.side_effect = [
+            {
+                "status": "pending",
+                "reference": record.external_id,
+                "amount": 3000,
+                "currency": "GHS",
+            },
+            {
+                "status": "abandoned",
+                "reference": record.external_id,
+                "amount": 3000,
+                "currency": "GHS",
+            },
+        ]
+        user = project.account.memberships.get(is_active=True).user
+        path = f"/control/v1/projects/{project.pk}/billing/"
+        cache_key = f"hookstride:billing:verify:{record.pk}"
+        cache.delete(cache_key)
+        for expected in ("pending", "abandoned"):
+            request = APIRequestFactory().get(path)
+            force_authenticate(request, user=user)
+            response = BillingOverviewView.as_view()(request, project_id=project.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["records"][0]["status"], expected)
+            self.assertIsNone(cache.get(cache_key))
+        self.assertEqual(verify.call_count, 2)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
     def test_unpaid_transaction_remains_pending_on_callback(self, verify):
         project = self._setup_paid_checkout_user()
         record = self._create_direct_charge(project)
