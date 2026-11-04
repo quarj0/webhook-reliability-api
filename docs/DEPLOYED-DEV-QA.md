@@ -55,3 +55,52 @@ be tested with an accessible mailbox; no successful end-to-end claim without it.
 7. Revoke and delete temporary credentials and destinations after verification.
 
 A passing offline CI job is not proof that deployed services are healthy.
+
+## Authenticated read-only QA against an existing account
+
+Generate a short-lived MFA-verified management token from the signed-in
+development dashboard at /dashboard/control-token. The token is displayed
+only once. Use an isolated QA project in the same account. Never send the token
+or screenshots containing it through chat or put it in GitHub secrets/logs.
+
+From the repository root, on the branch containing this QA runner:
+
+```bash
+cd frontend
+read -r -s -p 'Temporary management token: ' HOOKSTRIDE_QA_CONTROL_TOKEN; echo
+read -r -p 'QA project UUID: ' HOOKSTRIDE_QA_PROJECT_ID
+read -r -p 'Existing account email: ' HOOKSTRIDE_QA_EMAIL
+HOOKSTRIDE_QA_CONTROL_TOKEN="$HOOKSTRIDE_QA_CONTROL_TOKEN" \
+HOOKSTRIDE_QA_PROJECT_ID="$HOOKSTRIDE_QA_PROJECT_ID" \
+HOOKSTRIDE_QA_EMAIL="$HOOKSTRIDE_QA_EMAIL" \
+node scripts/live-account-qa.mjs
+unset HOOKSTRIDE_QA_CONTROL_TOKEN
+```
+
+The script requires the token to match the nominated account, checks
+billing plans/history, destination listing and safe details, incoming sources,
+routes and bindings, Activity details/filters and CSV/JSON exports, and
+billing isolation if there is another accessible project. It does not create
+anything, alter subscriptions, initialize Paystack or expose token values.
+
+## Controlled write-mode manual QA (requires sandbox and QA receiver)
+
+Only proceed after confirming dev uses **Paystack TEST keys**, not production
+keys, and has a disposable QA project/receiver that the owner controls.
+
+1. For payment: choose a paid plan from the QA project's Billing page,
+   finish the checkout with Paystack's official sandbox/test payment method,
+   then verify plan, quota and payment history change only in that project.
+   Check that verification of that reference from another project fails.
+2. For outgoing destinations: create a destination targeting a temporary QA
+   webhook receiver; send a unique synthetic event. Confirm receipt,
+   signature, 2xx status, attempt details, idempotency and retries.
+3. For incoming: create a custom signed source with rules routing to that
+   QA destination; submit a valid signed event and confirm the expected
+   Activity log entry. Reject unsigned, wrong-secret and repeated events.
+4. For logs: inspect attempt timeline, response status, duration, request
+   and response previews, filtering and both export formats. Check no
+   tokens, payment keys, cookies or provider secrets are revealed.
+
+Do not perform live card charges, destructive changes, or event delivery to
+customer destinations as part of automated development smoke tests.
