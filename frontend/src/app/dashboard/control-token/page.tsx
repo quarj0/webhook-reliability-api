@@ -9,14 +9,22 @@ import { sessionToken } from "@/lib/session";
 export default async function ControlTokenPage() {
   const token = await sessionToken();
   if (!token) redirect("/login");
-  let history: { tokens: ManagementCredential[]; has_more: boolean };
+  let history: { tokens: ManagementCredential[]; has_more: boolean; next_page: number | null };
+  let legacyMode = false;
   try {
     const response = await djangoFetch(
       "/control/v1/security/management-tokens/", {}, token,
     );
     if (response.status === 401 || response.status === 403) redirect("/login");
-    if (!response.ok) throw new Error("Token history unavailable");
-    history = (await response.json()) as typeof history;
+    if (response.status === 404) {
+      // The frontend may deploy before the matching Django backend.
+      // Preserve existing token issuance while history is unavailable.
+      legacyMode = true;
+      history = { tokens: [], has_more: false, next_page: null };
+    } else {
+      if (!response.ok) throw new Error("Token history unavailable");
+      history = (await response.json()) as typeof history;
+    }
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;
     return (
@@ -41,6 +49,8 @@ export default async function ControlTokenPage() {
       <ManagementTokenManager
         initialTokens={history.tokens}
         hasMore={history.has_more}
+        nextPage={history.next_page}
+        legacyMode={legacyMode}
       />
       <Link className="workspace-back" href="/docs#control">
         Control API documentation ↗
