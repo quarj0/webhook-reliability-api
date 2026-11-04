@@ -348,7 +348,9 @@ def test_terminal_output_encodes_osc52_and_csi_in_event_type(monkeypatch, tmp_pa
     assert result.exit_code == 0
     assert "\x1b" not in result.stdout
     assert "\x1b]52" not in result.stdout
-    assert "\\x1b" in result.stdout
+    # Compact columns may truncate the visible "\\x1b" marker.
+    assert "payment.updated\\x" in result.stdout
+    assert cli._safe_terminal_text(hostile).count("\\x1b") == 3
 
 
 def test_terminal_sanitizer_neutralizes_c1_bidi_and_line_controls():
