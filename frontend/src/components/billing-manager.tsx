@@ -1,123 +1,348 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { BillingResponse } from "@/lib/console-entities";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
-  currency + " " + (minor / 100).toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  currency +
+  " " +
+  (minor / 100).toLocaleString("en-GB", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
 
-export function BillingManager({ projectId, initial, reference, projectLabel }: {
-  projectId: string; initial: BillingResponse; reference?: string; projectLabel?: string;
+export function BillingManager({
+  projectId,
+  initial,
+  reference,
+  projectLabel,
+}: {
+  projectId: string;
+  initial: BillingResponse;
+  reference?: string;
+  projectLabel?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState("");
+  const router = useRouter();
+  const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
+  useEffect(() => {
+    const refreshAfterCheckout = () => {
+      if (sessionStorage.getItem(checkoutReturnKey) === "1") {
+        sessionStorage.removeItem(checkoutReturnKey);
+        router.refresh();
+      }
+    };
+    window.addEventListener("pageshow", refreshAfterCheckout);
+    refreshAfterCheckout();
+    return () => window.removeEventListener("pageshow", refreshAfterCheckout);
+  }, [checkoutReturnKey, router]);
   const base = "/api/control/projects/" + projectId + "/billing";
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
-  async function act(endpoint: string, data: Record<string,string>) {
+  async function act(endpoint: string, data: Record<string, string>) {
     const response = await fetch(base + endpoint, {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     });
-    const parsed = await response.json() as { detail?: string; status?: string; authorization_url?: string };
-    if (!response.ok) throw new Error(parsed.detail || "Billing operation failed.");
+    const parsed = (await response.json()) as {
+      detail?: string;
+      status?: string;
+      authorization_url?: string;
+    };
+    if (!response.ok)
+      throw new Error(parsed.detail || "Billing operation failed.");
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || !window.confirm("Continue to Paystack for this prepaid purchase?")) return;
-    setBusy(true); setError(""); setResult("");
+    if (
+      busy ||
+      !window.confirm("Continue to Paystack for this prepaid purchase?")
+    )
+      return;
+    setBusy(true);
+    setError("");
+    setResult("");
     try {
       const reply = await act("/checkout", { plan_code: plan });
-      if (!reply.authorization_url) throw new Error("Checkout URL unavailable.");
+      if (!reply.authorization_url)
+        throw new Error("Checkout URL unavailable.");
       const url = new URL(reply.authorization_url);
-      if (url.protocol !== "https:" || !(url.hostname === "paystack.com" || url.hostname.endsWith(".paystack.com"))) {
+      if (
+        url.protocol !== "https:" ||
+        !(
+          url.hostname === "paystack.com" ||
+          url.hostname.endsWith(".paystack.com")
+        )
+      ) {
         throw new Error("Unexpected payment destination.");
       }
+      sessionStorage.setItem(checkoutReturnKey, "1");
       window.location.assign(url.toString());
-    } catch (e) { setError((e as Error).message); setBusy(false); }
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+    }
   }
   async function verify(ref: string) {
     if (busy) return;
-    setBusy(true); setError(""); setResult("");
+    setBusy(true);
+    setError("");
+    setResult("");
     try {
       const reply = await act("/verify", { reference: ref });
-      setResult("Provider verification: " + (reply.status || "unknown") + ". Refresh to see the latest subscription.");
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      const messages: Record<string, string> = {
+        abandoned: "Checkout abandoned. No plan or credits were added.",
+        failed: "Payment failed. No plan or credits were added.",
+        succeeded: "Payment confirmed. Your billing has been updated.",
+        already: "Payment was already applied.",
+        unpaid: "Paystack has not completed this transaction.",
+        pending: "Verification is in progress. Please retry shortly.",
+      };
+      setResult(
+        messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown"),
+      );
+      router.refresh();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
-  return <div className="workspace-panels">
-    {error && <p className="inline-error" role="alert">{error}</p>}
-    {result && <p role="status" className="workspace-note">{result}</p>}
-    {reference && <section className="workspace-card" aria-labelledby="return-heading">
-      <div className="workspace-card-head"><div><h2 id="return-heading">Returned from Paystack</h2>
-        <p>Payment status is verified on the server before changing your subscription.</p></div></div>
-      <div className="workspace-actions"><button className="workspace-button" disabled={busy} onClick={()=>void verify(reference)}>
-        {busy ? "Verifying…" : "Verify payment"}
-      </button><span className="workspace-muted">Reference: {reference}</span></div>
-    </section>}
-    <section className="workspace-card" aria-labelledby="current-plan-heading">
-      <div className="workspace-card-head"><div>
-        <h2 id="current-plan-heading">Current plan: {title(planCode)}</h2>
-        <p>Plans, credits and payments are kept separate for each project.</p>
-      </div><span className="workspace-badge">{title(subscription.status)}</span></div>
-      {planCode === "flex" ? <p className="workspace-note"><strong>{credits.toLocaleString()} event credits remaining.</strong>
-        {" "}Each newly accepted or manually replayed event uses one credit. Automatic retries do not.</p>
-        : subscription.current_period_end ? <p>Prepaid access ends {new Date(subscription.current_period_end).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}. Monthly quotas reset at the start of each calendar month.</p>
-        : <p>You can start on the Free plan. Upgrade only when you need more throughput.</p>}
-    </section>
-    <section className="workspace-card" aria-labelledby="plan-heading">
-      <div className="workspace-card-head"><div>
-        <h2 id="plan-heading">Choose your plan</h2>
-        <p>All prices in Ghanaian cedis (GHS). Payments are prepaid and processed by Paystack.</p>
-      </div></div>
-      <div className="workspace-plan-grid">
-        <article className="workspace-plan">
-          <span className="kicker">DEVELOPER</span><h3>Free</h3><strong>GHS 0</strong>
-          <p>1,000 accepted events per calendar month.</p>
-          <p>Includes signed delivery, retries and delivery history. No card required.</p>
-          {planCode === "free" ? <span className="workspace-badge">Your plan</span>
-            : <p className="workspace-muted">Returns after a prepaid period ends, where applicable.</p>}
-        </article>
-        {Object.entries(initial.plans).map(([code,plan]) => <article className="workspace-plan" key={code}>
-          <span className="kicker">{code==="team" ? "FOR GROWING TEAMS" : "USAGE-BASED"}</span>
-          <h3>{title(code)}</h3>
-          <strong>{plan.currency} {plan.amount_major.toLocaleString("en-GB",{minimumFractionDigits:2, maximumFractionDigits:2})}</strong>
-          <p>{plan.billing_kind === "credits"
-            ? "Per " + plan.credits_per_purchase.toLocaleString() + " prepaid event credits. No monthly commitment."
-            : "Per 30-day prepaid access period · " + plan.monthly_event_quota?.toLocaleString() + " events/calendar month."}</p>
-          <p>{plan.description}</p>
-          {planCode === "flex" && code !== "flex" && credits > 0
-            ? <p className="workspace-muted">Use remaining Flex credits before switching.</p>
-            : <button type="button" className="workspace-button" disabled={busy} onClick={()=>void checkout(code)}>
-                {busy ? "Working…" : plan.billing_kind === "credits" ? "Buy " + plan.credits_per_purchase.toLocaleString() + " credits →" : "Choose Team →"}
-              </button>}
-        </article>)}
-      </div>
-      <p className="workspace-note workspace-metering-note">How metering works: each newly accepted event consumes one unit.
-        Duplicate requests rejected by idempotency protection and automatic retries do not consume additional units.
-        Manual replays count. Free/Team usage resets each calendar month; Flex balances carry forward until consumed,
-        subject to the <Link href="/terms">Terms</Link>.</p>
-    </section>
-    <section className="workspace-card" aria-labelledby="history-heading">
-      <div className="workspace-card-head"><div>
-        <h2 id="history-heading">Payment history</h2>
-        <p>Payment attempts for <strong>{projectLabel || "this project"}</strong> only. Transactions for another project appear in that project's history.</p>
-      </div></div>
-      {initial.records.length ? <div className="workspace-scroll billing-history-scroll">
-        <table className="workspace-table billing-history-table">
-          <thead><tr><th>Date</th><th>Reference</th><th>Plan</th><th>Amount</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>{initial.records.map(item=><tr key={item.reference}>
-            <td>{new Date(item.created_at).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"})}</td>
-            <td><code>{item.reference}</code></td><td>{title(item.plan_code)}</td>
-            <td>{money(item.currency,item.amount_minor)}</td>
-            <td><span className={"billing-status billing-status-"+item.status}>{title(item.status)}</span></td>
-            <td>{item.status === "pending" ? <button type="button" disabled={busy}
-              className="workspace-button workspace-button-alt" onClick={()=>void verify(item.reference)}>Verify</button> : "—"}</td>
-          </tr>)}</tbody></table>
-      </div> : <div className="workspace-empty">No payments recorded for this project.</div>}
-    </section>
-  </div>;
+  return (
+    <div className="workspace-panels">
+      {error && (
+        <p className="inline-error" role="alert">
+          {error}
+        </p>
+      )}
+      {result && (
+        <p role="status" className="workspace-note">
+          {result}
+        </p>
+      )}
+      {reference && (
+        <section className="workspace-card" aria-labelledby="return-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="return-heading">Returned from Paystack</h2>
+            </div>
+          </div>
+          <div className="workspace-actions">
+            <button
+              className="workspace-button"
+              disabled={busy}
+              onClick={() => void verify(reference)}
+            >
+              {busy ? "Verifying…" : "Verify payment"}
+            </button>
+            <span className="workspace-muted">Reference: {reference}</span>
+          </div>
+        </section>
+      )}
+      <section
+        className="workspace-card"
+        aria-labelledby="current-plan-heading"
+      >
+        <div className="workspace-card-head">
+          <div>
+            <h2 id="current-plan-heading">Current plan: {title(planCode)}</h2>
+          </div>
+          <span className="workspace-badge">{title(subscription.status)}</span>
+        </div>
+        {planCode === "flex" ? (
+          <p className="workspace-note">
+            <strong>{credits.toLocaleString()} event credits remaining.</strong>{" "}
+            Each newly accepted or manually replayed event uses one credit.
+            Automatic retries do not.
+          </p>
+        ) : subscription.current_period_end ? (
+          <p>
+            Prepaid access ends{" "}
+            {new Date(subscription.current_period_end).toLocaleDateString(
+              "en-GB",
+              { day: "numeric", month: "short", year: "numeric" },
+            )}
+            . Monthly quotas reset at the start of each calendar month.
+          </p>
+        ) : (
+          <p>
+            You can start on the Free plan. Upgrade when you need a higher
+            monthly event allowance.
+          </p>
+        )}
+      </section>
+      <section className="workspace-card" aria-labelledby="plan-heading">
+        <div className="workspace-card-head">
+          <div>
+            <h2 id="plan-heading">Choose your plan</h2>
+            <p>
+              All prices in Ghanaian cedis (GHS). Payments are prepaid and
+              processed by Paystack. By purchasing you agree to the{" "}
+              <Link href="/billing-policy" className="underline">
+                Billing and Refund Policy
+              </Link>{" "}
+              and
+              <Link href="/terms" className="underline">
+                {" "}
+                Terms of Service
+              </Link>
+              .
+            </p>
+          </div>
+        </div>
+        <div className="workspace-plan-grid">
+          <article className="workspace-plan">
+            <span className="kicker">DEVELOPER</span>
+            <h3>Free</h3>
+            <strong>GHS 0</strong>
+            <p>1,000 accepted events per calendar month.</p>
+            <p>
+              Includes signed delivery, retries and delivery history. No card
+              required.
+            </p>
+            {planCode === "free" ? (
+              <span className="workspace-badge">Your plan</span>
+            ) : (
+              <p className="workspace-muted">
+                Returns after a prepaid period ends, where applicable.
+              </p>
+            )}
+          </article>
+          {Object.entries(initial.plans).map(([code, plan]) => (
+            <article className="workspace-plan" key={code}>
+              <span className="kicker">
+                {code === "team" ? "FOR GROWING TEAMS" : "USAGE-BASED"}
+              </span>
+              <h3>{title(code)}</h3>
+              <strong>
+                {plan.currency}{" "}
+                {plan.amount_major.toLocaleString("en-GB", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </strong>
+              <p>
+                {plan.billing_kind === "credits"
+                  ? "Per " +
+                    plan.credits_per_purchase.toLocaleString() +
+                    " prepaid event credits. No monthly commitment."
+                  : "Per 30-day prepaid access period · " +
+                    plan.monthly_event_quota?.toLocaleString() +
+                    " events/calendar month."}
+              </p>
+              <p>{plan.description}</p>
+              {planCode === "flex" && code !== "flex" && credits > 0 ? (
+                <p className="workspace-muted">
+                  Use remaining Flex credits before switching.
+                </p>
+              ) : (
+                <button
+                  type="button"
+                  className="workspace-button"
+                  disabled={busy}
+                  onClick={() => void checkout(code)}
+                >
+                  {busy
+                    ? "Working…"
+                    : plan.billing_kind === "credits"
+                      ? "Buy " +
+                        plan.credits_per_purchase.toLocaleString() +
+                        " credits →"
+                      : "Choose Team →"}
+                </button>
+              )}
+            </article>
+          ))}
+        </div>
+        <p className="workspace-note workspace-metering-note">
+          How metering works: each newly accepted event consumes one unit.
+          Duplicate requests rejected by idempotency protection and automatic
+          retries do not consume additional units. Manual replays count.
+          Free/Team usage resets each calendar month; Flex balances carry
+          forward until consumed, subject to the{" "}
+          <Link href="/billing-policy">Billing and Refund Policy</Link> and{" "}
+          <Link href="/terms">Terms</Link>.
+        </p>
+      </section>
+      <section className="workspace-card" aria-labelledby="history-heading">
+        <div className="workspace-card-head">
+          <div>
+            <h2 id="history-heading">Payment history</h2>
+            <p>
+              Payment attempts for{" "}
+              <strong>{projectLabel || "this project"}</strong>.
+            </p>
+          </div>
+        </div>
+        {initial.records.length ? (
+          <div className="workspace-scroll billing-history-scroll">
+            <table className="workspace-table billing-history-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Reference</th>
+                  <th>Plan</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {initial.records.map((item) => (
+                  <tr key={item.reference}>
+                    <td>
+                      {new Date(item.created_at).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}
+                    </td>
+                    <td>
+                      <code>{item.reference}</code>
+                    </td>
+                    <td>{title(item.plan_code)}</td>
+                    <td>{money(item.currency, item.amount_minor)}</td>
+                    <td>
+                      <span
+                        className={
+                          "billing-status billing-status-" + item.status
+                        }
+                      >
+                        {title(item.status)}
+                      </span>
+                    </td>
+                    <td>
+                      {["pending", "abandoned", "failed"].includes(item.status) ? (
+                        <button
+                          type="button"
+                          disabled={busy}
+                          className="workspace-button workspace-button-alt"
+                          onClick={() => void verify(item.reference)}
+                        >
+                          {item.status === "pending" ? "Verify" : "Recheck"}
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="workspace-empty">
+            No payments recorded for this project.
+          </div>
+        )}
+      </section>
+    </div>
+  );
 }
