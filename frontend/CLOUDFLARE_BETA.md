@@ -1,6 +1,8 @@
-# Hookstride beta frontend on Cloudflare Workers
+# Hookstride frontend on Cloudflare Workers
 
-This is for the **`frontend-dev` branch only**, never production `main`. The Cloudflare Worker should have a **distinct name**, for example `hookstride-dev`. The existing Django production host `hookstride.voteeasy.net` must remain unchanged.
+Use the isolated `frontend-dev` instructions for beta, or the explicit
+production target below for `main`. The production Worker is
+`webhook-reliability-api`; the beta Worker is `hookstride-dev`.
 
 ## What is already committed
 
@@ -15,8 +17,9 @@ This beta frontend follows the working Marketlift `dev` build configuration (the
 - `packageManager: "pnpm@11.28.7"` and a committed `pnpm-lock.yaml`.
 - `pnpm run build:vinext` builds Cloudflare Worker output with Vite.
 - `pnpm run deploy:dev:vinext` calls `vinext-cloudflare deploy` through the isolated `hookstride-dev` worker configuration.
+- `pnpm run deploy:prod:vinext` calls `vinext-cloudflare deploy` through the production Worker configuration.
 - Uses the current Vinext Cloudflare integration (as tested on Marketlift), with **no separate Wrangler install step**.
-- Keep the deployment Worker and backend environment separate from production.
+- The default target is dev; production requires the explicit production script.
 
 From `frontend/`:
 
@@ -33,12 +36,12 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 
 ## Cloudflare Workers Builds (Git-connected)
 
-**Existing deployments:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
+**Beta deployment:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
 
 1. In Cloudflare, create **a new Worker** with Git integration; choose the private GitHub repository `quarj0/webhook-reliability-api`.
 2. Set the **deployment branch to `frontend-dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
 3. Build command: `pnpm run build:vinext`.
-4. Deploy command: `pnpm run deploy:dev:vinext` (same deployment pattern as Marketlift's `dev` branch).
+4. Deploy command: `pnpm run deploy:dev:vinext`. Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
    and automatically point to `https://api-dev.hookstride.voteeasy.net`.
@@ -68,7 +71,27 @@ pnpm run build:vinext
 pnpm run deploy:dev:vinext
 ```
 
-The **beta Worker name and account** in your local `cloudflare.config.ts` must be verified before running the deploy command.
+The beta Worker name and account in your local Cloudflare settings must match this target before deployment.
+
+## Production deployment from `main`
+
+For the production frontend Worker, configure its Cloudflare Workers Git
+integration with branch **`main`** and root directory **`frontend`**:
+
+1. Build command: `pnpm run build:vinext`.
+2. Deploy command: `pnpm run deploy:prod:vinext` (not `pnpm run dev:vinext`).
+3. The script explicitly targets Worker `webhook-reliability-api`; the config
+   rejects a different Worker name and binds backend/API traffic to
+   `https://api.hookstride.voteeasy.net`.
+4. Configure the production Worker's `HOOKSTRIDE_SESSION_SECRET` as a Cloudflare
+   secret (32+ random characters). Configure any OAuth secrets, callback URL,
+   legal details, and other required values for the production hostname in
+   Cloudflare; never place credentials in Git.
+5. Confirm the production hostname, backend allowlists, OAuth callback, and
+   required release/security checks before enabling the Git deployment.
+
+This deploys the frontend Worker only; it does not deploy or alter the Django
+backend or enable inbound webhook processing.
 
 ## Diagnosing HTTP 503 on email signup
 

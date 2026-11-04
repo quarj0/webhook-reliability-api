@@ -1,14 +1,32 @@
 import { bindings, defineConfig, defineWorker } from "cf/config";
 
-// Beta deployment is isolated. Refuse accidental production worker name overrides.
-const betaWorkerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || "hookstride-dev";
-if (betaWorkerName !== "hookstride-dev") {
-  throw new Error("The dev deployment may only target hookstride-dev.");
+const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "dev";
+const deploymentTargets = {
+  dev: {
+    workerName: "hookstride-dev",
+    backendOrigin: "https://api-dev.hookstride.voteeasy.net",
+  },
+  production: {
+    workerName: "webhook-reliability-api",
+    backendOrigin: "https://api.hookstride.voteeasy.net",
+  },
+} as const;
+
+if (deploymentEnvironment !== "dev" && deploymentEnvironment !== "production") {
+  throw new Error("HOOKSTRIDE_CF_ENV must be either dev or production.");
+}
+
+const target = deploymentTargets[deploymentEnvironment];
+const workerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || target.workerName;
+if (workerName !== target.workerName) {
+  throw new Error(
+    `The ${deploymentEnvironment} deployment may only target ${target.workerName}.`,
+  );
 }
 
 export default defineConfig({
   worker: defineWorker({
-    name: betaWorkerName,
+    name: workerName,
     entrypoint: "vinext/server/fetch-handler",
     // Match the tested Marketlift dev runtime; current pinned workerd supports dates through 2026-10-26.
     compatibilityDate: "2026-10-23",
@@ -20,11 +38,9 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      // Public development endpoints are source-controlled bindings so each
-      // Cloudflare Git deployment targets the isolated backend, not production.
-      HOOKSTRIDE_BACKEND_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
-      HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
-      NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
+      HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(target.backendOrigin),
+      HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(target.backendOrigin),
+      NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(target.backendOrigin),
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
