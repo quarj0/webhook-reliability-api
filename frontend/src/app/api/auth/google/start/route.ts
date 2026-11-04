@@ -22,6 +22,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(redirect);
   }
 
+  const signup = request.nextUrl.searchParams.get("signup") === "1";
   const state = randomBytes(32).toString("base64url");
   const nonce = randomBytes(32).toString("base64url");
   const verifier = randomBytes(48).toString("base64url");
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
 
   const result = NextResponse.redirect(query, { headers: { "Cache-Control": "no-store" } });
   result.cookies.set("hookstride_google_oauth",
-    sealToken(JSON.stringify({ state, nonce, verifier, redirectUri: callback.href, createdAt: Date.now() })),
+    sealToken(JSON.stringify({ state, nonce, verifier, redirectUri: callback.href, createdAt: Date.now(), signup })),
     { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax",
       path: "/api/auth/google", maxAge: 600 });
   return result;
