@@ -149,6 +149,14 @@ export function ActivityResults({
           </div>
         )}
       </div>
+      {canExport && events.count > 200 && (
+        <p className="workspace-muted" role="note">
+          {events.count > 2000
+            ? "Exports are limited to 200 matching events in JSON and 2,000 in CSV."
+            : "JSON exports include at most 200 matching events; CSV includes up to 2,000."}
+          {" "}Narrow your filters to avoid incomplete downloads.
+        </p>
+      )}
       <nav className="workspace-filter" aria-label="Filter delivery status">
         {statuses.map((status) => (
           <button
