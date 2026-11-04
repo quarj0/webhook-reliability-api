@@ -283,3 +283,48 @@ def test_compact_table_preserves_full_values_in_json_mode(monkeypatch, tmp_path)
     records = json.loads(result.stdout)
     assert records[0]["reference"] == reference
     assert records[0]["status"] == "abandoned"
+
+
+def test_project_name_rich_markup_is_displayed_literally(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    malicious_name = "[red]Receiver[/red][link=https://example.test]!"
+    monkeypatch.setattr(
+        cli, "_request", lambda _session, _path, **_kw: {"name": malicious_name}
+    )
+    result = runner.invoke(cli.app, ["projects", "use", PROJECT])
+    assert result.exit_code == 0
+    assert malicious_name in result.stdout
+
+
+def test_event_details_escape_untrusted_rich_markup(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    event_type = "[bold red]booking.failed[/bold red]"
+    destination = "[link=https://example.test]Injected[/link]"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "id": EVENT,
+            "event_type": event_type,
+            "destination_name": destination,
+            "status": "failed",
+            "attempts": [],
+        },
+    )
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "show", EVENT])
+    assert result.exit_code == 0
+    assert event_type in result.stdout
+    assert destination in result.stdout
+
+
+def test_auth_status_escapes_untrusted_email_markup(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    fake_email = "user[red]@example.test"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "user": {"email": fake_email}, "memberships": []
+        },
+    )
+    result = runner.invoke(cli.app, ["auth", "status"])
+    assert result.exit_code == 0
+    assert fake_email in result.stdout
