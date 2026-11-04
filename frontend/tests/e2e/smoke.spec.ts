@@ -221,7 +221,9 @@ test("Django parity: Google OAuth is available on both registration and login", 
     await page.goto(url);
     const google = page.getByRole("link", { name: "Continue with Google" });
     await expect(google).toBeVisible();
-    await expect(google).toHaveAttribute("href", "/api/auth/google/start");
+    await expect(google).toHaveAttribute(
+      "href", url.includes("signup=1") ? "/api/auth/google/start?signup=1" : "/api/auth/google/start"
+    );
     await expect(page.locator(".auth-card .auth-divider")).toContainText("or");
   }
 });
