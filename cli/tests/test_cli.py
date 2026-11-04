@@ -328,3 +328,72 @@ def test_auth_status_escapes_untrusted_email_markup(monkeypatch, tmp_path):
     result = runner.invoke(cli.app, ["auth", "status"])
     assert result.exit_code == 0
     assert fake_email in result.stdout
+
+
+def test_terminal_output_encodes_osc52_and_csi_in_event_type(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    # OSC 52 clipboard replacement plus CSI clear-screen; neither is safe to emit.
+    hostile = "payment.updated" + "\x1b]52;c;SGVsbG8=\x1b\\" + "\x1b[2J"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "results": [{
+                "id": EVENT, "event_type": hostile, "destination_name": "Receiver",
+                "status": "failed", "attempt_count": 1,
+                "created_at": "2026-11-04T09:54:17Z",
+            }]
+        },
+    )
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "list"])
+    assert result.exit_code == 0
+    assert "\x1b" not in result.stdout
+    assert "\x1b]52" not in result.stdout
+    assert "\\x1b" in result.stdout
+
+
+def test_terminal_sanitizer_neutralizes_c1_bidi_and_line_controls():
+    payload = "A\x9d52;c;test\x07B\u202eC\rD\nE\tF\x7f"
+    safe = cli._safe_terminal_text(payload)
+    assert "\x9d" not in safe
+    assert "\u202e" not in safe
+    assert not any(char in safe for char in ("\r", "\n", "\t", "\x07", "\x7f"))
+    assert "\\x9d" in safe
+    assert "\\u202e" in safe
+    assert "\\x0d" in safe
+    assert "\\x0a" in safe
+    assert "\\x09" in safe
+    assert "\\x7f" in safe
+
+
+def test_event_detail_sanitizes_control_characters(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    hostile = "Receiver" + "\x1b]52;c;SGVsbG8=\x1b\\"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "id": EVENT, "event_type": "payment.updated", "status": "failed",
+            "destination_name": hostile, "attempts": [],
+        },
+    )
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "show", EVENT])
+    assert result.exit_code == 0
+    assert "\x1b" not in result.stdout
+    assert "\\x1b" in result.stdout
+
+
+def test_json_mode_retains_original_data_but_emits_no_raw_terminal_controls(
+    monkeypatch, tmp_path,
+):
+    _authenticated(monkeypatch, tmp_path)
+    hostile = "payment.updated" + "\x1b]52;c;SGVsbG8=\x1b\\" + "\u202e"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "results": [{"id": EVENT, "event_type": hostile, "status": "failed"}]
+        },
+    )
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "list"])
+    assert result.exit_code == 0
+    assert "\x1b" not in result.stdout
+    assert "\u202e" not in result.stdout
+    assert json.loads(result.stdout)["results"][0]["event_type"] == hostile
