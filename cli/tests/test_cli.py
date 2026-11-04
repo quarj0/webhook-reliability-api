@@ -184,3 +184,38 @@ def test_missing_token_fails_without_emitting_credentials(monkeypatch, tmp_path)
     assert result.exit_code != 0
     assert isinstance(result.exception, cli.CLIError)
     assert "Control token missing" in str(result.exception)
+
+
+def test_invalid_port_rejected_before_auth_header_is_built(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    result = runner.invoke(
+        cli.app, ["--api-url", "https://api.example:abc", "auth", "status"]
+    )
+    assert result.exit_code != 0
+    assert "whrctl_test_not_real" not in result.stdout
+    assert "Invalid API origin" in result.stdout
+
+
+def test_malformed_ipv6_origin_rejected_safely(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    result = runner.invoke(cli.app, ["--api-url", "https://[malformed", "status"])
+    assert result.exit_code != 0
+    assert "whrctl_test_not_real" not in result.stdout
+
+
+def test_httpx_invalid_url_exposes_no_authorization_data(monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", "whrctl_dont_log_this_value")
+
+    def invalid_client(**kwargs):
+        raise httpx.InvalidURL("malformed URL (contains internal request details)")
+
+    monkeypatch.setattr(cli.httpx, "Client", invalid_client)
+    session = cli.Session("dev", None, None, True, True)
+    try:
+        cli._request(session, "/control/v1/me/")
+    except cli.CLIError as error:
+        assert "whrctl_dont_log_this_value" not in str(error)
+        assert "internal request details" not in str(error)
+        assert "Unable to reach" in str(error)
+    else:
+        raise AssertionError("Expected a sanitized CLI error")
