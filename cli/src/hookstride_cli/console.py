@@ -209,7 +209,7 @@ class HookstrideConsole:
             "[bold]show payments[/bold]         View payment history\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
             "[bold]show keys[/bold]             List masked keys\n"
-            "[bold]json projects list[/bold]    Full JSON output for a read-only command\n"
+            "[bold]json projects list[/bold]    Print the complete JSON response\n"
             "[bold]history[/bold]               Recall recognized safe commands (memory only)\n"
             "[bold]clear[/bold]                 Clear screen\n"
             "[bold]exit[/bold]                  Close this console\n\n"
