@@ -338,6 +338,14 @@ def _print_or_table(
         _table(ctx, title, columns, rows, status_column=status_column)
 
 
+@app.command("console")
+def console_entry(ctx: typer.Context) -> None:
+    """Start the interactive read-only Hookstride operator console."""
+    from .console import run_console
+
+    run_console(_session(ctx))
+
+
 @app.callback(invoke_without_command=True)
 def root(
     ctx: typer.Context,
