@@ -322,7 +322,7 @@ export default async function DocsPage() {
                 </button>
               </h3>
               <CodeBlock id="guide-cli-install">
-                {"uv tool install 'git+https://github.com/quarj0/webhook-reliability-api.git@backend-dev#subdirectory=cli'"}
+                {"uv tool install hookstride-cli"}
               </CodeBlock>
               <h3 className="guide-subheading">
                 CLI: run a command{" "}
@@ -372,8 +372,7 @@ export default async function DocsPage() {
                 a webhook API key. The CLI defaults to development;{" "}
                 <code>--env production</code> selects production. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Installation currently
-                tracks the public <code>backend-dev</code> release.
+                <code>[production:project-id]</code>. Install from PyPI after the first CLI package release.
               </p>
             </div>
           </section>
