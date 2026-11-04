@@ -70,12 +70,17 @@ test.describe("Deployed development smoke — no email or test data", () => {
         const response = await page.goto(route, { waitUntil: "domcontentloaded" });
         expect(response?.status(), route + " at " + width + "px").toBe(200);
         await expect(page.locator("h1").first(), route + " heading").toBeVisible();
+        const viewport = await page.locator('meta[name="viewport"]').first()
+          .getAttribute("content");
+        expect(viewport, route + " viewport meta").toContain("width=device-width");
+        // On mobile, innerWidth can grow with the overflowing document.
+        // Compare against the real configured device width instead.
         await expect.poll(
           async () => page.evaluate(() =>
-            document.documentElement.scrollWidth - window.innerWidth
+            document.documentElement.scrollWidth
           ),
           { timeout: 10_000, message: route + " overflow at " + width + "px" },
-        ).toBeLessThanOrEqual(3);
+        ).toBeLessThanOrEqual(width + 3);
       }
     }
   });
