@@ -130,3 +130,55 @@ def test_http_401_is_generic_and_never_reveals_provider_body(monkeypatch):
         assert "Authentication rejected" in str(error)
     else:
         raise AssertionError("Expected authentication failure")
+
+
+
+def test_keys_list_only_prints_masked_metadata(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_request(_session, path, **_kwargs):
+        calls.append(path)
+        return [{"id": EVENT, "name": "Receiver", "masked_key": "whrk_abcd_…",
+                 "is_active": True, "expires_at": "2027-01-01T00:00:00Z"}]
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "keys", "list"])
+    assert result.exit_code == 0
+    assert "whrk_abcd_" in result.stdout
+    assert f"/projects/{PROJECT}/api-keys/" in calls[0]
+
+
+def test_incoming_lookups_are_scoped_to_selected_project(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    requested = []
+
+    def fake_request(_session, path, **_kwargs):
+        requested.append(path)
+        if path.endswith("/routes/"):
+            return {"routes": [{"id": EVENT, "source": "source-1",
+                                "endpoint": "destination-1", "event_pattern": "*",
+                                "is_active": True}]}
+        if path.endswith("/bindings/"):
+            return {"bindings": []}
+        return {"keys": []}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    for args in (["incoming", "routes"], ["incoming", "bindings"],
+                 ["incoming", "registration-keys"]):
+        result = runner.invoke(cli.app, ["--project", PROJECT, "--json", *args])
+        assert result.exit_code == 0, result.stdout
+        assert PROJECT in requested[-1]
+        assert "whrctl_test_not_real" not in result.stdout
+    assert requested[0].endswith("/incoming/routes/")
+    assert requested[1].endswith("/incoming/bindings/")
+    assert requested[2].endswith("/incoming/registration-keys/")
+
+
+def test_missing_token_fails_without_emitting_credentials(monkeypatch, tmp_path):
+    monkeypatch.delenv("HOOKSTRIDE_CONTROL_TOKEN", raising=False)
+    monkeypatch.setenv("HOOKSTRIDE_CONFIG_FILE", str(tmp_path / "hookstride.json"))
+    result = runner.invoke(cli.app, ["auth", "status"])
+    assert result.exit_code != 0
+    assert isinstance(result.exception, cli.CLIError)
+    assert "Control token missing" in str(result.exception)
