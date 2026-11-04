@@ -19,7 +19,7 @@ import httpx
 import typer
 from rich.console import Console
 from rich.panel import Panel
-from rich.table import Table
+from rich.cells import cell_len
 from rich.text import Text
 
 VERSION = "0.1.0"
@@ -224,20 +224,66 @@ def _table(
     ctx: typer.Context, title: str, columns: list[str],
     rows: list[list[Any]], *, status_column: int | None = None,
 ) -> None:
+    """Render Metasploit-style columns without borders or wrapped identifiers."""
     session = _session(ctx)
     if not rows:
         session.console.print(f"[dim]No {title.lower()} found.[/dim]")
         return
-    table = Table(title=title, header_style="bold cyan", show_lines=False, expand=False)
-    for col in columns:
-        table.add_column(col, overflow="fold")
-    for values in rows:
-        cells = [
+
+    styled_rows = [
+        [
             _colored_status(value) if i == status_column else _plain(value)
             for i, value in enumerate(values)
         ]
-        table.add_row(*cells)
-    session.console.print(table)
+        for values in rows
+    ]
+    widths = [
+        max(cell_len(header), *(row[i].cell_len for row in styled_rows))
+        for i, header in enumerate(columns)
+    ]
+    gap = 2
+    available = max(20, session.console.width - 1)
+
+    # Keep names, dates, plans and statuses readable. On narrow terminals,
+    # trim identifiers/references first instead of wrapping them across lines.
+    priority = [
+        100 if ("id" in header.lower() or "reference" in header.lower())
+        else 50 if header.lower() in {"url", "error"}
+        else 0
+        for header in columns
+    ]
+    minimums = [
+        min(width, 8 if priority[i] == 100 else 4)
+        for i, width in enumerate(widths)
+    ]
+    while sum(widths) + gap * (len(widths) - 1) > available:
+        candidates = [
+            i for i in range(len(widths)) if widths[i] > minimums[i]
+        ]
+        if not candidates:
+            break
+        index = max(candidates, key=lambda i: (priority[i], widths[i] - minimums[i]))
+        widths[index] -= 1
+
+    session.console.print(title, highlight=False)
+    session.console.print("=" * cell_len(title), highlight=False)
+
+    def row_text(values: list[Text]) -> Text:
+        result = Text()
+        for i, value in enumerate(values):
+            if i:
+                result.append(" " * gap)
+            rendered = value.copy()
+            rendered.truncate(widths[i], overflow="ellipsis")
+            result.append(rendered)
+            if i < len(values) - 1:
+                result.append(" " * max(0, widths[i] - rendered.cell_len))
+        return result
+
+    session.console.print(row_text([Text(col) for col in columns]), highlight=False)
+    session.console.print(row_text([Text("-" * size) for size in widths]), highlight=False)
+    for values in styled_rows:
+        session.console.print(row_text(values), highlight=False)
 
 
 def _date(value: Any) -> str:
