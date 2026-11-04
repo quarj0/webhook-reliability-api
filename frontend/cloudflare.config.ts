@@ -5,10 +5,16 @@ const deploymentTargets = {
   dev: {
     workerName: "hookstride-dev",
     backendOrigin: "https://api-dev.hookstride.voteeasy.net",
+    compatibilityDate: "2026-10-23",
+    workersDev: true,
+    previewUrls: true,
   },
   production: {
     workerName: "webhook-reliability-api",
     backendOrigin: "https://api.hookstride.voteeasy.net",
+    compatibilityDate: "2026-11-04",
+    workersDev: false,
+    previewUrls: false,
   },
 } as const;
 
@@ -28,9 +34,10 @@ export default defineConfig({
   worker: defineWorker({
     name: workerName,
     entrypoint: "vinext/server/fetch-handler",
-    // Match the tested Marketlift dev runtime; current pinned workerd supports dates through 2026-10-26.
-    compatibilityDate: "2026-10-23",
+    compatibilityDate: target.compatibilityDate,
     compatibilityFlags: ["nodejs_compat"],
+    workersDev: target.workersDev,
+    previewUrls: target.previewUrls,
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",

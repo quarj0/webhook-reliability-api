@@ -82,12 +82,18 @@ integration with branch **`main`** and root directory **`frontend`**:
 2. Deploy command: `pnpm run deploy:prod:vinext` (not `pnpm run dev:vinext`).
 3. The script explicitly targets Worker `webhook-reliability-api`; the config
    rejects a different Worker name and binds backend/API traffic to
-   `https://api.hookstride.voteeasy.net`.
+   `https://api.hookstride.voteeasy.net`. It also keeps `workers_dev` and
+   preview URLs disabled and uses the existing Worker compatibility date.
 4. Configure the production Worker's `HOOKSTRIDE_SESSION_SECRET` as a Cloudflare
    secret (32+ random characters). Configure any OAuth secrets, callback URL,
    legal details, and other required values for the production hostname in
    Cloudflare; never place credentials in Git.
-5. Confirm the production hostname, backend allowlists, OAuth callback, and
+5. Keep Cloudflare's strict config check enabled. If it reports a remote/local
+   config mismatch, reconcile the Worker's Dashboard settings with
+   `cloudflare.config.ts` and review any new bindings (including the static
+   assets binding) before retrying; do not bypass the check without reviewing
+   every difference.
+6. Confirm the production hostname, backend allowlists, OAuth callback, and
    required release/security checks before enabling the Git deployment.
 
 This deploys the frontend Worker only; it does not deploy or alter the Django
