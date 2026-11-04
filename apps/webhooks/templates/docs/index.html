@@ -31,6 +31,7 @@
         <a href="#event-use-cases" class="nav-link">Use cases</a>
         <a href="#realtime-boundary" class="nav-link">When to use Hookstride</a>
         <a href="#quickstart" class="nav-link">Quickstart</a>
+        <a href="#cli-console" class="nav-link">CLI &amp; console</a>
         <a href="#send-events" class="nav-link">Send events</a>
         <a href="#receive-webhooks" class="nav-link">Receive webhooks</a>
         <a href="#provider-credentials" class="nav-link">Optional provider connections</a>
@@ -223,6 +224,42 @@
           </section>
 
 
+
+          <section class="doc-section" id="cli-console">
+            <div class="section-heading">
+              <div><span class="section-overline">DEVELOPER TOOLS</span>
+                <h2>CLI &amp; interactive console</h2>
+                <p>Inspect projects and deliveries from your terminal.</p>
+              </div>
+            </div>
+            <div class="info-card">
+              <h3 class="guide-subheading">Install <button type="button" class="mini-copy"
+                  data-copy-target="guide-cli-install" aria-label="Copy CLI install command">Copy</button></h3>
+              <pre class="guide-code"><code id="guide-cli-install">uv tool install 'git+https://github.com/quarj0/webhook-reliability-api.git@backend-dev#subdirectory=cli'</code></pre>
+              <h3 class="guide-subheading">CLI: run a command <button type="button" class="mini-copy"
+                  data-copy-target="guide-cli-commands" aria-label="Copy CLI commands">Copy</button></h3>
+              <pre class="guide-code"><code id="guide-cli-commands">printf 'Control token: '
+read -rs HOOKSTRIDE_CONTROL_TOKEN
+printf '\n'
+export HOOKSTRIDE_CONTROL_TOKEN
+hookstride --env production projects list
+hookstride --env production projects use PROJECT_UUID
+hookstride --env production events list</code></pre>
+              <h3 class="guide-subheading">Interactive console <button type="button" class="mini-copy"
+                  data-copy-target="guide-console-commands" aria-label="Copy console commands">Copy</button></h3>
+              <pre class="guide-code"><code id="guide-console-commands">hookstride --env production console
+# Inside the console:
+auth login
+show projects
+use PROJECT_UUID
+show events
+exit</code></pre>
+              <p class="muted-caption">Use a <strong>Control API token</strong> from the dashboard, not a webhook API key.
+                The CLI defaults to development; <code>--env production</code> selects production.
+                Console prompts show <code>[production]</code> or <code>[production:project-id]</code>.
+                Current installation tracks the public <code>backend-dev</code> release.</p>
+            </div>
+          </section>
 
           <section class="doc-section" id="send-events">
             <div class="section-heading">
