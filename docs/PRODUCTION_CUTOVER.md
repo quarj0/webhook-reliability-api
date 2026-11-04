@@ -36,10 +36,8 @@ Use the existing Git repository, with build root `frontend`, connected to `main`
 
 Set the **Cloudflare production Git build environment variable** `HOOKSTRIDE_CF_WORKER_NAME=hookstride` (not a backend/Coolify environment variable). The configuration defaults to `hookstride-dev` otherwise, so production must set this explicitly. The source-controlled config then binds all three API origins to `https://api.hookstride.voteeasy.net`.
 
-Production build command:
-```bash
-pnpm build:vinext
-```
+Production build command: **leave empty**. The Vinext deploy command builds the application automatically; adding a separate build command duplicates the build.
+
 Production deploy command (the existing `main` command):
 ```bash
 pnpm deploy:vinext
