@@ -27,7 +27,7 @@ jobs:
       - name: Ruff
         run: uv run --project cli ruff check cli/src cli/tests
       - name: CLI tests
-        run: uv run --project cli pytest -q cli/tests
+        run: uv run --project cli pytest -c cli/pyproject.toml -q cli/tests
       - name: Help and version smoke test
         run: |
           uv run --project cli hookstride --version
