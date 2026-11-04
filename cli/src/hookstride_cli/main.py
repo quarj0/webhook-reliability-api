@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import tempfile
+import unicodedata
 import uuid
 from pathlib import Path
 from typing import Any
@@ -202,13 +203,37 @@ def _request(
 def _print(ctx: typer.Context, data: Any) -> None:
     session = _session(ctx)
     if session.json_output:
-        typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
+        # ASCII escapes prevent C1/bidi controls from reaching the terminal
+        # while retaining all original JSON values for scripts.
+        typer.echo(json.dumps(data, indent=2, ensure_ascii=True))
     else:
         session.console.print_json(data=data)
 
 
+def _safe_terminal_text(value: Any) -> str:
+    """Display untrusted values without executable terminal or bidi controls.
+
+    Rich escaping handles markup, but not ESC/C1/OSC/CSI control sequences.
+    Make control/format characters visible as literal Unicode escapes before
+    any response field reaches a console renderer. Keep API/JSON values intact.
+    """
+    safe = []
+    for char in str(value):
+        number = ord(char)
+        if unicodedata.category(char) in {"Cc", "Cf", "Cs", "Zl", "Zp"}:
+            if number <= 0xFF:
+                safe.append(f"\\x{number:02x}")
+            elif number <= 0xFFFF:
+                safe.append(f"\\u{number:04x}")
+            else:
+                safe.append(f"\\U{number:08x}")
+        else:
+            safe.append(char)
+    return "".join(safe)
+
+
 def _plain(value: Any) -> Text:
-    return Text("—" if value is None or value == "" else str(value))
+    return Text("—" if value is None or value == "" else _safe_terminal_text(value))
 
 
 def _escaped(value: Any) -> str:
@@ -217,7 +242,7 @@ def _escaped(value: Any) -> str:
 
 
 def _colored_status(value: Any) -> Text:
-    label = str(value or "unknown")
+    label = _safe_terminal_text(value or "unknown")
     style = {
         "active": "green", "delivered": "green", "succeeded": "green",
         "success": "green", "failed": "red", "revoked": "red",
