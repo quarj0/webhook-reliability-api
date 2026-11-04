@@ -33,3 +33,6 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+# Typer uses Option/Argument as intentional function defaults; long CLI lines
+# are formatted where practical without enforcing an arbitrary terminal width.
+ignore = ["B008", "E501"]
