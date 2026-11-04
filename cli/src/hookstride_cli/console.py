@@ -249,7 +249,10 @@ class HookstrideConsole:
 
     def _login(self) -> None:
         # getpass does not echo, and is not part of the PromptSession history.
-        token = getpass.getpass("Control token (hidden): ").strip()
+        try:
+            token = getpass.getpass("Control token (hidden): ").strip()
+        except (KeyboardInterrupt, EOFError):
+            raise cli.CLIError("Authentication cancelled.") from None
         if (
             not token.startswith("whrctl_")
             or not 16 <= len(token) <= 512
