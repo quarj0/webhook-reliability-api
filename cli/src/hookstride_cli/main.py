@@ -404,6 +404,8 @@ def status(ctx: typer.Context) -> None:
         online = False
     if session.json_output:
         _print(ctx, checks)
+        if not online:
+            raise typer.Exit(code=1)
         return
     color = "green" if online else "red"
     label = "Online" if online else "Offline"
