@@ -14,9 +14,7 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy",
-    "deploy:dev:vinext": "HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev pnpm run deploy:vinext",
-    "build:prod:vinext": "HOOKSTRIDE_CF_WORKER_NAME=hookstride pnpm run build:vinext",
-    "deploy:prod:vinext": "HOOKSTRIDE_CF_WORKER_NAME=hookstride pnpm run deploy:vinext"
+    "deploy:dev:vinext": "HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev pnpm run deploy:vinext"
   },
   "dependencies": {
     "@vinext/cloudflare": "1.2.0",
