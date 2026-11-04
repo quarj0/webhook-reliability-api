@@ -24,7 +24,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.text import Text
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 ORIGINS = {
     "dev": "https://api-dev.hookstride.voteeasy.net",
     "production": "https://hookstride.voteeasy.net",
