@@ -219,3 +219,67 @@ def test_httpx_invalid_url_exposes_no_authorization_data(monkeypatch):
         assert "Unable to reach" in str(error)
     else:
         raise AssertionError("Expected a sanitized CLI error")
+
+
+
+def test_compact_projects_table_has_no_box_and_no_wrapped_uuid(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: [{
+            "name": "Production", "account_name": "Beta Testing", "role": "owner",
+            "subscription": {"plan_code": "free"}, "id": PROJECT,
+        }],
+    )
+    result = runner.invoke(cli.app, ["projects", "list"])
+    assert result.exit_code == 0
+    assert "Projects\n========" in result.stdout
+    assert "Name" in result.stdout
+    assert "Workspace" in result.stdout
+    assert "----------" in result.stdout
+    assert PROJECT in result.stdout
+    assert not any(char in result.stdout for char in "┏┓┗┛╭╮╯╰│┃┳┻")
+
+
+def test_compact_table_uses_available_width_without_wrapping(monkeypatch, tmp_path):
+    from io import StringIO
+    from types import SimpleNamespace
+
+    from rich.console import Console
+
+    output = StringIO()
+    session = cli.Session("dev", None, None, False, True)
+    session.console = Console(file=output, width=48, force_terminal=False)
+    context = SimpleNamespace(obj=session)
+    cli._table(
+        context,
+        "Projects",
+        ["Name", "Workspace", "Role", "Plan", "Project ID"],
+        [["Production", "Beta Testing", "owner", "free", PROJECT]],
+    )
+    lines = output.getvalue().splitlines()
+    assert lines[0] == "Projects"
+    assert lines[1] == "========"
+    assert all(len(line) < 48 for line in lines)
+    assert len(lines) == 5
+    assert "owner" in lines[-1]
+
+
+def test_compact_table_preserves_full_values_in_json_mode(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    reference = "whr_26268b64f6dd6ab19faf51bb6df30464"
+    monkeypatch.setattr(
+        cli, "_request",
+        lambda _session, _path, **_kw: {
+            "records": [{
+                "reference": reference, "plan_code": "flex", "currency": "GHS",
+                "amount_minor": 3000, "status": "abandoned",
+                "created_at": "2026-11-04T09:54:17Z",
+            }]
+        },
+    )
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "billing", "history"])
+    assert result.exit_code == 0
+    records = json.loads(result.stdout)
+    assert records[0]["reference"] == reference
+    assert records[0]["status"] == "abandoned"
