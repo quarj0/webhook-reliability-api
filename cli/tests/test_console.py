@@ -1,0 +1,276 @@
+"""Offline interactive console tests: no GitHub, provider, or real token access."""
+
+from __future__ import annotations
+
+import json
+import os
+from io import StringIO
+
+import pytest
+from rich.console import Console
+
+from hookstride_cli import main as cli
+from hookstride_cli import console as shell_module
+
+PROJECT = "ddc21845-d0f1-49af-8d35-2719dc641f69"
+EVENT = "22222222-2222-4222-8222-222222222222"
+DEV_TOKEN = "whrctl_dev_in_memory_123456789"
+PROD_TOKEN = "whrctl_prod_in_memory_987654321"
+
+
+@pytest.fixture
+def shell(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOOKSTRIDE_CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.delenv("HOOKSTRIDE_CONTROL_TOKEN", raising=False)
+    monkeypatch.delenv("HOOKSTRIDE_DEV_CONTROL_TOKEN", raising=False)
+    monkeypatch.delenv("HOOKSTRIDE_PRODUCTION_CONTROL_TOKEN", raising=False)
+    output = StringIO()
+    session = cli.Session("dev", None, None, False, True)
+    session.console = Console(file=output, width=96, force_terminal=False)
+    console = shell_module.HookstrideConsole(session)
+    console.test_output = output
+    return console
+
+
+def test_help_is_plain_and_console_returns_to_prompt(shell):
+    assert shell.execute_line("help")
+    rendered = shell.test_output.getvalue()
+    assert "HOOKSTRIDE CONSOLE" in rendered
+    assert "set env production" in rendered
+    assert "No shell commands" in rendered
+    assert shell.execute_line("exit") is False
+
+
+def test_command_completion_has_read_only_commands(shell):
+    values = set(shell_module.COMMAND_COMPLETIONS)
+    assert "auth login" in values
+    assert "show projects" in values
+    assert "events list --status " in values
+    assert "events replay" not in values
+    assert "billing pay" not in values
+
+
+def test_history_rejects_secrets_and_arbitrary_input(shell):
+    lines = [
+        "show projects",
+        "help",
+        "use " + PROJECT,
+        "whrctl_secret_do_not_save",
+        "events list --search very-private-query",
+        "curl --header Authorization:Bearer something",
+        "auth login",
+        "set env dev",
+    ]
+    for line in lines:
+        shell.history.append_string(line)
+    history = list(shell.history.get_strings())
+    assert "show projects" in history
+    assert "use " + PROJECT in history
+    assert "auth login" in history
+    assert "set env dev" in history
+    assert not any("secret" in line or "private" in line for line in history)
+    assert len(history) == 5
+
+
+def test_history_is_never_persisted(shell, tmp_path):
+    shell.history.append_string("show projects")
+    assert not (tmp_path / "config.json").exists()
+
+
+def test_unknown_shell_and_mutating_commands_never_reach_api(shell, monkeypatch):
+    called = []
+
+    def fake_api(*args, **kwargs):
+        called.append(args)
+        return {}
+
+    monkeypatch.setattr(cli, "_request", fake_api)
+    for line in (
+        "!curl https://example.test",
+        "rm -rf /",
+        "events replay " + EVENT,
+        "billing buy flex",
+        "keys rotate " + PROJECT,
+        "auth login extra",
+        "show unauthorized",
+        "json events replay " + EVENT,
+    ):
+        assert shell.execute_line(line)
+    assert not called
+    assert "Unknown" in shell.test_output.getvalue()
+    assert "curl https" not in shell.test_output.getvalue()
+
+
+def test_dev_token_cannot_cross_into_production(shell, monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.execute_line("set env production")
+    assert shell.environment == "production"
+    assert shell._current_token() is None
+    assert shell.session.origin == cli.ORIGINS["production"]
+
+    def request(*_args, **_kwargs):
+        raise AssertionError("Should not send any request without token")
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("auth status")
+    assert "No management token" in shell.test_output.getvalue()
+
+    assert shell.execute_line("set env dev")
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.session.origin == cli.ORIGINS["dev"]
+
+
+def test_env_specific_token_used_only_for_matching_target(shell, monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    monkeypatch.setenv("HOOKSTRIDE_PRODUCTION_CONTROL_TOKEN", PROD_TOKEN)
+    recorded = []
+
+    def request(session, path, **_kwargs):
+        recorded.append((session.origin, path, os.getenv("HOOKSTRIDE_CONTROL_TOKEN")))
+        return {"user": {"email": "user@example.test"}, "memberships": []}
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("auth status")
+    assert recorded[-1][2] == DEV_TOKEN
+    assert shell.execute_line("set env production")
+    assert shell.execute_line("auth status")
+    assert recorded[-1][2] == PROD_TOKEN
+    assert recorded[-1][0] == cli.ORIGINS["production"]
+    assert os.getenv("HOOKSTRIDE_CONTROL_TOKEN") == DEV_TOKEN
+
+
+def test_auth_login_prompts_hidden_and_is_scoped(shell, monkeypatch):
+    monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: DEV_TOKEN)
+    calls = []
+
+    def request(session, path, **_kwargs):
+        calls.append((session.origin, path, os.getenv("HOOKSTRIDE_CONTROL_TOKEN")))
+        return {"user": {"email": "user@example.test"}}
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("auth login")
+    assert calls == [(cli.ORIGINS["dev"], "/control/v1/me/", DEV_TOKEN)]
+    assert shell._current_token() == DEV_TOKEN
+    assert DEV_TOKEN not in shell.test_output.getvalue()
+    assert not os.getenv("HOOKSTRIDE_CONTROL_TOKEN")
+    assert shell.execute_line("auth logout")
+    assert shell._current_token() is None
+    assert "Signed out" in shell.test_output.getvalue()
+
+
+def test_failed_authentication_never_caches_token(shell, monkeypatch):
+    monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: DEV_TOKEN)
+    def reject(*_args, **_kwargs):
+        raise cli.CLIError("Authentication rejected")
+    monkeypatch.setattr(cli, "_request", reject)
+    assert shell.execute_line("auth login")
+    assert shell._current_token() is None
+    assert DEV_TOKEN not in shell.test_output.getvalue()
+    assert "Token verification failed" in shell.test_output.getvalue()
+
+
+def test_login_never_echoes_token_on_invalid_input(shell, monkeypatch):
+    value = "whrctl_too short"
+    monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: value)
+    assert shell.execute_line("auth login")
+    assert value not in shell.test_output.getvalue()
+    assert shell._current_token() is None
+
+
+def test_use_persists_project_and_back_clears_interactive_context(shell, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    requests = []
+
+    def request(session, path, **_kwargs):
+        requests.append(path)
+        return {"id": PROJECT, "name": "Production"}
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("use " + PROJECT)
+    assert shell.project == PROJECT
+    assert requests[-1].endswith(f"/projects/{PROJECT}/")
+    saved = json.loads((tmp_path / "config.json").read_text())
+    assert saved["projects"]["dev"] == PROJECT
+    assert DEV_TOKEN not in (tmp_path / "config.json").read_text()
+
+    assert shell.execute_line("back")
+    assert shell.project is None
+    previous = len(requests)
+    assert shell.execute_line("show events")
+    assert len(requests) == previous
+    assert "No project selected" in shell.test_output.getvalue()
+
+
+def test_read_only_alias_dispatch_uses_existing_api(shell, monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    calls = []
+
+    def request(session, path, **kwargs):
+        calls.append((path, kwargs, os.getenv("HOOKSTRIDE_CONTROL_TOKEN")))
+        return {"records": [{"reference": "whr_example", "status": "abandoned",
+                             "amount_minor": 3000, "currency": "GHS", "plan_code": "flex"}]}
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("show payments")
+    assert calls[-1][0].endswith(f"/projects/{PROJECT}/billing/")
+    assert calls[-1][2] == DEV_TOKEN
+    assert os.getenv("HOOKSTRIDE_CONTROL_TOKEN") == DEV_TOKEN
+
+
+def test_json_alias_preserves_full_opaque_values(shell, monkeypatch, capsys):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    tokenless_reference = "whr_" + "0" * 60
+    def request(_session, _path, **_kwargs):
+        return [{"id": PROJECT, "name": "Test", "account_name": "Workspace",
+                 "role": "owner", "subscription": {"plan_code": "free"},
+                 "reference": tokenless_reference}]
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("json projects list")
+    result = capsys.readouterr().out
+    assert json.loads(result)[0]["reference"] == tokenless_reference
+
+
+def test_two_environments_keep_distinct_project_selection(shell, monkeypatch):
+    monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
+    monkeypatch.setenv("HOOKSTRIDE_PRODUCTION_CONTROL_TOKEN", PROD_TOKEN)
+    other = "33333333-3333-4333-8333-333333333333"
+    monkeypatch.setattr(cli, "_request", lambda *_args, **_kwargs: {"name": "Project"})
+    assert shell.execute_line("use " + PROJECT)
+    assert shell.execute_line("set env production")
+    assert shell.project is None
+    assert shell.execute_line("use " + other)
+    assert shell.project == other
+    assert shell.execute_line("set env dev")
+    assert shell.project == PROJECT
+
+
+def test_console_is_rejected_when_not_interactive(shell, monkeypatch):
+    monkeypatch.setattr(shell_module.os, "isatty", lambda fd: False)
+    with pytest.raises(cli.CLIError, match="requires a terminal"):
+        shell_module.run_console(shell.session)
+
+
+def test_raw_token_never_saved_with_project_config(shell, monkeypatch, tmp_path):
+    monkeypatch.setattr(shell_module.getpass, "getpass", lambda _prompt: DEV_TOKEN)
+    monkeypatch.setattr(cli, "_request", lambda *_args, **_kwargs: {"name": "Project"})
+    assert shell.execute_line("auth login")
+    assert shell.execute_line("use " + PROJECT)
+    config = (tmp_path / "config.json").read_text()
+    assert DEV_TOKEN not in config
+    assert "projects" in config
+
+
+def test_invalid_shlex_quotation_is_sanitized(shell):
+    assert shell.execute_line('projects list "broken')
+    assert "Invalid command syntax" in shell.test_output.getvalue()
+    assert "broken" not in shell.test_output.getvalue()
+
+
+def test_json_console_not_accepted(shell):
+    session = cli.Session("dev", None, None, True, True)
+    with pytest.raises(cli.CLIError, match="does not support --json"):
+        shell_module.run_console(session)
