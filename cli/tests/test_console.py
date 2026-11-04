@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
 from io import StringIO
 
 import pytest
@@ -331,3 +332,23 @@ def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
     assert shell.execute_line("use " + DEV_TOKEN)
     assert DEV_TOKEN not in shell.test_output.getvalue()
     assert "Expected a valid project or event UUID" in shell.test_output.getvalue()
+
+
+
+def test_auth_login_refuses_getpass_visible_fallback(shell, monkeypatch):
+    def insecure_prompt(_prompt):
+        warnings.warn(
+            "Can not control echo on the terminal.",
+            shell_module.getpass.GetPassWarning,
+            stacklevel=1,
+        )
+        # Reaching this return would mean visible token input was permitted.
+        return DEV_TOKEN
+
+    monkeypatch.setattr(shell_module.getpass, "getpass", insecure_prompt)
+    assert shell.execute_line("auth login")
+    output = shell.test_output.getvalue()
+    assert "Cannot hide token input" in output
+    assert DEV_TOKEN not in output
+    assert shell._current_token() is None
+    assert shell.tokens == {}
