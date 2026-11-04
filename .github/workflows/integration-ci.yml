@@ -35,14 +35,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
       - name: Install locked frontend dependencies
         working-directory: frontend
-        run: npm ci --no-audit --no-fund
+        run: pnpm install --frozen-lockfile
       - name: Install Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: pnpm exec playwright install --with-deps chromium
       - name: Start local Django integration server
         run: |
           set -euo pipefail
@@ -58,7 +60,7 @@ jobs:
           exit 1
       - name: Cross-stack Chromium test
         working-directory: frontend
-        run: npm run e2e:integration
+        run: pnpm run e2e:integration
       - name: Stop disposable Django test server
         if: always()
         run: |
