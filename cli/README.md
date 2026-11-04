@@ -78,6 +78,77 @@ Tables use compact, borderless columns. Identifiers and long URLs are shortened
 only when necessary to fit the terminal; the actual API response is not changed.
 Use `--json` to copy complete project IDs, payment references and destination URLs.
 
+## Interactive operator console (v0.2)
+
+Start a lightweight, Metasploit-inspired, **read-only** interactive console:
+
+```bash
+uv tool install ./cli --force
+hookstride console
+```
+
+The shell starts on the **development API** by default. Enter `help` for
+available commands, use Tab for completion, Ctrl+C to cancel the current line,
+and Ctrl+D or `exit` to close the console.
+
+```text
+HOOKSTRIDE CONSOLE v0.2 ● read-only
+hookstride [dev] > auth login
+Control token (hidden):
+✓ Authenticated as developer@example.com
+hookstride [dev] > show projects
+Projects
+========
+Name        Workspace     Role   Plan    Project ID
+----------  ------------  -----  ------  ------------------------------------
+Production  Beta Testing  owner  flex    ddc21845-d0f1-49af-8d35-2719dc641f69
+
+hookstride [dev] > use ddc21845-d0f1-49af-8d35-2719dc641f69
+hookstride [dev:ddc21845] > show payments
+hookstride [dev:ddc21845] > events list --status failed
+hookstride [dev:ddc21845] > show destinations
+hookstride [dev:ddc21845] > json events list
+hookstride [dev:ddc21845] > back
+hookstride [dev] > exit
+```
+
+This console accepts the existing read-only CLI commands, plus convenient
+`show` aliases, `set env dev|production`, `use UUID`,
+`back`, `clear`, `history`, and `auth login|logout`.
+`projects use UUID` and `use UUID` persist only the active project's UUID
+in local settings. The console does not support a shell escape, external
+processes, POST/DELETE operations, or purchases.
+
+### Token handling
+
+`auth login` securely prompts for a Control API token via hidden input. Tokens
+are kept **in memory for this console process only**, are discarded at exit,
+are never written to a config or history file, and are never echoed. The
+console stores only a **safe subset** of commands in volatile arrow-key history;
+it never records tokens or arbitrary query/search strings.
+
+You may also provide an existing token through environment variables:
+
+```bash
+# Use a development token with the default development console
+export HOOKSTRIDE_DEV_CONTROL_TOKEN="…"  # do not put real secrets in shell history
+hookstride console
+
+# To start directly against production, explicitly select it
+hookstride --env production console
+```
+
+For safest handling, prefer `auth login` over typing tokens in shell commands.
+For interactive environment changes, the generic legacy
+`HOOKSTRIDE_CONTROL_TOKEN` is **never forwarded to another environment**.
+Use `auth login` separately after `set env production`, or provide a
+matching `HOOKSTRIDE_PRODUCTION_CONTROL_TOKEN` token. This prevents a dev
+token from accidentally being sent to the production API.
+
+The console requires a real interactive terminal and refuses `--json console`.
+For CI and scripting, use ordinary commands such as
+`hookstride --json events list` instead.
+
 ## Output for scripts
 
 Pass `--json` **before** the command:
