@@ -85,20 +85,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
-  await page.getByRole("link", { name: "Incoming webhooks" }).click();
+  await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("combobox", { name: "Default destination" })
     .selectOption({ label: "CI Receiver" });
   await page.getByRole("button", { name: "Create incoming source" }).click();
   await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
 });
