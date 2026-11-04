@@ -34,15 +34,17 @@ The proxy origin `WEBHOOK_EGRESS_PROXY=http://egress-proxy:3128` is provided int
 
 Use the existing Git repository, with build root `frontend`, connected to `main`. Create a **separate** production Worker named `hookstride`, not `hookstride-dev`.
 
+Set the **Cloudflare production Git build environment variable** `HOOKSTRIDE_CF_WORKER_NAME=hookstride` (not a backend/Coolify environment variable). The configuration defaults to `hookstride-dev` otherwise, so production must set this explicitly. The source-controlled config then binds all three API origins to `https://api.hookstride.voteeasy.net`.
+
 Production build command:
 ```bash
-pnpm run build:prod:vinext
+pnpm build:vinext
 ```
-Production deploy command:
+Production deploy command (the existing `main` command):
 ```bash
-pnpm run deploy:prod:vinext
+pnpm deploy:vinext
 ```
-The scripts set `HOOKSTRIDE_CF_WORKER_NAME=hookstride`; the source-controlled config binds all three frontend API origins to `https://api.hookstride.voteeasy.net`.
+The dev Worker stays separate and uses its existing `hookstride-dev` deployment configuration.
 
 **Required Cloudflare Worker secrets (do not commit):**
 
