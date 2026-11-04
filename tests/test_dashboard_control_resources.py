@@ -232,6 +232,50 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(verified.status_code, 200, verified.data)
         reconcile.assert_called_once_with(reference)
 
+    def test_new_rules_source_creates_project_scoped_default_route(self):
+        source = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Simple provider",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": str(self.endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(source.status_code, 201, source.data)
+        route = EventRoute.objects.get(source_id=source.data["id"])
+        self.assertEqual(route.endpoint_id, self.endpoint.pk)
+        self.assertEqual(route.event_pattern, "*")
+        self.assertEqual(source.data["default_route"]["id"], str(route.pk))
+
+        before = IncomingSource.objects.count()
+        foreign = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Cross-project source",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": str(self.staging_endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(IncomingSource.objects.count(), before)
+
+        invalid = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Incorrect routing",
+                "provider": "custom",
+                "routing": "reference",
+                "default_destination": str(self.endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(IncomingSource.objects.count(), before)
+
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(
             self.url("incoming/sources/"),
