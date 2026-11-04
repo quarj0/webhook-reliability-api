@@ -1,14 +1,18 @@
 import { bindings, defineConfig, defineWorker } from "cf/config";
 
-// Beta deployment is isolated. Refuse accidental production worker name overrides.
-const betaWorkerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || "hookstride-dev";
-if (betaWorkerName !== "hookstride-dev") {
-  throw new Error("The dev deployment may only target hookstride-dev.");
+// The same frontend ships to independent dev and production Cloudflare Workers.
+// Production is opt-in: builds and deployments MUST specify the production name.
+const workerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || "hookstride-dev";
+if (!["hookstride-dev", "hookstride"].includes(workerName)) {
+  throw new Error("Unsupported Hookstride Worker. Use hookstride-dev or hookstride.");
 }
+const apiOrigin = workerName === "hookstride"
+  ? "https://api.hookstride.voteeasy.net"
+  : "https://api-dev.hookstride.voteeasy.net";
 
 export default defineConfig({
   worker: defineWorker({
-    name: betaWorkerName,
+    name: workerName,
     entrypoint: "vinext/server/fetch-handler",
     // Match the tested Marketlift dev runtime; current pinned workerd supports dates through 2026-10-26.
     compatibilityDate: "2026-10-23",
@@ -20,11 +24,10 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
-      // Public development endpoints are source-controlled bindings so each
-      // Cloudflare Git deployment targets the isolated backend, not production.
-      HOOKSTRIDE_BACKEND_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
-      HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
-      NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text("https://api-dev.hookstride.voteeasy.net"),
+      // Source-controlled origin prevents accidental cross-environment requests.
+      HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(apiOrigin),
+      HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(apiOrigin),
+      NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(apiOrigin),
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
