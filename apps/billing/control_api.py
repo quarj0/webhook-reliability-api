@@ -16,6 +16,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
+    BillingRefund,
     ProjectSubscription,
 )
 from apps.webhooks.models import Project
@@ -76,8 +77,25 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         ).order_by(
             "-created_at"
         )[:50]
+        refunds = BillingRefund.objects.filter(
+            billing_record__subscription=subscription,
+        ).select_related("billing_record").order_by("-updated_at")[:50]
         return Response(
             {
+                "refunds": [
+                    {
+                        "id": str(refund.id),
+                        "payment_reference": refund.billing_record.external_id,
+                        "refund_reference": refund.refund_reference,
+                        "amount_minor": refund.amount_minor,
+                        "currency": refund.currency,
+                        "status": refund.status,
+                        "requires_review": refund.requires_review,
+                        "entitlement_adjusted": refund.entitlement_adjusted,
+                        "updated_at": refund.updated_at,
+                    }
+                    for refund in refunds
+                ],
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,

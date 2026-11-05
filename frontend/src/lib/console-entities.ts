@@ -33,6 +33,17 @@ export type BillingRecord = {
   status: string;
   created_at: string;
 };
+export type BillingRefund = {
+  id: string;
+  payment_reference: string;
+  refund_reference: string;
+  amount_minor: number;
+  currency: string;
+  status: string;
+  requires_review: boolean;
+  entitlement_adjusted: boolean;
+  updated_at: string;
+};
 export type BillingResponse = {
   subscription: {
     plan_code: string;
@@ -43,6 +54,7 @@ export type BillingResponse = {
   };
   plans: Record<string, Plan>;
   records: BillingRecord[];
+  refunds?: BillingRefund[];
 };
 
 export type IncomingSource = {
