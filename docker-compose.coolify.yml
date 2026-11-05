@@ -36,6 +36,9 @@ x-app-env: &app-env
   # Use its fixed IP to avoid ambiguous service-name resolution across networks.
   # This must be available to Django at startup, including the migrate service.
   WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"
+  # Explicitly preserve public legacy receivers during the production migration.
+  # Keep the dev worker strict; Squid still blocks private/metadata targets.
+  WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
   RAPIDAPI_ENABLED: "0"
 
 x-app: &app

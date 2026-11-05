@@ -276,6 +276,36 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(invalid.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), before)
 
+    def test_rule_source_without_default_forwards_only_matching_events(self):
+        from apps.ingress.routing import resolve_destinations
+
+        response = self.client.post(
+            self.url("incoming/sources/"),
+            {"name": "Filtered events", "provider": "custom", "routing": "rules"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertNotIn("default_route", response.data)
+        source = IncomingSource.objects.get(pk=response.data["id"])
+        self.assertFalse(EventRoute.objects.filter(source=source).exists())
+
+        route = self.client.post(
+            self.url("incoming/routes/"),
+            {
+                "source": str(source.pk),
+                "endpoint": str(self.endpoint.pk),
+                "event_pattern": "invoice.paid",
+            },
+            format="json",
+        )
+        self.assertEqual(route.status_code, 201, route.data)
+        self.assertEqual(
+            resolve_destinations(source, "invoice.paid", {}, ""), {self.endpoint.pk}
+        )
+        self.assertEqual(
+            resolve_destinations(source, "invoice.failed", {}, ""), set()
+        )
+
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(
             self.url("incoming/sources/"),

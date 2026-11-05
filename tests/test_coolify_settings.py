@@ -93,6 +93,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
             compose,
         )
         self.assertIn('WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"', compose)
+        self.assertIn('WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"', compose)
         self.assertIn("dockerfile: deploy/egress/Dockerfile.production", compose)
         self.assertIn("internal: true", compose)
         self.assertIn("ipv4_address: 10.240.242.2", compose)
