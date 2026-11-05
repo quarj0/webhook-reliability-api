@@ -170,6 +170,18 @@ class RefundReconciliationTests(TestCase):
         self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
         self.assertFalse(BillingRefund.objects.get().entitlement_adjusted)
 
+    @patch("apps.billing.refunds.Event.objects.filter")
+    @patch("apps.billing.views._paystack")
+    def test_accepted_events_prevent_automatic_credit_revocation(self, paystack, events):
+        paystack.side_effect = self.provider
+        events.return_value.exists.return_value = True
+        self.assertEqual(self.reconcile(), "processed")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.requires_review)
+        self.assertFalse(refund.entitlement_adjusted)
+
     @patch("apps.billing.views._paystack")
     def test_partial_processed_refund_requires_review(self, paystack):
         paystack.side_effect = self.provider
