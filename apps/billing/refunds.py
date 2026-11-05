@@ -86,11 +86,11 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     refund_id = str(confirmed["id"])
 
     with transaction.atomic():
-        # Lock subscription first, matching Flex quota consumption lock order.
+        # Lock charge then subscription, as successful payment settlement does.
+        record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=charge.subscription_id
         )
-        record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
         if record.status not in (
             BillingRecord.Status.SUCCEEDED,
             BillingRecord.Status.REFUNDED,
@@ -123,7 +123,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
 
         if status != BillingRefund.Status.PROCESSED:
             return status
-        if refund.entitlement_adjusted or refund.requires_review:
+        if refund.reconciled:
             return "already"
 
         full_refund = amount_minor == record.amount_minor and not (
@@ -183,15 +183,27 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                     )
                     refund.entitlement_adjusted = True
             elif record.plan_code == "team":
-                subscription.plan_code = "free"
-                subscription.current_period_end = None
-                Project.objects.filter(pk=subscription.project_id).update(
-                    monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA
-                )
-                subscription.save(
-                    update_fields=["plan_code", "current_period_end", "updated_at"]
-                )
-                refund.entitlement_adjusted = True
+                # Multiple prepaid periods can overlap; never erase an earlier one.
+                other_team_purchases = BillingRecord.objects.filter(
+                    subscription=subscription,
+                    provider=BillingRecord.Provider.DIRECT,
+                    plan_code="team",
+                    status__in=[
+                        BillingRecord.Status.SUCCEEDED, BillingRecord.Status.REFUNDED,
+                    ],
+                ).exclude(pk=record.pk).exists()
+                if other_team_purchases:
+                    refund.requires_review = True
+                else:
+                    subscription.plan_code = "free"
+                    subscription.current_period_end = None
+                    Project.objects.filter(pk=subscription.project_id).update(
+                        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA
+                    )
+                    subscription.save(
+                        update_fields=["plan_code", "current_period_end", "updated_at"]
+                    )
+                    refund.entitlement_adjusted = True
             else:
                 refund.requires_review = True
         # The charge may have been refunded before its success webhook was
@@ -206,7 +218,10 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             else:
                 refund.requires_review = True
 
-        refund.save(update_fields=["requires_review", "entitlement_adjusted", "updated_at"])
+        refund.reconciled = True
+        refund.save(update_fields=[
+            "requires_review", "entitlement_adjusted", "reconciled", "updated_at",
+        ])
         if refund.requires_review:
             logger.warning("Paystack refund requires billing review: record=%s", record.pk)
         return "processed"
