@@ -1,11 +1,34 @@
 name: Dependency security audit
 on:
   push:
-    branches: [security/dependency-audit-and-fixes]
+    branches: [main, security/dependency-audit-and-fixes]
+    paths:
+      - 'frontend/package.json'
+      - 'frontend/pnpm-lock.yaml'
+      - 'frontend/pnpm-workspace.yaml'
+      - 'frontend/eslint.config.mjs'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'cli/uv.lock'
+      - 'cli/pyproject.toml'
+      - '.github/workflows/dependency-security-audit.yml'
+  pull_request:
+    paths:
+      - 'frontend/package.json'
+      - 'frontend/pnpm-lock.yaml'
+      - 'frontend/pnpm-workspace.yaml'
+      - 'frontend/eslint.config.mjs'
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'cli/uv.lock'
+      - 'cli/pyproject.toml'
+      - '.github/workflows/dependency-security-audit.yml'
+  schedule:
+    - cron: '21 6 * * 1'
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   audit-frontend:
@@ -23,8 +46,10 @@ jobs:
         with:
           version: 11.28.7
           run_install: false
-      - name: Resolve patched frontend lockfile
-        run: pnpm install --lockfile-only --ignore-scripts
+      - name: Install frozen frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run frontend lint
+        run: pnpm run lint
       - name: Collect pnpm audit report
         run: |
           pnpm audit --json --audit-level low > /tmp/hookstride-pnpm-audit.json || true
@@ -36,6 +61,10 @@ jobs:
           console.log('AUDIT_METADATA',JSON.stringify(data.metadata||{}));
           const advisories = data.advisories || data.vulnerabilities || {};
           console.log('AUDIT_ITEMS',Object.keys(advisories).length);
+          if (!data.metadata?.vulnerabilities) {
+            console.error('Missing valid npm advisory response:',JSON.stringify(data).slice(0,1800));
+            process.exit(1);
+          }
           for (const [id, value] of Object.entries(advisories)) {
             const findings = Array.isArray(value) ? value : [value];
             for(const v of findings) {
@@ -50,17 +79,8 @@ jobs:
               }));
             }
           }
+          if (Object.keys(advisories).length > 0) process.exitCode = 1;
           NODE
-      - name: Commit resolved frontend lockfile
-        if: github.ref == 'refs/heads/security/dependency-audit-and-fixes'
-        run: |
-          git config user.name "Hookstride security CI"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add pnpm-lock.yaml
-          if ! git diff --cached --quiet; then
-            git commit -m "fix(security): resolve patched frontend dependency lockfile"
-            git push origin HEAD:security/dependency-audit-and-fixes
-          fi
 
   audit-python:
     name: Audit locked backend and CLI dependencies
@@ -75,8 +95,8 @@ jobs:
           (cd cli && uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-cli-requirements.txt)
       - name: Check Python advisory database
         run: |
-          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-backend-requirements.txt -o /tmp/hookstride-backend-audit.json || true
-          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-cli-requirements.txt -o /tmp/hookstride-cli-audit.json || true
+          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-backend-requirements.txt -o /tmp/hookstride-backend-audit.json
+          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-cli-requirements.txt -o /tmp/hookstride-cli-audit.json
           python - <<'PY'
           import json
           for name in ("backend", "cli"):
@@ -85,8 +105,7 @@ jobs:
                   with open(path) as fp:
                       data = json.load(fp)
               except (OSError, ValueError) as exc:
-                  print(f"AUDIT_ERROR {name}: {exc}")
-                  continue
+                  raise RuntimeError(f"AUDIT_ERROR {name}: {exc}") from exc
               dependencies = data.get("dependencies", [])
               affected = [dep for dep in dependencies if dep.get("vulns")]
               print(f"PYTHON_AUDIT {name} checked={len(dependencies)} vulnerable={len(affected)}")
