@@ -46,7 +46,7 @@ export default async function IncomingPage({
               ← Overview
             </Link>
             <p className="kicker">INCOMING CONNECTIONS</p>
-            <h1>{gatewayUnavailable ? "Incoming webhooks are unavailable" : "Unable to load incoming connections"}</h1>
+            <h1>{gatewayUnavailable ? "Incoming webhooks are unavailable" : "Could not load incoming connections"}</h1>
             <p>
               {gatewayUnavailable
                 ? "Incoming connections are not available right now. Your existing outgoing destinations and deliveries are unaffected."
