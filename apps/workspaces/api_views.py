@@ -237,55 +237,55 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
         acting = _admin(request.user, account_id)
         with transaction.atomic():
             old = get_object_or_404(
-                    WorkspaceInvitation.objects.select_for_update(),
-                    pk=invite_id,
-                    account=acting.account,
-                    accepted_at__isnull=True,
-                    revoked_at__isnull=True,
-                    expires_at__gt=timezone.now(),
+                WorkspaceInvitation.objects.select_for_update(),
+                pk=invite_id,
+                account=acting.account,
+                accepted_at__isnull=True,
+                revoked_at__isnull=True,
+                expires_at__gt=timezone.now(),
+            )
+            if (
+                old.role == AccountMembership.Role.ADMIN
+                and acting.role != AccountMembership.Role.OWNER
+            ):
+                raise PermissionDenied("Only the owner may resend admin invitations.")
+            if AccountMembership.objects.filter(
+                account=acting.account,
+                user__email__iexact=old.email,
+                is_active=True,
+            ).exists():
+                raise serializers.ValidationError(
+                    "This person already belongs to the workspace."
                 )
-                if (
-                    old.role == AccountMembership.Role.ADMIN
-                    and acting.role != AccountMembership.Role.OWNER
-                ):
-                    raise PermissionDenied("Only the owner may resend admin invitations.")
-                if AccountMembership.objects.filter(
+            # A new invitation ID must not reset the cooldown.
+            throttle_key = (
+                "workspace:invite-resend:"
+                + str(acting.account_id)
+                + ":"
+                + email_address(old.email)
+            )
+            if not cache.add(throttle_key, True, timeout=60):
+                raise Throttled(detail="Please wait before resending this invitation.")
+            try:
+                renewed = send_invitation(
                     account=acting.account,
-                    user__email__iexact=old.email,
-                    is_active=True,
-                ).exists():
-                    raise serializers.ValidationError(
-                        "This person already belongs to the workspace."
-                    )
-                # A new invitation ID must not reset the cooldown.
-                throttle_key = (
-                    "workspace:invite-resend:"
-                    + str(acting.account_id)
-                    + ":"
-                    + email_address(old.email)
+                    email=old.email,
+                    role=old.role,
+                    invited_by=request.user,
+                    base_url=_invitation_origin(request),
                 )
-                if not cache.add(throttle_key, True, timeout=60):
-                    raise Throttled(detail="Please wait before resending this invitation.")
-                try:
-                    renewed = send_invitation(
-                        account=acting.account,
-                        email=old.email,
-                        role=old.role,
-                        invited_by=request.user,
-                        base_url=_invitation_origin(request),
-                    )
-                except Exception:
-                    cache.delete(throttle_key)
-                    raise
-                old.revoked_at = timezone.now()
-                old.save(update_fields=["revoked_at"])
-                WorkspaceAuditEvent.objects.create(
-                    account=acting.account,
-                    actor=request.user,
-                    action="member.invitation_resent",
-                    subject=str(renewed.pk),
-                    metadata={"replaces": str(old.pk)},
-                )
+            except Exception:
+                cache.delete(throttle_key)
+                raise
+            old.revoked_at = timezone.now()
+            old.save(update_fields=["revoked_at"])
+            WorkspaceAuditEvent.objects.create(
+                account=acting.account,
+                actor=request.user,
+                action="member.invitation_resent",
+                subject=str(renewed.pk),
+                metadata={"replaces": str(old.pk)},
+            )
         return Response(
             {"id": str(renewed.pk), "expires_at": renewed.expires_at, "sent": True},
             status=status.HTTP_201_CREATED,
