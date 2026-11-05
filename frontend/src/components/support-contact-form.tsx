@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 
 const topics = [
@@ -22,14 +24,11 @@ export function SupportContactForm({
       : "integration",
   );
   const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(
-    null,
-  );
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
-    setStatus(null);
+
     const form = event.currentTarget;
     const fields = new FormData(form);
     setBusy(true);
@@ -41,25 +40,14 @@ export function SupportContactForm({
       });
       const data = (await response.json()) as { detail?: string };
       if (!response.ok) {
-        setStatus({
-          ok: false,
-          message:
-            data.detail || "Could not send the message. Please retry later.",
-        });
+        toast.error(data.detail || "Could not send the message. Please retry later.");
         return;
       }
       form.reset();
       setTopic("integration");
-      setStatus({
-        ok: true,
-        message:
-          "Your message has been submitted. We'll respond using the address you provided.",
-      });
+      toast.success("Your message has been submitted. We'll respond using the address you provided.");
     } catch {
-      setStatus({
-        ok: false,
-        message: "Support is temporarily unavailable. Please retry later.",
-      });
+      toast.error("Support is temporarily unavailable. Please retry later.");
     } finally {
       setBusy(false);
     }
@@ -73,14 +61,7 @@ export function SupportContactForm({
         billing and privacy requests. Do not include passwords, active API keys
         or sensitive event payloads.
       </p>
-      {status && (
-        <div
-          role={status.ok ? "status" : "alert"}
-          className={status.ok ? "contact-success" : "contact-error"}
-        >
-          {status.message}
-        </div>
-      )}
+      
       <form className="contact-form" onSubmit={send}>
         <div className="contact-grid">
           <label>

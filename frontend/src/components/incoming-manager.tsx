@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 
@@ -67,8 +69,8 @@ export function IncomingManager({
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
   const [newCredential, setNewCredential] = useState("");
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+
+
   const [busy, setBusy] = useState(false);
   const [editingSource, setEditingSource] = useState<string | null>(null);
   const [newProviderSecret, setNewProviderSecret] = useState("");
@@ -93,8 +95,8 @@ export function IncomingManager({
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setNewCredential("");
     try {
       if (routing === "rules" && !defaultDestinationId) {
@@ -128,13 +130,13 @@ export function IncomingManager({
       setSourceName("");
       setSecret("");
       setReferencePath("");
-      setNotice(
+      toast.success(
         provider === "stripe" && !secret
           ? "Source created inactive. Set the provider secret after registering its ingest URL."
           : "Incoming source created.",
       );
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -144,8 +146,8 @@ export function IncomingManager({
     const value = newProviderSecret.trim();
     if (!value || busy) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setNewCredential("");
     try {
       await act("sources/" + source.id + "/secret", { signing_secret: value });
@@ -154,11 +156,11 @@ export function IncomingManager({
           item.id === source.id ? { ...item, is_active: true } : item,
         ),
       );
-      setNotice("Provider verification secret saved and source activated.");
+      toast.success("Provider verification secret saved and source activated.");
       setNewProviderSecret("");
       setEditingSource(null);
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -167,8 +169,8 @@ export function IncomingManager({
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       const result = await act("routes", {
         source: sourceId,
@@ -192,9 +194,9 @@ export function IncomingManager({
       ]);
       setMatchPath("");
       setMatchValue("");
-      setNotice("Event route created.");
+      toast.success("Event route created.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -203,8 +205,8 @@ export function IncomingManager({
   async function createBinding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       const result = await act("bindings", {
         source: sourceId,
@@ -222,9 +224,9 @@ export function IncomingManager({
         },
       ]);
       setReference("");
-      setNotice("Reference registered for this source.");
+      toast.success("Reference registered for this source.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -233,8 +235,8 @@ export function IncomingManager({
   async function issueKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setNewCredential("");
     try {
       const result = await act("registration-keys", {
@@ -261,9 +263,9 @@ export function IncomingManager({
         },
       ]);
       setKeyName("");
-      setNotice("Registration credential issued.");
+      toast.success("Registration credential issued.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -272,8 +274,8 @@ export function IncomingManager({
   async function revoke(key: IncomingRegistrationKey) {
     if (!window.confirm("Revoke this registration key immediately?")) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       await act("registration-keys/" + key.id + "/revoke", {});
       setKeys((old) =>
@@ -281,9 +283,9 @@ export function IncomingManager({
           item.id === key.id ? { ...item, is_active: false } : item,
         ),
       );
-      setNotice("Registration key revoked.");
+      toast.success("Registration key revoked.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -348,16 +350,8 @@ export function IncomingManager({
           </span>
         </a>
       </nav>
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="toast">
-          {notice}
-        </p>
-      )}
+      
+      
       {newCredential && (
         <div role="status" className="workspace-note">
           <strong>Save this secret now; it will not be shown again.</strong>

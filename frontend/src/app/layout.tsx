@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import { ToastProvider } from "@/components/toast-provider";
 
 // Keep both Next.js and Vinext/Cloudflare responsive on real mobile browsers.
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
@@ -27,7 +28,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="shortcut icon" href="/mark.svg" type="image/svg+xml" />
         <script src="/js/hookstride-interactions.js" defer />
       </head>
-      <body>{children}</body>
+      <body><ToastProvider />{children}</body>
     </html>
   );
 }

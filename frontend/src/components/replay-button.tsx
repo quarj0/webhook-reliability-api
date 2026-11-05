@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -12,7 +14,7 @@ export function ReplayButton({
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+
   async function replay() {
     if (
       !window.confirm(
@@ -21,7 +23,7 @@ export function ReplayButton({
     )
       return;
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch(
         "/api/projects/" + projectId + "/events/" + eventId + "/replay",
@@ -29,24 +31,20 @@ export function ReplayButton({
       );
       const data = (await response.json()) as { id?: string; detail?: string };
       if (!response.ok || !data.id) {
-        setError(data.detail ?? "Replay failed.");
+        toast.error(data.detail ?? "Replay failed.");
         return;
       }
       router.push("/dashboard/projects/" + projectId + "/events/" + data.id);
       router.refresh();
     } catch {
-      setError("The replay service is unavailable.");
+      toast.error("The replay service is unavailable.");
     } finally {
       setBusy(false);
     }
   }
   return (
     <div>
-      {error && (
-        <p role="alert" className="error mb-3">
-          {error}
-        </p>
-      )}
+      
       <button disabled={busy} onClick={() => void replay()} className="btn">
         {busy ? "Replaying…" : "Replay event"}
       </button>
