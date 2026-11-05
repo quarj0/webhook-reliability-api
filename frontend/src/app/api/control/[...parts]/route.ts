@@ -15,6 +15,8 @@ const allowed = [
   ),
   new RegExp("^workspaces/" + uuid + "/team/$", "i"),
   new RegExp("^workspaces/" + uuid + "/members/" + uuid + "/$", "i"),
+  new RegExp("^workspaces/" + uuid + "/owner/transfer/$", "i"),
+  new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
   new RegExp("^projects/" + uuid + "/billing/(checkout|verify)/$", "i"),
