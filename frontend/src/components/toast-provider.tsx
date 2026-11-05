@@ -27,7 +27,7 @@ export function ToastProvider() {
           {({ icon, message }) => (
             <div
               className={t.type === "error" ? "form-error" : ""}
-              role={t.type === "error" ? "alert" : "status"}
+              role={t.type === "error" ? "alert" : undefined}
               style={{
                 display: "flex",
                 alignItems: "center",
