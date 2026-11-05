@@ -83,7 +83,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "BILLING_PLANS_JSON:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
-                "WEBHOOK_EGRESS_PROXY:-",
+                "WEBHOOK_EGRESS_PROXY:-http://10.240.242.3:3128",
             },
         )
         # The redirect policy belongs to Django settings, not Compose.
