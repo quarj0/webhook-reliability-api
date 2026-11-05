@@ -76,8 +76,52 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             or refund.get("reference") == refund_reference
         )
     ]
+    if not matches:
+        # The webhook may arrive before Paystack's refunds list is consistent.
+        # Retry rather than permanently acknowledging an unrecorded refund.
+        raise ValueError("Paystack has not returned the matching refund yet.")
     if len(matches) != 1:
-        logger.warning("Paystack refund could not be uniquely matched for billing charge.")
+        # A failed attempt followed by a successful attempt can share the
+        # same amount and a null webhook reference. Persist each verified
+        # provider refund, require owner review, and never guess which grant
+        # should be revoked. Provider IDs provide stable idempotency.
+        if any(item.get("status") not in BillingRefund.Status.values for item in matches):
+            return "mismatch"
+        with transaction.atomic():
+            record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+            for item in matches:
+                refund, _ = BillingRefund.objects.select_for_update().get_or_create(
+                    provider_refund_id=str(item["id"]),
+                    defaults={
+                        "billing_record": record,
+                        "refund_reference": str(item.get("reference") or "")[:100],
+                        "amount_minor": amount_minor,
+                        "currency": charge.currency,
+                        "status": item["status"],
+                    },
+                )
+                if refund.billing_record_id != record.pk or (
+                    refund.amount_minor != amount_minor or refund.currency != charge.currency
+                ):
+                    logger.error("Refund id collided with another billing charge.")
+                    return "mismatch"
+                if refund.status != BillingRefund.Status.PROCESSED:
+                    refund.status = item["status"]
+                refund.requires_review = True
+                refund.reconciled = refund.reconciled or (
+                    item["status"] == BillingRefund.Status.PROCESSED
+                )
+                refund.save(
+                    update_fields=["status", "requires_review", "reconciled", "updated_at"]
+                )
+            if record.status == BillingRecord.Status.SUCCEEDED and any(
+                item["status"] == BillingRefund.Status.PROCESSED
+                and amount_minor == record.amount_minor
+                for item in matches
+            ):
+                record.status = BillingRecord.Status.REFUNDED
+                record.save(update_fields=["status"])
+        logger.warning("Multiple Paystack refunds matched; manual billing review required.")
         return "ambiguous"
     confirmed = matches[0]
     status = confirmed.get("status")
