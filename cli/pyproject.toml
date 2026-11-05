@@ -4,9 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hookstride-cli"
-version = "0.2.0"
-description = "Readable, project-scoped Hookstride Control API terminal client."
+version = "0.2.1"
+description = "Command-line client for Hookstride projects, webhook deliveries, and billing."
 readme = "README.md"
+
+[project.urls]
+Homepage = "https://hookstride.voteeasy.net"
+Documentation = "https://hookstride.voteeasy.net/docs"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 dependencies = [
