@@ -6932,6 +6932,8 @@ html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div 
     grid-template-columns: 1fr;
   }
 }
+
+
 .console-shell .activity-explorer .workspace-card {
   max-width: 100%;
   min-width: 0;
