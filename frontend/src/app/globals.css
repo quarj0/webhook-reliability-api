@@ -2078,6 +2078,75 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {
 
 
 /* Activity explorer: native responsive tables, restrained neutral controls, readable JSON. */
+/* Delivery details use simple text and dividers instead of nested tiles. */
+.console-shell .activity-explorer .activity-overview {
+  box-shadow: none;
+}
+.console-shell .activity-explorer .activity-facts {
+  gap: 0 24px;
+  margin: 12px 0 20px;
+}
+.console-shell .activity-explorer .activity-facts > div,
+html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 13px 0;
+}
+.console-shell .activity-explorer .activity-facts dt {
+  font-size: 11px;
+}
+.console-shell .activity-explorer .activity-facts dd {
+  margin-top: 5px;
+  font: 500 12px/1.5 inherit;
+  overflow-wrap: anywhere;
+}
+.console-shell .activity-table .activity-event-link {
+  display: block;
+  border-radius: 3px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.console-shell .activity-table .activity-event-link:hover strong {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.console-shell .activity-table .activity-event-link:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+.console-shell .activity-table td[data-label="Status"] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.console-shell .activity-explorer .activity-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max-content;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.console-shell .activity-table .activity-status {
+  padding: 5px 9px;
+}
+@media (max-width: 900px) {
+  .console-shell .activity-explorer .activity-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .console-shell .activity-explorer .activity-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 .console-shell .activity-explorer .workspace-card {
   max-width: 100%;
   min-width: 0;
@@ -2107,7 +2176,7 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {
   overflow-wrap: anywhere;
   font-size: 10px;
 }
-.console-shell .activity-table { min-width: 740px; }
+.console-shell .activity-table { min-width: 620px; }
 .console-shell .activity-table td { overflow-wrap: anywhere; }
 .console-shell .activity-table td:first-child { max-width: 250px; }
 .console-shell .activity-facts dd { overflow-wrap: anywhere; }
