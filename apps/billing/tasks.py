@@ -1,6 +1,7 @@
 """Periodic reconciliation for first-party prepaid billing periods."""
 
 from celery import shared_task
+from django.db import OperationalError
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -42,7 +43,7 @@ def expire_direct_billing_periods():
 @shared_task(
     bind=True,
     name="apps.billing.tasks.process_paystack_refund",
-    autoretry_for=(ValueError,),
+    autoretry_for=(ValueError, OperationalError),
     retry_backoff=True,
     retry_jitter=True,
     retry_kwargs={"max_retries": 8},
