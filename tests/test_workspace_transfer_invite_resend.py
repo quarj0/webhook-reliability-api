@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -26,6 +27,8 @@ from apps.security.passwordless import send_invitation, verified_user
 )
 class OwnershipAndInvitationsTests(TestCase):
     def setUp(self):
+        # TestCase resets the database, but the shared cache is persistent.
+        cache.clear()
         self.owner = verified_user(
             email="first-owner@example.com",
             workspace_name="Transfer Workspace",
