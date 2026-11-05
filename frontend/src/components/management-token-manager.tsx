@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 
 export type ManagementCredential = {
@@ -43,15 +45,14 @@ export function ManagementTokenManager({
   const [days, setDays] = useState("30");
   const [issued, setIssued] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
 
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setIssued("");
     try {
       const response = await fetch("/api/control/security/management-token", {
@@ -75,12 +76,12 @@ export function ManagementTokenManager({
         setTokens((current) => [body.credential!, ...current]);
       }
       setLabel("");
-      setNotice(body.credential
+      toast.success(body.credential
         ? "Token created. Store its secret now; it will not be shown again."
         : "Token issued by the older backend. Save it now; history and naming will become available after the backend upgrade."
       );
     } catch (err) {
-      setError((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -92,8 +93,8 @@ export function ManagementTokenManager({
       "Revoke " + token.name + "? Applications using this token will immediately lose access.",
     )) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       const response = await fetch(
         "/api/control/security/management-tokens/" + token.id + "/revoke",
@@ -109,9 +110,9 @@ export function ManagementTokenManager({
       setTokens((current) => current.map((item) =>
         item.id === token.id ? body.credential! : item,
       ));
-      setNotice("Token revoked. Existing integrations using it must be updated.");
+      toast.success("Token revoked. Existing integrations using it must be updated.");
     } catch (err) {
-      setError((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -120,7 +121,7 @@ export function ManagementTokenManager({
   async function loadOlder() {
     if (busy || !page) return;
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch(
         "/api/control/security/management-tokens?page=" + page + "&page_size=50",
@@ -142,7 +143,7 @@ export function ManagementTokenManager({
       setMore(Boolean(body.has_more));
       setPage(body.next_page ?? null);
     } catch (err) {
-      setError((err as Error).message);
+      toast.error((err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -150,8 +151,8 @@ export function ManagementTokenManager({
 
   return (
     <div className="workspace-panels management-token-manager">
-      {error && <p className="inline-error" role="alert">{error}</p>}
-      {notice && <p className="workspace-note" role="status">{notice}</p>}
+      
+      
       {legacyMode && (
         <p className="workspace-note" role="status">
           Token history is temporarily unavailable while the development backend

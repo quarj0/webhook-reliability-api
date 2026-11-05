@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -26,8 +28,7 @@ export function BillingManager({
   projectLabel?: string;
 }) {
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [result, setResult] = useState("");
+
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
   useEffect(() => {
@@ -67,8 +68,8 @@ export function BillingManager({
     )
       return;
     setBusy(true);
-    setError("");
-    setResult("");
+    
+    
     try {
       const reply = await act("/checkout", { plan_code: plan });
       if (!reply.authorization_url)
@@ -86,15 +87,15 @@ export function BillingManager({
       sessionStorage.setItem(checkoutReturnKey, "1");
       window.location.assign(url.toString());
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
       setBusy(false);
     }
   }
   async function verify(ref: string) {
     if (busy) return;
     setBusy(true);
-    setError("");
-    setResult("");
+    
+    
     try {
       const reply = await act("/verify", { reference: ref });
       const messages: Record<string, string> = {
@@ -105,28 +106,21 @@ export function BillingManager({
         unpaid: "Paystack has not completed this transaction.",
         pending: "Verification is in progress. Please retry shortly.",
       };
-      setResult(
-        messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown"),
-      );
+      const message = messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown");
+      if (["succeeded", "already"].includes(reply.status || "")) toast.success(message);
+      else if (["failed", "abandoned"].includes(reply.status || "")) toast.error(message);
+      else toast(message);
       router.refresh();
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
   }
   return (
     <div className="workspace-panels">
-      {error && (
-        <p className="inline-error" role="alert">
-          {error}
-        </p>
-      )}
-      {result && (
-        <p role="status" className="workspace-note">
-          {result}
-        </p>
-      )}
+      
+      
       {reference && (
         <section className="workspace-card" aria-labelledby="return-heading">
           <div className="workspace-card-head">
@@ -326,7 +320,6 @@ export function BillingManager({
                   <th>Plan</th>
                   <th>Amount</th>
                   <th>Status</th>
-                  <th>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -352,20 +345,6 @@ export function BillingManager({
                       >
                         {title(item.status)}
                       </span>
-                    </td>
-                    <td data-label="Action">
-                      {["pending", "abandoned", "failed"].includes(item.status) ? (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          className="workspace-button workspace-button-alt"
-                          onClick={() => void verify(item.reference)}
-                        >
-                          {item.status === "pending" ? "Verify" : "Recheck"}
-                        </button>
-                      ) : (
-                        "—"
-                      )}
                     </td>
                   </tr>
                 ))}

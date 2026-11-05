@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 
@@ -33,8 +35,7 @@ export function DestinationManager({
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
   const [busy, setBusy] = useState(false);
   const base = "/api/projects/" + projectId + "/destinations";
 
@@ -42,8 +43,8 @@ export function DestinationManager({
     event.preventDefault();
     setBusy(true);
     setSecret("");
-    setError("");
-    setNotice("");
+    
+    
     try {
       const response = await fetch(base, {
         method: "POST",
@@ -52,7 +53,7 @@ export function DestinationManager({
       });
       const data = (await response.json()) as SecretResponse;
       if (!response.ok || !data.destination) {
-        setError(errorMessage(data, "Could not create destination."));
+        toast.error(errorMessage(data, "Could not create destination."));
         return;
       }
       setItems((previous) => [data.destination!, ...previous]);
@@ -60,7 +61,7 @@ export function DestinationManager({
       setName("");
       setUrl("");
     } catch {
-      setError("Could not connect to the destination service.");
+      toast.error("Could not connect to the destination service.");
     } finally {
       setBusy(false);
     }
@@ -68,8 +69,8 @@ export function DestinationManager({
 
   async function toggle(item: Destination) {
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id, {
@@ -79,17 +80,17 @@ export function DestinationManager({
       });
       const data = (await response.json()) as Destination & Feedback;
       if (!response.ok || !data.id) {
-        setError(errorMessage(data, "Could not update destination."));
+        toast.error(errorMessage(data, "Could not update destination."));
         return;
       }
       setItems((items) =>
         items.map((current) => (current.id === item.id ? data : current)),
       );
-      setNotice(
+      toast.success(
         item.is_active ? "Destination paused." : "Destination activated.",
       );
     } catch {
-      setError("Could not connect to the destination service.");
+      toast.error("Could not connect to the destination service.");
     } finally {
       setBusy(false);
     }
@@ -103,8 +104,8 @@ export function DestinationManager({
     )
       return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id + "/rotate-secret", {
@@ -112,13 +113,13 @@ export function DestinationManager({
       });
       const data = (await response.json()) as SecretResponse;
       if (!response.ok || !data.signing_secret) {
-        setError(errorMessage(data, "Could not rotate secret."));
+        toast.error(errorMessage(data, "Could not rotate secret."));
         return;
       }
       setSecret(data.signing_secret);
-      setNotice("Secret rotated. Update your receiver's verification secret.");
+      toast.success("Secret rotated. Update your receiver's verification secret.");
     } catch {
-      setError("Could not connect to the destination service.");
+      toast.error("Could not connect to the destination service.");
     } finally {
       setBusy(false);
     }
@@ -126,16 +127,8 @@ export function DestinationManager({
 
   return (
     <div className="workspace-panels">
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="toast">
-          {notice}
-        </p>
-      )}
+      
+      
       {secret && (
         <section
           className="workspace-card"

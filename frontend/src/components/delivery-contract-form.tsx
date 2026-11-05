@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 
 type Contract = {
@@ -26,12 +28,11 @@ export function DeliveryContractForm({
   const [credential, setCredential] = useState("");
   const [configured, setConfigured] = useState(initial.credential_configured);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setError("");
-    setNotice("");
+    
+    
     setBusy(true);
     let field_map: unknown = {};
     try {
@@ -44,7 +45,7 @@ export function DeliveryContractForm({
         throw new Error("Field mapping must be a JSON object.");
       }
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
       setBusy(false);
       return;
     }
@@ -74,9 +75,9 @@ export function DeliveryContractForm({
         throw new Error(payload.detail || "Invalid delivery configuration.");
       setConfigured(Boolean(payload.credential_configured));
       setCredential("");
-      setNotice("Destination delivery contract saved.");
+      toast.success("Destination delivery contract saved.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -98,16 +99,8 @@ export function DeliveryContractForm({
         </div>
         <span className="workspace-badge">Signed delivery</span>
       </div>
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="toast">
-          {notice}
-        </p>
-      )}
+      
+      
       <form onSubmit={save}>
         <div className="workspace-form-grid">
           <label className="workspace-field">
