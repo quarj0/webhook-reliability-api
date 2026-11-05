@@ -189,11 +189,13 @@ class RefundReconciliationTests(TestCase):
         self, paystack, plan_catalog
     ):
         paystack.side_effect = self.provider
-        from apps.billing.views import _plan_catalog
-
-        catalog = _plan_catalog()
-        catalog["flex"]["credits_per_purchase"] = 20000
-        plan_catalog.return_value = catalog
+        plan_catalog.return_value = {
+            "flex": {
+                "credits_per_purchase": 20000,
+                "amount_minor": 3000,
+                "currency": "GHS",
+            },
+        }
         self.subscription.metadata = {"flex_credits": 30000}
         self.subscription.save(update_fields=["metadata"])
         self.assertEqual(self.reconcile(), "processed")
