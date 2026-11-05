@@ -88,7 +88,10 @@ class OptionalEnvironmentTests(unittest.TestCase):
     def test_production_compose_does_not_force_disable_incoming_webhooks(self):
         compose = (Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml").read_text()
         self.assertIn('WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose)
-        self.assertIn('WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"', compose)
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"',
+            compose,
+        )
         self.assertIn('WEBHOOK_EGRESS_PROXY: "${WEBHOOK_EGRESS_PROXY:-}"', compose)
         self.assertIn("dockerfile: deploy/egress/Dockerfile.production", compose)
         self.assertIn("internal: true", compose)
