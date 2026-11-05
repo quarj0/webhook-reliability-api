@@ -83,13 +83,13 @@ class DatabaseUrlTests(SimpleTestCase):
                 "BILLING_PLANS_JSON:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
-                "WEBHOOK_EGRESS_PROXY:-",
             },
         )
         # The redirect policy belongs to Django settings, not Compose.
         self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn('WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose)
+        self.assertIn('WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"', compose)
 
     def test_production_settings_use_only_three_coolify_variables(self):
         env = os.environ.copy()
