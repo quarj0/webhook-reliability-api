@@ -196,6 +196,56 @@ class RefundReconciliationTests(TestCase):
         self.assertTrue(BillingRefund.objects.get().requires_review)
 
     @patch("apps.billing.views._paystack")
+    def test_refund_before_charge_confirmation_never_deducts_old_credits(self, paystack):
+        paystack.side_effect = self.provider
+        self.record.status = "pending"
+        self.record.save(update_fields=["status"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.assertEqual(self.reconcile(), "already")
+        self.subscription.refresh_from_db()
+        self.record.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(self.record.status, "refunded")
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.reconciled)
+        self.assertFalse(refund.entitlement_adjusted)
+
+    @patch("apps.billing.views._paystack")
+    def test_team_renewal_refund_preserves_earlier_prepaid_period(self, paystack):
+        paystack.side_effect = self.provider
+        self.subscription.plan_code = "team"
+        self.subscription.current_period_end = timezone.now() + timedelta(days=45)
+        self.subscription.metadata = {}
+        self.subscription.save(update_fields=["plan_code", "current_period_end", "metadata"])
+        self.project.monthly_event_quota = 100000
+        self.project.save(update_fields=["monthly_event_quota"])
+        self.record.plan_code = "team"
+        self.record.amount_minor = 9900
+        self.record.save(update_fields=["plan_code", "amount_minor"])
+        self.refund_amount = 9900
+        BillingRecord.objects.create(
+            subscription=self.subscription, provider="direct",
+            external_id="whr_prior_team_period", plan_code="team",
+            amount_minor=9900, currency="GHS", status="succeeded",
+            occurred_at=timezone.now() - timedelta(days=15),
+        )
+
+        def team_provider(path, **kwargs):
+            response = self.provider(path, **kwargs)
+            if path.startswith("/transaction/verify/"):
+                response["amount"] = 9900
+            return response
+
+        paystack.side_effect = team_provider
+        self.assertEqual(self.reconcile(amount=9900), "processed")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.plan_code, "team")
+        self.assertIsNotNone(self.subscription.current_period_end)
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.requires_review)
+        self.assertFalse(refund.entitlement_adjusted)
+
+    @patch("apps.billing.views._paystack")
     def test_unknown_transaction_never_queries_provider_or_another_project(self, paystack):
         result = reconcile_paystack_refund(
             reference="whr_other_project", refund_reference="", amount_minor=3000,
