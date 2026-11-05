@@ -1,5 +1,25 @@
 import { expect, test } from "@playwright/test";
 
+test("security headers and cross-origin request protection", async ({ request }) => {
+  const home = await request.get("/");
+  expect(home.status()).toBe(200);
+  const csp = home.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  expect(csp).toContain("script-src-attr 'none'");
+  expect(home.headers()["x-frame-options"]).toBe("DENY");
+  expect(home.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(home.headers()["referrer-policy"]).toBe("no-referrer");
+  const login = await request.get("/login");
+  expect(login.headers()["cache-control"]).toContain("no-store");
+  const crossSite = await request.post("/api/auth/logout", {
+    headers: { Origin: "https://malicious.example", "Sec-Fetch-Site": "cross-site" },
+  });
+  expect(crossSite.status()).toBe(403);
+  expect(crossSite.headers()["cache-control"]).toContain("no-store");
+});
+
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();

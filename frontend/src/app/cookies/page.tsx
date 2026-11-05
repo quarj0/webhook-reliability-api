@@ -26,9 +26,10 @@ export default function CookiesPage() {
           <strong>hookstride_web_session</strong> is an HTTP-only, SameSite=Lax
           session cookie used to maintain a signed-in account. Its value is
           protected using authenticated encryption before storage in the
-          browser. Its lifetime is limited by the current session-token expiry,
-          with a maximum of approximately 12 hours. It is marked Secure on
-          production HTTPS connections.
+          browser. The expiration is also enforced inside the encrypted value,
+          separately from the browser's cookie expiry. The session and the
+          underlying dashboard token expire after at most 12 hours. It is
+          marked Secure on production HTTPS connections.
         </p>
       </LegalSection>
       <LegalSection title="2. MFA verification cookie">
