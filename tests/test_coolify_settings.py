@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
@@ -83,6 +84,19 @@ class OptionalEnvironmentTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DJANGO_DEBUG must be a boolean value", result.stderr)
+
+    def test_production_compose_does_not_force_disable_incoming_webhooks(self):
+        compose = (Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml").read_text()
+        self.assertIn('WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose)
+        self.assertIn('WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"', compose)
+        self.assertIn('WEBHOOK_EGRESS_PROXY: "${WEBHOOK_EGRESS_PROXY:-}"', compose)
+        self.assertIn("dockerfile: deploy/egress/Dockerfile.production", compose)
+        self.assertIn("internal: true", compose)
+        self.assertIn("ipv4_address: 10.240.242.2", compose)
+        # Production still uses the configured external DB and existing Redis volume.
+        self.assertIn("DATABASE_URL: ${DATABASE_URL:?}", compose)
+        self.assertIn("redis_data:", compose)
+        self.assertNotIn("\n  postgres:\n", compose)
 
     @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
     def test_blank_throttle_uses_default(self):
