@@ -344,6 +344,39 @@ class BillingRecord(models.Model):
         ]
 
 
+class BillingRefund(models.Model):
+    """Paystack-confirmed refund state, isolated through its original project charge."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        PROCESSING = "processing", "Processing"
+        NEEDS_ATTENTION = "needs-attention", "Needs attention"
+        FAILED = "failed", "Failed"
+        PROCESSED = "processed", "Processed"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    billing_record = models.ForeignKey(
+        BillingRecord, on_delete=models.PROTECT, related_name="refunds"
+    )
+    provider_refund_id = models.CharField(max_length=64, unique=True)
+    refund_reference = models.CharField(max_length=100, blank=True)
+    amount_minor = models.PositiveBigIntegerField()
+    currency = models.CharField(max_length=3)
+    status = models.CharField(max_length=20, choices=Status.choices)
+    entitlement_adjusted = models.BooleanField(default=False)
+    requires_review = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(
+                fields=["billing_record", "-updated_at"], name="ctl_refund_charge_recent"
+            ),
+        ]
+
+
 class WorkspaceAuditEvent(models.Model):
     """Security-sensitive workspace actions, without credentials or tokens."""
 
