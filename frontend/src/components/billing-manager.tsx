@@ -197,67 +197,56 @@ export function BillingManager({
             </p>
           </div>
         </div>
-        <div className="workspace-plan-grid">
-          <article className="workspace-plan">
-            <span className="kicker">DEVELOPER</span>
-            <h3>Free</h3>
-            <strong>GHS 0</strong>
-            <p>1,000 accepted events per calendar month.</p>
-            <p>
-              Includes signed delivery, retries and delivery history. No card
-              required.
-            </p>
-            {planCode === "free" ? (
-              <span className="workspace-badge">Your plan</span>
-            ) : (
-              <p className="workspace-muted">
-                Returns after a prepaid period ends, where applicable.
-              </p>
-            )}
+        <div className="workspace-plan-grid billing-plan-options" aria-label="Available plans">
+          <article className="workspace-plan billing-plan-row">
+            <div className="billing-plan-copy">
+              <span className="kicker">STARTER</span>
+              <h3>Free</h3>
+              <p>1,000 accepted events each calendar month. No card required.</p>
+            </div>
+            <div className="billing-plan-controls">
+              <strong>GHS 0</strong>
+              {planCode === "free" ? (
+                <span className="workspace-badge">Your plan</span>
+              ) : (
+                <span className="workspace-muted">Included when eligible</span>
+              )}
+            </div>
           </article>
           {Object.entries(initial.plans).map(([code, plan]) => (
-            <article className="workspace-plan" key={code}>
-              <span className="kicker">
-                {code === "team" ? "FOR GROWING TEAMS" : "USAGE-BASED"}
-              </span>
-              <h3>{title(code)}</h3>
-              <strong>
-                {plan.currency}{" "}
-                {plan.amount_major.toLocaleString("en-GB", {
-                  minimumFractionDigits: 2,
-                  maximumFractionDigits: 2,
-                })}
-              </strong>
-              <p>
-                {plan.billing_kind === "credits"
-                  ? "Per " +
-                    plan.credits_per_purchase.toLocaleString() +
-                    " prepaid event credits. No monthly commitment."
-                  : "Per 30-day prepaid access period · " +
-                    plan.monthly_event_quota?.toLocaleString() +
-                    " events/calendar month."}
-              </p>
-              <p>{plan.description}</p>
-              {planCode === "flex" && code !== "flex" && credits > 0 ? (
-                <p className="workspace-muted">
-                  Use remaining Flex credits before switching.
+            <article className="workspace-plan billing-plan-row" key={code}>
+              <div className="billing-plan-copy">
+                <span className="kicker">{code === "team" ? "PREPAID" : "USAGE-BASED"}</span>
+                <h3>{title(code)}</h3>
+                <p>
+                  {plan.billing_kind === "credits"
+                    ? plan.credits_per_purchase.toLocaleString() + " prepaid event credits per bundle."
+                    : plan.monthly_event_quota?.toLocaleString() +
+                      " events per calendar month for a 30-day period."}
                 </p>
-              ) : (
-                <button
-                  type="button"
-                  className="workspace-button"
-                  disabled={busy}
-                  onClick={() => void checkout(code)}
-                >
-                  {busy
-                    ? "Working…"
-                    : plan.billing_kind === "credits"
-                      ? "Buy " +
-                        plan.credits_per_purchase.toLocaleString() +
-                        " credits →"
-                      : "Choose Team →"}
-                </button>
-              )}
+                {plan.description && <p className="workspace-muted">{plan.description}</p>}
+              </div>
+              <div className="billing-plan-controls">
+                <strong>
+                  {plan.currency}{" "}
+                  {plan.amount_major.toLocaleString("en-GB", {
+                    minimumFractionDigits: 2,
+                    maximumFractionDigits: 2,
+                  })}
+                </strong>
+                {planCode === "flex" && code !== "flex" && credits > 0 ? (
+                  <span className="workspace-muted">Use remaining Flex credits first</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="workspace-button"
+                    disabled={busy}
+                    onClick={() => void checkout(code)}
+                  >
+                    {busy ? "Working…" : plan.billing_kind === "credits" ? "Buy credits →" : "Choose Team →"}
+                  </button>
+                )}
+              </div>
             </article>
           ))}
         </div>
@@ -271,6 +260,52 @@ export function BillingManager({
           <Link href="/terms">Terms</Link>.
         </p>
       </section>
+      {(initial.refunds ?? []).length > 0 && (
+        <section className="workspace-card" aria-labelledby="refund-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="refund-heading">Refund history</h2>
+              <p>Provider-confirmed refunds for this project.</p>
+            </div>
+          </div>
+          <div className="workspace-scroll billing-history-scroll">
+            <table className="workspace-table billing-history-table billing-refund-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Payment</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Billing access</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(initial.refunds ?? []).map((refund) => (
+                  <tr key={refund.id}>
+                    <td data-label="Date">
+                      {new Date(refund.updated_at).toLocaleDateString("en-GB", {
+                        day: "numeric", month: "short", year: "numeric",
+                      })}
+                    </td>
+                    <td data-label="Payment"><code>{refund.payment_reference}</code></td>
+                    <td data-label="Amount">{money(refund.currency, refund.amount_minor)}</td>
+                    <td data-label="Status">
+                      <span className={"billing-status billing-status-" + refund.status}>
+                        {title(refund.status.replace("-", " "))}
+                      </span>
+                    </td>
+                    <td data-label="Billing access">
+                      {refund.requires_review ? "Under review"
+                        : refund.entitlement_adjusted ? "Adjusted"
+                        : refund.status === "processed" ? "No change" : "Pending"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="history-heading">
         <div className="workspace-card-head">
           <div>
