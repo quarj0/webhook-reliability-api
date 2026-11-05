@@ -47,7 +47,7 @@ def test_console_banner_matches_installed_package_version(shell, monkeypatch):
     shell.run()
     output = shell.test_output.getvalue()
     assert f"HOOKSTRIDE CONSOLE v{__version__}" in output
-    assert cli.VERSION == __version__
+    assert __version__ == cli.VERSION
     assert "CONSOLE v0.2\n" not in output
 
 
