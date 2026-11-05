@@ -8,6 +8,7 @@ const deploymentTargets = {
     compatibilityDate: "2026-10-23",
     workersDev: true,
     previewUrls: true,
+    domains: [],
   },
   production: {
     workerName: "webhook-reliability-api",
@@ -15,6 +16,7 @@ const deploymentTargets = {
     compatibilityDate: "2026-11-04",
     workersDev: false,
     previewUrls: false,
+    domains: ["hookstride.voteeasy.net"],
   },
 } as const;
 
@@ -38,6 +40,7 @@ export default defineConfig({
     compatibilityFlags: ["nodejs_compat"],
     workersDev: target.workersDev,
     previewUrls: target.previewUrls,
+    domains: [...target.domains],
     assets: {
       htmlHandling: "none",
       notFoundHandling: "none",
@@ -56,14 +59,22 @@ export default defineConfig({
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(
         process.env.HOOKSTRIDE_LEGAL_NAME || "Hookstride",
       ),
-      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS: process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS
-        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS) : undefined,
-      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL
-        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL) : undefined,
-      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER: process.env.HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER
-        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER) : undefined,
-      NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER: process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER
-        ? bindings.text(process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER) : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_POSTAL_ADDRESS: process.env
+        .HOOKSTRIDE_LEGAL_POSTAL_ADDRESS
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_POSTAL_ADDRESS)
+        : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NOTICE_EMAIL: process.env
+        .HOOKSTRIDE_LEGAL_NOTICE_EMAIL
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_NOTICE_EMAIL)
+        : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER: process.env
+        .HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER
+        ? bindings.text(process.env.HOOKSTRIDE_LEGAL_REGISTRATION_NUMBER)
+        : undefined,
+      NEXT_PUBLIC_HOOKSTRIDE_DPC_REGISTRATION_NUMBER: process.env
+        .HOOKSTRIDE_DPC_REGISTRATION_NUMBER
+        ? bindings.text(process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER)
+        : undefined,
     },
   }),
 });
