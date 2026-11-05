@@ -183,6 +183,63 @@ class RefundReconciliationTests(TestCase):
         self.assertTrue(refund.requires_review)
         self.assertFalse(refund.entitlement_adjusted)
 
+    @patch("apps.billing.views._plan_catalog")
+    @patch("apps.billing.views._paystack")
+    def test_flex_refund_uses_original_grant_after_catalog_changes(
+        self, paystack, plan_catalog
+    ):
+        paystack.side_effect = self.provider
+        from apps.billing.views import _plan_catalog
+
+        catalog = _plan_catalog()
+        catalog["flex"]["credits_per_purchase"] = 20000
+        plan_catalog.return_value = catalog
+        self.subscription.metadata = {"flex_credits": 30000}
+        self.subscription.save(update_fields=["metadata"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 20000)
+        self.assertEqual(self.subscription.plan_code, "flex")
+        self.assertTrue(BillingRefund.objects.get().entitlement_adjusted)
+
+    @patch("apps.billing.views._paystack")
+    def test_historical_purchase_without_grant_snapshot_requires_review(self, paystack):
+        paystack.side_effect = self.provider
+        self.record.credits_granted = None
+        self.record.save(update_fields=["credits_granted"])
+        self.assertEqual(self.reconcile(), "processed")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertTrue(BillingRefund.objects.get().requires_review)
+
+    @patch("apps.billing.views._paystack")
+    def test_multiple_provider_refunds_are_recorded_and_reviewed(self, paystack):
+        def provider_with_multiple_refunds(path, **kwargs):
+            if path == "/refund?transaction=12345":
+                return [
+                    {
+                        "id": 123, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "failed",
+                    },
+                    {
+                        "id": 456, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "processed",
+                    },
+                ]
+            return self.provider(path, **kwargs)
+
+        paystack.side_effect = provider_with_multiple_refunds
+        self.assertEqual(self.reconcile(), "ambiguous")
+        self.assertEqual(self.reconcile(), "ambiguous")
+        self.record.refresh_from_db()
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.record.status, "refunded")
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(BillingRefund.objects.count(), 2)
+        self.assertTrue(
+            all(refund.requires_review for refund in BillingRefund.objects.all())
+        )
+
     @patch("apps.billing.views._paystack")
     def test_partial_processed_refund_requires_review(self, paystack):
         paystack.side_effect = self.provider
