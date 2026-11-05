@@ -1,6 +1,7 @@
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
-# domain https://hookstride.voteeasy.net to 'api' (internal port 8000).
+# API domain https://api.hookstride.voteeasy.net to 'api' (internal port 8000).
+# The apex https://hookstride.voteeasy.net belongs to the Cloudflare frontend.
 # Do NOT use Raw deployment.
 #
 # All secrets are supplied via Coolify Environment Variables. No local
@@ -13,6 +14,7 @@ x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.voteeasy.net}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback

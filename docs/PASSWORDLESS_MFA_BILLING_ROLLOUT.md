@@ -22,9 +22,10 @@ first (the current environment reported 0 users, 0 accounts and 0 projects).
   via member-management POST. Team and billing links are in the dashboard.
 
 ## Coolify / HTTPS prerequisites
-`https://hookstride.voteeasy.net` must have a **trusted HTTPS** certificate
-and point to the Coolify **api** service (internal port 8000). Set
-`DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net`. Compose pins `DJANGO_DEBUG=0`,
+`https://api.hookstride.voteeasy.net` must have a **trusted HTTPS** certificate
+and point to the Coolify **api** service (internal port 8000). The apex
+`https://hookstride.voteeasy.net` belongs to the Cloudflare frontend. Set
+`DJANGO_ALLOWED_HOSTS=api.hookstride.voteeasy.net`. Compose pins `DJANGO_DEBUG=0`,
 enables HTTPS redirects and secure cookies, and trusts the Coolify proxy.
 Do not use HTTP for authentication, billing or webhook requests.
 
@@ -32,10 +33,12 @@ Add only real credentials through Coolify's environment UI; Compose forwards:
 - `RESEND_API_KEY`: backend-only API key from Resend.
 - `AUTH_EMAIL_FROM`: verified sender, e.g. `Hookstride <auth@yourdomain>`.
 - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: Google OAuth
-  web application credentials. Register exact authorized redirect URI:
-  `https://hookstride.voteeasy.net/app/google/callback/`. Do not use wildcard URIs.
+  web application credentials. The frontend performs the authorization-code
+  exchange and sends the ID token to Django for verification. Register the
+  exact frontend callback `https://hookstride.voteeasy.net/api/auth/google/callback`;
+  do not register the API hostname as this callback or use wildcard URIs.
 - `PAYSTACK_SECRET_KEY`: backend-only Paystack secret (test key in staging).
-  Configure `https://hookstride.voteeasy.net/billing/webhooks/paystack/` as Paystack
+  Configure `https://api.hookstride.voteeasy.net/billing/webhooks/paystack/` as Paystack
   webhook in its dashboard. Check the Paystack business/payment account
   supports the chosen currency and recurring needs.
 - `BILLING_PLANS_JSON`: server-controlled optional pricing catalog. Example:

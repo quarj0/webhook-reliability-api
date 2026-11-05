@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.billing import _plan_catalog
@@ -695,78 +695,3 @@ class PricingAndMeteringTests(TestCase):
         )
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(project)
-
-
-class PublicContactTests(SimpleTestCase):
-    def setUp(self):
-        cache.clear()
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_get_renders_real_form_and_docs_link(self):
-        response = self.client.get("/contact/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'name="message"')
-        self.assertContains(response, 'name="csrfmiddlewaretoken"')
-        self.assertContains(response, "Explore API docs")
-        self.assertNotContains(response, "Questions or privacy requests?")
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_public_contact_form_sends_to_configured_mailbox(self, mail):
-        response = self.client.post(
-            "/contact/",
-            {
-                "name": "Example",
-                "email": "example@company.com",
-                "topic": "integration",
-                "message": "Please help with a webhook delivery status.",
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Your message has been submitted")
-        mail.assert_called_once()
-        args = mail.call_args.args
-        self.assertEqual(args[0], "support@example.com")
-        self.assertIn("example@company.com", args[2])
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_is_throttled_without_leaking_message(self, mail):
-        data = {
-            "name": "Example",
-            "email": "example@company.com",
-            "topic": "security",
-            "message": "Security enquiry concerning webhook deliveries.",
-        }
-        self.client.post("/contact/", data)
-        result = self.client.post("/contact/", data)
-        self.assertContains(result, "wait a minute")
-        mail.assert_called_once()
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_honeypot_ignores_bot_submissions(self, mail):
-        response = self.client.post(
-            "/contact/",
-            {
-                "name": "Bot",
-                "email": "bot@example.com",
-                "topic": "other",
-                "message": "Some content for hidden form field submission.",
-                "website": "https://spam.example",
-            },
-        )
-        self.assertEqual(response.status_code, 200)
-        mail.assert_not_called()

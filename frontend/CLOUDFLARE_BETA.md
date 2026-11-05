@@ -55,7 +55,9 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth).
    - `HOOKSTRIDE_GOOGLE_REDIRECT_URI`: the beta Worker's exact `https://...` origin + `/api/auth/google/callback`.
    - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
-7. Register the beta callback URI with Google Cloud and configure Django trusted origins/hosts and redirect/security settings for that beta frontend.
+7. Register only the beta frontend callback URI in Google Cloud; configure the
+   same OAuth client ID in Django for ID-token audience verification. Do not
+   register a callback on the API hostname for the frontend flow.
 8. Confirm the Worker works at its generated `workers.dev` URL **before** optionally assigning a distinct beta hostname.
 9. Once configured, subsequent commits to **`frontend-dev`** deploy through Cloudflare's connected Git branch; production `main` is not updated.
 

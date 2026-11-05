@@ -27,7 +27,7 @@ from rich.text import Text
 VERSION = "0.2.0"
 ORIGINS = {
     "dev": "https://api-dev.hookstride.voteeasy.net",
-    "production": "https://hookstride.voteeasy.net",
+    "production": "https://api.hookstride.voteeasy.net",
 }
 app = typer.Typer(
     help="Hookstride · inspect your projects and webhook deliveries.",

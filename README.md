@@ -552,7 +552,7 @@ For a reverse-proxy deployment, configure production settings explicitly, for ex
 ```env
 DJANGO_DEBUG=0
 DJANGO_SECRET_KEY=<long-random-production-secret>
-DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net
+DJANGO_ALLOWED_HOSTS=api.hookstride.voteeasy.net
 DJANGO_TRUST_PROXY_SSL_HEADER=1
 DJANGO_SECURE_SSL_REDIRECT=1
 DJANGO_SESSION_COOKIE_SECURE=1
@@ -571,16 +571,18 @@ HTTPS redirect defaults are defined in `config/settings.py`: enabled in producti
 ### Coolify Docker Compose networking
 
 For deployment in Coolify, select `/docker-compose.coolify.yml` and choose
-**Docker Compose** for the build pack. Add your application's public domain
-under **Domains** for the `api` service, with **internal port 8000**.
+**Docker Compose** for the build pack. Add
+`https://api.hookstride.voteeasy.net` under **Domains** for the `api` service,
+with **internal port 8000**. The apex `https://hookstride.voteeasy.net` is
+reserved for the Cloudflare frontend Worker.
 Coolify's proxy handles external HTTPS traffic and forwards it to the API's
 container. The Compose file intentionally uses `expose: ["8000"]`
 rather than `ports:` to avoid conflicts with other services already using
 port 8000 on the host. Redis, Celery worker, and Beat have no public ports.
 
-For example, a domain with an internal-port hint looks like
-`https://hookstride.voteeasy.net:8000` in Coolify's domain configuration;
-visitors still browse `https://hookstride.voteeasy.net` without a port suffix.
+If Coolify requires an internal-port hint, use
+`https://api.hookstride.voteeasy.net:8000`; visitors browse
+`https://api.hookstride.voteeasy.net` without a port suffix.
 
 After changing the Compose file in Git, reload/refresh its source
 configuration in Coolify, save the domain association to the `api` service,

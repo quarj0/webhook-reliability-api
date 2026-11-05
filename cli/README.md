@@ -56,7 +56,7 @@ hookstride config show
 
 Replace the sample UUIDs with your own project/event IDs.
 
-The CLI starts on `https://api-dev.hookstride.voteeasy.net`. Use `--env production` (before the command) to target `https://hookstride.voteeasy.net`; configure each environment with its own corresponding Control token. You can also use `--api-url https://your-api-host` for a custom origin, or HTTP on loopback for local testing.
+The CLI starts on `https://api-dev.hookstride.voteeasy.net`. Use `--env production` (before the command) to target `https://api.hookstride.voteeasy.net`; configure each environment with its own corresponding Control token. The apex `https://hookstride.voteeasy.net` serves the frontend. You can also use `--api-url https://your-api-host` for a custom origin, or HTTP on loopback for local testing.
 
 **Project selection is environment-specific.** The only persisted data is a project UUID in `~/.config/hookstride/settings.json`, owner-readable; not your credentials. Override temporarily with `--project PROJECT_UUID`.
 

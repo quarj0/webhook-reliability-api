@@ -26,7 +26,7 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
 ## Release configuration and checks
 
 - Configure `PAYSTACK_SECRET_KEY` in the existing Coolify app, not Git.
-- Register `https://hookstride.voteeasy.net/billing/webhooks/paystack/`
+- Register `https://api.hookstride.voteeasy.net/billing/webhooks/paystack/`
   in Paystack; verify its events and amount/currency/ref checks in sandbox.
 - **Clear legacy `BILLING_PLANS_JSON`** in Coolify to use the new settings
   catalog. An existing non-empty override takes precedence for compatibility.
@@ -43,8 +43,8 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
   cross-border transfers and registration under Ghana Data Protection
   Act 843 before deploying public legal policies. The published copy is
   an operational baseline, not a legal-compliance certification.
-- Ensure Google OAuth, email, MFA, billing and privacy contacts use the
-  canonical `https://hookstride.voteeasy.net` domain.
+- Ensure the frontend uses `https://hookstride.voteeasy.net` and backend
+  callbacks/API use `https://api.hookstride.voteeasy.net`.
 - Do not merge or deploy without local `scripts/validate-local.sh`, manual
   Paystack sandbox tests and owner sign-off.
 
