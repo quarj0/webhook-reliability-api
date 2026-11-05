@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import time
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -187,7 +188,7 @@ class RefundReconciliationTests(TestCase):
             subscription=self.subscription, provider="direct",
             external_id="whr_newer_purchase", plan_code="flex", amount_minor=3000,
             currency="GHS", status="succeeded",
-            occurred_at=timezone.now() + timezone.timedelta(seconds=1),
+            occurred_at=timezone.now() + timedelta(seconds=1),
         )
         self.assertEqual(self.reconcile(), "processed")
         self.subscription.refresh_from_db()
