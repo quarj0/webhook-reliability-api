@@ -364,6 +364,7 @@ class BillingRefund(models.Model):
     currency = models.CharField(max_length=3)
     status = models.CharField(max_length=20, choices=Status.choices)
     entitlement_adjusted = models.BooleanField(default=False)
+    reconciled = models.BooleanField(default=False)
     requires_review = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
