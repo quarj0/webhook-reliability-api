@@ -37,3 +37,25 @@ def expire_direct_billing_periods():
                 project.save(update_fields=["monthly_event_quota"])
                 count += 1
     return count
+
+
+@shared_task(
+    bind=True,
+    name="apps.billing.tasks.process_paystack_refund",
+    autoretry_for=(ValueError,),
+    retry_backoff=True,
+    retry_jitter=True,
+    retry_kwargs={"max_retries": 8},
+)
+def process_paystack_refund(
+    self, reference, refund_reference, amount_minor, currency
+):
+    """Verify refunds asynchronously, without processing sensitive webhook bodies in workers."""
+    from apps.billing.refunds import reconcile_paystack_refund
+
+    return reconcile_paystack_refund(
+        reference=reference,
+        refund_reference=refund_reference,
+        amount_minor=amount_minor,
+        currency=currency,
+    )
