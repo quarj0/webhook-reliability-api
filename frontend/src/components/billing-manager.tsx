@@ -332,19 +332,19 @@ export function BillingManager({
               <tbody>
                 {initial.records.map((item) => (
                   <tr key={item.reference}>
-                    <td>
+                    <td data-label="Date">
                       {new Date(item.created_at).toLocaleDateString("en-GB", {
                         day: "numeric",
                         month: "short",
                         year: "numeric",
                       })}
                     </td>
-                    <td>
+                    <td data-label="Reference">
                       <code>{item.reference}</code>
                     </td>
-                    <td>{title(item.plan_code)}</td>
-                    <td>{money(item.currency, item.amount_minor)}</td>
-                    <td>
+                    <td data-label="Plan">{title(item.plan_code)}</td>
+                    <td data-label="Amount">{money(item.currency, item.amount_minor)}</td>
+                    <td data-label="Status">
                       <span
                         className={
                           "billing-status billing-status-" + item.status
@@ -353,7 +353,7 @@ export function BillingManager({
                         {title(item.status)}
                       </span>
                     </td>
-                    <td>
+                    <td data-label="Action">
                       {["pending", "abandoned", "failed"].includes(item.status) ? (
                         <button
                           type="button"
