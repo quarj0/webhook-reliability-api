@@ -26,6 +26,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
@@ -459,29 +460,62 @@ def paystack_verify_payment(request, project_id):
 @csrf_exempt
 @require_POST
 def paystack_webhook(request):
-    secret = settings.PAYSTACK_SECRET_KEY
-    signature = request.headers.get("x-paystack-signature", "")
-    if not secret or len(signature) != 128:
-        return HttpResponse(status=401)
-    expected = hmac.new(secret.encode(), request.body, hashlib.sha512).hexdigest()
-    if not hmac.compare_digest(signature.lower(), expected):
+    # Always authenticate the exact raw request body before JSON parsing.
+    if not verify_paystack_signature(
+        request.body,
+        request.headers,
+        webhook_secret=settings.PAYSTACK_WEBHOOK_SECRET,
+        legacy_secret=settings.PAYSTACK_SECRET_KEY,
+    ):
         return HttpResponse(status=401)
     try:
         body = json.loads(request.body)
         if not isinstance(body, dict):
             return HttpResponse(status=400)
-        if body.get("event") != "charge.success":
+        event_type = body.get("event")
+        if event_type == "charge.success":
+            reference = body["data"]["reference"]
+            if not isinstance(reference, str) or not reference.startswith("whr_"):
+                return JsonResponse({"ok": True})
+        elif event_type in (
+            "refund.pending", "refund.processing", "refund.needs-attention",
+            "refund.failed", "refund.processed",
+        ):
+            refund_data = body["data"]
+            reference = refund_data.get("transaction_reference")
+            amount = refund_data.get("amount")
+            currency = refund_data.get("currency")
+            refund_reference = refund_data.get("refund_reference") or ""
+            if not isinstance(refund_data, dict):
+                return HttpResponse(status=400)
+            if not isinstance(reference, str) or not reference.startswith("whr_"):
+                return JsonResponse({"ok": True})
+            if (
+                not isinstance(amount, (str, int))
+                or isinstance(amount, bool)
+                or not isinstance(currency, str)
+                or len(currency) != 3
+                or not isinstance(refund_reference, str)
+                or len(refund_reference) > 100
+            ):
+                return HttpResponse(status=400)
+            from apps.billing.tasks import process_paystack_refund
+
+            try:
+                process_paystack_refund.delay(reference, refund_reference, amount, currency)
+            except Exception:
+                # Never acknowledge accepted work if Redis cannot queue it.
+                logger.exception("Unable to queue Paystack refund reconciliation.")
+                return HttpResponse(status=503)
             return JsonResponse({"ok": True})
-        reference = body["data"]["reference"]
-        if not isinstance(reference, str) or not reference.startswith("whr_"):
+        else:
+            # Includes signed Paystack ping events and events not subscribed to billing.
             return JsonResponse({"ok": True})
-    except KeyError, TypeError, ValueError, json.JSONDecodeError:
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError):
         return HttpResponse(status=400)
     try:
         result = _reconcile_verified_payment(reference)
     except ValueError:
-        # A temporary failure verifying a signed Paystack event should be
-        # retried, not interpreted as a customer payment failure.
         return HttpResponse(status=503)
     if result in ("unknown", "already", "succeeded"):
         return JsonResponse({"ok": True})
