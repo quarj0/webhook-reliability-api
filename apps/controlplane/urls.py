@@ -40,9 +40,9 @@ from apps.security.support_api import SupportContactView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
+    WorkspaceResendInvitationView,
     WorkspaceRevokeInvitationView,
     WorkspaceTeamView,
-    WorkspaceResendInvitationView,
     WorkspaceTransferOwnerView,
 )
 
