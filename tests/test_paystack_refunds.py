@@ -318,6 +318,41 @@ class RefundReconciliationTests(TestCase):
         self.assertFalse(refund.entitlement_adjusted)
 
     @patch("apps.billing.views._paystack")
+    def test_ambiguous_processed_refund_prevents_late_payment_settlement(self, paystack):
+        from apps.billing.views import _reconcile_verified_payment
+
+        self.record.status = BillingRecord.Status.PENDING
+        self.record.save(update_fields=["status"])
+
+        def provider_with_multiple_refunds(path, **kwargs):
+            if path == "/refund?transaction=12345":
+                return [
+                    {
+                        "id": 11, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "failed",
+                    },
+                    {
+                        "id": 12, "transaction": 12345, "reference": None,
+                        "amount": 3000, "currency": "GHS", "status": "processed",
+                    },
+                ]
+            return self.provider(path, **kwargs)
+
+        paystack.side_effect = provider_with_multiple_refunds
+        self.assertEqual(self.reconcile(), "ambiguous")
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.status, BillingRecord.Status.REFUNDED)
+        self.assertEqual(
+            _reconcile_verified_payment(self.record.external_id), "conflict"
+        )
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(BillingRefund.objects.count(), 2)
+        self.assertTrue(
+            all(refund.requires_review for refund in BillingRefund.objects.all())
+        )
+
+    @patch("apps.billing.views._paystack")
     def test_unknown_transaction_never_queries_provider_or_another_project(self, paystack):
         result = reconcile_paystack_refund(
             reference="whr_other_project", refund_reference="", amount_minor=3000,
