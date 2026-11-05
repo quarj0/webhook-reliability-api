@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 
 type RotationResponse = { recovery_codes?: string[]; detail?: string };
@@ -8,8 +10,7 @@ export function RecoveryCodeRotation() {
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
 
   async function rotate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,8 +21,8 @@ export function RecoveryCodeRotation() {
     )
       return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       const response = await fetch(
         "/api/control/security/authenticator/recovery-codes/rotate",
@@ -34,16 +35,16 @@ export function RecoveryCodeRotation() {
       );
       const body = (await response.json()) as RotationResponse;
       if (!response.ok || !body.recovery_codes?.length) {
-        setError(body.detail || "Could not replace your recovery codes.");
+        toast.error(body.detail || "Could not replace your recovery codes.");
         return;
       }
       setCodes(body.recovery_codes);
       setCode("");
-      setNotice(
+      toast.success(
         "Previous recovery codes have been revoked. Save these new codes now.",
       );
     } catch {
-      setError("Could not connect to the security service.");
+      toast.error("Could not connect to the security service.");
     } finally {
       setBusy(false);
     }
@@ -66,9 +67,7 @@ export function RecoveryCodeRotation() {
     return (
       <section className="workspace-card" aria-label="New recovery codes">
         <h2>Save your new recovery codes</h2>
-        <p role="status" className="workspace-note">
-          {notice}
-        </p>
+        
         <p>
           These single-use codes are shown only once. Store them somewhere safe
           before closing this page.
@@ -92,7 +91,7 @@ export function RecoveryCodeRotation() {
             className="workspace-button workspace-button-alt"
             onClick={() => {
               setCodes([]);
-              setNotice("");
+              
             }}
           >
             I have saved these
@@ -132,11 +131,7 @@ export function RecoveryCodeRotation() {
           </button>
         </div>
       </form>
-      {error && (
-        <p className="inline-error mt-3" role="alert">
-          {error}
-        </p>
-      )}
+      
       <p className="workspace-muted mt-3">
         A fresh MFA code is required. Email verification alone cannot replace
         recovery codes.

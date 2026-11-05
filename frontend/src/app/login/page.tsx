@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, Suspense, useState } from "react";
+import toast from "react-hot-toast";
+
+import { FormEvent, Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
@@ -36,14 +38,17 @@ function LoginContent() {
   const [workspaceName, setWorkspaceName] = useState("");
   const [challenge, setChallenge] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState("");
+
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
+  }, [googleError]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch(
         step === "email" ? "/api/auth/start" : "/api/auth/verify",
@@ -63,12 +68,12 @@ function LoginContent() {
       const data = (await response.json()) as StartResponse & VerifyResponse;
       if (!response.ok) {
         setRequiresMfa(Boolean(data.requires_legacy_mfa));
-        setError(data.detail || "Request failed.");
+        toast.error(data.detail || "Request failed.");
         return;
       }
       if (step === "email") {
         if (!data.challenge) {
-          setError("The server did not create a verification challenge.");
+          toast.error("The server did not create a verification challenge.");
           return;
         }
         setChallenge(data.challenge);
@@ -83,7 +88,7 @@ function LoginContent() {
         router.refresh();
       }
     } catch {
-      setError("Could not connect to the authentication service.");
+      toast.error("Could not connect to the authentication service.");
     } finally {
       setBusy(false);
     }
@@ -184,11 +189,7 @@ function LoginContent() {
                 />
               </div>
             )}
-            {(error || googleError) && (
-              <div role="alert" className="form-error">
-                {error || googleError}
-              </div>
-            )}
+            
             {requiresMfa && (
               <a className="button button-outline" href={legacyUrl}>
                 Complete secure MFA <ArrowRight size={14} />
@@ -236,7 +237,7 @@ function LoginContent() {
               className="auth-switch auth-switch-button"
               onClick={() => {
                 setStep("email");
-                setError("");
+                
                 setRequiresMfa(false);
               }}
             >
