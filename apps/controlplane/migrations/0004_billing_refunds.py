@@ -29,6 +29,7 @@ class Migration(migrations.Migration):
                     ],
                 )),
                 ("entitlement_adjusted", models.BooleanField(default=False)),
+                ("reconciled", models.BooleanField(default=False)),
                 ("requires_review", models.BooleanField(default=False)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
                 ("updated_at", models.DateTimeField(auto_now=True)),
