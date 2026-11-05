@@ -385,8 +385,11 @@ def _reconcile_verified_payment(reference):
         project.monthly_event_quota = plan["monthly_event_quota"]
         project.save(update_fields=["monthly_event_quota"])
         record.status = BillingRecord.Status.SUCCEEDED
+        record.credits_granted = (
+            plan["credits_per_purchase"] if plan.get("billing_kind") == "credits" else None
+        )
         record.occurred_at = timezone.now()
-        record.save(update_fields=["status", "occurred_at"])
+        record.save(update_fields=["status", "credits_granted", "occurred_at"])
     return "succeeded"
 
 
