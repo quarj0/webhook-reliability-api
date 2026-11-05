@@ -28,8 +28,12 @@ x-app-env: &app-env
   GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
   BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
-  # Keep inbound disabled until its encryption key and egress controls exist.
-  WEBHOOK_INGRESS_ENABLED: "0"
+  # Explicit Coolify opt-in; leave disabled until the encryption key and proxy are ready.
+  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
+  WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # Keep direct outgoing delivery unchanged until an operator opts into the proxy.
+  # Production ingress fails closed without this value (see config/settings.py).
+  WEBHOOK_EGRESS_PROXY: "${WEBHOOK_EGRESS_PROXY:-}"
   RAPIDAPI_ENABLED: "0"
 
 x-app: &app
@@ -87,11 +91,19 @@ services:
   worker:
     <<: *app
     command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+    # Production uses an external DATABASE_URL, so retain its default network.
+    # The extra internal network connects the worker to a restricted Squid proxy.
+    networks:
+      default: {}
+      egress:
+        ipv4_address: 10.240.242.2
     depends_on:
       redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
 
   beat:
     <<: *app
@@ -101,6 +113,34 @@ services:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.production
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # No host port: only the worker's fixed internal IP is permitted.
+    networks:
+      default: {}
+      egress:
+        ipv4_address: 10.240.242.3
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+networks:
+  default:
+    driver: bridge
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.242.0/29
 
 volumes:
   redis_data:
