@@ -332,6 +332,9 @@ class BillingRecord(models.Model):
     plan_code = models.CharField(max_length=80, blank=True)
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
+    # Snapshot of the actual Flex credits granted at verified settlement.
+    # Historical charges without a snapshot must be reviewed before refunds.
+    credits_granted = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices)
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
