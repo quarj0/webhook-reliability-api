@@ -99,7 +99,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             BillingRecord.Status.ABANDONED,
         ):
             return "mismatch"
-        refund, created = BillingRefund.objects.select_for_update().get_or_create(
+        refund, _ = BillingRefund.objects.select_for_update().get_or_create(
             provider_refund_id=refund_id,
             defaults={
                 "billing_record": record,
@@ -123,7 +123,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
 
         if status != BillingRefund.Status.PROCESSED:
             return status
-        if refund.entitlement_adjusted:
+        if refund.entitlement_adjusted or refund.requires_review:
             return "already"
 
         full_refund = amount_minor == record.amount_minor and not (
