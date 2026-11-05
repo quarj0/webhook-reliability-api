@@ -3,7 +3,8 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import {
   cookieOptions,
   MFA_COOKIE,
-  sealToken,
+  sealPendingMfaProof,
+  sealSessionToken,
   SESSION_COOKIE,
   unsealToken,
 } from "@/lib/session";
@@ -117,12 +118,10 @@ export async function GET(request: NextRequest) {
       );
       result.cookies.set(
         MFA_COOKIE,
-        sealToken(
-          JSON.stringify({
-            challenge: verified.challenge,
-            enrollmentRequired: Boolean(verified.enrollment_required),
-          }),
-        ),
+        sealPendingMfaProof({
+          challenge: verified.challenge,
+          enrollmentRequired: Boolean(verified.enrollment_required),
+        }),
         cookieOptions(new Date(Date.now() + 600_000).toISOString()),
       );
       result.cookies.set("hookstride_google_oauth", "", {
@@ -142,7 +141,7 @@ export async function GET(request: NextRequest) {
     });
     result.cookies.set(
       SESSION_COOKIE,
-      sealToken(verified.token),
+      sealSessionToken(verified.token, verified.expires_at),
       cookieOptions(verified.expires_at),
     );
     result.cookies.set("hookstride_google_oauth", "", {

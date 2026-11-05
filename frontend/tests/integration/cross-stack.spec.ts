@@ -63,6 +63,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
+  const browserSession = (await page.context().cookies()).find(
+    (cookie) => cookie.name === "hookstride_web_session",
+  );
+  expect(browserSession).toBeDefined();
+  expect(browserSession?.httpOnly).toBe(true);
+  expect(browserSession?.sameSite).toBe("Lax");
+  expect(browserSession?.value).not.toContain("whrctl_");
+  expect(browserSession!.expires).toBeGreaterThan(Date.now() / 1000);
+  expect(browserSession!.expires).toBeLessThan(
+    Date.now() / 1000 + 12 * 60 * 60 + 60,
+  );
+
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
@@ -102,6 +114,17 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();
+
+  // Even an authenticated, existing cookie must fail when its ciphertext
+  // has been modified. The server must not accept the raw or tampered value.
+  const midpoint = Math.floor(browserSession!.value.length / 2);
+  const forgedValue =
+    browserSession!.value.slice(0, midpoint) +
+    (browserSession!.value[midpoint] === "A" ? "B" : "A") +
+    browserSession!.value.slice(midpoint + 1);
+  await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("cross-origin browser mutations remain forbidden", async ({ request }) => {
