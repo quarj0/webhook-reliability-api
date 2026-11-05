@@ -215,7 +215,7 @@ export function DestinationManager({
               Signature verification ↗
             </Link>
           </div>
-          <span className="workspace-badge">{items.length} destinations</span>
+          <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
         </div>
         {items.length ? (
           <div className="workspace-scroll destination-list-scroll">
