@@ -2100,7 +2100,10 @@ html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div 
 }
 .console-shell .activity-explorer .activity-facts dd {
   margin-top: 5px;
-  font: 500 12px/1.5 inherit;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 .console-shell .activity-table .activity-event-link {
