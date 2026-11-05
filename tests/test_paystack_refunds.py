@@ -113,6 +113,7 @@ class RefundReconciliationTests(TestCase):
             plan_code="flex",
             amount_minor=3000,
             currency="GHS",
+            credits_granted=10000,
             status="succeeded",
             occurred_at=timezone.now(),
         )
