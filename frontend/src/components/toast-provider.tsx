@@ -1,6 +1,6 @@
 "use client";
 
-import { Toaster } from "react-hot-toast";
+import { ToastBar, Toaster } from "react-hot-toast";
 
 export function ToastProvider() {
   return (
@@ -21,6 +21,31 @@ export function ToastProvider() {
         success: { duration: 3500 },
         error: { duration: 6000 },
       }}
-    />
+    >
+      {(t) => (
+        <ToastBar toast={t}>
+          {({ icon, message }) => (
+            <div
+              className={t.type === "error" ? "form-error" : ""}
+              role={t.type === "error" ? "alert" : "status"}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                margin: 0,
+                padding: 0,
+                background: "transparent",
+                border: 0,
+                color: "inherit",
+                fontSize: "inherit",
+              }}
+            >
+              {icon}
+              {message}
+            </div>
+          )}
+        </ToastBar>
+      )}
+    </Toaster>
   );
 }
