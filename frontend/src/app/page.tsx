@@ -1,4 +1,12 @@
+import type { Metadata } from "next";
 import { PublicShell } from "@/components/public-shell";
+
+export const metadata: Metadata = {
+  title: "Reliable Webhook Delivery for SaaS",
+  description:
+    "Send signed webhook events with automatic retries, event tracking, and delivery history using Hookstride's webhook API.",
+  alternates: { canonical: "/" },
+};
 
 export default function HomePage() {
   return (

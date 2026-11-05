@@ -3,7 +3,10 @@ import { DocsShell } from "@/components/docs-shell";
 import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 
-export const metadata: Metadata = { title: "Complete API reference" };
+export const metadata: Metadata = {
+  title: "Complete API reference",
+  alternates: { canonical: "/docs/reference" },
+};
 
 export default function ReferencePage() {
   return (

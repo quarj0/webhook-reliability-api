@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Cookie and Storage Policy",
   description:
     "Details of Hookstride's essential authentication cookies, MFA session cookie, appearance preference, and browser storage controls.",
+  alternates: { canonical: "/cookies" },
 };
 
 export default function CookiesPage() {

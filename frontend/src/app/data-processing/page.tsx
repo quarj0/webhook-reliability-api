@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Data Processing Addendum",
   description:
     "The data processing terms applicable when Hookstride receives and delivers customer-controlled personal data in event payloads.",
+  alternates: { canonical: "/data-processing" },
 };
 
 export default function DataProcessingPage() {

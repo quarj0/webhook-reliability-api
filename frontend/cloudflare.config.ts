@@ -4,6 +4,7 @@ const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "dev";
 const deploymentTargets = {
   dev: {
     workerName: "hookstride-dev",
+    publicOrigin: "https://hookstride-dev.quarjoba.workers.dev",
     backendOrigin: "https://api-dev.hookstride.voteeasy.net",
     compatibilityDate: "2026-10-23",
     workersDev: true,
@@ -12,6 +13,7 @@ const deploymentTargets = {
   },
   production: {
     workerName: "webhook-reliability-api",
+    publicOrigin: "https://hookstride.voteeasy.net",
     backendOrigin: "https://api.hookstride.voteeasy.net",
     compatibilityDate: "2026-11-04",
     workersDev: false,
@@ -48,6 +50,7 @@ export default defineConfig({
     },
     env: {
       ASSETS: bindings.assets(),
+      HOOKSTRIDE_PUBLIC_SITE_ORIGIN: bindings.text(target.publicOrigin),
       HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(target.backendOrigin),
       HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(target.backendOrigin),
       NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(target.backendOrigin),

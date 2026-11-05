@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import { PublicShell } from "@/components/public-shell";
-export const metadata: Metadata = { title: "How Hookstride works" };
+export const metadata: Metadata = {
+  title: "How Hookstride works",
+  description:
+    "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
+  alternates: { canonical: "/how-it-works" },
+};
 export default function HowPage() {
   return (
     <PublicShell>

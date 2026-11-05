@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Service Providers and Subprocessors",
   description:
     "Third-party infrastructure, authentication, messaging and payment services used by Hookstride and their purposes.",
+  alternates: { canonical: "/subprocessors" },
 };
 
 export default function SubprocessorsPage() {

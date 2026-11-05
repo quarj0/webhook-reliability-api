@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Acceptable Use Policy",
   description:
     "Rules for authorized webhook delivery, public endpoints, fair use, security testing and safe integration practices at Hookstride.",
+  alternates: { canonical: "/acceptable-use" },
 };
 
 export default function AcceptableUsePage() {

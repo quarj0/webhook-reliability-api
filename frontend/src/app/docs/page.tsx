@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Developer documentation",
   description:
     "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
+  alternates: { canonical: "/docs" },
 };
 
 const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\

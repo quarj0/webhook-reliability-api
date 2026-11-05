@@ -6,15 +6,34 @@ import { ToastProvider } from "@/components/toast-provider";
 // Keep both Next.js and Vinext/Cloudflare responsive on real mobile browsers.
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
-export const metadata: Metadata = {
-  title: { default: "Hookstride", template: "%s — Hookstride" },
-  description: "Dependable webhook delivery, retries, and observability.",
-  icons: {
-    icon: [{ url: "/mark.svg", type: "image/svg+xml", sizes: "any" }],
-    shortcut: "/mark.svg",
-    apple: "/mark.svg",
-  },
-};
+export function generateMetadata(): Metadata {
+  const isProductionSite =
+    (process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN ||
+      "https://hookstride.voteeasy.net") === "https://hookstride.voteeasy.net";
+
+  return {
+    title: { default: "Hookstride", template: "%s — Hookstride" },
+    metadataBase: new URL("https://hookstride.voteeasy.net"),
+    description:
+      "Reliable webhook delivery for SaaS teams: signed events, automatic retries, and delivery tracking.",
+    robots: isProductionSite
+      ? { index: true, follow: true }
+      : { index: false, follow: false },
+    openGraph: {
+      type: "website",
+      siteName: "Hookstride",
+      title: "Hookstride — Reliable Webhook Delivery",
+      description:
+        "Send signed webhook events with automatic retries and delivery tracking.",
+      url: "https://hookstride.voteeasy.net",
+    },
+    icons: {
+      icon: [{ url: "/mark.svg", type: "image/svg+xml", sizes: "any" }],
+      shortcut: "/mark.svg",
+      apple: "/mark.svg",
+    },
+  };
+}
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

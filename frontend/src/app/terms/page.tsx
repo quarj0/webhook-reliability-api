@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: "Terms of Service",
   description:
     "Terms for Hookstride accounts, signed webhook delivery, API use, service limits, billing, and customer responsibilities.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {

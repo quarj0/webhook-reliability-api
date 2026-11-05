@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Security and Vulnerability Reporting",
   description:
     "Security responsibilities, credential practices, incident contact and responsible vulnerability reporting guidance for Hookstride.",
+  alternates: { canonical: "/security-policy" },
 };
 
 export default function SecurityPolicyPage() {
