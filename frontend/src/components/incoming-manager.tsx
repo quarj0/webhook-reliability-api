@@ -99,16 +99,13 @@ export function IncomingManager({
     
     setNewCredential("");
     try {
-      if (routing === "rules" && !defaultDestinationId) {
-        throw new Error("Select a destination for verified incoming events.");
-      }
       const payload = {
         name: sourceName,
         provider,
         routing,
         signing_secret: secret,
         reference_path: referencePath,
-        ...(routing === "rules" ? { default_destination: defaultDestinationId } : {}),
+        ...(routing === "rules" && defaultDestinationId ? { default_destination: defaultDestinationId } : {}),
       };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
@@ -418,18 +415,20 @@ export function IncomingManager({
             </label>
             {routing === "rules" && (
               <label>
-                <span className="mb-2 block text-sm">Default destination</span>
+                <span className="mb-2 block text-sm">Default destination (optional)</span>
                 <select
                   className="field"
-                  required
                   value={defaultDestinationId}
                   onChange={e => setDefaultDestinationId(e.target.value)}
                 >
-                  <option value="">Select a destination</option>
+                  <option value="">No default — only events matching your rules</option>
                   {activeDestinations.map(destination => (
                     <option value={destination.id} key={destination.id}>{destination.name}</option>
                   ))}
                 </select>
+                <span className="workspace-muted text-sm">
+                  Leave empty to forward only matching events. Add your event rules below after creating the source.
+                </span>
                 {!activeDestinations.length && (
                   <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">
                     Add a destination first →
