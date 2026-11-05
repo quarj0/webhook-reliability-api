@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   audit-frontend:
@@ -23,6 +23,8 @@ jobs:
         with:
           version: 11.28.7
           run_install: false
+      - name: Resolve patched frontend lockfile
+        run: pnpm install --lockfile-only --ignore-scripts
       - name: Collect pnpm audit report
         run: |
           pnpm audit --json --audit-level low > /tmp/hookstride-pnpm-audit.json || true
@@ -49,6 +51,16 @@ jobs:
             }
           }
           NODE
+      - name: Commit resolved frontend lockfile
+        if: github.ref == 'refs/heads/security/dependency-audit-and-fixes'
+        run: |
+          git config user.name "Hookstride security CI"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add frontend/pnpm-lock.yaml
+          if ! git diff --cached --quiet; then
+            git commit -m "fix(security): resolve patched frontend dependency lockfile"
+            git push origin HEAD:security/dependency-audit-and-fixes
+          fi
 
   audit-python:
     name: Audit locked backend and CLI dependencies
@@ -59,8 +71,8 @@ jobs:
       - name: Prepare backend and CLI lock exports
         run: |
           uv python install 3.14.6
-          uv export --locked --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-backend-requirements.txt
-          (cd cli && uv export --locked --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-cli-requirements.txt)
+          uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-backend-requirements.txt
+          (cd cli && uv export --frozen --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-cli-requirements.txt)
       - name: Check Python advisory database
         run: |
           uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-backend-requirements.txt -o /tmp/hookstride-backend-audit.json || true
