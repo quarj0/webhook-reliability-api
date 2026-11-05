@@ -62,7 +62,7 @@ export default async function EventDetailPage({
           {canReplay && <ReplayButton projectId={projectId} eventId={eventId}/>}
         </div>
       </header>
-      <section className="workspace-card">
+      <section className="workspace-card activity-overview">
         <div className="workspace-card-head">
           <h2>Delivery overview</h2>
           <span className="workspace-muted">Sensitive fields and credentials are redacted.</span>
