@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 import type { ApiKey } from "@/lib/types";
 
@@ -16,14 +18,14 @@ export function KeyManager({
   const [name, setName] = useState("");
   const [days, setDays] = useState("90");
   const [secret, setSecret] = useState("");
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+
+
   const [busy, setBusy] = useState(false);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    
     setSecret("");
     try {
       const response = await fetch("/api/projects/" + projectId + "/keys", {
@@ -37,14 +39,14 @@ export function KeyManager({
         key?: string;
       };
       if (!response.ok || !data.api_key || !data.key) {
-        setError(data.detail || "Could not issue API key.");
+        toast.error(data.detail || "Could not issue API key.");
         return;
       }
       setKeys((old) => [data.api_key!, ...old]);
       setSecret(data.key);
       setName("");
     } catch {
-      setError("The API key service is unavailable.");
+      toast.error("The API key service is unavailable.");
     } finally {
       setBusy(false);
     }
@@ -57,14 +59,14 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch(
         "/api/projects/" + projectId + "/keys/" + keyId,
         { method: "DELETE" },
       );
       if (!response.ok) {
-        setError("Could not revoke API key.");
+        toast.error("Could not revoke API key.");
         return;
       }
       setKeys((old) =>
@@ -73,7 +75,7 @@ export function KeyManager({
         ),
       );
     } catch {
-      setError("Could not connect to the API key service.");
+      toast.error("Could not connect to the API key service.");
     } finally {
       setBusy(false);
     }
@@ -87,8 +89,8 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setSecret("");
     try {
       const response = await fetch(
@@ -105,7 +107,7 @@ export function KeyManager({
         key?: string;
       };
       if (!response.ok || !data.api_key || !data.key) {
-        setError(data.detail || "Could not rotate API key.");
+        toast.error(data.detail || "Could not rotate API key.");
         return;
       }
       setKeys((old) => [
@@ -115,11 +117,11 @@ export function KeyManager({
         ),
       ]);
       setSecret(data.key);
-      setNotice(
+      toast.success(
         "Replacement key issued. Update your application's environment.",
       );
     } catch {
-      setError("The API key service is unavailable.");
+      toast.error("The API key service is unavailable.");
     } finally {
       setBusy(false);
     }
@@ -133,8 +135,8 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     setSecret("");
     try {
       const response = await fetch(
@@ -142,13 +144,13 @@ export function KeyManager({
         { method: "POST" },
       );
       if (!response.ok) {
-        setError("Could not delete API key.");
+        toast.error("Could not delete API key.");
         return;
       }
       setKeys((old) => old.filter((item) => item.id !== keyId));
-      setNotice("API key permanently deleted. The action was audited.");
+      toast.success("API key permanently deleted. The action was audited.");
     } catch {
-      setError("The API key service is unavailable.");
+      toast.error("The API key service is unavailable.");
     } finally {
       setBusy(false);
     }
@@ -185,16 +187,8 @@ export function KeyManager({
           </div>
         </div>
       )}
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="toast">
-          {notice}
-        </p>
-      )}
+      
+      
       {canManage && (
         <form onSubmit={create} className="card-form">
           <label>

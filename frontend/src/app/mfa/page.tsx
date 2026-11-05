@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -33,7 +35,7 @@ export default function MFAPage() {
   const [qrImage, setQrImage] = useState("");
   const [code, setCode] = useState("");
   const [recovery, setRecovery] = useState<string[]>([]);
-  const [error, setError] = useState("");
+
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -55,7 +57,7 @@ export default function MFAPage() {
           const data = (await setup.json()) as Enrollment;
           if (!setup.ok || !data.uri || !data.secret) {
             if (!cancelled)
-              setError(data.detail || "Could not start MFA enrollment.");
+              toast.error(data.detail || "Could not start MFA enrollment.");
             return;
           }
           const image = await QRCode.toDataURL(data.uri, {
@@ -69,7 +71,7 @@ export default function MFAPage() {
           }
         }
       } catch {
-        if (!cancelled) setError("Could not connect to the security service.");
+        if (!cancelled) toast.error("Could not connect to the security service.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -83,7 +85,7 @@ export default function MFAPage() {
   async function finish(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch("/api/auth/mfa/complete", {
         method: "POST",
@@ -92,7 +94,7 @@ export default function MFAPage() {
       });
       const result = (await response.json()) as Complete;
       if (!response.ok || !result.success) {
-        setError(result.detail || "Invalid verification code.");
+        toast.error(result.detail || "Invalid verification code.");
         return;
       }
       if (result.recovery_codes?.length) {
@@ -106,7 +108,7 @@ export default function MFAPage() {
         router.refresh();
       }
     } catch {
-      setError("Security service unavailable.");
+      toast.error("Security service unavailable.");
     } finally {
       setBusy(false);
     }
@@ -166,11 +168,7 @@ export default function MFAPage() {
             <code className="mt-2 block break-all text-sm">{manualKey}</code>
           </div>
         )}
-        {error && (
-          <p className="error mt-5" role="alert">
-            {error}
-          </p>
-        )}
+        
         {!loading && !recovery.length && (!enrolling || Boolean(uri)) && (
           <form onSubmit={finish} className="mt-7 space-y-5">
             <label>

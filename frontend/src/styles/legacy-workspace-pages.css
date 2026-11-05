@@ -44,7 +44,10 @@
 .workspace-plan{display:flex;flex-direction:column;min-width:0;gap:6px}
 .workspace-plan>form{margin-top:auto}
 .workspace-plan>form .workspace-button{width:100%}
+.billing-history-table{min-width:600px}
 .billing-history-table td{overflow-wrap:anywhere}
+.billing-history-table td[data-label="Plan"],.billing-history-table td[data-label="Amount"]{white-space:nowrap}
+.billing-status{white-space:nowrap}
 .billing-history-table td code{font-size:11px;overflow-wrap:anywhere;word-break:break-word}
 .billing-history-table .workspace-button{padding:10px 12px;white-space:normal}
 .billing-status{display:inline-block;font-weight:700;font-size:11px;border-radius:20px;padding:5px 10px}

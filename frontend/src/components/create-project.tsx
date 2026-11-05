@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 
@@ -9,13 +11,13 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   const router = useRouter();
   const [name, setName] = useState("");
   const [account, setAccount] = useState(workspaces[0]?.account_id ?? "");
-  const [error, setError] = useState("");
+
   const [busy, setBusy] = useState(false);
   if (!workspaces.length) return null;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    setError("");
+    
     try {
       const response = await fetch("/api/control/projects", {
         method: "POST",
@@ -28,7 +30,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         name?: string[];
       };
       if (!response.ok || !data.id) {
-        setError(
+        toast.error(
           data.detail || data.name?.join(", ") || "Could not create project.",
         );
         return;
@@ -36,7 +38,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
       router.push("/dashboard/projects/" + data.id);
       router.refresh();
     } catch {
-      setError("Project service unavailable.");
+      toast.error("Project service unavailable.");
     } finally {
       setBusy(false);
     }
@@ -56,11 +58,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         </div>
         <span className="workspace-badge">Project isolation</span>
       </div>
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
+      
       <form onSubmit={submit}>
         <div className="workspace-form-grid">
           <label className="workspace-field">

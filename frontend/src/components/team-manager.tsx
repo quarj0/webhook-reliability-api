@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import { FormEvent, useState } from "react";
 import type {
   TeamInvitation,
@@ -25,8 +27,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string>>(
     {},
   );
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+
   const [busy, setBusy] = useState(false);
   const root = "/api/control/workspaces/" + initial.account.id;
   const choices = roles.filter(
@@ -51,15 +52,15 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     event.preventDefault();
     if (!email.trim() || busy) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       await act(root + "/team", { email: email.trim(), role });
       // The server, not the browser, determines the invitation expiry date.
       // Refresh the page to show the actual pending invitation from Django.
       window.location.reload();
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
       setBusy(false);
     }
   }
@@ -73,8 +74,8 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     const nextRole = selectedRoles[member.id] || member.role;
     if (action === "role" && nextRole === member.role) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       await act(root + "/members/" + member.id, {
         action,
@@ -87,9 +88,9 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
               item.id === member.id ? { ...item, role: nextRole } : item,
             ),
       );
-      setNotice(action === "remove" ? "Member removed." : "Role updated.");
+      toast.success(action === "remove" ? "Member removed." : "Role updated.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -97,14 +98,14 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
   async function revoke(inviteId: string) {
     if (busy || !window.confirm("Revoke this invitation?")) return;
     setBusy(true);
-    setError("");
-    setNotice("");
+    
+    
     try {
       await act(root + "/invitations/" + inviteId + "/revoke", {});
       setInvitations((old) => old.filter((item) => item.id !== inviteId));
-      setNotice("Invitation revoked.");
+      toast.success("Invitation revoked.");
     } catch (e) {
-      setError((e as Error).message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -112,16 +113,8 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
 
   return (
     <div className="workspace-panels">
-      {error && (
-        <p role="alert" className="inline-error">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="toast">
-          {notice}
-        </p>
-      )}
+      
+      
       <section className="workspace-card" aria-labelledby="invite-heading">
         <div className="workspace-card-head">
           <div>

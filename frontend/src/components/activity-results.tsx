@@ -1,5 +1,7 @@
 "use client";
 
+import toast from "react-hot-toast";
+
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -27,7 +29,7 @@ export function ActivityResults({
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [page, setPage] = useState(initialPage);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
 
@@ -36,7 +38,7 @@ export function ActivityResults({
     const controller = new AbortController();
     inflight.current = controller;
     setBusy(true);
-    setError("");
+    
     const query = queryString(nextFilters, nextPage);
     try {
       const response = await fetch(
@@ -62,7 +64,7 @@ export function ActivityResults({
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
-        setError(reason instanceof Error ? reason.message : "Could not refresh activity.");
+        toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
       }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
@@ -174,7 +176,7 @@ export function ActivityResults({
           </button>
         ))}
       </nav>
-      {error && <p role="alert" className="error">{error}</p>}
+      
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
       {events.results.length ? (
         <div className="workspace-scroll">
