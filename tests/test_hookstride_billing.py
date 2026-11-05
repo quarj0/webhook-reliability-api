@@ -7,7 +7,6 @@ import time
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -579,68 +578,55 @@ class PricingAndMeteringTests(TestCase):
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
-    def test_api_billing_overview_refreshes_abandoned_checkout(self, verify):
+    def test_billing_overview_is_read_only_without_provider_calls(self, verify):
         from rest_framework.test import APIRequestFactory, force_authenticate
 
         from apps.billing.control_api import BillingOverviewView
 
         project = self._setup_paid_checkout_user()
         record = self._create_direct_charge(project)
-        verify.return_value = {
-            "status": "abandoned",
-            "reference": record.external_id,
-            "amount": 3000,
-            "currency": "GHS",
-        }
-        request = APIRequestFactory().get(
-            f"/control/v1/projects/{project.pk}/billing/"
-        )
-        user = project.account.memberships.get(is_active=True).user
-        force_authenticate(request, user=user)
-        response = BillingOverviewView.as_view()(request, project_id=project.pk)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["records"][0]["status"], "abandoned")
-        self.assertEqual(verify.call_count, 1)
-        record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.ABANDONED)
-        project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.plan_code, "free")
-
-    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
-    @patch("apps.controlplane.billing._paystack")
-    def test_pending_overview_recheck_is_not_blocked_by_stale_lock(self, verify):
-        from rest_framework.test import APIRequestFactory, force_authenticate
-
-        from apps.billing.control_api import BillingOverviewView
-
-        project = self._setup_paid_checkout_user()
-        record = self._create_direct_charge(project)
-        verify.side_effect = [
-            {
-                "status": "pending",
-                "reference": record.external_id,
-                "amount": 3000,
-                "currency": "GHS",
-            },
-            {
-                "status": "abandoned",
-                "reference": record.external_id,
-                "amount": 3000,
-                "currency": "GHS",
-            },
-        ]
         user = project.account.memberships.get(is_active=True).user
         path = f"/control/v1/projects/{project.pk}/billing/"
-        cache_key = f"hookstride:billing:verify:{record.pk}"
-        cache.delete(cache_key)
-        for expected in ("pending", "abandoned"):
+
+        # Opening and revisiting history must never contact Paystack, even
+        # while the latest payment is still pending.
+        for _ in range(2):
             request = APIRequestFactory().get(path)
             force_authenticate(request, user=user)
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["records"][0]["status"], expected)
-            self.assertIsNone(cache.get(cache_key))
-        self.assertEqual(verify.call_count, 2)
+            self.assertEqual(response.data["records"][0]["status"], "pending")
+        verify.assert_not_called()
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_terminal_payment_verification_is_local_only(self, verify):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.billing.control_api import BillingVerifyView
+
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        user = project.account.memberships.get(is_active=True).user
+        path = f"/control/v1/projects/{project.pk}/billing/verify/"
+
+        for terminal_status in (
+            BillingRecord.Status.FAILED,
+            BillingRecord.Status.ABANDONED,
+            BillingRecord.Status.REFUNDED,
+        ):
+            record.status = terminal_status
+            record.save(update_fields=["status"])
+            request = APIRequestFactory().post(
+                path, {"reference": record.external_id}, format="json"
+            )
+            force_authenticate(request, user=user)
+            response = BillingVerifyView.as_view()(request, project_id=project.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["status"], terminal_status)
+        verify.assert_not_called()
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
