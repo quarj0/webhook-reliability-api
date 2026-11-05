@@ -505,7 +505,7 @@ def paystack_webhook(request):
                 process_paystack_refund.delay(reference, refund_reference, amount, currency)
             except Exception:
                 # Never acknowledge accepted work if Redis cannot queue it.
-                logger.exception("Unable to queue Paystack refund reconciliation.")
+                logger.error("Unable to queue Paystack refund reconciliation.")
                 return HttpResponse(status=503)
             return JsonResponse({"ok": True})
         else:
@@ -522,5 +522,12 @@ def paystack_webhook(request):
     if result == "unpaid":
         return HttpResponse(status=503)
     if result == "conflict":
+        # A late charge webhook must not retry forever after a verified refund.
+        if BillingRecord.objects.filter(
+            provider=BillingRecord.Provider.DIRECT,
+            external_id=reference,
+            status=BillingRecord.Status.REFUNDED,
+        ).exists():
+            return JsonResponse({"ok": True})
         return HttpResponse(status=409)
     return HttpResponse(status=400)
