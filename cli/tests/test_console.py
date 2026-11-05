@@ -33,6 +33,24 @@ def shell(monkeypatch, tmp_path):
     return console
 
 
+def test_console_banner_matches_installed_package_version(shell, monkeypatch):
+    from hookstride_cli import __version__
+
+    class FakePromptSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        def prompt(self, _prompt):
+            raise EOFError
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    shell.run()
+    output = shell.test_output.getvalue()
+    assert f"HOOKSTRIDE CONSOLE v{__version__}" in output
+    assert __version__ == cli.VERSION
+    assert "CONSOLE v0.2\n" not in output
+
+
 def test_help_is_plain_and_console_returns_to_prompt(shell):
     assert shell.execute_line("help")
     rendered = shell.test_output.getvalue()
