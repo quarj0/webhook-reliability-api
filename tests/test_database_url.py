@@ -80,6 +80,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
+                "PAYSTACK_WEBHOOK_SECRET:-",
                 "BILLING_PLANS_JSON:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
