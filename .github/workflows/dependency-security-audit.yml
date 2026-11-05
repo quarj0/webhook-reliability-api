@@ -1,0 +1,86 @@
+name: Dependency security audit
+on:
+  push:
+    branches: [security/dependency-audit-and-fixes]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit-frontend:
+    name: Audit locked frontend dependencies
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
+      - name: Collect pnpm audit report
+        run: |
+          pnpm audit --json --audit-level low > /tmp/hookstride-pnpm-audit.json || true
+          node - <<'NODE'
+          const fs = require('fs');
+          const raw = fs.readFileSync('/tmp/hookstride-pnpm-audit.json','utf8');
+          let data;
+          try { data=JSON.parse(raw); } catch(e) { console.log('AUDIT_PARSE_ERROR',raw.slice(0,6000)); process.exit(1); }
+          console.log('AUDIT_METADATA',JSON.stringify(data.metadata||{}));
+          const advisories = data.advisories || data.vulnerabilities || {};
+          console.log('AUDIT_ITEMS',Object.keys(advisories).length);
+          for (const [id, value] of Object.entries(advisories)) {
+            const findings = Array.isArray(value) ? value : [value];
+            for(const v of findings) {
+              const via = (v.via||[]).filter(x=>typeof x==='object');
+              console.log('VULN', JSON.stringify({
+                key:id, id:v.id||v.source||'', name:v.name||v.module_name||id,
+                severity:v.severity, title:v.title||via.map(x=>x.title).join('; '),
+                range:v.range||v.vulnerable_versions,
+                patched:v.patched_versions||v.fixAvailable,
+                via:via.map(x=>({name:x.name,title:x.title,range:x.range,url:x.url,source:x.source})),
+                cves:v.cves, url:v.url, advisory:v.advisory,
+              }));
+            }
+          }
+          NODE
+
+  audit-python:
+    name: Audit locked backend and CLI dependencies
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Prepare backend and CLI lock exports
+        run: |
+          uv python install 3.14.6
+          uv export --locked --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-backend-requirements.txt
+          (cd cli && uv export --locked --all-groups --format requirements-txt --no-emit-project --no-hashes -o /tmp/hookstride-cli-requirements.txt)
+      - name: Check Python advisory database
+        run: |
+          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-backend-requirements.txt -o /tmp/hookstride-backend-audit.json || true
+          uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-cli-requirements.txt -o /tmp/hookstride-cli-audit.json || true
+          python - <<'PY'
+          import json
+          for name in ("backend", "cli"):
+              path = f"/tmp/hookstride-{name}-audit.json"
+              try:
+                  with open(path) as fp:
+                      data = json.load(fp)
+              except (OSError, ValueError) as exc:
+                  print(f"AUDIT_ERROR {name}: {exc}")
+                  continue
+              dependencies = data.get("dependencies", [])
+              affected = [dep for dep in dependencies if dep.get("vulns")]
+              print(f"PYTHON_AUDIT {name} checked={len(dependencies)} vulnerable={len(affected)}")
+              for dep in affected:
+                  print("VULN", json.dumps({
+                      "ecosystem": name, "name": dep.get("name"), "version": dep.get("version"),
+                      "vulns": dep.get("vulns"),
+                  }))
+          PY
