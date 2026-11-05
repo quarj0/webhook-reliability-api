@@ -35,5 +35,5 @@ export async function djangoFetch(
 export async function readResponse(response: Response): Promise<unknown> {
   const type = response.headers.get("content-type") ?? "";
   if (type.includes("application/json")) return response.json();
-  return { detail: response.ok ? "" : "Backend request failed." };
+  return { detail: response.ok ? "" : "Request failed." };
 }
