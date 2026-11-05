@@ -1,9 +1,8 @@
 """Periodic reconciliation for first-party prepaid billing periods."""
 
 from celery import shared_task
-from django.db import OperationalError
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 
 from apps.controlplane.models import ProjectSubscription
