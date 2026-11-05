@@ -482,12 +482,12 @@ def paystack_webhook(request):
             "refund.failed", "refund.processed",
         ):
             refund_data = body["data"]
+            if not isinstance(refund_data, dict):
+                return HttpResponse(status=400)
             reference = refund_data.get("transaction_reference")
             amount = refund_data.get("amount")
             currency = refund_data.get("currency")
             refund_reference = refund_data.get("refund_reference") or ""
-            if not isinstance(refund_data, dict):
-                return HttpResponse(status=400)
             if not isinstance(reference, str) or not reference.startswith("whr_"):
                 return JsonResponse({"ok": True})
             if (
