@@ -114,11 +114,19 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
-            if record.status == BillingRecord.Status.SUCCEEDED and any(
+            if record.status in (
+                BillingRecord.Status.SUCCEEDED,
+                BillingRecord.Status.PENDING,
+                BillingRecord.Status.FAILED,
+                BillingRecord.Status.ABANDONED,
+            ) and any(
                 item["status"] == BillingRefund.Status.PROCESSED
                 and amount_minor == record.amount_minor
                 for item in matches
             ):
+                # A pending checkout can settle concurrently with this refund.
+                # Mark it refunded under the record lock so later success
+                # reconciliation cannot grant credits that were returned.
                 record.status = BillingRecord.Status.REFUNDED
                 record.save(update_fields=["status"])
         logger.warning("Multiple Paystack refunds matched; manual billing review required.")
