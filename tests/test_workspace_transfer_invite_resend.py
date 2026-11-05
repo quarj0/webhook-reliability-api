@@ -110,6 +110,19 @@ class OwnershipAndInvitationsTests(TestCase):
         self.member.refresh_from_db()
         self.assertEqual(self.member.role, AccountMembership.Role.DEVELOPER)
 
+    def test_fresh_factor_attempts_are_rate_limited_even_after_rollback(self):
+        self.enable_mfa(self.new_owner)
+        for _ in range(5):
+            self.assertEqual(self.transfer(code="invalid-code").status_code, 400)
+        blocked = self.transfer(code="invalid-code")
+        self.assertEqual(blocked.status_code, 429)
+        # An actual valid factor must also be refused until the lock expires.
+        self.assertEqual(self.transfer().status_code, 429)
+        self.assertEqual(
+            AccountMembership.objects.get(user=self.owner).role,
+            AccountMembership.Role.OWNER,
+        )
+
     def test_only_current_owner_can_transfer(self):
         self.enable_mfa(self.new_owner)
         other_token = self.issue_token(self.new_owner)
@@ -152,7 +165,10 @@ class OwnershipAndInvitationsTests(TestCase):
         self.assertNotEqual(new.token_digest, old.token_digest)
         self.assertIsNone(new.revoked_at)
         self.assertNotEqual(original_mail, mail.call_args.args[2])
-        self.assertEqual(self.post(path, {}).status_code, 429)
+        # Retry the new invitation ID, not only the now-revoked one.
+        # A stable workspace+recipient cooldown must reject the new ID too.
+        renewed_path = self.url + f"/invitations/{new.pk}/resend/"
+        self.assertEqual(self.post(renewed_path, {}).status_code, 429)
         self.assertTrue(
             WorkspaceAuditEvent.objects.filter(
                 account=self.account,
