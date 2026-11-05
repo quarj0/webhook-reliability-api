@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="BillingRefund",
             fields=[
-                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)),
+                ("id", models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False, serialize=False)),
                 ("provider_refund_id", models.CharField(max_length=64, unique=True)),
                 ("refund_reference", models.CharField(max_length=100, blank=True)),
                 ("amount_minor", models.PositiveBigIntegerField()),
