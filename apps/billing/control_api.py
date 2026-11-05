@@ -139,7 +139,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             or not urlsplit(frontend_origin).hostname
         ):
             return Response(
-                {"detail": "Checkout is not configured for the Next.js frontend."},
+                {"detail": "Checkout is not configured."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
