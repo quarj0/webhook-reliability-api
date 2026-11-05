@@ -2,22 +2,27 @@
 
 from urllib.parse import urlsplit
 
+from django.core.cache import cache
+
 from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, Throttled
 from rest_framework.response import Response
 
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
+    ControlToken,
+    UserMFA,
     WorkspaceAuditEvent,
     WorkspaceInvitation,
 )
-from apps.security.passwordless import accept_invitation, send_invitation
+from apps.security.mfa import check_code
+from apps.security.passwordless import accept_invitation, email_address, send_invitation
 
 
 class InviteSerializer(serializers.Serializer):
@@ -45,8 +50,22 @@ class MemberUpdateSerializer(serializers.Serializer):
     )
 
 
+class TransferOwnerSerializer(serializers.Serializer):
+    member_id = serializers.UUIDField()
+    confirm_email = serializers.EmailField(max_length=150)
+    code = serializers.CharField(min_length=6, max_length=32, trim_whitespace=True)
+
+
 class AcceptInvitationSerializer(serializers.Serializer):
     token = serializers.CharField(min_length=20, max_length=128)
+
+
+def _invitation_origin(request):
+    frontend = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "")
+    parsed = urlsplit(frontend)
+    if parsed.scheme == "https" and parsed.netloc and not parsed.username:
+        return frontend.rstrip("/")
+    return request.build_absolute_uri("/").rstrip("/")
 
 
 def _admin(user, account_id):
@@ -113,13 +132,7 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
             member.role != AccountMembership.Role.OWNER
         ):
             raise PermissionDenied("Only the owner may invite admins.")
-        frontend = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "")
-        parsed = urlsplit(frontend)
-        invitation_origin = (
-            frontend
-            if parsed.scheme == "https" and parsed.netloc
-            else request.build_absolute_uri("/").rstrip("/")
-        )
+        invitation_origin = _invitation_origin(request)
         invitation = send_invitation(
             account=member.account,
             email=data["email"],
@@ -217,3 +230,125 @@ class WorkspaceAcceptInvitationView(ControlPlaneAuthenticatedView):
             user=request.user,
         )
         return Response({"joined": True, "account_id": str(membership.account_id)})
+
+
+class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={201: dict})
+    def post(self, request, account_id, invite_id):
+        acting = _admin(request.user, account_id)
+        throttle_key = "workspace:invite-resend:" + str(invite_id)
+        if not cache.add(throttle_key, True, timeout=60):
+            raise Throttled(detail="Please wait before resending this invitation.")
+        try:
+            with transaction.atomic():
+                old = get_object_or_404(
+                    WorkspaceInvitation.objects.select_for_update(),
+                    pk=invite_id,
+                    account=acting.account,
+                    accepted_at__isnull=True,
+                    revoked_at__isnull=True,
+                    expires_at__gt=timezone.now(),
+                )
+                if (
+                    old.role == AccountMembership.Role.ADMIN
+                    and acting.role != AccountMembership.Role.OWNER
+                ):
+                    raise PermissionDenied("Only the owner may resend admin invitations.")
+                if AccountMembership.objects.filter(
+                    account=acting.account,
+                    user__email__iexact=old.email,
+                    is_active=True,
+                ).exists():
+                    raise serializers.ValidationError(
+                        "This person already belongs to the workspace."
+                    )
+                renewed = send_invitation(
+                    account=acting.account,
+                    email=old.email,
+                    role=old.role,
+                    invited_by=request.user,
+                    base_url=_invitation_origin(request),
+                )
+                old.revoked_at = timezone.now()
+                old.save(update_fields=["revoked_at"])
+                WorkspaceAuditEvent.objects.create(
+                    account=acting.account,
+                    actor=request.user,
+                    action="member.invitation_resent",
+                    subject=str(renewed.pk),
+                    metadata={"replaces": str(old.pk)},
+                )
+        except Exception:
+            cache.delete(throttle_key)
+            raise
+        return Response(
+            {"id": str(renewed.pk), "expires_at": renewed.expires_at, "sent": True},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=TransferOwnerSerializer, responses={200: dict})
+    @transaction.atomic
+    def post(self, request, account_id):
+        serializer = TransferOwnerSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        # Lock account memberships so concurrent transfer attempts cannot
+        # both pass the ownership check using a stale API token.
+        members = list(
+            AccountMembership.objects.select_for_update()
+            .select_related("user", "account")
+            .filter(account_id=account_id, account__is_active=True)
+            .order_by("pk")
+        )
+        acting = next(
+            (m for m in members if m.user_id == request.user.pk and m.is_active),
+            None,
+        )
+        if acting is None or acting.role != AccountMembership.Role.OWNER:
+            raise PermissionDenied("Only the current owner can transfer ownership.")
+        owners = [
+            m for m in members if m.is_active and m.role == AccountMembership.Role.OWNER
+        ]
+        if len(owners) != 1:
+            raise serializers.ValidationError(
+                "Workspace ownership requires administrator review."
+            )
+        target = next(
+            (m for m in members if m.pk == data["member_id"] and m.is_active),
+            None,
+        )
+        if target is None or target.pk == acting.pk:
+            raise serializers.ValidationError(
+                {"member_id": "Choose another active member of this workspace."}
+            )
+        if email_address(target.user.email) != email_address(data["confirm_email"]):
+            raise serializers.ValidationError(
+                {"confirm_email": "The confirmation email does not match."}
+            )
+        if not UserMFA.objects.filter(
+            user=target.user, confirmed_at__isnull=False
+        ).exists():
+            raise serializers.ValidationError(
+                "The new owner must enable an authenticator before transfer."
+            )
+        # Existing browser tokens alone cannot authorize ownership transfer.
+        # This fresh factor is replay-protected by check_code.
+        check_code(request.user, data["code"])
+        acting.role = AccountMembership.Role.ADMIN
+        target.role = AccountMembership.Role.OWNER
+        acting.save(update_fields=["role"])
+        target.save(update_fields=["role"])
+        WorkspaceAuditEvent.objects.create(
+            account=acting.account,
+            actor=request.user,
+            action="member.owner_transferred",
+            subject=str(target.user_id),
+            metadata={"previous_owner_id": str(request.user.pk)},
+        )
+        ControlToken.objects.filter(
+            user_id__in=(request.user.pk, target.user_id),
+            is_active=True,
+        ).update(is_active=False, revoked_at=timezone.now())
+        return Response({"transferred": True})
