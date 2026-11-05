@@ -22,6 +22,18 @@ class DashboardTokenExpirationTests(TestCase):
         self.assertGreaterEqual(token.expires_at, before + timedelta(hours=11))
         self.assertLessEqual(token.expires_at, before + timedelta(hours=12, seconds=5))
 
+    @override_settings(CONTROL_TOKEN_TTL_HOURS=720)
+    def test_explicitly_named_legacy_control_token_keeps_configured_expiry(self):
+        user = get_user_model().objects.create_user(
+            username="legacy-cli@example.com",
+            email="legacy-cli@example.com",
+        )
+        before = timezone.now()
+        token, _ = _issue_control_token(
+            user, name="Dashboard generated token", mfa_verified=True
+        )
+        self.assertGreaterEqual(token.expires_at, before + timedelta(days=29))
+
     @override_settings(CONTROL_TOKEN_TTL_HOURS=2)
     def test_shorter_configured_expiration_still_applies(self):
         user = get_user_model().objects.create_user(
