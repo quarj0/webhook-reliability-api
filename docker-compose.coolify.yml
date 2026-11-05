@@ -122,8 +122,10 @@ services:
     security_opt:
       - no-new-privileges:true
     # No host port: only the worker's fixed internal IP is permitted.
+    # A separate uplink keeps the proxy reachable only via the egress
+    # interface from the worker. Do not attach it to the worker default network.
     networks:
-      default: {}
+      proxy_uplink: {}
       egress:
         ipv4_address: 10.240.242.3
     healthcheck:
@@ -135,6 +137,8 @@ services:
 
 networks:
   default:
+    driver: bridge
+  proxy_uplink:
     driver: bridge
   egress:
     internal: true
