@@ -76,6 +76,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
                 "HOOKSTRIDE_SUPPORT_EMAIL:-",
+                "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.voteeasy.net",
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
