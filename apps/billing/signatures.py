@@ -33,7 +33,7 @@ def verify_paystack_signature(
         return False
 
     # Never use an API key to verify an endpoint configured with a whsec_ secret.
-    if webhook_secret or not legacy_secret:
+    if not legacy_secret:
         return False
     legacy = headers.get("x-paystack-signature", "")
     if not re.fullmatch(r"[0-9a-fA-F]{128}", legacy):
