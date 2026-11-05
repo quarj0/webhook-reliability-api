@@ -40,8 +40,10 @@ from apps.security.support_api import SupportContactView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
+    WorkspaceResendInvitationView,
     WorkspaceRevokeInvitationView,
     WorkspaceTeamView,
+    WorkspaceTransferOwnerView,
 )
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
@@ -145,6 +147,16 @@ urlpatterns = [
         "workspaces/<uuid:account_id>/members/<uuid:member_id>/",
         WorkspaceMemberView.as_view(),
         name="control-workspace-member",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/owner/transfer/",
+        WorkspaceTransferOwnerView.as_view(),
+        name="control-workspace-owner-transfer",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/resend/",
+        WorkspaceResendInvitationView.as_view(),
+        name="control-workspace-invite-resend",
     ),
     path(
         "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",

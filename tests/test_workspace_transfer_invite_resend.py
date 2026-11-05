@@ -1,0 +1,205 @@
+"""Regression coverage for MFA-gated ownership transfers and invite renewal."""
+
+import json
+import time
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from apps.controlplane.models import (
+    AccountMembership,
+    ControlToken,
+    UserMFA,
+    WorkspaceAuditEvent,
+    WorkspaceInvitation,
+)
+from apps.security.mfa import _totp, start_enrollment
+from apps.security.passwordless import send_invitation, verified_user
+
+
+@override_settings(
+    DEBUG=True,
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.voteeasy.net",
+)
+class OwnershipAndInvitationsTests(TestCase):
+    def setUp(self):
+        # TestCase resets the database, but the shared cache is persistent.
+        cache.clear()
+        self.owner = verified_user(
+            email="first-owner@example.com",
+            workspace_name="Transfer Workspace",
+        )
+        self.account = AccountMembership.objects.get(user=self.owner).account
+        self.new_owner = get_user_model().objects.create_user(
+            username="second-owner@example.com",
+            email="second-owner@example.com",
+        )
+        self.new_owner.set_unusable_password()
+        self.new_owner.save(update_fields=["password"])
+        self.member = AccountMembership.objects.create(
+            account=self.account,
+            user=self.new_owner,
+            role=AccountMembership.Role.DEVELOPER,
+        )
+        self.secret = self.enable_mfa(self.owner)
+        self.token = self.issue_token(self.owner)
+        self.url = f"/control/v1/workspaces/{self.account.pk}"
+
+    def enable_mfa(self, user):
+        _, secret = start_enrollment(user)
+        UserMFA.objects.filter(user=user).update(confirmed_at=timezone.now())
+        return secret
+
+    def issue_token(self, user):
+        _, raw = ControlToken.issue(
+            user=user,
+            name="Test privileged session",
+            expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        return raw
+
+    def post(self, path, data, token=None):
+        return self.client.post(
+            path,
+            json.dumps(data),
+            content_type="application/json",
+            HTTP_AUTHORIZATION="Bearer " + (token or self.token),
+        )
+
+    def transfer(self, *, code=None, member_id=None, email=None, token=None):
+        return self.post(
+            self.url + "/owner/transfer/",
+            {
+                "member_id": member_id or str(self.member.pk),
+                "confirm_email": email or self.new_owner.email,
+                "code": code or _totp(self.secret, int(time.time()) // 30),
+            },
+            token=token,
+        )
+
+    def test_owner_transfer_demotes_owner_promotes_member_and_revokes_tokens(self):
+        self.enable_mfa(self.new_owner)
+        other_token = self.issue_token(self.new_owner)
+        response = self.transfer()
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["transferred"])
+        old = AccountMembership.objects.get(user=self.owner)
+        self.member.refresh_from_db()
+        self.assertEqual(old.role, AccountMembership.Role.ADMIN)
+        self.assertEqual(self.member.role, AccountMembership.Role.OWNER)
+        for raw in (self.token, other_token):
+            token = ControlToken.objects.get(prefix=raw.split("_")[1])
+            self.assertFalse(token.is_usable())
+        self.assertTrue(
+            WorkspaceAuditEvent.objects.filter(
+                account=self.account,
+                actor=self.owner,
+                action="member.owner_transferred",
+            ).exists()
+        )
+
+    def test_transfer_requires_correct_email_fresh_factor_and_recipient_mfa(self):
+        self.assertEqual(self.transfer().status_code, 400)
+        self.enable_mfa(self.new_owner)
+        self.assertEqual(
+            self.transfer(email="not-the-target@example.com").status_code, 400
+        )
+        self.assertEqual(self.transfer(code="not-a-code").status_code, 400)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, AccountMembership.Role.DEVELOPER)
+
+    def test_fresh_factor_attempts_are_rate_limited_even_after_rollback(self):
+        self.enable_mfa(self.new_owner)
+        for _ in range(5):
+            self.assertEqual(self.transfer(code="invalid-code").status_code, 400)
+        blocked = self.transfer(code="invalid-code")
+        self.assertEqual(blocked.status_code, 429)
+        # An actual valid factor must also be refused until the lock expires.
+        self.assertEqual(self.transfer().status_code, 429)
+        self.assertEqual(
+            AccountMembership.objects.get(user=self.owner).role,
+            AccountMembership.Role.OWNER,
+        )
+
+    def test_only_current_owner_can_transfer(self):
+        self.enable_mfa(self.new_owner)
+        other_token = self.issue_token(self.new_owner)
+        response = self.transfer(token=other_token)
+        self.assertEqual(response.status_code, 403)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.role, AccountMembership.Role.DEVELOPER)
+
+    def test_transfer_does_not_accept_foreign_member(self):
+        foreign_owner = verified_user(
+            email="other-owner@example.com", workspace_name="Foreign"
+        )
+        foreign_member = AccountMembership.objects.get(user=foreign_owner)
+        self.enable_mfa(self.new_owner)
+        response = self.transfer(
+            member_id=str(foreign_member.pk), email=foreign_owner.email
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(
+            AccountMembership.objects.get(user=self.owner).role,
+            AccountMembership.Role.OWNER,
+        )
+
+    @patch("apps.security.passwordless._mail")
+    def test_resend_replaces_old_invite_and_records_audit(self, mail):
+        old = send_invitation(
+            account=self.account,
+            email="invitee@example.com",
+            role=AccountMembership.Role.VIEWER,
+            invited_by=self.owner,
+            base_url="https://hookstride.voteeasy.net",
+        )
+        original_mail = mail.call_args.args[2]
+        path = self.url + f"/invitations/{old.pk}/resend/"
+        response = self.post(path, {})
+        self.assertEqual(response.status_code, 201, response.content)
+        old.refresh_from_db()
+        self.assertIsNotNone(old.revoked_at)
+        new = WorkspaceInvitation.objects.get(pk=response.json()["id"])
+        self.assertNotEqual(new.token_digest, old.token_digest)
+        self.assertIsNone(new.revoked_at)
+        self.assertNotEqual(original_mail, mail.call_args.args[2])
+        # Retry the new invitation ID, not only the now-revoked one.
+        # A stable workspace+recipient cooldown must reject the new ID too.
+        renewed_path = self.url + f"/invitations/{new.pk}/resend/"
+        self.assertEqual(self.post(renewed_path, {}).status_code, 429)
+        self.assertTrue(
+            WorkspaceAuditEvent.objects.filter(
+                account=self.account,
+                actor=self.owner,
+                action="member.invitation_resent",
+            ).exists()
+        )
+
+    @patch("apps.security.passwordless._mail")
+    def test_mail_failure_preserves_previous_invitation(self, mail):
+        old = send_invitation(
+            account=self.account,
+            email="unreachable@example.com",
+            role=AccountMembership.Role.VIEWER,
+            invited_by=self.owner,
+            base_url="https://hookstride.voteeasy.net",
+        )
+        mail.side_effect = ValueError("test mail failure")
+        with self.assertRaises(ValueError):
+            self.post(self.url + f"/invitations/{old.pk}/resend/", {})
+        old.refresh_from_db()
+        self.assertIsNone(old.revoked_at)
+        self.assertEqual(
+            WorkspaceInvitation.objects.filter(
+                account=self.account,
+                email=old.email,
+                accepted_at__isnull=True,
+                revoked_at__isnull=True,
+            ).count(),
+            1,
+        )
