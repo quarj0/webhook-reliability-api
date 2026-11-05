@@ -2708,19 +2708,19 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
   .console-shell .billing-plan-options .billing-plan-controls strong {
     font-size: 16px;
   }
-  .console-shell .billing-history-table.billing-refund-table,
-  .console-shell .billing-history-table.billing-refund-table tbody,
-  .console-shell .billing-history-table.billing-refund-table tr {
+  .console-shell .billing-history-table,
+  .console-shell .billing-history-table tbody,
+  .console-shell .billing-history-table tr {
     display: block;
     min-width: 0;
     width: 100%;
   }
-  .console-shell .billing-refund-table thead { display: none; }
-  .console-shell .billing-refund-table tr {
+  .console-shell .billing-history-table thead { display: none; }
+  .console-shell .billing-history-table tr {
     border-bottom: 1px solid var(--line);
     padding: 12px 0;
   }
-  .console-shell .billing-refund-table td {
+  .console-shell .billing-history-table td {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -2729,14 +2729,14 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
     padding: 7px 0;
     border: 0;
   }
-  .console-shell .billing-refund-table td::before {
+  .console-shell .billing-history-table td::before {
     content: attr(data-label);
     color: var(--muted);
     font-weight: 600;
     text-align: left;
     flex-shrink: 0;
   }
-  .console-shell .billing-refund-table td code {
+  .console-shell .billing-history-table td code {
     overflow-wrap: anywhere;
     word-break: break-word;
   }
