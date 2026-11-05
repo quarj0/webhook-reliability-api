@@ -7,10 +7,6 @@ name = "hookstride-cli"
 version = "0.2.1"
 description = "Command-line client for Hookstride projects, webhook deliveries, and billing."
 readme = "README.md"
-
-[project.urls]
-Homepage = "https://hookstride.voteeasy.net"
-Documentation = "https://hookstride.voteeasy.net/docs"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
 dependencies = [
@@ -20,6 +16,10 @@ dependencies = [
   "rich>=14,<15",
   "typer>=0.20,<1",
 ]
+
+[project.urls]
+Homepage = "https://hookstride.voteeasy.net"
+Documentation = "https://hookstride.voteeasy.net/docs"
 
 [project.scripts]
 hookstride = "hookstride_cli.main:main"
