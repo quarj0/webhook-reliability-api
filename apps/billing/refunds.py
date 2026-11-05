@@ -165,8 +165,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.requires_review = True
             elif record.plan_code == "flex":
                 credits = int((subscription.metadata or {}).get("flex_credits", 0))
-                grant = catalog.get("credits_per_purchase", 0)
-                if grant <= 0 or credits < grant:
+                grant = record.credits_granted
+                if grant is None or grant <= 0 or credits < grant:
                     refund.requires_review = True
                 else:
                     metadata = dict(subscription.metadata or {})
