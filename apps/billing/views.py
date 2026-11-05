@@ -4,8 +4,6 @@ Three published plans are Free, Team, and prepaid usage-based Flex.
 Prices, credits, and quotas always come from trusted server configuration.
 """
 
-import hashlib
-import hmac
 import json
 import logging
 import os
