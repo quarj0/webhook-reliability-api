@@ -235,12 +235,8 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={201: dict})
     def post(self, request, account_id, invite_id):
         acting = _admin(request.user, account_id)
-        throttle_key = "workspace:invite-resend:" + str(invite_id)
-        if not cache.add(throttle_key, True, timeout=60):
-            raise Throttled(detail="Please wait before resending this invitation.")
-        try:
-            with transaction.atomic():
-                old = get_object_or_404(
+        with transaction.atomic():
+            old = get_object_or_404(
                     WorkspaceInvitation.objects.select_for_update(),
                     pk=invite_id,
                     account=acting.account,
@@ -261,13 +257,26 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
                     raise serializers.ValidationError(
                         "This person already belongs to the workspace."
                     )
-                renewed = send_invitation(
-                    account=acting.account,
-                    email=old.email,
-                    role=old.role,
-                    invited_by=request.user,
-                    base_url=_invitation_origin(request),
+                # A new invitation ID must not reset the cooldown.
+                throttle_key = (
+                    "workspace:invite-resend:"
+                    + str(acting.account_id)
+                    + ":"
+                    + email_address(old.email)
                 )
+                if not cache.add(throttle_key, True, timeout=60):
+                    raise Throttled(detail="Please wait before resending this invitation.")
+                try:
+                    renewed = send_invitation(
+                        account=acting.account,
+                        email=old.email,
+                        role=old.role,
+                        invited_by=request.user,
+                        base_url=_invitation_origin(request),
+                    )
+                except Exception:
+                    cache.delete(throttle_key)
+                    raise
                 old.revoked_at = timezone.now()
                 old.save(update_fields=["revoked_at"])
                 WorkspaceAuditEvent.objects.create(
@@ -277,9 +286,6 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
                     subject=str(renewed.pk),
                     metadata={"replaces": str(old.pk)},
                 )
-        except Exception:
-            cache.delete(throttle_key)
-            raise
         return Response(
             {"id": str(renewed.pk), "expires_at": renewed.expires_at, "sent": True},
             status=status.HTTP_201_CREATED,
@@ -333,8 +339,21 @@ class WorkspaceTransferOwnerView(ControlPlaneAuthenticatedView):
                 "The new owner must enable an authenticator before transfer."
             )
         # Existing browser tokens alone cannot authorize ownership transfer.
-        # This fresh factor is replay-protected by check_code.
+        # A cache-backed counter survives DB transaction rollback on bad codes.
+        # Use the owner ID, not an invitation or workspace ID, as the key.
+        factor_attempt_key = "workspace:owner-transfer:attempts:" + str(request.user.pk)
+        if cache.add(factor_attempt_key, 1, timeout=600):
+            attempts = 1
+        else:
+            try:
+                attempts = cache.incr(factor_attempt_key)
+            except ValueError:
+                cache.set(factor_attempt_key, 1, timeout=600)
+                attempts = 1
+        if attempts > 5:
+            raise Throttled(detail="Too many attempts. Try again later.")
         check_code(request.user, data["code"])
+        cache.delete(factor_attempt_key)
         acting.role = AccountMembership.Role.ADMIN
         target.role = AccountMembership.Role.OWNER
         acting.save(update_fields=["role"])
