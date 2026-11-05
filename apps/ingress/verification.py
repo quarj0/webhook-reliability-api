@@ -6,6 +6,8 @@ import json
 import re
 import time
 
+from apps.billing.signatures import verify_paystack_signature
+
 from .models import IncomingSource
 
 
@@ -26,9 +28,11 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
     secret = source.get_signing_secret()
     provider = source.provider
     if provider == IncomingSource.Provider.PAYSTACK:
-        supplied = headers.get("x-paystack-signature", "")
-        expected = _digest(secret, body, hashlib.sha512)
-        valid = hmac.compare_digest(expected, supplied)
+        valid = verify_paystack_signature(
+            body, headers,
+            webhook_secret=secret if secret.startswith("whsec_") else "",
+            legacy_secret=secret if not secret.startswith("whsec_") else "",
+        )
     elif provider == IncomingSource.Provider.GITHUB:
         supplied = headers.get("x-hub-signature-256", "")
         expected = "sha256=" + _digest(secret, body, hashlib.sha256)
