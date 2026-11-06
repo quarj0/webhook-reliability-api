@@ -11,12 +11,12 @@ from django.utils import timezone
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.api import conversation_token
 from apps.support.knowledge import retrieve
-from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.models import (
     SupportConversation,
     SupportEmailOutbox,
     SupportTicket,
 )
+from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import prune_support_conversations
 from apps.webhooks.models import Account, Project
 
