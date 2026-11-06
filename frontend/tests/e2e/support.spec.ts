@@ -77,3 +77,51 @@ test("support chat handles a failed model response without exposing credentials"
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(page.locator(".hs-support-messages")).toContainText("Support is temporarily unavailable.");
 });
+
+
+test("support Markdown renders safely without script execution or external links", async ({ page }) => {
+  await page.route("**/api/support/ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"markdown-test","references":[]}\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: "## How to configure\n\n**Add a destination** and use `HTTPS`.\n" +
+            "- Check the receiver\n- Inspect delivery history\n\n" +
+            "[Public guide](/docs) [Unsafe](javascript:alert(1)) " +
+            "[External](https://evil.example/path)\n\n" +
+            "<img src=x onerror=alert(1)>\n\n" +
+            "```js\nconst status = \"ok\";\n```",
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\n\n',
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How can I configure a destination?");
+  await page.getByRole("button", { name: "Send question" }).click();
+
+  const answer = page.locator(".hs-support-markdown").last();
+  await expect(answer.getByRole("heading", { name: "How to configure" })).toBeVisible();
+  await expect(answer.locator("strong")).toContainText("Add a destination");
+  await expect(answer.locator("li")).toHaveCount(2);
+  await expect(answer.locator("code")).toContainText(["HTTPS", "const status"]);
+  await expect(answer.getByRole("link", { name: "Public guide" })).toHaveAttribute("href", "/docs");
+  await expect(answer.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
+  await expect(answer.getByRole("link", { name: "External" })).toHaveCount(0);
+  await expect(answer.locator("img")).toHaveCount(0);
+  await expect(answer).toContainText("<img src=x onerror=alert(1)>");
+});
+
+test("support offers help once per session and respects dismissal", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await page.clock.fastForward(16000);
+  await expect(page.getByText("Do you need help?")).toBeVisible();
+  await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
+  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+  await page.goto("/docs");
+  await page.clock.fastForward(16000);
+  await expect(page.getByText("Do you need help?")).toHaveCount(0);
+});
+

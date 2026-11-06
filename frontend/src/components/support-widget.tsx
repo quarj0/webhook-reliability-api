@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, X } from "lucide-react";
+import { SupportMarkdown } from "@/components/support-markdown";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -13,6 +14,8 @@ type Message = {
   references?: Reference[];
   feedback?: number | null;
 };
+
+const NUDGE_KEY = "hookstride:support:nudge-dismissed";
 
 const CATEGORIES = [
   ["technical", "Technical issue"],
@@ -45,6 +48,7 @@ export function SupportWidget() {
   const projectId = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
+  const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
@@ -82,6 +86,24 @@ export function SupportWidget() {
     }
     return () => { cancelled = true; };
   }, [scope]);
+
+  useEffect(() => {
+    if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible") setShowNudge(true);
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [open, messages.length]);
+
+  function dismissNudge() {
+    sessionStorage.setItem(NUDGE_KEY, "1");
+    setShowNudge(false);
+  }
+
+  function openSupport() {
+    dismissNudge();
+    setOpen(true);
+  }
 
   useEffect(() => {
     if (open) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
@@ -225,6 +247,18 @@ export function SupportWidget() {
 
   return (
     <div className="hs-support" data-scope={scope}>
+      {!open && showNudge && (
+        <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
+          <button type="button" className="hs-support-nudge-dismiss"
+            aria-label="Dismiss support suggestion" onClick={dismissNudge}>
+            <X size={15} />
+          </button>
+          <p>Do you need help?</p>
+          <button type="button" className="hs-support-nudge-action" onClick={openSupport}>
+            Chat with support →
+          </button>
+        </div>
+      )}
       {open && (
         <section className="hs-support-panel" role="dialog" aria-label="Hookstride Support">
           <header className="hs-support-header">
@@ -288,7 +322,13 @@ export function SupportWidget() {
                 {messages.map((message) => (
                   <div key={message.id} className={"hs-support-message hs-support-" + message.role}>
                     <span>{message.role === "assistant" ? "Support" : "You"}</span>
-                    <p>{message.content || (busy ? "Thinking…" : "")}</p>
+                    {message.role === "assistant" ? (
+                      <div className="hs-support-bubble">
+                        <SupportMarkdown content={message.content || (busy ? "Thinking…" : "")} />
+                      </div>
+                    ) : (
+                      <p>{message.content}</p>
+                    )}
                     {message.role === "assistant" && Boolean(message.references?.length) && (
                       <div className="hs-support-references">
                         <small>Related documentation</small>
@@ -340,7 +380,10 @@ export function SupportWidget() {
         </section>
       )}
       <button type="button" className="hs-support-toggle" aria-label="Open Hookstride Support"
-        aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        aria-expanded={open} onClick={() => {
+          if (open) setOpen(false);
+          else openSupport();
+        }}>
         {open ? <X size={19} /> : <MessageCircle size={19} />}
         <span>{open ? "Close" : "Support"}</span>
       </button>

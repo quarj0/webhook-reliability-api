@@ -16,7 +16,25 @@
 .hs-support-empty .hs-support-private-note { font-size: 12px; color: #75847e; }
 .hs-support-message { margin-bottom: 16px; max-width: 95%; }
 .hs-support-message > span { display: block; margin: 0 0 4px 3px; font-size: 11px; font-weight: 700; color: #75847e; }
-.hs-support-message > p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; border: 1px solid #e3e9e6; border-radius: 9px; padding: 11px 12px; font-size: 13px; line-height: 1.65; background: #f7faf8; color: #233b32; }
+.hs-support-message > p, .hs-support-bubble { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; border: 1px solid #e3e9e6; border-radius: 9px; padding: 11px 12px; font-size: 13px; line-height: 1.65; background: #f7faf8; color: #233b32; }
+.hs-support-markdown { white-space: normal; overflow-wrap: anywhere; }
+.hs-support-markdown :is(p, ul, ol, pre, blockquote, h4) { margin: 0 0 9px; }
+.hs-support-markdown :is(p, ul, ol, pre, blockquote, h4):last-child { margin-bottom: 0; }
+.hs-support-markdown :is(ul, ol) { padding-left: 20px; }
+.hs-support-markdown ul { list-style: disc; }
+.hs-support-markdown ol { list-style: decimal; }
+.hs-support-markdown li { margin: 3px 0; }
+.hs-support-markdown h4 { font-size: 13px; font-weight: 750; }
+.hs-support-markdown code { padding: 1px 4px; border-radius: 4px; background: #e5eee8; font-size: .94em; white-space: break-spaces; }
+.hs-support-markdown pre { max-width: 100%; padding: 10px; overflow-x: auto; border-radius: 7px; background: #e5eee8; white-space: pre; }
+.hs-support-markdown pre code { padding: 0; background: transparent; white-space: pre; }
+.hs-support-markdown a { color: #20674b; text-decoration: underline; text-underline-offset: 2px; }
+.hs-support-markdown blockquote { border-left: 3px solid #86aa96; padding-left: 10px; }
+.hs-support-nudge { position: relative; width: 225px; margin: 0 0 10px auto; padding: 13px 34px 12px 14px; border-radius: 10px; border: 1px solid #d5e2da; background: #fff; color: #18392e; box-shadow: 0 6px 18px #001a161b; }
+.hs-support-nudge p { margin: 0 0 8px; font-size: 13px; font-weight: 700; }
+.hs-support-nudge-action { border: 0; background: transparent; color: #1b7052; font-size: 12px; font-weight: 700; padding: 0; cursor: pointer; }
+.hs-support-nudge-dismiss { position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; background: transparent; color: #63746d; cursor: pointer; }
+
 .hs-support-message.hs-support-user { margin-left: auto; }
 .hs-support-message.hs-support-user > p { background: #e9f1ed; border-color: #d6e4dc; }
 .hs-support-references { margin: 8px 0 0 6px; display: flex; gap: 5px; flex-direction: column; }
@@ -50,7 +68,11 @@
 [data-theme="dark"] .hs-support-header, .dark .hs-support-header { background: #1a2c26; border-color: #33463d; }
 [data-theme="dark"] .hs-support-header span, [data-theme="dark"] .hs-support-empty p, [data-theme="dark"] .hs-support-message > span { color: #a4b6ab; }
 [data-theme="dark"] .hs-support-empty h3 { color: #ebf4ed; }
-[data-theme="dark"] .hs-support-message > p, .dark .hs-support-message > p { background: #22322b; color: #f0f6f0; border-color: #374d41; }
+[data-theme="dark"] .hs-support-message > p, .dark .hs-support-message > p, [data-theme="dark"] .hs-support-bubble, .dark .hs-support-bubble { background: #22322b; color: #f0f6f0; border-color: #374d41; }
+[data-theme="dark"] .hs-support-markdown :is(pre, code), .dark .hs-support-markdown :is(pre, code) { background: #34463c; color: #f0f6f0; }
+[data-theme="dark"] .hs-support-markdown a, .dark .hs-support-markdown a { color: #91d6b0; }
+[data-theme="dark"] .hs-support-nudge, .dark .hs-support-nudge { background: #20342a; color: #f0f6f0; border-color: #3d5547; }
+[data-theme="dark"] .hs-support-nudge-action, .dark .hs-support-nudge-action { color: #93d6ae; }
 [data-theme="dark"] .hs-support-message.hs-support-user > p { background: #2d493a; }
 [data-theme="dark"] .hs-support-composer, [data-theme="dark"] .hs-support-ticket-form input, [data-theme="dark"] .hs-support-ticket-form select, [data-theme="dark"] .hs-support-ticket-form textarea { background: #1b2a24; color: #f0f6f0; border-color: #4a6054; }
 @media (max-width: 520px) {
