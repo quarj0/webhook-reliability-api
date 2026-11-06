@@ -81,7 +81,13 @@ def get_conversation(request, token, *, project=None):
     try:
         data = signing.loads(token, salt=SALT, max_age=24 * 3600)
         conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
-    except (signing.BadSignature, KeyError, ValueError, TypeError, SupportConversation.DoesNotExist):
+    except (
+        signing.BadSignature,
+        KeyError,
+        ValueError,
+        TypeError,
+        SupportConversation.DoesNotExist,
+    ):
         raise PermissionDenied("Conversation expired or unavailable.") from None
     requested_user = request.user.pk if request.user.is_authenticated else None
     if conv.user_id != requested_user:
@@ -286,7 +292,11 @@ class SupportTicketView(APIView):
         )
         if not email:
             return Response({"detail": "Email is required."}, status=400)
-        conv = get_conversation(request, data["conversation"], project=project) if data.get("conversation") else None
+        conv = (
+            get_conversation(request, data["conversation"], project=project)
+            if data.get("conversation")
+            else None
+        )
         with transaction.atomic():
             ticket = SupportTicket.objects.create(
                 user=request.user if request.user.is_authenticated else None,
@@ -392,7 +402,11 @@ class StaffTicketDetailView(APIView):
             ],
         })
 
-    @extend_schema(operation_id="support_admin_ticket_update", request=StaffTicketInput, responses=OpenApiTypes.OBJECT)
+    @extend_schema(
+        operation_id="support_admin_ticket_update",
+        request=StaffTicketInput,
+        responses=OpenApiTypes.OBJECT,
+    )
     def post(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         form = StaffTicketInput(data=request.data)

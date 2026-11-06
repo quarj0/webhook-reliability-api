@@ -2,8 +2,9 @@
 
 import json
 
-import httpx
 from django.conf import settings
+
+import httpx
 
 
 SYSTEM_PROMPT = """You are Hookstride Support for the Hookstride webhook routing platform.
@@ -50,35 +51,37 @@ def stream_answer(*, messages, references, project_status=None):
     if settings.SUPPORT_AI_MODEL.startswith("gpt-6"):
         payload["reasoning_effort"] = "none"
     url = settings.SUPPORT_AI_BASE_URL.rstrip("/") + "/chat/completions"
-    with httpx.Client(timeout=httpx.Timeout(35.0, connect=5.0)) as client:
-        with client.stream(
+    with (
+        httpx.Client(timeout=httpx.Timeout(35.0, connect=5.0)) as client,
+        client.stream(
             "POST",
             url,
             headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"},
             json=payload,
-        ) as response:
-            response.raise_for_status()
-            total = 0
-            for line in response.iter_lines():
-                if not line.startswith("data: "):
+        ) as response,
+    ):
+        response.raise_for_status()
+        total = 0
+        for line in response.iter_lines():
+            if not line.startswith("data: "):
+                continue
+            raw = line[6:]
+            if raw == "[DONE]":
+                return
+            event = json.loads(raw)
+            usage = event.get("usage")
+            if usage:
+                yield "usage", {
+                    "prompt": max(0, int(usage.get("prompt_tokens", 0))),
+                    "completion": max(0, int(usage.get("completion_tokens", 0))),
+                }
+            for choice in event.get("choices", []):
+                delta = choice.get("delta", {}).get("content")
+                if not isinstance(delta, str) or not delta:
                     continue
-                raw = line[6:]
-                if raw == "[DONE]":
+                allowed = delta[: max(0, 6000 - total)]
+                if allowed:
+                    total += len(allowed)
+                    yield "delta", allowed
+                if total >= 6000:
                     return
-                event = json.loads(raw)
-                usage = event.get("usage")
-                if usage:
-                    yield "usage", {
-                        "prompt": max(0, int(usage.get("prompt_tokens", 0))),
-                        "completion": max(0, int(usage.get("completion_tokens", 0))),
-                    }
-                for choice in event.get("choices", []):
-                    delta = choice.get("delta", {}).get("content")
-                    if not isinstance(delta, str) or not delta:
-                        continue
-                    allowed = delta[: max(0, 6000 - total)]
-                    if allowed:
-                        total += len(allowed)
-                        yield "delta", allowed
-                    if total >= 6000:
-                        return
