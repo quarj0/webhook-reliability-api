@@ -1,0 +1,134 @@
+import { expect, test } from "@playwright/test";
+
+// Use the shipped workspace styles without a live account or production token.
+// The markup follows the actual overview sidebar, destination table and API key
+// manager. The 1360x640 case reproduces the user's laptop recording.
+const workspace = `
+<div class="console-shell">
+  <aside class="console-sidebar">
+    <a class="console-brand" href="/dashboard"><span class="auth-mark">W.</span><strong>HOOKSTRIDE<small>WORKSPACE</small></strong></a>
+    <button class="console-mobile-menu" type="button">Menu</button>
+    <span class="side-label">WORKSPACE</span>
+    <div class="sidebar-workspace"><span class="workspace-avatar">E</span><span>Example Workspace<small>Production</small></span></div>
+    <nav class="console-nav is-open">
+      <a href="#">Overview</a><a href="#">Destinations</a><a href="#">API keys</a>
+      <a href="#">Connections</a><a href="#">Activity</a><a href="#">Authenticator</a>
+      <a href="#">Control token</a><a href="#">Team</a><a href="#">Billing</a>
+    </nav>
+    <div class="console-sidebar-bottom"><span class="account-email">Your account</span><button>Sign out</button></div>
+  </aside>
+  <div class="console-content">
+    <header class="console-topbar"><strong>Production</strong><div class="topbar-links"><a href="#">API docs</a><a href="#">Sign out</a></div></header>
+    <main class="console-main"><div>
+      <section class="console-hero"><h1>Production.</h1></section>
+      <section class="dashboard-two-col">
+        <div class="dashboard-destinations"><div class="workspace-panels">
+          <section class="workspace-card">
+            <h2>Add a destination</h2>
+            <form class="workspace-form-grid">
+              <label class="workspace-field">Destination name<input placeholder="Task update receiver" /></label>
+              <label class="workspace-field">HTTPS webhook URL<input placeholder="https://api.example.com/webhooks/hookstride/" /></label>
+              <button class="workspace-button">Add destination</button>
+            </form>
+          </section>
+          <section class="workspace-card destination-list-section">
+            <div class="workspace-card-head"><div><h2>Your destinations</h2></div><span class="workspace-badge">1 destination</span></div>
+            <div class="workspace-scroll destination-list-scroll">
+              <table class="workspace-table destination-table">
+                <thead><tr><th>Destination</th><th>Receiving URL</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody><tr class="destination-row">
+                  <td data-label="Destination"><strong>Notification receiver</strong><br/><code class="workspace-muted">11111111-2222-4333-8444-555555555555</code></td>
+                  <td class="workspace-url" data-label="Receiving URL">https://app.example.com/api/webhook/notifications</td>
+                  <td data-label="Status"><span class="workspace-badge destination-status-badge">Active</span></td>
+                  <td data-label="Actions"><div class="workspace-actions workspace-row-actions destination-actions">
+                    <a class="destination-action">Delivery settings ↗</a><button class="destination-action">Pause</button>
+                    <button class="destination-action destination-action-danger">Rotate secret</button>
+                  </div></td>
+                </tr></tbody>
+              </table>
+            </div>
+          </section>
+        </div></div>
+        <section class="content-card hs-project-keys">
+          <div class="card-head"><h2>API keys</h2></div>
+          <form class="card-form">
+            <label>Key name<input placeholder="Production API key" /></label>
+            <label>Expires after<select><option>90 days</option></select></label>
+            <button class="action-button">Generate API key</button>
+          </form>
+          <div class="item-list"><div class="list-item key-management-item">
+            <span class="item-icon key-icon">⌘</span>
+            <div class="item-main"><strong>Example application</strong><span class="mono">whrk_example_masked_key</span><small>Expires 30 Jan 2027 · Active</small></div>
+            <div class="key-row-actions"><button class="workspace-button workspace-button-alt">Rotate</button>
+              <button class="workspace-button workspace-button-alt">Revoke</button>
+              <button class="workspace-button workspace-button-danger">Delete</button>
+            </div>
+          </div></div>
+        </section>
+      </section>
+      <section class="integration-card"><h2>Send a test event</h2><div class="example-window">
+        <pre>curl -X POST 'https://api.hookstride.com/api/v1/events/'</pre>
+      </div></section>
+    </div><footer class="console-footer"><span>Hookstride</span><a href="#">Browse the docs</a></footer></main>
+  </div>
+</div>`;
+
+test("workspace overview stays readable on phones, tablets, short laptops and desktops", async ({ page }) => {
+  await page.goto("/login");
+  for (const [width, height] of [
+    [320, 700], [375, 812], [430, 932], [768, 900], [820, 800],
+    [900, 700], [1024, 768], [1280, 720], [1360, 640],
+    [1440, 900], [1680, 950], [1920, 1080],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((html) => { document.body.innerHTML = html; }, workspace);
+    const sizes = await page.evaluate(() => {
+      const box = (selector: string) =>
+        document.querySelector(selector)!.getBoundingClientRect();
+      const destination = box(".dashboard-destinations");
+      const keys = box(".hs-project-keys");
+      const table = document.querySelector(".destination-table")!;
+      const status = document.querySelector(".destination-table th:nth-child(3)")!;
+      const sidebarBottom = box(".console-sidebar-bottom");
+      const nav = box(".console-nav");
+      const keyActions = box(".key-row-actions");
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        destination: { x: destination.x, y: destination.y, width: destination.width, bottom: destination.bottom, right: destination.right },
+        keys: { x: keys.x, y: keys.y, right: keys.right },
+        statusWidth: status.getBoundingClientRect().width,
+        tableDisplay: getComputedStyle(table).display,
+        keyActionsRight: keyActions.right,
+        sidebarBottomY: sidebarBottom.bottom,
+        navBottomY: nav.bottom,
+      };
+    });
+    expect(sizes.overflow, `horizontal overflow at ${width}x${height}`).toBeLessThanOrEqual(3);
+    if (width < 1760) {
+      expect(Math.abs(sizes.destination.x - sizes.keys.x), `single column at ${width}`).toBeLessThanOrEqual(3);
+      expect(sizes.keys.y, `API keys follow destinations at ${width}`).toBeGreaterThanOrEqual(sizes.destination.bottom - 2);
+    } else {
+      expect(sizes.keys.x, "wide desktop should show two balanced columns").toBeGreaterThanOrEqual(sizes.destination.right - 1);
+    }
+    if (width >= 1101 && width < 1760) {
+      expect(sizes.tableDisplay, `wide table at ${width}`).toBe("table");
+      expect(sizes.statusWidth, `status column must not split at ${width}`).toBeGreaterThan(70);
+    }
+    if (width === 1360) {
+      expect(sizes.sidebarBottomY, "account controls should remain visible on a short laptop screen").toBeLessThanOrEqual(height + 1);
+      expect(sizes.navBottomY, "navigation must not overlap account controls").toBeLessThanOrEqual(sizes.sidebarBottomY);
+    }
+  }
+});
+
+test("public routes do not overflow at intermediate laptop widths", async ({ page }) => {
+  for (const width of [360, 768, 900, 1024, 1360, 1440, 1920]) {
+    await page.setViewportSize({ width, height: width === 1360 ? 640 : 850 });
+    for (const path of ["/", "/docs", "/login", "/support"]) {
+      await page.goto(path);
+      const overflow = await page.evaluate(() =>
+        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth);
+      expect(overflow, `${path} overflows at ${width}px`).toBeLessThanOrEqual(3);
+    }
+  }
+});

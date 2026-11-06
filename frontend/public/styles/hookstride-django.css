@@ -7665,3 +7665,61 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
   }
 }
 
+
+/* The overview's destination table needs more room than a 50/50 split.
+   On laptop and tablet widths, stack destinations and keys rather than
+   squeezing four table columns into a half-width card. */
+.console-shell .dashboard-two-col {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.console-shell .dashboard-two-col > *,
+.console-shell .dashboard-destinations .workspace-panels,
+.console-shell .dashboard-destinations .workspace-scroll,
+.console-shell .hs-project-keys .item-list {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 1760px) {
+  .console-shell .dashboard-two-col {
+    grid-template-columns: minmax(0, 1.85fr) minmax(420px, 1fr);
+  }
+}
+.console-shell .hs-project-keys .key-management-item {
+  align-items: center;
+  gap: 12px;
+}
+.console-shell .hs-project-keys .key-management-item .item-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.console-shell .hs-project-keys .key-row-actions {
+  justify-content: flex-start;
+}
+
+/* A short laptop screen should still expose every workspace navigation
+   item without hiding the account controls or overlapping the page. */
+@media (min-width: 901px) and (max-height: 720px) {
+  .console-shell .console-brand {
+    padding: 14px 18px;
+  }
+  .console-shell .side-label {
+    padding: 14px 18px 8px;
+  }
+  .console-shell .sidebar-workspace {
+    margin: 0 10px 14px;
+    padding: 8px;
+  }
+  .console-shell .console-nav a {
+    min-height: 36px;
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  .console-shell .console-sidebar-bottom {
+    padding: 10px 17px;
+  }
+  .console-shell .console-main {
+    padding-top: 24px;
+  }
+}
+
