@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from "next/server";
+import { djangoFetch, readResponse } from "@/lib/backend";
+import { sessionToken, validRequestOrigin } from "@/lib/session";
+
+export const dynamic = "force-dynamic";
+
+function validInput(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const data = value as Record<string, unknown>;
+  return (
+    typeof data.message === "string" &&
+    data.message.trim().length >= 2 &&
+    data.message.length <= 1200 &&
+    (data.conversation === undefined ||
+      (typeof data.conversation === "string" && data.conversation.length <= 500)) &&
+    (data.project_id === undefined ||
+      (typeof data.project_id === "string" && /^[0-9a-f-]{36}$/i.test(data.project_id))) &&
+    (data.event_id === undefined ||
+      (typeof data.event_id === "string" && /^[0-9a-f-]{36}$/i.test(data.event_id)))
+  );
+}
+
+export async function POST(request: NextRequest) {
+  if (!validRequestOrigin(request)) {
+    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
+  }
+  if (!request.headers.get("content-type")?.startsWith("application/json")) {
+    return NextResponse.json({ detail: "Expected JSON." }, { status: 415 });
+  }
+  let data: unknown;
+  try {
+    const text = await request.text();
+    if (text.length > 3000) return NextResponse.json({ detail: "Message too long." }, { status: 413 });
+    data = JSON.parse(text);
+  } catch {
+    return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
+  }
+  if (!validInput(data)) {
+    return NextResponse.json({ detail: "Enter a shorter support question." }, { status: 400 });
+  }
+  try {
+    const token = await sessionToken();
+    const response = await djangoFetch(
+      "/control/v1/support/ai/",
+      { method: "POST", body: JSON.stringify(data) },
+      token ?? undefined,
+    );
+    if (!response.ok) {
+      return NextResponse.json(await readResponse(response), {
+        status: response.status,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+    if (!response.body) {
+      return NextResponse.json({ detail: "No response from support." }, { status: 503 });
+    }
+    return new Response(response.body, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  } catch {
+    return NextResponse.json(
+      { detail: "Support is temporarily unavailable." },
+      { status: 503 },
+    );
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
+  if (!conversation || conversation.length > 500) {
+    return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+  }
+  try {
+    const token = await sessionToken();
+    const response = await djangoFetch(
+      "/control/v1/support/ai/?conversation=" + encodeURIComponent(conversation),
+      {},
+      token ?? undefined,
+    );
+    return NextResponse.json(await readResponse(response), {
+      status: response.status,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ detail: "Could not load this conversation." }, { status: 503 });
+  }
+}

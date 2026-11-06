@@ -1,0 +1,349 @@
+"use client";
+
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
+import toast from "react-hot-toast";
+import { ArrowUp, Check, HelpCircle, MessageCircle, X } from "lucide-react";
+
+type Reference = { title: string; url: string };
+type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  references?: Reference[];
+  feedback?: number | null;
+};
+
+const CATEGORIES = [
+  ["technical", "Technical issue"],
+  ["billing", "Billing discrepancy"],
+  ["refund", "Refund request"],
+  ["dispute", "Payment dispute"],
+  ["security", "Security incident"],
+  ["account", "Account recovery"],
+  ["other", "Other"],
+] as const;
+
+function parseEvent(raw: string): { event: string; data: Record<string, unknown> } | null {
+  const lines = raw.split("\n");
+  const name = lines.find((line) => line.startsWith("event:"))?.slice(6).trim();
+  const payload = lines.find((line) => line.startsWith("data:"))?.slice(5).trim();
+  if (!name || !payload) return null;
+  try {
+    const data = JSON.parse(payload) as unknown;
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      return { event: name, data: data as Record<string, unknown> };
+    }
+  } catch {
+    // Ignore malformed frames.
+  }
+  return null;
+}
+
+export function SupportWidget() {
+  const pathname = usePathname();
+  const projectId = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
+  const scope = projectId || "public";
+  const [open, setOpen] = useState(false);
+  const [showTicket, setShowTicket] = useState(false);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [conversation, setConversation] = useState("");
+  const [question, setQuestion] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [ticketBusy, setTicketBusy] = useState(false);
+  const [ticketReference, setTicketReference] = useState("");
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
+  const bottom = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const key = "hookstride:support:" + scope;
+    const saved = sessionStorage.getItem(key) ?? "";
+    setConversation(saved);
+    setMessages([]);
+    setShowTicket(false);
+    setTicketReference("");
+    if (saved) {
+      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
+        .then(async (response) => {
+          if (!response.ok) throw new Error("expired");
+          return response.json() as Promise<{ messages?: Message[] }>;
+        })
+        .then((data) => {
+          if (!cancelled) setMessages(Array.isArray(data.messages) ? data.messages : []);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            sessionStorage.removeItem(key);
+            setConversation("");
+            setMessages([]);
+          }
+        });
+    }
+    return () => { cancelled = true; };
+  }, [scope]);
+
+  useEffect(() => {
+    if (open) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [messages, open]);
+
+  async function send(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = question.trim();
+    if (busy || message.length < 2 || message.length > 1200) return;
+    const id = "pending-" + Date.now();
+    setBusy(true);
+    setQuestion("");
+    setMessages((previous) => [
+      ...previous,
+      { id: "user-" + id, role: "user", content: message },
+      { id, role: "assistant", content: "" },
+    ]);
+    try {
+      const response = await fetch("/api/support/ai", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          ...(conversation ? { conversation } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+        }),
+      });
+      if (!response.ok || !response.body) {
+        const problem = await response.json().catch(() => ({})) as { detail?: string };
+        throw new Error(problem.detail || "Support could not answer.");
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finished = false;
+      while (true) {
+        const read = await reader.read();
+        if (read.done) break;
+        buffer += decoder.decode(read.value, { stream: true }).replace(/\r\n/g, "\n");
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() ?? "";
+        for (const frame of frames) {
+          const parsed = parseEvent(frame);
+          if (!parsed) continue;
+          const { event: name, data } = parsed;
+          if (name === "start") {
+            if (typeof data.conversation === "string") {
+              setConversation(data.conversation);
+              sessionStorage.setItem("hookstride:support:" + scope, data.conversation);
+            }
+            if (Array.isArray(data.references)) {
+              const refs = data.references.filter(
+                (ref): ref is Reference =>
+                  Boolean(ref) && typeof ref === "object" &&
+                  typeof ref.title === "string" &&
+                  typeof ref.url === "string" && ref.url.startsWith("/"),
+              );
+              setMessages((previous) =>
+                previous.map((item) => item.id === id ? { ...item, references: refs } : item),
+              );
+            }
+          } else if (name === "delta" && typeof data.text === "string") {
+            setMessages((previous) =>
+              previous.map((item) =>
+                item.id === id ? { ...item, content: item.content + data.text } : item,
+              ),
+            );
+          } else if (name === "done" && typeof data.id === "string") {
+            setMessages((previous) =>
+              previous.map((item) => item.id === id ? { ...item, id: data.id as string } : item),
+            );
+            finished = true;
+          } else if (name === "error") {
+            throw new Error(typeof data.detail === "string" ? data.detail : "Support could not answer.");
+          }
+        }
+      }
+      if (!finished) throw new Error("The connection was interrupted. Please retry.");
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Support could not answer.";
+      setMessages((previous) =>
+        previous.map((item) =>
+          item.id === id ? { ...item, content: item.content || detail } : item,
+        ),
+      );
+      toast.error(detail);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function feedback(messageId: string, helpful: boolean) {
+    if (!conversation) return;
+    try {
+      const response = await fetch("/api/support/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversation, message_id: messageId, helpful }),
+      });
+      if (!response.ok) throw new Error("Could not save feedback");
+      setMessages((previous) =>
+        previous.map((message) =>
+          message.id === messageId ? { ...message, feedback: helpful ? 1 : -1 } : message,
+        ),
+      );
+      toast.success("Feedback received");
+    } catch {
+      toast.error("Could not save feedback");
+    }
+  }
+
+  async function createTicket(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (ticketBusy) return;
+    setTicketBusy(true);
+    const form = event.currentTarget;
+    const fields = Object.fromEntries(new FormData(form));
+    try {
+      const response = await fetch("/api/support/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...fields,
+          category,
+          ...(conversation ? { conversation } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+        }),
+      });
+      const data = await response.json() as { detail?: string; reference?: string };
+      if (!response.ok || !data.reference) {
+        throw new Error(data.detail || "Could not create the ticket.");
+      }
+      setTicketReference(data.reference);
+      toast.success("Support ticket created");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not create the ticket.");
+    } finally {
+      setTicketBusy(false);
+    }
+  }
+
+  return (
+    <div className="hs-support" data-scope={scope}>
+      {open && (
+        <section className="hs-support-panel" role="dialog" aria-label="Hookstride Support">
+          <header className="hs-support-header">
+            <div>
+              <strong>Hookstride Support</strong>
+              <span>Answers and human support</span>
+            </div>
+            <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
+              <X size={18} />
+            </button>
+          </header>
+          {showTicket ? (
+            <div className="hs-support-ticket-view">
+              <button type="button" className="hs-support-back" onClick={() => setShowTicket(false)}>
+                ← Back to conversation
+              </button>
+              {ticketReference ? (
+                <div className="hs-support-confirmation" role="status">
+                  <Check size={24} />
+                  <h3>Request received</h3>
+                  <p>Reference: <strong>{ticketReference}</strong></p>
+                  <p>We&apos;ll review it and respond by email.</p>
+                </div>
+              ) : (
+                <form className="hs-support-ticket-form" onSubmit={createTicket}>
+                  <h3>Contact a person</h3>
+                  <p>Describe the issue without including credentials, recovery codes or event payloads.</p>
+                  <label>Category
+                    <select name="category" value={category} onChange={(e) => setCategory(e.target.value as typeof category)}>
+                      {CATEGORIES.map(([value, label]) =>
+                        <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
+                  <label>Subject
+                    <input name="subject" minLength={5} maxLength={160} required placeholder="What can we help with?" />
+                  </label>
+                  <label>Reply email (required for visitors)
+                    <input name="email" type="email" maxLength={254} placeholder="you@example.com" />
+                  </label>
+                  <label>Details
+                    <textarea name="description" minLength={15} maxLength={4000} rows={5}
+                      required placeholder="Tell us what happened." />
+                  </label>
+                  <button type="submit" className="hs-support-primary" disabled={ticketBusy}>
+                    {ticketBusy ? "Submitting…" : "Create ticket"}
+                  </button>
+                </form>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="hs-support-messages" aria-live="polite">
+                {messages.length === 0 && (
+                  <div className="hs-support-empty">
+                    <HelpCircle size={24} aria-hidden="true" />
+                    <h3>How can we help?</h3>
+                    <p>Ask about incoming webhooks, destinations, delivery failures, integrations or billing.</p>
+                    <p className="hs-support-private-note">Never share API keys, signing secrets or recovery codes.</p>
+                  </div>
+                )}
+                {messages.map((message) => (
+                  <div key={message.id} className={"hs-support-message hs-support-" + message.role}>
+                    <span>{message.role === "assistant" ? "Support" : "You"}</span>
+                    <p>{message.content || (busy ? "Thinking…" : "")}</p>
+                    {message.role === "assistant" && Boolean(message.references?.length) && (
+                      <div className="hs-support-references">
+                        <small>Related documentation</small>
+                        {message.references?.map((reference, index) => (
+                          <a key={reference.url + index} href={reference.url}>
+                            {reference.title}
+                          </a>
+                        ))}
+                      </div>
+                    )}
+                    {message.role === "assistant" && !message.id.startsWith("pending-") && conversation && (
+                      <div className="hs-support-feedback">
+                        <span>Helpful?</span>
+                        <button type="button" aria-label="Helpful answer"
+                          aria-pressed={message.feedback === 1} onClick={() => feedback(message.id, true)}>
+                          Yes
+                        </button>
+                        <button type="button" aria-label="Unhelpful answer"
+                          aria-pressed={message.feedback === -1} onClick={() => feedback(message.id, false)}>
+                          No
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                <div ref={bottom} />
+              </div>
+              <form className="hs-support-composer" onSubmit={send}>
+                <label htmlFor="hs-support-question" className="hs-support-sr-only">Your support question</label>
+                <textarea id="hs-support-question" value={question} rows={2} maxLength={1200}
+                  placeholder="Ask a question…" onChange={(e) => setQuestion(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey) {
+                      e.preventDefault();
+                      e.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                />
+                <button type="submit" disabled={busy || question.trim().length < 2}
+                  aria-label="Send question">
+                  <ArrowUp size={19} />
+                </button>
+              </form>
+              <button type="button" className="hs-support-escalate" onClick={() => setShowTicket(true)}>
+                Need a person? Create a support ticket →
+              </button>
+            </>
+          )}
+        </section>
+      )}
+      <button type="button" className="hs-support-toggle" aria-label="Open Hookstride Support"
+        aria-expanded={open} onClick={() => setOpen((current) => !current)}>
+        {open ? <X size={19} /> : <MessageCircle size={19} />}
+        <span>{open ? "Close" : "Support"}</span>
+      </button>
+    </div>
+  );
+}
