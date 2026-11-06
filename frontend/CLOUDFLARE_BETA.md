@@ -90,6 +90,9 @@ integration with branch **`main`** and root directory **`frontend`**:
    rejects a different Worker name and binds backend/API traffic to
    `https://api.hookstride.com`. It also keeps `workers_dev` and
    preview URLs disabled and uses the existing Worker compatibility date.
+   Both `hookstride.com` and `www.hookstride.com` are declared as Worker
+   custom domains to match Cloudflare's existing remote configuration. Set a
+   Cloudflare 301 Redirect Rule for `www` to the apex hostname.
 4. Configure `HOOKSTRIDE_SESSION_SECRET` (32+ random characters),
    `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as encrypted
    Cloudflare Worker secrets. The Google callback is bound to
