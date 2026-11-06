@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
-import { ArrowUp, Check, HelpCircle, MessageCircle, X } from "lucide-react";
+import { ArrowUp, Check, HelpCircle, MessageCircle, RotateCcw, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 
 type Reference = { title: string; url: string };
@@ -52,39 +52,75 @@ export function SupportWidget() {
   const [showTicket, setShowTicket] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
+  const [needsNewChat, setNeedsNewChat] = useState(false);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const requestEpoch = useRef(0);
+  const streamAbort = useRef<AbortController | null>(null);
+  const historyAbort = useRef<AbortController | null>(null);
+
+  function startNewChat() {
+    // Invalidate every earlier asynchronous read or stream before resetting UI.
+    requestEpoch.current++;
+    historyAbort.current?.abort();
+    streamAbort.current?.abort();
+    historyAbort.current = null;
+    streamAbort.current = null;
+    sessionStorage.removeItem("hookstride:support:" + scope);
+    setConversation("");
+    setMessages([]);
+    setQuestion("");
+    setNeedsNewChat(false);
+    setShowTicket(false);
+    setTicketReference("");
+    setCategory("technical");
+    setBusy(false);
+  }
 
   useEffect(() => {
-    let cancelled = false;
+    const epoch = ++requestEpoch.current;
+    streamAbort.current?.abort();
+    historyAbort.current?.abort();
+    const controller = new AbortController();
+    historyAbort.current = controller;
     const key = "hookstride:support:" + scope;
     const saved = sessionStorage.getItem(key) ?? "";
     setConversation(saved);
     setMessages([]);
+    setNeedsNewChat(false);
+    setBusy(false);
     setShowTicket(false);
     setTicketReference("");
     if (saved) {
-      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
+      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), {
+        cache: "no-store",
+        signal: controller.signal,
+      })
         .then(async (response) => {
           if (!response.ok) throw new Error("expired");
           return response.json() as Promise<{ messages?: Message[] }>;
         })
         .then((data) => {
-          if (!cancelled) setMessages(Array.isArray(data.messages) ? data.messages : []);
+          if (requestEpoch.current === epoch) {
+            setMessages(Array.isArray(data.messages) ? data.messages : []);
+          }
         })
         .catch(() => {
-          if (!cancelled) {
+          if (requestEpoch.current === epoch && !controller.signal.aborted) {
             sessionStorage.removeItem(key);
             setConversation("");
             setMessages([]);
           }
+        })
+        .finally(() => {
+          if (historyAbort.current === controller) historyAbort.current = null;
         });
     }
-    return () => { cancelled = true; };
+    return () => { controller.abort(); };
   }, [scope]);
 
   useEffect(() => {
@@ -114,6 +150,9 @@ export function SupportWidget() {
     const message = question.trim();
     if (busy || message.length < 2 || message.length > 1200) return;
     const id = "pending-" + Date.now();
+    const epoch = requestEpoch.current;
+    const controller = new AbortController();
+    streamAbort.current = controller;
     setBusy(true);
     setQuestion("");
     setMessages((previous) => [
@@ -124,6 +163,7 @@ export function SupportWidget() {
     try {
       const response = await fetch("/api/support/ai", {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message,
@@ -131,8 +171,13 @@ export function SupportWidget() {
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
+      if (requestEpoch.current !== epoch) return;
       if (!response.ok || !response.body) {
         const problem = await response.json().catch(() => ({})) as { detail?: string };
+        if (requestEpoch.current !== epoch) return;
+        if (response.status === 429 && /start a new support conversation/i.test(problem.detail ?? "")) {
+          setNeedsNewChat(true);
+        }
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
@@ -141,6 +186,7 @@ export function SupportWidget() {
       let finished = false;
       while (true) {
         const read = await reader.read();
+        if (requestEpoch.current !== epoch) return;
         if (read.done) break;
         buffer += decoder.decode(read.value, { stream: true }).replace(/\r\n/g, "\n");
         const frames = buffer.split("\n\n");
@@ -183,6 +229,7 @@ export function SupportWidget() {
       }
       if (!finished) throw new Error("The connection was interrupted. Please retry.");
     } catch (error) {
+      if (requestEpoch.current !== epoch || controller.signal.aborted) return;
       const detail = error instanceof Error ? error.message : "Support could not answer.";
       setMessages((previous) =>
         previous.map((item) =>
@@ -191,7 +238,8 @@ export function SupportWidget() {
       );
       toast.error(detail);
     } finally {
-      setBusy(false);
+      if (streamAbort.current === controller) streamAbort.current = null;
+      if (requestEpoch.current === epoch) setBusy(false);
     }
   }
 
@@ -266,9 +314,19 @@ export function SupportWidget() {
               <strong>Hookstride Support</strong>
               <span>Answers and human support</span>
             </div>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
-              <X size={18} />
-            </button>
+            <div className="hs-support-header-actions">
+              {!showTicket && (
+                <button type="button" className="hs-support-new-chat" onClick={startNewChat}
+                  disabled={!conversation && messages.length === 0}
+                  aria-label="Start a new support chat">
+                  <RotateCcw size={14} aria-hidden="true" />
+                  New chat
+                </button>
+              )}
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
+                <X size={18} />
+              </button>
+            </div>
           </header>
           {showTicket ? (
             <div className="hs-support-ticket-view">
@@ -359,6 +417,12 @@ export function SupportWidget() {
                 ))}
                 <div ref={bottom} />
               </div>
+              {needsNewChat && (
+                <div className="hs-support-reset-notice" role="status">
+                  This conversation has reached its message limit.
+                  <button type="button" onClick={startNewChat}>Start a new chat</button>
+                </div>
+              )}
               <form className="hs-support-composer" onSubmit={send}>
                 <label htmlFor="hs-support-question" className="hs-support-sr-only">Your support question</label>
                 <textarea id="hs-support-question" value={question} rows={2} maxLength={1200}
