@@ -19,7 +19,8 @@ This beta frontend follows the working Marketlift `dev` build configuration (the
 - `pnpm run deploy:dev:vinext` calls `vinext-cloudflare deploy` through the isolated `hookstride-dev` worker configuration.
 - `pnpm run deploy:prod:vinext` calls `vinext-cloudflare deploy` through the production Worker configuration.
 - Uses the current Vinext Cloudflare integration (as tested on Marketlift), with **no separate Wrangler install step**.
-- The default target is dev; production requires the explicit production script.
+- A plain `pnpm deploy:vinext` targets production. Beta deployments must use
+  the explicit `pnpm run deploy:dev:vinext` script.
 
 From `frontend/`:
 
@@ -45,6 +46,7 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
    and automatically point to `https://api-dev.hookstride.com`.
+   Verify that hostname is routed to the **development** API before testing.
    In the **beta Worker** configure these runtime secrets and optional values:
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
@@ -52,8 +54,10 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    - `NEXT_PUBLIC_LEGACY_DASHBOARD_URL`: optional legacy fallback.
    - `HOOKSTRIDE_PUBLIC_API_ORIGIN` and `HOOKSTRIDE_BACKEND_ORIGIN` are
      source-controlled text bindings; do not override them with production values.
-   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth).
-   - `HOOKSTRIDE_GOOGLE_REDIRECT_URI`: the beta Worker's exact `https://...` origin + `/api/auth/google/callback`.
+   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth):
+     stored as encrypted Worker secrets; both are declared in the Worker config.
+   - `HOOKSTRIDE_GOOGLE_REDIRECT_URI` is configured automatically for the
+     selected Worker hostname; do not keep an old callback URL in Cloudflare.
    - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
 7. Register only the beta frontend callback URI in Google Cloud; configure the
    same OAuth client ID in Django for ID-token audience verification. Do not
@@ -81,15 +85,17 @@ For the production frontend Worker, configure its Cloudflare Workers Git
 integration with branch **`main`** and root directory **`frontend`**:
 
 1. Build command: `pnpm run build:vinext`.
-2. Deploy command: `pnpm run deploy:prod:vinext` (not `pnpm run dev:vinext`).
+2. Deploy command: `pnpm deploy:vinext` (or `pnpm run deploy:prod:vinext`; never `pnpm run dev:vinext`).
 3. The script explicitly targets Worker `webhook-reliability-api`; the config
    rejects a different Worker name and binds backend/API traffic to
    `https://api.hookstride.com`. It also keeps `workers_dev` and
    preview URLs disabled and uses the existing Worker compatibility date.
-4. Configure the production Worker's `HOOKSTRIDE_SESSION_SECRET` as a Cloudflare
-   secret (32+ random characters). Configure any OAuth secrets, callback URL,
-   legal details, and other required values for the production hostname in
-   Cloudflare; never place credentials in Git.
+4. Configure `HOOKSTRIDE_SESSION_SECRET` (32+ random characters),
+   `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as encrypted
+   Cloudflare Worker secrets. The Google callback is bound to
+   `https://hookstride.com/api/auth/google/callback`; register this exact URI
+   with Google Cloud. Never commit credentials. Configure legal details and
+   other required values separately for this production Worker.
 5. Keep Cloudflare's strict config check enabled. If it reports a remote/local
    config mismatch, reconcile the Worker's Dashboard settings with
    `cloudflare.config.ts` and review any new bindings (including the static
