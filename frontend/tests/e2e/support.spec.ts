@@ -10,7 +10,7 @@ test("Hookstride Support streams grounded answers and feedback", async ({ page }
       contentType: "text/event-stream",
       body:
         'event: start\ndata: {"conversation":"' + token +
-        '","references":[{"title":"Incoming webhooks","url":"/docs#inbound-routing"}]}\n\n' +
+        '","references":[{"title":"Incoming webhooks","url":"/docs#inbound-routing"},{"title":"Unsafe external","url":"//evil.example"},{"title":"Script link","url":"javascript:alert(1)"}]}\n\n' +
         'event: delta\ndata: {"text":"Add an HTTPS destination to your project."}\n\n' +
         'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000001"}\n\n',
     });
@@ -31,6 +31,8 @@ test("Hookstride Support streams grounded answers and feedback", async ({ page }
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(page.getByText("Add an HTTPS destination to your project.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Incoming webhooks" })).toHaveAttribute("href", "/docs#inbound-routing");
+  await expect(page.getByRole("link", { name: "Unsafe external" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Script link" })).toHaveCount(0);
   await page.getByRole("button", { name: "Helpful answer", exact: true }).click();
   await expect(page.getByRole("button", { name: "Helpful answer", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
