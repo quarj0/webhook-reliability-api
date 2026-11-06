@@ -47,6 +47,6 @@ This checklist covers configuration **outside Git** as well as the repository. A
 
 ## Pre-merge verification
 
-Run `bash scripts/check-production-domain.sh` from a network-enabled environment, or review the read-only GitHub Actions production-domain check for this pull request. It confirms the new frontend and API are reachable and that the robots/sitemap references are correct. It does **not** replace OAuth, payment, inbound webhook, or authenticated end-to-end tests.
+Run `bash scripts/check-production-domain.sh` from a network-enabled environment, or review the read-only GitHub Actions production-domain check for this pull request. Before deployment, the script checks reachability and **warns** about live robots/sitemap content from an older Worker release. After deploying the changes, run `HOOKSTRIDE_STRICT_SEO=1 bash scripts/check-production-domain.sh` to require that both SEO files reference the new domain. It does **not** replace OAuth, payment, inbound webhook, or authenticated end-to-end tests.
 
 **Only merge the production domain PR into `main` when automated checks and reviews pass and the domain cutover has been verified.**
