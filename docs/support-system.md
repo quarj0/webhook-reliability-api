@@ -28,6 +28,28 @@ environment mapping passes `SUPPORT_AI_API_KEY`, `SUPPORT_AI_MODEL`, and
 existing restricted HTTPS-only egress proxy to reach Resend; it has no direct
 Internet access. Store secrets only in the backend-dev Coolify environment.
 
+The AI client supports only reviewed OpenAI-compatible HTTPS endpoints. The
+backend administrator may select **OpenAI**, **Groq** or **OpenRouter** using
+`SUPPORT_AI_API_KEY`, `SUPPORT_AI_MODEL` and `SUPPORT_AI_BASE_URL`; a
+Gemini OpenAI-compatible endpoint is also permitted. Never expose a provider
+key to browser code or let a customer choose the provider URL.
+
+For a free-tier **development** option similar to VoteEasy, configure a Groq
+Cloud API key and set:
+
+```env
+SUPPORT_AI_BASE_URL=https://api.groq.com/openai/v1
+SUPPORT_AI_MODEL=openai/gpt-oss-20b
+SUPPORT_AI_API_KEY=<Groq key stored only in Coolify>
+```
+
+Groq's Free Plan has per-model request and token limits; exceeding them causes
+rate-limit failures, not automatically paid requests. Check the provider's
+current data handling terms and limits before sending real support chats.
+OpenRouter offers a separate `openrouter/free` option at
+`https://openrouter.ai/api/v1`, but its free request limit is tighter.
+Do not assume free tiers guarantee uninterrupted production support.
+
 Migrate the backend-dev database before enabling this feature. No additional
 database, cache or SMTP service is required.
 
