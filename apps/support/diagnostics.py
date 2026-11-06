@@ -75,10 +75,24 @@ def summarize_project(project):
         )
     if not active_destinations:
         advice.append("No active destination is available to receive events.")
-    if any(event["status"] == "failed" for event in events):
+    failed_http = [
+        (last_attempts[event["id"]] or {}).get("status_code")
+        for event in events if event["status"] == "failed"
+    ]
+    if any(code is not None and 400 <= code < 500 for code in failed_http):
         advice.append(
-            "Recent deliveries include failures. Check receiver HTTP statuses "
-            "and the event detail page."
+            "A receiver returned HTTP 4xx. Review the endpoint path, POST "
+            "handling and signature verification in your receiving application."
+        )
+    if any(code is not None and 500 <= code < 600 for code in failed_http):
+        advice.append(
+            "A receiver returned HTTP 5xx. Check the receiving application's "
+            "availability before retrying."
+        )
+    if any(code is None for code in failed_http):
+        advice.append(
+            "A failed delivery received no HTTP response. Check the receiver's "
+            "reachability and HTTPS configuration."
         )
     return {
         "incoming": {
