@@ -399,7 +399,7 @@ SUPPORT_CONVERSATION_RETENTION_DAYS = env_optional_int(
     "SUPPORT_CONVERSATION_RETENTION_DAYS", 30
 )
 SUPPORT_AI_API_KEY = os.getenv("SUPPORT_AI_API_KEY", "")
-SUPPORT_AI_MODEL = env_optional_text("SUPPORT_AI_MODEL", "gpt-6-luna")
+SUPPORT_AI_MODEL = env_optional_text("SUPPORT_AI_MODEL", "gpt-4.1-mini")
 SUPPORT_AI_BASE_URL = env_optional_text("SUPPORT_AI_BASE_URL", "https://api.openai.com/v1")
 if SUPPORT_AI_API_KEY and (
     not SUPPORT_AI_BASE_URL.startswith("https://")
