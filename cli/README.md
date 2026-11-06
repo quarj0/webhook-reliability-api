@@ -1,8 +1,8 @@
 # Hookstride CLI
 
-Hookstride CLI provides command-line access to project information, webhook activity, incoming integrations, and billing records in Hookstride. It includes an interactive console for inspecting the same information without using the web dashboard.
+Hookstride CLI provides secure project and destination management alongside read-only webhook activity, incoming integrations, and billing inspection. It also includes an interactive console.
 
-The current release supports read operations only. It cannot create or modify destinations, replay deliveries, manage credentials, or initiate payments.
+Version 0.3.0 can create and rename projects, create destinations, and update destination names, HTTPS receiver URLs, and active status. Payment initiation, delivery replay and credential management remain unavailable.
 
 ## Installation
 
@@ -52,8 +52,14 @@ hookstride status
 hookstride auth status
 hookstride projects list
 hookstride projects use PROJECT_UUID
+hookstride projects create --account WORKSPACE_UUID --name "Production" --slug production --use
+hookstride projects update PROJECT_UUID --name "Production API"
 
 hookstride destinations list
+hookstride destinations create --name "Orders" --url https://example.com/hooks --show-secret
+hookstride destinations update DESTINATION_UUID --name "Orders v2" --url https://example.com/hooks/v2
+hookstride destinations update DESTINATION_UUID --pause
+hookstride destinations update DESTINATION_UUID --activate
 hookstride keys list
 hookstride events list --status failed
 hookstride events show EVENT_UUID
@@ -69,7 +75,9 @@ hookstride billing history
 hookstride config show
 ```
 
-Replace `PROJECT_UUID` and `EVENT_UUID` with identifiers from your account.
+Replace UUID placeholders with IDs from your account. Project creation requires the **workspace/account UUID**, available in `hookstride --json projects list` as `account_id`. Creating/renaming projects requires workspace **admin/owner** privileges; destination writes require **developer** privileges or above. The server enforces these permissions and isolates each project.
+
+Destination creation returns a signing secret only once. Supply `--show-secret` explicitly to reveal it; omit the flag to keep secrets out of terminal and JSON output. Without that flag, rotate the destination secret in the dashboard to obtain a new value. Store it securely and do not commit or share it.
 
 Commands that operate on a project use the selected project. You can override the selection for an individual command:
 
@@ -83,7 +91,7 @@ hookstride --project PROJECT_UUID events list
 hookstride console
 ```
 
-Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`.
+Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, `set env dev|production`, and the same `projects create/update` and `destinations create/update` commands. Only these explicit write actions are accepted; no shell execution or arbitrary API methods are available. Write arguments are never saved to console history.
 
 ### JSON output
 
