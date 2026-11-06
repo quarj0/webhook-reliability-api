@@ -118,12 +118,14 @@ test("support Markdown renders safely without script execution or external links
 test("support offers help once per session and respects dismissal", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
-  await page.clock.fastForward(16000);
+  await expect(page.getByRole("button", { name: "Open Hookstride Support" })).toBeVisible();
+  // runFor permits hydration effects to schedule the timer before advancing it.
+  await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
   await page.goto("/docs");
-  await page.clock.fastForward(16000);
+  await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
 });
 
