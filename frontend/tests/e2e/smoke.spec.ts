@@ -10,7 +10,8 @@ test("public pages are indexable and canonicalize to hookstride.com", async ({ r
     const robotsTag = html.match(/<meta\b[^>]*\bname="robots"[^>]*>/i)?.[0] ?? "";
     const canonicalTag = html.match(/<link\b[^>]*\brel="canonical"[^>]*>/i)?.[0] ?? "";
     expect(robotsTag, path).not.toMatch(/\bnoindex\b/i);
-    expect(canonicalTag, path).toContain(`href="https://hookstride.com${path}"`);
+    const expectedCanonical = path === "/" ? "https://hookstride.com" : `https://hookstride.com${path}`;
+    expect(canonicalTag, path).toContain(`href="${expectedCanonical}"`);
     expect(canonicalTag, path).not.toContain("voteeasy.net");
   }
 });
