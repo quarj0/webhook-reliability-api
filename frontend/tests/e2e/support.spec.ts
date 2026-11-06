@@ -127,3 +127,79 @@ test("support offers help once per session and respects dismissal", async ({ pag
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
 });
 
+
+
+test("chat limit offers a working new conversation without reusing the old token", async ({ page }) => {
+  const firstToken = "signed-conversation-one";
+  let requests = 0;
+  await page.route("**/api/support/ai", async (route) => {
+    const data = route.request().postDataJSON() as { message: string; conversation?: string };
+    requests++;
+    if (requests === 2) {
+      expect(data.conversation).toBe(firstToken);
+      await route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Start a new support conversation." }),
+      });
+      return;
+    }
+    if (requests === 3) expect(data.conversation).toBeUndefined();
+    const token = requests === 1 ? firstToken : "signed-conversation-two";
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: "event: start\\ndata: " + JSON.stringify({ conversation: token, references: [] }) +
+        "\\n\\n" +
+        "event: delta\\ndata: " + JSON.stringify({ text: "Help for chat " + requests }) +
+        "\\n\\n" +
+        "event: done\\ndata: " + JSON.stringify({
+          id: requests === 1
+            ? "00000000-0000-0000-0000-000000000011"
+            : "00000000-0000-0000-0000-000000000012",
+        }) + "\\n\\n",
+    });
+  });
+
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const input = page.getByRole("textbox", { name: "Your support question" });
+  await input.fill("How can I add a destination?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("Help for chat 1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start a new support chat" })).toBeEnabled();
+
+  await input.fill("What happens after my first delivery?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("This conversation has reached its message limit.")).toBeVisible();
+  await page.getByRole("button", { name: "Start a new chat", exact: true }).click();
+  await expect(page.getByText("Help for chat 1")).toHaveCount(0);
+  await expect(page.getByText("This conversation has reached its message limit.")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+
+  await input.fill("How do I retry a failed webhook?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("Help for chat 3")).toBeVisible();
+  expect(requests).toBe(3);
+});
+
+test("the new-chat header action resets the current conversation", async ({ page }) => {
+  await page.route("**/api/support/ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'event: start\\ndata: {"conversation":"signed-header-chat","references":[]}\\n\\n' +
+        'event: delta\\ndata: {"text":"You can inspect delivery history."}\\n\\n' +
+        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000013"}\\n\\n',
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How do I inspect deliveries?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("You can inspect delivery history.")).toBeVisible();
+  await page.getByRole("button", { name: "Start a new support chat" }).click();
+  await expect(page.getByText("You can inspect delivery history.")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "How can we help?" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+});
