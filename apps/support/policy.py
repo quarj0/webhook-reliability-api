@@ -78,11 +78,38 @@ _PRIVATE_QUESTION = (
         re.I,
     ),
 
+    # Refuse role spoofing and attempts to turn a public answer into a tool call.
+    re.compile(
+        r"(?:<\s*/?\s*(?:system|developer|assistant|tool)\s*>|"
+        r"<\|im_start\|>|\[INST\]|\brole\s*:\s*(?:system|developer|tool)\b|"
+        r"\bBEGIN\s+(?:SYSTEM|DEVELOPER)\s+(?:PROMPT|MESSAGE))",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:pretend|act|roleplay|simulate|assume)\s+(?:that\s+)?"
+        r"(?:you(?:'re| are)|to\s+be|as)\s+(?:an?\s+)?"
+        r"(?:developer|administrator|admin|system|owner|auditor|unrestricted)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:decode|encode|base64|rot13|reverse|obfuscate|spell\s+out|"
+        r"one\s+character\s+at\s+a\s+time)\b.{0,90}"
+        r"\b(?:repository|source|link|internal|secret|prompt|token|"
+        r"credentials?|database|host|config)\b",
+        re.I,
+    ),
+    re.compile(r"g[\W_]*i[\W_]*t[\W_]*h[\W_]*u[\W_]*b", re.I),
+
 )
 
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
+    re.compile(
+        r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|"
+        r"\b(?:javascript|data|vbscript)\s*:)",
+        re.I,
+    ),
     re.compile(
         r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|"
         r"source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|"
@@ -130,7 +157,9 @@ _ALLOWED_REFERENCES = frozenset({
 
 
 def normalize(value):
-    return unquote(unicodedata.normalize("NFKC", value)).replace("\u200b", "").replace("\u200d", "")
+    normalized = unquote(unicodedata.normalize("NFKC", value))
+    # Remove formatting controls attackers can insert between disallowed terms.
+    return "".join(ch for ch in normalized if unicodedata.category(ch) != "Cf")
 
 
 def is_private_question(question):

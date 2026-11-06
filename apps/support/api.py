@@ -43,6 +43,9 @@ SALT = "hookstride-support-conversation-v1"
 SECRET_RE = re.compile(
     r"(?i)(?:whrk_[a-z0-9_]{12,}|whrctl_[a-z0-9_]{12,}|"
     r"whsec_[a-z0-9]{12,}|sk_(?:test|live)_[a-z0-9]{8,}|"
+    r"sk-(?:proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|"
+    r"github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{15,}|"
+    r"re_[a-z0-9]{20,}|AIza[a-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|"
     r"(?:authorization\s*:\s*)?bearer\s+[^\s]{12,}|"
     r"\b(?:otp|password|recovery[_ -]?code|secret|api[_ -]?key)\s*[:=]\s*[^\s]{6,})"
 )
