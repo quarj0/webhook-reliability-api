@@ -198,6 +198,7 @@ test("new chat prevents an old pending history request from restoring messages",
   await page.goto("/docs");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
+  await expect.poll(() => Boolean(releaseHistory)).toBe(true);
   await page.getByRole("button", { name: "New chat" }).click();
   expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
   // The old GET may still resolve after the user has explicitly reset the chat.
