@@ -41,7 +41,7 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 4. Deploy command: `pnpm run deploy:dev:vinext` (same deployment pattern as Marketlift's `dev` branch).
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
-   and automatically point to `https://api-dev.hookstride.voteeasy.net`.
+   and automatically point to `https://api-dev.hookstride.com`.
    In the **beta Worker** configure these runtime secrets and optional values:
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
