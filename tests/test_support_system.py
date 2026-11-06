@@ -19,6 +19,7 @@ from apps.support.models import (
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import prune_support_conversations
+from apps.ingress.models import IncomingSource
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
@@ -100,6 +101,35 @@ class SupportAPITests(TestCase):
             self.assertNotIn(field, str(result).lower())
         self.assertNotIn("private@example.org", str(result))
         self.assertNotIn("Internal endpoint", str(result))
+
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_authorized_diagnostics_and_tenant_isolation(self):
+        IncomingSource.objects.create(
+            project=self.project, name="source", provider="custom",
+            routing="rules", signing_secret="never-reveal",
+        )
+        path = "/control/v1/support/diagnostics/"
+        denied = self.client.get(path, {"project_id": str(self.project.pk)})
+        self.assertIn(denied.status_code, (401, 403))
+        allowed = self.client.get(
+            path, {"project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(allowed.status_code, 200, allowed.content)
+        self.assertEqual(allowed.json()["incoming"]["total"], 1)
+        self.assertEqual(allowed.json()["incoming"]["without_active_routing"], 1)
+        self.assertEqual(allowed["Cache-Control"], "private, no-store")
+        self.assertNotIn("never-reveal", allowed.content.decode())
+        self.assertNotIn("source", str(allowed.json()["incoming"]))
+
+        other = Account.objects.create(name="Other", slug="other-diagnostics")
+        outside = Project.objects.create(
+            account=other, name="Private", slug="private-diagnostics",
+        )
+        forbidden = self.client.get(
+            path, {"project_id": str(outside.pk)}, **self.auth(),
+        )
+        self.assertEqual(forbidden.status_code, 404)
 
     def test_guest_cannot_query_private_project(self):
         response = self.client.post(
