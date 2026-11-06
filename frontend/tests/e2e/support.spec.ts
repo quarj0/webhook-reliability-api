@@ -118,12 +118,12 @@ test("support Markdown renders safely without script execution or external links
 test("support offers help once per session and respects dismissal", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
-  await page.clock.fastForward(16000);
+  await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
   await page.goto("/docs");
-  await page.clock.fastForward(16000);
+  await page.clock.runFor(16000);
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
 });
 
@@ -149,15 +149,15 @@ test("chat limit offers a working new conversation without reusing the old token
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: "event: start\\ndata: " + JSON.stringify({ conversation: token, references: [] }) +
-        "\\n\\n" +
-        "event: delta\\ndata: " + JSON.stringify({ text: "Help for chat " + requests }) +
-        "\\n\\n" +
-        "event: done\\ndata: " + JSON.stringify({
+      body: "event: start\ndata: " + JSON.stringify({ conversation: token, references: [] }) +
+        "\n\n" +
+        "event: delta\ndata: " + JSON.stringify({ text: "Help for chat " + requests }) +
+        "\n\n" +
+        "event: done\ndata: " + JSON.stringify({
           id: requests === 1
             ? "00000000-0000-0000-0000-000000000011"
             : "00000000-0000-0000-0000-000000000012",
-        }) + "\\n\\n",
+        }) + "\n\n",
     });
   });
 
@@ -188,9 +188,9 @@ test("the new-chat header action resets the current conversation", async ({ page
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"signed-header-chat","references":[]}\\n\\n' +
-        'event: delta\\ndata: {"text":"You can inspect delivery history."}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000013"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"signed-header-chat","references":[]}\n\n' +
+        'event: delta\ndata: {"text":"You can inspect delivery history."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000013"}\n\n',
     });
   });
   await page.goto("/docs");
