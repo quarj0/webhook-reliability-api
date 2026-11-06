@@ -124,7 +124,7 @@ def test_unknown_shell_and_mutating_commands_never_reach_api(shell, monkeypatch)
 
 
 
-def test_console_allows_only_project_destination_write_commands(shell, monkeypatch):
+def test_console_allows_only_project_destination_write_commands(shell, monkeypatch, capsys):
     shell.tokens["dev"] = DEV_TOKEN
     shell.project = PROJECT
     shell.session.project = PROJECT
@@ -151,7 +151,7 @@ def test_console_allows_only_project_destination_write_commands(shell, monkeypat
     assert seen[2][2]["json_body"] == {"is_active": False}
     shell.history.append_string('destinations create --name Receiver --url https://example.com/hooks')
     assert not list(shell.history.get_strings())
-    assert "test_only_one_time_secret" in shell.test_output.getvalue()
+    assert "test_only_one_time_secret" in capsys.readouterr().out
     assert DEV_TOKEN not in shell.test_output.getvalue()
     assert not os.path.exists(os.environ["HOOKSTRIDE_CONFIG_FILE"])
     assert shell.execute_line('billing pay flex')
@@ -398,7 +398,7 @@ def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
     monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
     assert shell.execute_line("use " + DEV_TOKEN)
     assert DEV_TOKEN not in shell.test_output.getvalue()
-    assert "Expected a valid project or event UUID" in shell.test_output.getvalue()
+    assert "Expected a valid UUID" in shell.test_output.getvalue()
 
 
 
