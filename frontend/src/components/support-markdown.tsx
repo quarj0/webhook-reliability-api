@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]{1,100}\]\([^)\n]{1,400}\)|\*[^*\n]+\*)/g;
 const PUBLIC_PATH = /^\/(?:docs(?:\/reference)?|support|how-it-works|pricing|security-policy)(?:\/|$)/;
 
-function safeHref(raw: string): string | null {
+export function safeSupportHref(raw: string): string | null {
   const url = raw.trim();
   if (url.startsWith("//") || url.includes("\\") || /[\u0000-\u001f\u007f]/.test(url)) return null;
   try {
@@ -32,7 +32,7 @@ function inline(text: string): ReactNode[] {
     }
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece);
     if (link) {
-      const href = safeHref(link[2]);
+      const href = safeSupportHref(link[2]);
       return href
         ? <a key={index} href={href} rel="noopener noreferrer">{link[1]}</a>
         : <span key={index}>{link[1]}</span>;
