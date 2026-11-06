@@ -30,8 +30,11 @@ from .ai import stream_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
-    PRIVATE_REPLY, UNVERIFIED_REPLY, approved_references,
-    is_private_question, is_safe_answer,
+    PRIVATE_REPLY,
+    UNVERIFIED_REPLY,
+    approved_references,
+    is_private_question,
+    is_safe_answer,
 )
 from .tasks import enqueue_notifications, new_notification
 
@@ -118,7 +121,11 @@ def status_for_project(project, event_id=None):
     if event:
         data["recent_event"] = {
             "id": str(event["id"]),
-            "type": event["event_type"] if re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", event["event_type"] or "") else "unavailable",
+            "type": (
+                event["event_type"]
+                if re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", event["event_type"] or "")
+                else "unavailable"
+            ),
             "status": event["status"],
             "attempts": event["attempt_count"],
             "created_at": event["created_at"].isoformat(),
@@ -210,7 +217,10 @@ class SupportChatView(APIView):
         previous = [
             item for item in previous
             if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"]))
-            or (item["role"] == SupportMessage.Role.USER and not is_private_question(item["content"]))
+            or (
+                item["role"] == SupportMessage.Role.USER
+                and not is_private_question(item["content"])
+            )
         ]
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
