@@ -2,8 +2,8 @@
 
 import json
 
-from django.conf import settings
 import httpx
+from django.conf import settings
 
 
 SYSTEM_PROMPT = """You are Hookstride Support for the Hookstride webhook routing platform.
