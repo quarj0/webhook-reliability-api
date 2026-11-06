@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, X } from "lucide-react";
-import { SupportMarkdown } from "@/components/support-markdown";
+import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -159,7 +159,7 @@ export function SupportWidget() {
                 (ref): ref is Reference =>
                   Boolean(ref) && typeof ref === "object" &&
                   typeof ref.title === "string" &&
-                  typeof ref.url === "string" && ref.url.startsWith("/"),
+                  typeof ref.url === "string" && safeSupportHref(ref.url) !== null,
               );
               setMessages((previous) =>
                 previous.map((item) => item.id === id ? { ...item, references: refs } : item),
@@ -332,11 +332,14 @@ export function SupportWidget() {
                     {message.role === "assistant" && Boolean(message.references?.length) && (
                       <div className="hs-support-references">
                         <small>Related documentation</small>
-                        {message.references?.map((reference, index) => (
-                          <a key={reference.url + index} href={reference.url}>
-                            {reference.title}
-                          </a>
-                        ))}
+                        {message.references?.map((reference, index) => {
+                          const href = safeSupportHref(reference.url);
+                          return href ? (
+                            <a key={reference.url + index} href={href} rel="noopener noreferrer">
+                              {reference.title}
+                            </a>
+                          ) : null;
+                        })}
                       </div>
                     )}
                     {message.role === "assistant" && !message.id.startsWith("pending-") && conversation && (
