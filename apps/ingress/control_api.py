@@ -1,5 +1,6 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
+import logging
 from datetime import timedelta
 
 from django.conf import settings
@@ -25,6 +26,9 @@ from apps.ingress.models import (
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
+
+
+logger = logging.getLogger(__name__)
 
 
 class SourceInput(serializers.Serializer):
@@ -157,6 +161,10 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         result = _source_dict(source)
         if source.provider == "custom":
             result["signing_secret"] = source.get_signing_secret()
+        logger.info(
+            "Incoming source created: project=%s actor=%s source=%s",
+            project.pk, request.user.pk, source.pk,
+        )
         return Response(result, status=status.HTTP_201_CREATED)
 
 
@@ -216,6 +224,10 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
         for field, value in data.items():
             setattr(source, field, value)
         source.save(update_fields=[*data, "updated_at"])
+        logger.info(
+            "Incoming source updated: project=%s actor=%s source=%s",
+            source.project_id, request.user.pk, source.pk,
+        )
         return Response(_source_dict(source))
 
     @extend_schema(operation_id="control_incoming_source_detail_delete", responses={200: dict, 409: dict})
@@ -241,6 +253,10 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
                     {"detail": "This connection is in use. Deactivate it instead."},
                     status=status.HTTP_409_CONFLICT,
                 )
+        logger.info(
+            "Incoming source deleted: project=%s actor=%s source=%s",
+            project_id, request.user.pk, source_id,
+        )
         return Response({"deleted": True})
 
 
