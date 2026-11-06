@@ -1,5 +1,20 @@
 import { expect, test } from "@playwright/test";
 
+test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
+  for (const path of ["/", "/docs", "/docs/reference"]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);
+
+    const html = await response.text();
+    const robotsTag = html.match(/<meta\b[^>]*\bname="robots"[^>]*>/i)?.[0] ?? "";
+    const canonicalTag = html.match(/<link\b[^>]*\brel="canonical"[^>]*>/i)?.[0] ?? "";
+    expect(robotsTag, path).not.toMatch(/\bnoindex\b/i);
+    expect(canonicalTag, path).toContain(`href="https://hookstride.com${path}"`);
+    expect(canonicalTag, path).not.toContain("voteeasy.net");
+  }
+});
+
 test("security headers and cross-origin request protection", async ({ request }) => {
   const home = await request.get("/");
   expect(home.status()).toBe(200);
