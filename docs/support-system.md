@@ -16,6 +16,10 @@ restricted to Django staff users with valid control-plane authentication.
   Ticket-linked context remains until support ticket retention is reviewed.
 - `SUPPORT_NOTIFICATION_EMAIL`: inbox for human escalations; defaults to the
   existing `HOOKSTRIDE_SUPPORT_EMAIL`.
+- `SUPPORT_EMAIL_FROM`: optional sender for branded support-ticket emails,
+  for example `Hookstride Support <support@hookstride.com>`. This address
+  must be verified with Resend. The fallback is `AUTH_EMAIL_FROM`.
+  Verification-code emails keep their existing sender and implementation.
 - Existing `RESEND_API_KEY` and `AUTH_EMAIL_FROM` send ticket confirmations,
   replies and status updates.
 - Existing Redis cache, Celery worker and beat enforce rate limits and deliver
@@ -82,6 +86,29 @@ No actual secrets, private infrastructure documentation or unapproved data shoul
 be supplied as model context. Review logs and persisted historical conversations
 for previously generated unsafe content; redact/purge where required by policy.
 Run regression tests and manual adversarial evaluation before production rollout.
+
+## Safe assistance and confirmed account actions
+
+The assistant's capabilities introduction and destination-creation guidance
+are deterministic answers and do not consume model tokens. For authenticated
+project members, a request to debug a recent or selected webhook delivery
+returns a fixed explanation based only on event status, attempt count and
+safe HTTP status/transport categories. Raw logs, payloads, headers and arbitrary
+stored error strings are never sent to the model or customer-facing response.
+A visitor without an authorized project receives sign-in guidance.
+
+Creating a destination requires a separate form, explicit user confirmation,
+and the existing project-scoped destination API. The UI handles the one-time
+signing secret outside AI chat history. AI text by itself has no write
+permissions. Other account-changing operations remain disabled in Support.
+
+## Branded support emails
+
+Support outbox notifications include escaped HTML with the existing Hookstride
+mark embedded as a PNG using Resend's CID attachments, plus the original
+plain-text body. This applies to support tickets and staff responses only;
+authentication, invitation, and MFA emails are unchanged. Thunderbird's manual
+signature is configured separately.
 
 ## API
 
