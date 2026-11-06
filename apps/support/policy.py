@@ -11,7 +11,7 @@ from urllib.parse import unquote
 
 PRIVATE_REPLY = (
     "I can help with Hookstride features, setup and delivery troubleshooting. "
-    "Internal systems, source code and security configuration aren't available "
+    "Details about the platform's private operation aren't available "
     "through support. Please create a support ticket if you need further help."
 )
 UNVERIFIED_REPLY = (
@@ -33,8 +33,8 @@ _PRIVATE_QUESTION = (
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
-    re.compile(r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|kubernetes|kubectl|postgres(?:ql)?|redis|nginx|celery|django|gunicorn|cloudflare\s+worker|migration\s+container|sql\s+schema)\b", re.I),
-    re.compile(r"\b(?:localhost|127\.0\.0\.1|api[-.]dev\.hookstride|voteeasy\.net|workers\.dev|DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+|CELERY_[A-Z_]+|RESEND_API_KEY|SUPPORT_AI_[A-Z_]+|WEBHOOK_EGRESS_PROXY|\.env\b|settings\.py|manage\.py|docker-compose|/etc/|/home/|/var/lib/)\b", re.I),
+    re.compile(r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|kubernetes|kubectl|postgres(?:ql)?|redis|nginx|celery|django|gunicorn|cloudflare\s+worker|migration\s+container|sql\s+schema|database|backend\s+stack|infrastructure)\b", re.I),
+    re.compile(r"\b(?:localhost|127\.0\.0\.1|api[-.]dev\.hookstride|voteeasy\.net|workers\.dev|DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+|CELERY_[A-Z_]+|RESEND_API_KEY|SUPPORT_AI_[A-Z_]+|WEBHOOK_EGRESS_PROXY|\.env\b|settings\.py|manage\.py|docker-compose|/etc/|/home/|/var/lib/)", re.I),
     re.compile(r"\b(?:secret\s*key|password|api[_ -]?key|access[_ -]?token|signing[_ -]?secret)\s*[:=]\s*[^\s,;]{6,}", re.I),
     re.compile(r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9_-]{12,})\b", re.I),
     re.compile(r"\b(?:[A-Za-z0-9.-]+@(?:gmail|yahoo|outlook)\.com|(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{2,5})?)\b", re.I),
@@ -66,7 +66,7 @@ def is_safe_answer(answer):
         return False
     for match in _URL.finditer(text):
         url = match.group(0).rstrip(".,;")
-        if not _ALLOWED_SITE.fullmatch(url.split("#", 1)[0].split("?", 1)[0]):
+        if not _ALLOWED_SITE.match(url):
             return False
     return True
 
