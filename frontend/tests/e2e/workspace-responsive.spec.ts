@@ -77,7 +77,7 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
   await page.goto("/login");
   for (const [width, height] of [
     [320, 700], [375, 812], [430, 932], [768, 900], [820, 800],
-    [900, 700], [1024, 768], [1280, 720], [1360, 640],
+    [900, 700], [1024, 768], [1280, 720], [1360, 640], [1366, 768],
     [1440, 900], [1680, 950], [1920, 1080],
   ]) {
     await page.setViewportSize({ width, height });
@@ -122,8 +122,11 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
 });
 
 test("public routes do not overflow at intermediate laptop widths", async ({ page }) => {
-  for (const width of [360, 768, 900, 1024, 1360, 1440, 1920]) {
-    await page.setViewportSize({ width, height: width === 1360 ? 640 : 850 });
+  for (const [width, height] of [
+    [360, 850], [768, 850], [900, 850], [1024, 850],
+    [1360, 640], [1366, 768], [1440, 850], [1920, 850],
+  ]) {
+    await page.setViewportSize({ width, height });
     for (const path of ["/", "/docs", "/login", "/support"]) {
       await page.goto(path);
       const overflow = await page.evaluate(() =>
