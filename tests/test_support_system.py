@@ -369,6 +369,36 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_successful_delivery_diagnostics_do_not_report_failure(self, model):
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Accepting receiver",
+            url="https://receiver.example.org/hook",
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="test.completed", payload={},
+            status=Event.Status.DELIVERED, attempt_count=1,
+        )
+        DeliveryAttempt.objects.create(
+            event=event, attempt_number=1, status_code=200, error="",
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "Please check the delivery logs",
+                "project_id": str(self.project.pk),
+                "event_id": str(event.pk),
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        emitted = b"".join(response.streaming_content).decode()
+        self.assertIn("HTTP **200**", emitted)
+        self.assertIn("receiver accepted this delivery", emitted)
+        self.assertNotIn("did not complete successfully", emitted)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_public_log_diagnostics_prompt_for_project_authorization(self, model):
         response = self.client.post(
             "/control/v1/support/ai/",
