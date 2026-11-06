@@ -14,6 +14,7 @@ from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
+    ProjectUpdateSerializer,
     ProjectSubscriptionSerializer,
     ProjectUsageResponseSerializer,
 )
@@ -103,6 +104,21 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
             ControlProjectSerializer(
                 project,
                 context={"role_map": {str(project.account_id): membership.role}},
+            ).data
+        )
+
+
+    @extend_schema(request=ProjectUpdateSerializer, responses=ControlProjectSerializer)
+    def patch(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.ADMIN)
+        serializer = ProjectUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        project.name = serializer.validated_data["name"]
+        project.save(update_fields=["name", "updated_at"])
+        return Response(
+            ControlProjectSerializer(
+                project, context={"role_map": {str(project.account_id): membership.role}}
             ).data
         )
 
