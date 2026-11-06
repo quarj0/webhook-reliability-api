@@ -263,9 +263,8 @@ class SupportAPITests(TestCase):
             "https://api.openai.com.evil.example/v1",
             "https://api.openai.com/v1/../",
         ):
-            with self.subTest(unsafe=unsafe):
-                with self.assertRaises(ValueError):
-                    support_chat_url(unsafe)
+            with self.subTest(unsafe=unsafe), self.assertRaises(ValueError):
+                support_chat_url(unsafe)
 
     def test_unsafe_html_and_script_schemes_are_rejected(self):
         self.assertFalse(is_safe_answer("[Help](javascript:alert(1))"))
