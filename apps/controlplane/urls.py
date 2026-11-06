@@ -37,6 +37,13 @@ from apps.security.account_security_api import (
 from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.security.support_api import SupportContactView
+from apps.support.api import (
+    StaffTicketDetailView,
+    StaffTicketsView,
+    SupportChatView,
+    SupportFeedbackView,
+    SupportTicketView,
+)
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
@@ -74,6 +81,15 @@ urlpatterns = [
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
+    ),
+    path("support/ai/", SupportChatView.as_view(), name="support-chat"),
+    path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
+    path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
+    path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
+    path(
+        "support/admin/tickets/<uuid:ticket_id>/",
+        StaffTicketDetailView.as_view(),
+        name="staff-ticket-detail",
     ),
     path(
         "security/authenticator/",

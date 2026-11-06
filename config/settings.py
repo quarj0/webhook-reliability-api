@@ -115,6 +115,7 @@ INSTALLED_APPS = [
     "apps.events",
     "apps.billing",
     "apps.ingress",
+    "apps.support",
 ]
 
 MIDDLEWARE = [
@@ -391,6 +392,19 @@ CONTROL_AUTH_RATE = env_optional_text("CONTROL_AUTH_RATE", "20/hour")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
 AUTH_EMAIL_FROM = os.getenv("AUTH_EMAIL_FROM", "")
 HOOKSTRIDE_SUPPORT_EMAIL = os.getenv("HOOKSTRIDE_SUPPORT_EMAIL", "").strip()
+SUPPORT_NOTIFICATION_EMAIL = (
+    os.getenv("SUPPORT_NOTIFICATION_EMAIL", "").strip() or HOOKSTRIDE_SUPPORT_EMAIL
+)
+SUPPORT_AI_API_KEY = os.getenv("SUPPORT_AI_API_KEY", "")
+SUPPORT_AI_MODEL = env_optional_text("SUPPORT_AI_MODEL", "gpt-6-luna")
+SUPPORT_AI_BASE_URL = env_optional_text("SUPPORT_AI_BASE_URL", "https://api.openai.com/v1")
+if SUPPORT_AI_API_KEY and (
+    not SUPPORT_AI_BASE_URL.startswith("https://")
+    or "@" in SUPPORT_AI_BASE_URL
+    or "?" in SUPPORT_AI_BASE_URL
+    or "#" in SUPPORT_AI_BASE_URL
+):
+    raise ImproperlyConfigured("SUPPORT_AI_BASE_URL must be a secure HTTPS origin/path.")
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
@@ -488,6 +502,10 @@ CELERY_BEAT_SCHEDULE = {
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
+    },
+    "deliver-support-notifications": {
+        "task": "apps.support.tasks.deliver_support_outbox",
+        "schedule": 300.0,
     },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",

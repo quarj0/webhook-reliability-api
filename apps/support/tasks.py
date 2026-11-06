@@ -4,21 +4,11 @@ import logging
 
 from celery import shared_task
 from django.conf import settings
-from django.db import models
 from django.utils import timezone
 
 from apps.security.passwordless import _mail
 
-from .models import SupportTicket
-
 logger = logging.getLogger(__name__)
-
-
-class SupportNotification(models.Model):
-    """Defined in the support app; loaded from models.py for ORM registration."""
-
-    class Meta:
-        abstract = True
 
 
 def new_notification(ticket, kind, recipient, subject, body):

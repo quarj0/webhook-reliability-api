@@ -89,6 +89,21 @@ class SupportTicket(models.Model):
         ordering = ["-created_at"]
 
 
+class SupportEmailOutbox(models.Model):
+    ticket = models.ForeignKey(
+        SupportTicket, on_delete=models.CASCADE, related_name="notifications"
+    )
+    kind = models.CharField(max_length=20)
+    recipient = models.EmailField()
+    subject = models.CharField(max_length=180)
+    body = models.TextField()
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+
 class SupportTicketNote(models.Model):
     ticket = models.ForeignKey(
         SupportTicket, on_delete=models.CASCADE, related_name="notes"
