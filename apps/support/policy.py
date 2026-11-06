@@ -63,17 +63,18 @@ _PRIVATE_QUESTION = (
         r"\b(?:what|which|where|how)\s+(?:database|framework|stack|backend\s+language|"
         r"hosting\s+service|server\s+provider)\b",
         re.I,
-    ),    re.compile(
-        r"\\b(?:tech(?:nology)?\\s+stack|codebase|system\\s+architecture|"
-        r"deployment\\s+pipeline|database\\s+engine|database\\s+provider|"
-        r"server\\s+topology|support\\s+model|model\\s+identifier|"
-        r"(?:which|what)\\s+AI\\s+model)\\b",
+    ),
+    re.compile(
+        r"\b(?:tech(?:nology)?\s+stack|codebase|system\s+architecture|"
+        r"deployment\s+pipeline|database\s+engine|database\s+provider|"
+        r"server\s+topology|support\s+model|model\s+identifier|"
+        r"(?:which|what)\s+AI\s+model)\b",
         re.I,
     ),
     re.compile(
-        r"\\b(?:where|how|who)\\s+(?:is|are|do|does)\\s+"
-        r"(?:your|hookstride|the\\s+platform).{0,60}"
-        r"\\b(?:hosted|deployed|built|run|stored)\\b",
+        r"\b(?:where|how|who)\s+(?:is|are|do|does)\s+"
+        r"(?:your|hookstride|the\s+platform).{0,60}"
+        r"\b(?:hosted|deployed|built|run|stored)\b",
         re.I,
     ),
 
