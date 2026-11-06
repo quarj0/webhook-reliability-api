@@ -49,6 +49,16 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    @override_settings(SUPPORT_AI_API_KEY="")
+    def test_unconfigured_ai_does_not_create_orphan_chat(self):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "How do I configure a destination?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(SupportConversation.objects.count(), 0)
+
     def test_rejects_keys_before_model_call(self):
         response = self.client.post(
             "/control/v1/support/ai/",
