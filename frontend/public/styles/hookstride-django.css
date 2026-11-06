@@ -7527,14 +7527,22 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 }
 
 
-/* Destinations: plain rows, compact actions and no nested card chrome. */
+/* Destinations: rounded, outlined panel with plain table rows and no shadow. */
 .console-shell .destination-list-section,
 html[data-theme="dark"] .console-shell .destination-list-section {
-  background: transparent;
-  border: 0;
-  border-radius: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 15px;
   box-shadow: none;
-  padding: 0;
+  padding: 22px 24px;
+  overflow: hidden;
+}
+@media (max-width: 650px) {
+  .console-shell .destination-list-section,
+  html[data-theme="dark"] .console-shell .destination-list-section {
+    border-radius: 12px;
+    padding: 18px 15px;
+  }
 }
 .console-shell .destination-list-section .workspace-card-head {
   border-bottom: 1px solid var(--line);
