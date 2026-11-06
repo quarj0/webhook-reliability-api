@@ -5,6 +5,8 @@ import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
+import { SupportConnections } from "@/components/support-connections";
+import { SupportDiagnostics } from "@/components/support-diagnostics";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -50,6 +52,8 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [showConnections, setShowConnections] = useState(false);
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -68,6 +72,8 @@ export function SupportWidget() {
     setConversation(saved);
     setMessages([]);
     setShowTicket(false);
+    setShowConnections(false);
+    setShowDiagnostics(false);
     setTicketReference("");
     if (saved) {
       fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
@@ -119,6 +125,8 @@ export function SupportWidget() {
     setMessages([]);
     setQuestion("");
     setShowTicket(false);
+    setShowConnections(false);
+    setShowDiagnostics(false);
     setTicketReference("");
     setCategory("technical");
   }
@@ -298,7 +306,11 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showTicket ? (
+          {showConnections && projectId ? (
+            <SupportConnections projectId={projectId} onBack={() => setShowConnections(false)} />
+          ) : showDiagnostics && projectId ? (
+            <SupportDiagnostics projectId={projectId} onBack={() => setShowDiagnostics(false)} />
+          ) : showTicket ? (
             <div className="hs-support-ticket-view">
               <button type="button" className="hs-support-back" onClick={() => setShowTicket(false)}>
                 ← Back to conversation
@@ -403,6 +415,18 @@ export function SupportWidget() {
                   <ArrowUp size={19} />
                 </button>
               </form>
+              {projectId && (
+                <div className="hs-support-assistance-actions">
+                  <button type="button" disabled={busy}
+                    onClick={() => { setShowDiagnostics(true); setShowConnections(false); }}>
+                    Run project diagnostics
+                  </button>
+                  <button type="button" disabled={busy}
+                    onClick={() => { setShowConnections(true); setShowDiagnostics(false); }}>
+                    Manage incoming connections
+                  </button>
+                </div>
+              )}
               <button type="button" className="hs-support-escalate" onClick={() => setShowTicket(true)}>
                 Need a person? Create a support ticket →
               </button>
