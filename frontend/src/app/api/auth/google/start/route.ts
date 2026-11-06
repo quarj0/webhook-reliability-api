@@ -16,9 +16,16 @@ export async function GET(request: NextRequest) {
     );
     return NextResponse.redirect(redirect);
   }
+  // Cloudflare already binds HOOKSTRIDE_PUBLIC_SITE_ORIGIN per environment.
+  // Prefer that canonical origin over the request host, so www and the apex
+  // share one registered Google callback without another Worker binding.
+  // An explicit redirect URI is still supported for local/test deployments.
   const redirectUri =
     process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI ||
-    new URL("/api/auth/google/callback", request.url).href;
+    new URL(
+      "/api/auth/google/callback",
+      process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN || request.url,
+    ).href;
   const callback = new URL(redirectUri);
   if (
     callback.pathname !== "/api/auth/google/callback" ||
