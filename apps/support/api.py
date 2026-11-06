@@ -332,7 +332,7 @@ class SupportTicketView(APIView):
 class StaffTicketsView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
 
-    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @extend_schema(operation_id="support_admin_tickets_list", responses=OpenApiTypes.OBJECT)
     def get(self, request):
         if not request.user.is_authenticated or not request.user.is_staff:
             raise PermissionDenied("Support staff only.")
@@ -372,7 +372,7 @@ class StaffTicketDetailView(APIView):
         except SupportTicket.DoesNotExist:
             raise PermissionDenied("Ticket unavailable.") from None
 
-    @extend_schema(responses=OpenApiTypes.OBJECT)
+    @extend_schema(operation_id="support_admin_ticket_get", responses=OpenApiTypes.OBJECT)
     def get(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         messages = []
@@ -392,7 +392,7 @@ class StaffTicketDetailView(APIView):
             ],
         })
 
-    @extend_schema(request=StaffTicketInput, responses=OpenApiTypes.OBJECT)
+    @extend_schema(operation_id="support_admin_ticket_update", request=StaffTicketInput, responses=OpenApiTypes.OBJECT)
     def post(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         form = StaffTicketInput(data=request.data)
