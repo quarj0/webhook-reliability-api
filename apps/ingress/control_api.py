@@ -191,12 +191,15 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id, write=write)
         return get_object_or_404(IncomingSource, pk=source_id, project=project)
 
-    @extend_schema(responses={200: dict})
+    @extend_schema(operation_id="control_incoming_source_detail_read", responses={200: dict})
     def get(self, request, project_id, source_id):
         source = self._source(request, project_id, source_id)
         return Response(_source_dict(source))
 
-    @extend_schema(request=SourceUpdateInput, responses={200: dict})
+    @extend_schema(
+        operation_id="control_incoming_source_detail_update",
+        request=SourceUpdateInput, responses={200: dict},
+    )
     def patch(self, request, project_id, source_id):
         source = self._source(request, project_id, source_id, write=True)
         serializer = SourceUpdateInput(data=request.data)
@@ -215,7 +218,7 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
         source.save(update_fields=[*data, "updated_at"])
         return Response(_source_dict(source))
 
-    @extend_schema(responses={200: dict, 409: dict})
+    @extend_schema(operation_id="control_incoming_source_detail_delete", responses={200: dict, 409: dict})
     def delete(self, request, project_id, source_id):
         source = self._source(request, project_id, source_id, write=True)
         # Never erase evidence needed for delivery troubleshooting/auditing.
