@@ -16,6 +16,10 @@ restricted to Django staff users with valid control-plane authentication.
   Ticket-linked context remains until support ticket retention is reviewed.
 - `SUPPORT_NOTIFICATION_EMAIL`: inbox for human escalations; defaults to the
   existing `HOOKSTRIDE_SUPPORT_EMAIL`.
+- `SUPPORT_EMAIL_FROM`: optional verified sender for branded ticket emails,
+  for example `Hookstride Support <support@hookstride.com>`. If omitted,
+  the existing `AUTH_EMAIL_FROM` is used. Authentication codes and invitations
+  keep their existing sender and delivery implementation.
 - Existing `RESEND_API_KEY` and `AUTH_EMAIL_FROM` send ticket confirmations,
   replies and status updates.
 - Existing Redis cache, Celery worker and beat enforce rate limits and deliver
@@ -82,6 +86,36 @@ No actual secrets, private infrastructure documentation or unapproved data shoul
 be supplied as model context. Review logs and persisted historical conversations
 for previously generated unsafe content; redact/purge where required by policy.
 Run regression tests and manual adversarial evaluation before production rollout.
+
+## Capabilities and safe diagnostics
+
+Questions such as "How can you help me?" and "What can you do?" receive a
+real capability overview without a model request. This describes existing
+customer-support functions rather than exposing internal implementation.
+
+For logged-in users who supply a project ID, the assistant can summarize
+delivery status, HTTP response code, retry count and fixed troubleshooting
+hints based on the most recent or selected event. Every lookup is
+project-membership scoped. The model does not read raw logs, payloads,
+headers, full receiver URLs or raw error strings. Anonymous users are
+prompted to sign in and select a project. The assistant cannot infer
+another tenant's project or use a chat message as authorization.
+
+Support can suggest destination setup, but chat text cannot mutate accounts.
+A separate, explicit user-confirmed form may invoke the existing authorized
+destination API and must never send its one-time signing secret into a model
+or conversation history. Other sensitive operations remain out of scope.
+
+## Branded support email
+
+Ticket confirmation and escalation messages retain a plain-text body for
+compatibility and add escaped HTML branding with the existing Hookstride
+mark embedded as a CID PNG. Resend's `content_id` attachment matches the
+`cid:` in the HTML; no third-party image host is queried. This change
+affects only support-ticket outbox emails, not authentication or MFA mail.
+`SUPPORT_EMAIL_FROM` is optional and must be a verified sender in Resend.
+Cloudflare Email Routing and Thunderbird continue handling incoming email
+and manual replies independently.
 
 ## API
 
