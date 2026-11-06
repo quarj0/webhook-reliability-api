@@ -93,6 +93,7 @@ class MeView(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "user": UserSerializer(request.user).data,
+                "support_staff": bool(request.user.is_staff),
                 "memberships": AccountMembershipSerializer(memberships, many=True).data,
             }
         )
