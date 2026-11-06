@@ -10,12 +10,12 @@ from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.api import conversation_token
-from apps.support.tasks import prune_support_conversations
 from apps.support.models import (
     SupportConversation,
     SupportEmailOutbox,
     SupportTicket,
 )
+from apps.support.tasks import prune_support_conversations
 from apps.webhooks.models import Account, Project
 
 
