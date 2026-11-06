@@ -57,6 +57,32 @@
 .hs-support-escalate { margin: 3px auto 9px; background: none; border: 0; padding: 7px 12px; font-size: 12px; color: #2a6c51; cursor: pointer; }
 .hs-support-back { padding: 9px 4px; border: 0; background: none; color: #2a6c51; cursor: pointer; text-align: left; font-size: 12px; }
 .hs-support-ticket-view { padding: 12px 18px; flex: 1; min-height: 0; overflow-y: auto; }
+.hs-support-destination { padding: 12px 18px; flex: 1; min-height: 0; overflow-y: auto; font-size: 12px; }
+.hs-support-destination :is(h3, p) { margin: 8px 0; line-height: 1.5; }
+.hs-support-destination h3 { font-size: 16px; }
+.hs-support-destination-form { display: flex; flex-direction: column; gap: 13px; }
+.hs-support-destination-form label { display: flex; flex-direction: column; gap: 5px; font-weight: 650; }
+.hs-support-destination-form input { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #cbd7d0; border-radius: 7px; color: inherit; background: transparent; }
+.hs-support-destination :is(button, a) { cursor: pointer; }
+.hs-support-destination-review dl { display: grid; gap: 5px; }
+.hs-support-destination-review dt { font-weight: 700; color: #52665f; }
+.hs-support-destination-review dd { margin: 0 0 7px; overflow-wrap: anywhere; }
+.hs-support-destination-buttons { display: flex; gap: 7px; margin-top: 14px; }
+.hs-support-destination-buttons button { min-height: 39px; border-radius: 7px; padding: 9px 12px; }
+.hs-support-destination-buttons button:not(.hs-support-primary) { border: 1px solid #ccd8d0; background: transparent; color: inherit; }
+.hs-support-destination :is(a, .hs-support-once-secret button) { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; color: #20674b; text-decoration: underline; }
+.hs-support-destination-done > svg { color: #227f55; }
+.hs-support-once-secret { margin-top: 14px; padding: 10px; border: 1px solid #b8d6c6; border-radius: 8px; }
+.hs-support-once-secret code { display: block; max-height: 110px; overflow: auto; overflow-wrap: anywhere; padding: 8px; border-radius: 6px; background: #eaf3ed; font-size: 11px; user-select: all; }
+.hs-support-once-secret button { padding: 0; border: 0; background: transparent; font-weight: 650; }
+.hs-support-quick-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 2px 12px; padding: 3px 8px 9px; }
+.hs-support-quick-actions > button { padding: 6px 3px; background: transparent; border: 0; font-size: 12px; color: #2a6c51; cursor: pointer; }
+[data-theme="dark"] .hs-support-destination-form input, .dark .hs-support-destination-form input { color: #f0f6f0; border-color: #4a6054; }
+[data-theme="dark"] .hs-support-once-secret code, .dark .hs-support-once-secret code { color: #f0f6f0; background: #34463c; }
+[data-theme="dark"] .hs-support-once-secret, .dark .hs-support-once-secret { border-color: #4a6054; }
+[data-theme="dark"] .hs-support-quick-actions > button, .dark .hs-support-quick-actions > button,
+[data-theme="dark"] .hs-support-destination :is(a, .hs-support-once-secret button) { color: #91d6b0; }
+
 .hs-support-ticket-form { display: flex; flex-direction: column; gap: 12px; }
 .hs-support-ticket-form h3 { margin: 5px 0 0; font-size: 17px; }
 .hs-support-ticket-form p { margin: 0; font-size: 12px; line-height: 1.5; color: #718077; }
