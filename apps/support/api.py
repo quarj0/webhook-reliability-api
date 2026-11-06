@@ -24,9 +24,10 @@ from rest_framework.views import APIView
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.security.passwordless import digest
-from apps.webhooks.models import Event
+from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
+from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -119,21 +120,23 @@ def status_for_project(project, event_id=None):
     event = events.order_by("-created_at").values(
         "id", "event_type", "status", "attempt_count", "created_at"
     ).first()
-    # Project names are customer-controlled and must not become AI instructions.
+    # Only status fields, never user-controlled messages, raw logs or payloads.
     data = {"recent_event": None}
     if event:
+        attempt = (
+            DeliveryAttempt.objects.filter(event_id=event["id"])
+            .order_by("-attempt_number")
+            .values("status_code", "duration_ms", "created_at")
+            .first()
+        )
         data["recent_event"] = {
             "id": str(event["id"]),
-            "type": (
-                event["event_type"]
-                if re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", event["event_type"] or "")
-                else "unavailable"
-            ),
             "status": event["status"],
             "attempts": event["attempt_count"],
             "created_at": event["created_at"].isoformat(),
+            "last_http_status": attempt["status_code"] if attempt else None,
+            "last_duration_ms": attempt["duration_ms"] if attempt else None,
         }
-    # Do not read event payloads, destinations, headers, error bodies or keys.
     return data
 
 
@@ -211,8 +214,17 @@ class SupportChatView(APIView):
             token = conversation_token(conv)
         question = data["message"]
         blocked = is_private_question(question)
-        source_list = [] if blocked else retrieve(question)
-        project_status = status_for_project(project, data.get("event_id")) if project else None
+        friendly = None if blocked else canned_answer(question)
+        source_list = [] if blocked or friendly else retrieve(question)
+        diagnostics = bool(re.search(
+            r"\b(?:event|delivery|webhook|attempt|fail|retry|status)\b",
+            question, re.I,
+        ))
+        project_status = (
+            status_for_project(project, data.get("event_id"))
+            if project and (diagnostics or data.get("event_id"))
+            else None
+        )
         previous = list(conv.messages.order_by("-created_at").values("role", "content")[:8])
         previous.reverse()
         # Discard unsafe historical AI outputs and previous probing questions
@@ -239,6 +251,8 @@ class SupportChatView(APIView):
                 yield sse("start", {"conversation": token, "references": refs})
                 if blocked:
                     result = PRIVATE_REPLY
+                elif friendly:
+                    result = friendly
                 elif not source_list:
                     result = UNVERIFIED_REPLY
                 else:

@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.ai import support_chat_url
-from apps.support.api import conversation_token
+from apps.support.api import conversation_token, status_for_project
 from apps.support.knowledge import retrieve
 from apps.support.models import (
     SupportConversation,
@@ -19,7 +19,7 @@ from apps.support.models import (
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import prune_support_conversations
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
 @override_settings(SUPPORT_AI_API_KEY="test-key")
@@ -43,6 +43,63 @@ class SupportAPITests(TestCase):
 
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
+
+    @patch("apps.support.api.stream_answer")
+    def test_help_introduction_does_not_call_model(self, model):
+        for question in (
+            "how can you help me",
+            "What can you do?",
+            "hello",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("Hookstride Support", body)
+                self.assertIn("destinations", body)
+                self.assertIn("event: done", body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_create_destination_question_gives_guidance_not_mutation(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you create a destination for me?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("cannot make account changes", body)
+        self.assertEqual(Endpoint.objects.count(), 0)
+        model.assert_not_called()
+
+    def test_delivery_diagnostics_expose_only_safe_status_fields(self):
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Internal endpoint", url="https://example.org/hook"
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="private.type",
+            payload={"customer_email": "private@example.org", "secret": "never"},
+            last_error="some internal stacktrace with credentials",
+            status=Event.Status.FAILED, attempt_count=1,
+        )
+        DeliveryAttempt.objects.create(
+            event=event, attempt_number=1, status_code=503,
+            duration_ms=1200, request_body="secret payload",
+            response_body="private response", error="private error",
+            request_headers={"Authorization": "Bearer secret"},
+        )
+        result = status_for_project(self.project, event.id)
+        self.assertEqual(result["recent_event"]["last_http_status"], 503)
+        self.assertEqual(result["recent_event"]["status"], "failed")
+        for field in ("payload", "request_headers", "error", "last_error", "type"):
+            self.assertNotIn(field, str(result).lower())
+        self.assertNotIn("private@example.org", str(result))
+        self.assertNotIn("Internal endpoint", str(result))
 
     def test_guest_cannot_query_private_project(self):
         response = self.client.post(
