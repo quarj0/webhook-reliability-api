@@ -8,7 +8,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from apps.security.passwordless import _mail
+from .mail import send_support_mail
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,9 @@ def enqueue_notifications():
 def deliver_support_outbox():
     from .models import SupportEmailOutbox
 
-    if not settings.RESEND_API_KEY or not settings.AUTH_EMAIL_FROM:
+    if not settings.RESEND_API_KEY or not (
+        getattr(settings, "SUPPORT_EMAIL_FROM", "") or settings.AUTH_EMAIL_FROM
+    ):
         return 0
     sent = 0
     pending = list(
@@ -52,7 +54,7 @@ def deliver_support_outbox():
             if notice is None:
                 continue
             try:
-                _mail(notice.recipient, notice.subject, notice.body)
+                send_support_mail(notice)
             except Exception:
                 logger.warning("Support email sending failed; queued for retry")
                 continue
