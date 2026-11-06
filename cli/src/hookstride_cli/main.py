@@ -1,6 +1,6 @@
-"""Hookstride CLI: developer-friendly, project-scoped Control API inspection.
+"""Hookstride CLI: project-scoped Control API inspection and management.
 
-Read-only commands use control tokens. This module never persists a token.
+Management commands use control tokens; this module never persists a token.
 """
 
 from __future__ import annotations
@@ -32,14 +32,14 @@ ORIGINS = {
     "production": "https://api.hookstride.com",
 }
 app = typer.Typer(
-    help="Hookstride · inspect your projects and webhook deliveries.",
+    help="Hookstride · manage projects and destinations, inspect deliveries.",
     add_completion=False,
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
 )
 auth_app = typer.Typer(help="Check Control API authentication.")
-projects_app = typer.Typer(help="List and select a workspace project.")
-destinations_app = typer.Typer(help="Inspect configured webhook destinations.")
+projects_app = typer.Typer(help="List, create, rename and select workspace projects.")
+destinations_app = typer.Typer(help="List, create and update webhook destinations.")
 events_app = typer.Typer(help="Inspect delivery history and attempts.")
 billing_app = typer.Typer(help="Inspect project-isolated billing.")
 incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
@@ -194,6 +194,8 @@ def _request(
     *,
     authenticate: bool = True,
     params: dict[str, Any] | None = None,
+    method: str = "GET",
+    body: dict[str, Any] | None = None,
 ) -> Any:
     headers = {"Accept": "application/json"}
     if authenticate:
@@ -205,7 +207,11 @@ def _request(
             timeout=15,
             follow_redirects=False,
         ) as client:
-            response = client.get(path, params=params)
+            # This API client accepts only known methods; never follow redirects
+            # or put tokens/fields in query strings for write operations.
+            if method not in {"GET", "POST", "PATCH"}:
+                raise CLIError("Unsupported request method.")
+            response = client.request(method, path, params=params, json=body)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         # Never print provider errors: transport exceptions may include headers.
         raise CLIError(
@@ -219,6 +225,8 @@ def _request(
         raise CLIError("Access denied for this account or project (HTTP 403).")
     if response.status_code == 404:
         raise CLIError("Resource not found or not enabled for this project (HTTP 404).")
+    if response.status_code in {400, 409, 422}:
+        raise CLIError(f"Request validation failed (HTTP {response.status_code}). Check the field values.")
     if not 200 <= response.status_code < 300:
         raise CLIError(f"API request failed (HTTP {response.status_code}).")
     try:
