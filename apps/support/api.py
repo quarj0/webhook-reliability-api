@@ -17,7 +17,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, Throttled
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -27,6 +27,7 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
+from .diagnostics import summarize_project
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
@@ -121,7 +122,7 @@ def status_for_project(project, event_id=None):
         "id", "event_type", "status", "attempt_count", "created_at"
     ).first()
     # Only status fields, never user-controlled messages, raw logs or payloads.
-    data = {"recent_event": None}
+    data = {"recent_event": None, "project_summary": summarize_project(project)}
     if event:
         attempt = (
             DeliveryAttempt.objects.filter(event_id=event["id"])
@@ -217,7 +218,8 @@ class SupportChatView(APIView):
         friendly = None if blocked else canned_answer(question)
         source_list = [] if blocked or friendly else retrieve(question)
         diagnostics = bool(re.search(
-            r"\b(?:event|delivery|webhook|attempt|fail|retry|status)\b",
+            r"\b(?:event|delivery|webhook|attempt|fail|retry|status|"
+            r"incoming|connection|source|route|destination|debug)\b",
             question, re.I,
         ))
         project_status = (
@@ -288,6 +290,29 @@ class SupportChatView(APIView):
         response = StreamingHttpResponse(generate(), content_type="text/event-stream")
         response["Cache-Control"] = "no-store, no-transform"
         response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class SupportDiagnosticsView(APIView):
+    """Safe dashboard diagnostics; never expose logs, secrets or request data."""
+
+    authentication_classes = [ControlPlaneTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        form = serializers.UUIDField()
+        try:
+            project_id = form.run_validation(request.query_params.get("project_id"))
+        except serializers.ValidationError:
+            return Response(
+                {"detail": "Select a valid project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        bucket(request, purpose="diagnostics", limit=60)
+        project, _membership = get_project_membership(request.user, project_id)
+        response = Response(summarize_project(project))
+        response["Cache-Control"] = "private, no-store"
         return response
 
 
