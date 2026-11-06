@@ -62,6 +62,7 @@ test("destinations use compact actions and responsive rows", async ({ page }) =>
         scrollWidth: document.documentElement.scrollWidth,
         shadow: getComputedStyle(section).boxShadow,
         borderRadius: getComputedStyle(section).borderRadius,
+        borderWidth: getComputedStyle(section).borderTopWidth,
         badgeWhiteSpace: getComputedStyle(badge).whiteSpace,
         buttonBackground: getComputedStyle(button).backgroundColor,
         buttonCursor: getComputedStyle(button).cursor,
@@ -71,7 +72,8 @@ test("destinations use compact actions and responsive rows", async ({ page }) =>
     });
     expect(actual.scrollWidth).toBeLessThanOrEqual(width + 3);
     expect(actual.shadow).toBe("none");
-    expect(actual.borderRadius).toBe("0px");
+    expect(actual.borderRadius).toBe(width <= 650 ? "12px" : "15px");
+    expect(actual.borderWidth).toBe("1px");
     expect(actual.badgeWhiteSpace).toBe("nowrap");
     expect(actual.statusOverflows).toBe(false);
     expect(actual.buttonBackground).toBe("rgba(0, 0, 0, 0)");

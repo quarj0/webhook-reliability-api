@@ -77,7 +77,7 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
   await page.goto("/login");
   for (const [width, height] of [
     [320, 700], [375, 812], [430, 932], [768, 900], [820, 800],
-    [900, 700], [1024, 768], [1280, 720], [1360, 640],
+    [900, 700], [1024, 768], [1280, 720], [1360, 640], [1366, 768],
     [1440, 900], [1680, 950], [1920, 1080],
   ]) {
     await page.setViewportSize({ width, height });
@@ -121,9 +121,38 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
   }
 });
 
+test("destinations panel keeps rounded borders in both themes and at laptop and mobile sizes", async ({ page }) => {
+  await page.goto("/login");
+  for (const [width, height] of [[375, 812], [1366, 768], [1920, 1080]]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate((html) => { document.body.innerHTML = html; }, workspace);
+    for (const theme of ["light", "dark"]) {
+      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      const style = await page.locator(".destination-list-section").evaluate((el) => {
+        const css = getComputedStyle(el);
+        return {
+          borderWidth: css.borderTopWidth,
+          borderRadius: css.borderTopLeftRadius,
+          paddingLeft: css.paddingLeft,
+          background: css.backgroundColor,
+          shadow: css.boxShadow,
+        };
+      });
+      expect(style.borderWidth, `${theme} border at ${width}px`).toBe("1px");
+      expect(style.borderRadius, `${theme} corner at ${width}px`).toBe(width <= 650 ? "12px" : "15px");
+      expect(style.paddingLeft, `${theme} content spacing at ${width}px`).toBe(width <= 650 ? "15px" : "24px");
+      expect(style.background, `${theme} panel background at ${width}px`).not.toBe("rgba(0, 0, 0, 0)");
+      expect(style.shadow, `${theme} panel shadow at ${width}px`).toBe("none");
+    }
+  }
+});
+
 test("public routes do not overflow at intermediate laptop widths", async ({ page }) => {
-  for (const width of [360, 768, 900, 1024, 1360, 1440, 1920]) {
-    await page.setViewportSize({ width, height: width === 1360 ? 640 : 850 });
+  for (const [width, height] of [
+    [360, 850], [768, 850], [900, 850], [1024, 850],
+    [1360, 640], [1366, 768], [1440, 850], [1920, 850],
+  ]) {
+    await page.setViewportSize({ width, height });
     for (const path of ["/", "/docs", "/login", "/support"]) {
       await page.goto(path);
       const overflow = await page.evaluate(() =>
