@@ -46,7 +46,17 @@ function parseEvent(raw: string): { event: string; data: Record<string, unknown>
 
 export function SupportWidget() {
   const pathname = usePathname();
-  const projectId = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
+  const projectOnPage = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
+  const [linkedProject, setLinkedProject] = useState<string | undefined>();
+  // A project-scoped documentation link can keep Support in context. This
+  // client-side value never grants permission: the API revalidates membership.
+  useEffect(() => {
+    const candidate = new URLSearchParams(window.location.search).get("support_project_id");
+    setLinkedProject(
+      candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
+    );
+  }, [pathname]);
+  const projectId = projectOnPage || linkedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
