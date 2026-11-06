@@ -17,7 +17,7 @@ from apps.controlplane.models import (
     ControlToken,
     ProjectSubscription,
 )
-from apps.webhooks.models import APIKey, Account, Project
+from apps.webhooks.models import Account, APIKey, Project
 
 User = get_user_model()
 
