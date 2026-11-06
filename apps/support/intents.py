@@ -11,16 +11,19 @@ INTRO = (
     "- **Troubleshooting:** delivery statuses, retry behavior and receiver errors.\n"
     "- **Account guidance:** sign-in, MFA and where to find billing information.\n"
     "- **Human assistance:** create a ticket for unresolved, billing or security issues.\n\n"
-    "If you're signed in and choose a project, I can also review a **limited, "
-    "read-only delivery summary** without viewing payloads or secrets. "
+    "If you're signed in and choose a project, you can **run safe diagnostics**, "
+    "**manage incoming connections**, and **create destinations** from separate "
+    "forms that require your confirmation. I never make changes merely because "
+    "someone asks in chat, and I don't view payloads or secrets. "
     "What would you like help with?"
 )
 ACTION_HELP = (
-    "I can **guide you** through creating a webhook destination, but I cannot "
-    "make account changes from this chat. Open your project dashboard, choose "
-    "**Destinations**, then add the HTTPS receiver URL and save it. "
-    "For security, only authenticated users with the right permissions can "
-    "make changes. I can help troubleshoot any problems along the way."
+    "I can help you manage connections and create destinations when you're "
+    "signed in to the right project. Open its dashboard, then use the Support "
+    "panel's **Manage incoming connections** or **Create a destination** form. "
+    "You'll review the exact details and click **Confirm** before anything "
+    "changes. I cannot execute account changes from a chat message alone, "
+    "and provider secrets stay outside the AI conversation."
 )
 
 
@@ -34,8 +37,12 @@ def canned_answer(question):
         text,
     ):
         return INTRO
-    if re.search(r"\b(?:create|add|set up|configure)\b", text) and re.search(
-        r"\b(?:destination|webhook endpoint|receiver)\b", text
-    ) and re.search(r"\b(?:for me|on my behalf|in my account|can you)\b", text):
+    if re.search(
+        r"\b(?:create|add|edit|update|delete|remove|pause|disable|activate)\b",
+        text,
+    ) and re.search(
+        r"\b(?:destination|webhook endpoint|receiver|incoming|connection|source)\b",
+        text,
+    ):
         return ACTION_HELP
     return None
