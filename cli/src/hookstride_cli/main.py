@@ -32,7 +32,7 @@ ORIGINS = {
     "production": "https://api.hookstride.com",
 }
 app = typer.Typer(
-    help="Hookstride · manage projects and webhook destinations."
+    help="Hookstride · manage projects and webhook destinations.",
     add_completion=False,
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
