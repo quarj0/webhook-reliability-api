@@ -94,6 +94,39 @@ def classify_delivery_attempt(code, error):
     return "The delivery attempt did not complete successfully."
 
 
+_CONNECTION_DIAGNOSTICS = re.compile(
+    r"\b(?:debug|diagnos(?:e|is|tic)|inspect|check|review|list|show|"
+    r"status\s+of|how\s+many)\b.{0,80}"
+    r"\b(?:incoming|connections?|sources?|routes?|destinations?)\b",
+    re.I,
+)
+
+
+def is_connection_diagnostics_question(question):
+    return bool(_CONNECTION_DIAGNOSTICS.search(question))
+
+
+def connection_summary(status):
+    """Stable customer-facing health summary; no secret or user input is used."""
+    summary = status.get("project_summary") if status else None
+    if not summary:
+        return DIAGNOSTICS_SIGN_IN_REPLY
+    incoming = summary["incoming"]
+    destinations = summary["destinations"]
+    text = (
+        f"This project has **{incoming['active']} active incoming "
+        f"connection(s)** and **{incoming['inactive']} inactive**. "
+        f"**{incoming['without_active_routing']}** active connection(s) "
+        "have no active destination routing. "
+        f"There are **{destinations['active']} active destination(s)** "
+        f"and **{destinations['inactive']} inactive**."
+    )
+    if summary["suggestions"]:
+        text += "\n\nWhat to check:\n"
+        text += "\n".join("- " + item for item in summary["suggestions"])
+    return text
+
+
 def summarize_project(project):
     sources = list(
         IncomingSource.objects.filter(project=project)
