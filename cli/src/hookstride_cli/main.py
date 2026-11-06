@@ -538,6 +538,161 @@ def projects_use(
         )
 
 
+def _required_name(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned or len(cleaned) > 120:
+        raise CLIError("Name must contain 1–120 non-whitespace characters.")
+    return cleaned
+
+
+def _destination_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        # Backend applies the complete public-target and SSRF validation.
+        valid = (
+            parsed.scheme == "https"
+            and bool(parsed.hostname)
+            and not parsed.username
+            and not parsed.password
+            and not parsed.fragment
+            and len(value) <= 500
+        )
+    except ValueError:
+        valid = False
+    if not valid:
+        raise CLIError("Destination URL must be a valid HTTPS address (max 500 characters).")
+    return value
+
+
+@projects_app.command("create")
+def projects_create(
+    ctx: typer.Context,
+    name: str = typer.Option(..., "--name", help="Project display name."),
+    account: str = typer.Option(..., "--account", help="Workspace/account UUID."),
+    slug: str | None = typer.Option(None, "--slug", help="Optional project slug."),
+    use: bool = typer.Option(False, "--use", help="Select the new project locally."),
+) -> None:
+    """Create a project in a workspace where you are an admin or owner."""
+    session = _session(ctx)
+    payload: dict[str, Any] = {"name": _required_name(name), "account_id": _uuid(account)}
+    if slug is not None:
+        payload["slug"] = slug
+    result = _request(session, "/control/v1/projects/", method="POST", body=payload)
+    if not isinstance(result, dict) or not result.get("id"):
+        raise CLIError("API returned an unexpected project response.")
+    if use:
+        _save_project(session.environment, _uuid(result["id"]))
+    if session.json_output:
+        _print(ctx, result)
+    else:
+        session.console.print(
+            f"[green]✓[/green] Created project [bold]{_escaped(result.get('name'))}[/bold] "
+            f"({_escaped(result['id'])})."
+        )
+        if use:
+            session.console.print("[dim]Selected this project for the current environment.[/dim]")
+
+
+@projects_app.command("update")
+def projects_update(
+    ctx: typer.Context,
+    project_id: str = typer.Argument(..., help="Project UUID to rename."),
+    name: str = typer.Option(..., "--name", help="New display name."),
+) -> None:
+    """Rename a project; its slug, workspace and billing remain unchanged."""
+    project_id = _uuid(project_id)
+    result = _request(
+        _session(ctx), f"/control/v1/projects/{project_id}/",
+        method="PATCH", body={"name": _required_name(name)},
+    )
+    if _session(ctx).json_output:
+        _print(ctx, result)
+    else:
+        _session(ctx).console.print(
+            f"[green]✓[/green] Renamed project to [bold]{_escaped(result.get('name'))}[/bold]."
+        )
+
+
+@destinations_app.command("create")
+def destinations_create(
+    ctx: typer.Context,
+    name: str = typer.Option(..., "--name", help="Destination display name."),
+    url: str = typer.Option(..., "--url", help="HTTPS webhook receiver URL."),
+    show_secret: bool = typer.Option(
+        False, "--show-secret", help="Reveal the one-time signing secret in output."
+    ),
+) -> None:
+    """Create a destination in the selected project."""
+    project = _project(ctx)
+    result = _request(
+        _session(ctx), f"/control/v1/projects/{project}/destinations/",
+        method="POST", body={"name": _required_name(name), "url": _destination_url(url)},
+    )
+    if not isinstance(result, dict) or not isinstance(result.get("destination"), dict):
+        raise CLIError("API returned an unexpected destination response.")
+    safe = {"destination": result["destination"]}
+    if show_secret:
+        safe["signing_secret"] = result.get("signing_secret")
+    if _session(ctx).json_output:
+        _print(ctx, safe)
+    else:
+        destination = safe["destination"]
+        _session(ctx).console.print(
+            f"[green]✓[/green] Created destination "
+            f"[bold]{_escaped(destination.get('name'))}[/bold] "
+            f"({_escaped(destination.get('id'))})."
+        )
+        if show_secret:
+            _session(ctx).console.print(
+                "[yellow]Save the signing secret securely; this is its only display.[/yellow]"
+            )
+            _session(ctx).console.print(_plain(result.get("signing_secret")))
+        else:
+            _session(ctx).console.print(
+                "[yellow]Signing secret was hidden. Rotate it in the dashboard if needed. "
+                "Use --show-secret at creation to reveal it once.[/yellow]"
+            )
+
+
+@destinations_app.command("update")
+def destinations_update(
+    ctx: typer.Context,
+    destination_id: str = typer.Argument(..., help="Destination UUID."),
+    name: str | None = typer.Option(None, "--name", help="New name."),
+    url: str | None = typer.Option(None, "--url", help="New HTTPS receiver."),
+    activate: bool = typer.Option(False, "--activate", help="Resume delivery."),
+    pause: bool = typer.Option(False, "--pause", help="Pause delivery."),
+) -> None:
+    """Update a destination's name, receiver URL, or active state."""
+    if activate and pause:
+        raise CLIError("Choose either --activate or --pause, not both.")
+    data: dict[str, Any] = {}
+    if name is not None:
+        data["name"] = _required_name(name)
+    if url is not None:
+        data["url"] = _destination_url(url)
+    if activate:
+        data["is_active"] = True
+    if pause:
+        data["is_active"] = False
+    if not data:
+        raise CLIError("Specify --name, --url, --activate, or --pause.")
+    project = _project(ctx)
+    destination_id = _uuid(destination_id)
+    result = _request(
+        _session(ctx), f"/control/v1/projects/{project}/destinations/{destination_id}/",
+        method="PATCH", body=data,
+    )
+    if _session(ctx).json_output:
+        _print(ctx, result)
+    else:
+        _session(ctx).console.print(
+            f"[green]✓[/green] Updated destination "
+            f"[bold]{_escaped(result.get('name'))}[/bold] "
+            f"({_escaped(destination_id)})."
+        )
+
+
 @destinations_app.command("list")
 def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) -> None:
     """List the selected project's outgoing destinations."""
