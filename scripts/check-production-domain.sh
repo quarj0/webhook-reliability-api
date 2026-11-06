@@ -77,7 +77,7 @@ PY
 # Before the main-branch deployment, live SEO files may still reflect the
 # previous Worker release. Require exact contents only after deployment.
 seo_fail=0
-verify_indexing "$tmp/home" "$SITE/" || seo_fail=1
+verify_indexing "$tmp/home" "$SITE" || seo_fail=1
 verify_indexing "$tmp/docs" "$SITE/docs" || seo_fail=1
 if ! grep -Fq "Sitemap: $SITE/sitemap.xml" "$tmp/robots"; then
   echo "WARN: deployed robots.txt does not yet advertise the new sitemap" >&2
