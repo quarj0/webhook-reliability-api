@@ -1,6 +1,6 @@
-"""Hookstride CLI: developer-friendly, project-scoped Control API inspection.
+"""Hookstride CLI: project-scoped Control API management.
 
-Read-only commands use control tokens. This module never persists a token.
+Commands use Control API tokens. This module never persists a token.
 """
 
 from __future__ import annotations
@@ -32,14 +32,14 @@ ORIGINS = {
     "production": "https://api.hookstride.com",
 }
 app = typer.Typer(
-    help="Hookstride · inspect your projects and webhook deliveries.",
+    help="Hookstride · manage projects and webhook destinations.",
     add_completion=False,
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
 )
 auth_app = typer.Typer(help="Check Control API authentication.")
-projects_app = typer.Typer(help="List and select a workspace project.")
-destinations_app = typer.Typer(help="Inspect configured webhook destinations.")
+projects_app = typer.Typer(help="List, create, update and select workspace projects.")
+destinations_app = typer.Typer(help="List, create and update webhook destinations.")
 events_app = typer.Typer(help="Inspect delivery history and attempts.")
 billing_app = typer.Typer(help="Inspect project-isolated billing.")
 incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
@@ -112,7 +112,7 @@ def _uuid(value: str) -> str:
     try:
         return str(uuid.UUID(value))
     except (ValueError, AttributeError) as exc:
-        raise CLIError("Expected a valid project or event UUID.") from exc
+        raise CLIError("Expected a valid UUID.") from exc
 
 
 def _config_file() -> Path:
@@ -194,7 +194,11 @@ def _request(
     *,
     authenticate: bool = True,
     params: dict[str, Any] | None = None,
+    method: str = "GET",
+    json_body: dict[str, Any] | None = None,
 ) -> Any:
+    if method not in {"GET", "POST", "PATCH"}:
+        raise CLIError("Unsupported API request method.")
     headers = {"Accept": "application/json"}
     if authenticate:
         headers["Authorization"] = "Bearer " + _token()
@@ -205,7 +209,10 @@ def _request(
             timeout=15,
             follow_redirects=False,
         ) as client:
-            response = client.get(path, params=params)
+            if method == "GET":
+                response = client.get(path, params=params)
+            else:
+                response = client.request(method, path, json=json_body)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         # Never print provider errors: transport exceptions may include headers.
         raise CLIError(
@@ -383,7 +390,7 @@ def _print_or_table(
 
 @app.command("console")
 def console_entry(ctx: typer.Context) -> None:
-    """Start the interactive read-only Hookstride operator console."""
+    """Start the interactive Hookstride operator console."""
     from .console import run_console
 
     run_console(_session(ctx))
@@ -555,6 +562,149 @@ def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) ->
             for x in items
         ],
     )
+
+
+def _name(value: str, label: str) -> str:
+    value = value.strip()
+    if not value or len(value) > 120:
+        raise CLIError(f"{label} must be between 1 and 120 characters.")
+    return value
+
+
+def _webhook_url(value: str) -> str:
+    """Basic local validation; the server also enforces public-URL SSRF policy."""
+    if len(value) > 500:
+        raise CLIError("Destination URL must not exceed 500 characters.")
+    try:
+        url = urlsplit(value)
+        port = url.port
+        hostname = url.hostname
+    except ValueError:
+        raise CLIError("Invalid destination HTTPS URL.") from None
+    if (
+        url.scheme != "https"
+        or not hostname
+        or port == 0
+        or url.username
+        or url.password
+        or url.fragment
+        or any(ch.isspace() for ch in value)
+    ):
+        raise CLIError("Destination must have a valid public HTTPS URL without credentials or fragment.")
+    return value
+
+
+def _result(ctx: typer.Context, title: str, data: Any, *, secret: str | None = None) -> None:
+    if not isinstance(data, dict):
+        raise CLIError("Unexpected API response.")
+    if _session(ctx).json_output:
+        _print(ctx, data)
+        return
+    session = _session(ctx)
+    session.console.print(f"[green]✓[/green] {title}")
+    for key in ("id", "name", "slug", "url", "is_active", "account_name"):
+        if key in data:
+            session.console.print(f"  {key.replace('_', ' ').title()}: {_escaped(data[key])}")
+    if secret is not None:
+        # Shown once and never saved to the CLI config or command history.
+        session.console.print("[yellow]Signing secret (save this now; it cannot be retrieved later):[/yellow]")
+        session.console.print(_plain(secret), highlight=False)
+
+
+@projects_app.command("create")
+def projects_create(
+    ctx: typer.Context,
+    name: str = typer.Option(..., "--name", help="New project name."),
+    account: str = typer.Option(..., "--account", help="Workspace account UUID from projects list."),
+    slug: str | None = typer.Option(None, "--slug", help="Optional project slug."),
+) -> None:
+    """Create a project in a workspace where you are an admin or owner."""
+    payload = {"account_id": _uuid(account), "name": _name(name, "Project name")}
+    if slug is not None:
+        if not slug.strip():
+            raise CLIError("Project slug cannot be blank.")
+        payload["slug"] = slug.strip()
+    data = _request(_session(ctx), "/control/v1/projects/", method="POST", json_body=payload)
+    _result(ctx, "Project created", data)
+
+
+@projects_app.command("update")
+def projects_update(
+    ctx: typer.Context,
+    project_id: str = typer.Argument(..., help="Project UUID."),
+    name: str | None = typer.Option(None, "--name", help="New project name."),
+    slug: str | None = typer.Option(None, "--slug", help="New project slug."),
+) -> None:
+    """Rename a project or update its slug (admin/owner only)."""
+    changes: dict[str, Any] = {}
+    if name is not None:
+        changes["name"] = _name(name, "Project name")
+    if slug is not None:
+        if not slug.strip():
+            raise CLIError("Project slug cannot be blank.")
+        changes["slug"] = slug.strip()
+    if not changes:
+        raise CLIError("Specify --name and/or --slug.")
+    project_id = _uuid(project_id)
+    data = _request(
+        _session(ctx), f"/control/v1/projects/{project_id}/",
+        method="PATCH", json_body=changes,
+    )
+    _result(ctx, "Project updated", data)
+
+
+@destinations_app.command("create")
+def destinations_create(
+    ctx: typer.Context,
+    name: str = typer.Option(..., "--name", help="Destination name."),
+    url: str = typer.Option(..., "--url", help="Public HTTPS webhook receiver."),
+) -> None:
+    """Create a destination and display its signing secret exactly once."""
+    project = _project(ctx)
+    data = _request(
+        _session(ctx), f"/control/v1/projects/{project}/destinations/",
+        method="POST", json_body={"name": _name(name, "Destination name"), "url": _webhook_url(url)},
+    )
+    if not isinstance(data, dict) or not isinstance(data.get("destination"), dict):
+        raise CLIError("Unexpected destination creation response.")
+    secret = data.get("signing_secret")
+    if not isinstance(secret, str) or not secret:
+        raise CLIError("Destination created but the signing secret was not returned. Rotate it in the dashboard.")
+    if _session(ctx).json_output:
+        _print(ctx, data)
+    else:
+        _result(ctx, "Destination created", data["destination"], secret=secret)
+
+
+@destinations_app.command("update")
+def destinations_update(
+    ctx: typer.Context,
+    destination_id: str = typer.Argument(..., help="Destination UUID."),
+    name: str | None = typer.Option(None, "--name", help="New destination name."),
+    url: str | None = typer.Option(None, "--url", help="New public HTTPS receiver."),
+    pause: bool = typer.Option(False, "--pause", help="Pause delivery to this destination."),
+    resume: bool = typer.Option(False, "--resume", help="Resume delivery to this destination."),
+) -> None:
+    """Update a destination in the selected project (developer role or above)."""
+    if pause and resume:
+        raise CLIError("Choose --pause or --resume, not both.")
+    changes: dict[str, Any] = {}
+    if name is not None:
+        changes["name"] = _name(name, "Destination name")
+    if url is not None:
+        changes["url"] = _webhook_url(url)
+    if pause or resume:
+        changes["is_active"] = bool(resume)
+    if not changes:
+        raise CLIError("Specify --name, --url, --pause, or --resume.")
+    destination_id = _uuid(destination_id)
+    project = _project(ctx)
+    data = _request(
+        _session(ctx),
+        f"/control/v1/projects/{project}/destinations/{destination_id}/",
+        method="PATCH", json_body=changes,
+    )
+    _result(ctx, "Destination updated", data)
 
 
 @keys_app.command("list")

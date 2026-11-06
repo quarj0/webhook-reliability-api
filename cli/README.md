@@ -1,8 +1,8 @@
 # Hookstride CLI
 
-Hookstride CLI provides command-line access to project information, webhook activity, incoming integrations, and billing records in Hookstride. It includes an interactive console for inspecting the same information without using the web dashboard.
+Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-The current release supports read operations only. It cannot create or modify destinations, replay deliveries, manage credentials, or initiate payments.
+Version 0.3.0 adds project creation and updates, plus destination creation, updates, and pausing/resuming. Billing and credential changes, delivery replay, and destructive operations remain unavailable.
 
 ## Installation
 
@@ -52,8 +52,14 @@ hookstride status
 hookstride auth status
 hookstride projects list
 hookstride projects use PROJECT_UUID
+hookstride projects create --account ACCOUNT_UUID --name "Staging" --slug staging
+hookstride projects update PROJECT_UUID --name "Production EU"
 
 hookstride destinations list
+hookstride destinations create --name "Webhook receiver" --url "https://app.example.com/webhooks/hookstride"
+hookstride destinations update DESTINATION_UUID --url "https://api.example.com/webhooks/hookstride"
+hookstride destinations update DESTINATION_UUID --pause
+hookstride destinations update DESTINATION_UUID --resume
 hookstride keys list
 hookstride events list --status failed
 hookstride events show EVENT_UUID
@@ -69,7 +75,7 @@ hookstride billing history
 hookstride config show
 ```
 
-Replace `PROJECT_UUID` and `EVENT_UUID` with identifiers from your account.
+Replace the example UUIDs with identifiers from your account. Find your workspace's `account_id` with `hookstride --json projects list`; that ID is required for project creation. Project creation and renaming require an admin/owner role. Destination changes require developer access or higher.
 
 Commands that operate on a project use the selected project. You can override the selection for an individual command:
 
@@ -83,7 +89,7 @@ hookstride --project PROJECT_UUID events list
 hookstride console
 ```
 
-Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`.
+Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`. The same `projects create/update` and `destinations create/update` commands work inside the console. Commands with customer-provided names and URLs are not saved to console history.
 
 ### JSON output
 
@@ -95,12 +101,12 @@ hookstride --project PROJECT_UUID --json events list --status failed
 hookstride --env production --json billing history
 ```
 
-Errors go to standard error; unsuccessful requests return a nonzero exit code.
+Errors go to standard error; unsuccessful requests return a nonzero exit code. When creating a destination, the server returns a signing secret **once**. Save it securely immediately. Both terminal output and `--json` deliberately include that one-time secret, so avoid piping creation output into logs or public CI artifacts.
 
 ## Environments and local settings
 
 The CLI connects to the production API by default: `https://api.hookstride.com`.
-The published CLI package must be updated separately before existing installations receive this change.
+A new release must be published to PyPI before existing installations receive this change.
 
 To inspect the development API explicitly, select it:
 

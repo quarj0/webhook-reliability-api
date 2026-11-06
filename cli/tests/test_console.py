@@ -61,13 +61,15 @@ def test_help_is_plain_and_console_returns_to_prompt(shell):
     assert shell.execute_line("exit") is False
 
 
-def test_command_completion_has_read_only_commands(shell):
+def test_command_completion_includes_allowed_management_commands(shell):
     values = set(shell_module.COMMAND_COMPLETIONS)
     assert "auth login" in values
     assert "show projects" in values
     assert "events list --status " in values
     assert "events replay" not in values
     assert "billing pay" not in values
+    assert "projects create --name " in values
+    assert "destinations update " in values
 
 
 def test_history_rejects_secrets_and_arbitrary_input(shell):
@@ -119,6 +121,51 @@ def test_unknown_shell_and_mutating_commands_never_reach_api(shell, monkeypatch)
     assert not called
     assert "Unknown" in shell.test_output.getvalue()
     assert "curl https" not in shell.test_output.getvalue()
+
+
+
+def test_console_allows_only_project_destination_write_commands(shell, monkeypatch, capsys):
+    shell.tokens["dev"] = DEV_TOKEN
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    seen = []
+
+    def fake_request(session, path, **kwargs):
+        seen.append((session.environment, path, kwargs,
+                     os.environ.get("HOOKSTRIDE_CONTROL_TOKEN")))
+        if path.endswith("/destinations/"):
+            return {
+                "destination": {"id": EVENT, "name": "Receiver", "url": "https://example.com/hooks"},
+                "signing_secret": "test_only_one_time_secret",
+            }
+        return {"id": PROJECT, "name": "Updated", "role": "owner"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    assert shell.execute_line('projects update ' + PROJECT + ' --name "Updated"')
+    assert shell.execute_line('destinations create --name Receiver --url https://example.com/hooks')
+    assert shell.execute_line('destinations update ' + EVENT + ' --pause')
+    assert len(seen) == 3
+    assert all(env == "dev" and token == DEV_TOKEN for env, _path, _args, token in seen)
+    assert seen[0][2]["method"] == "PATCH"
+    assert seen[1][2]["method"] == "POST"
+    assert seen[2][2]["json_body"] == {"is_active": False}
+    shell.history.append_string('destinations create --name Receiver --url https://example.com/hooks')
+    assert not list(shell.history.get_strings())
+    assert "test_only_one_time_secret" in capsys.readouterr().out
+    assert DEV_TOKEN not in shell.test_output.getvalue()
+    assert not os.path.exists(os.environ["HOOKSTRIDE_CONFIG_FILE"])
+    assert shell.execute_line('billing pay flex')
+    assert len(seen) == 3
+
+
+def test_console_refuses_writes_without_environment_token(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    requests = []
+    monkeypatch.setattr(cli, "_request", lambda *args, **kw: requests.append(args))
+    assert shell.execute_line('destinations update ' + EVENT + ' --resume')
+    assert not requests
+    assert "No management token" in shell.test_output.getvalue()
 
 
 def test_dev_token_cannot_cross_into_production(shell, monkeypatch):
@@ -351,7 +398,7 @@ def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
     monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
     assert shell.execute_line("use " + DEV_TOKEN)
     assert DEV_TOKEN not in shell.test_output.getvalue()
-    assert "Expected a valid project or event UUID" in shell.test_output.getvalue()
+    assert "Expected a valid UUID" in shell.test_output.getvalue()
 
 
 

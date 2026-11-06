@@ -171,6 +171,26 @@ class ProjectCreateSerializer(serializers.Serializer):
         return attrs
 
 
+
+class ProjectUpdateSerializer(serializers.Serializer):
+    """Allow renaming a project and changing its slug, never its tenancy or quota."""
+
+    name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    slug = serializers.SlugField(max_length=80, required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict):
+            raise serializers.ValidationError("Expected a JSON object.")
+        unknown = set(self.initial_data) - {"name", "slug"}
+        if unknown:
+            raise serializers.ValidationError(
+                {field: "This field cannot be updated." for field in sorted(unknown)}
+            )
+        if not attrs:
+            raise serializers.ValidationError("Specify --name and/or --slug.")
+        return attrs
+
+
 class ControlAPIKeySerializer(serializers.ModelSerializer):
     masked_key = serializers.CharField(read_only=True)
 
