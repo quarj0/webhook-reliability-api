@@ -227,11 +227,7 @@ test("destination creation needs a separate form and explicit confirmation", asy
       }),
     });
   });
-  await page.goto("/docs");
-  // Next's history patch updates usePathname without requiring a live project login.
-  await page.evaluate((id) => {
-    history.pushState({}, "", "/dashboard/projects/" + id + "/destinations");
-  }, projectId);
+  await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", { name: /Add destination/ }).click();
   await expect(page.getByRole("heading", { name: "Add a destination" })).toBeVisible();
@@ -258,8 +254,7 @@ test("support cannot create a destination when the server refuses the user's rol
     await route.fulfill({ status: 403, contentType: "application/json",
       body: JSON.stringify({ detail: "Forbidden." }) });
   });
-  await page.goto("/docs");
-  await page.evaluate(id => history.pushState({}, "", "/dashboard/projects/" + id), projectId);
+  await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", { name: /Add destination/ }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Receiver");
