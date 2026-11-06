@@ -1,0 +1,416 @@
+"""Tenant-safe support API: public docs, scoped diagnostics and staff tickets."""
+
+import json
+import logging
+import re
+import uuid
+
+import httpx
+from django.conf import settings
+from django.core import signing
+from django.core.cache import cache
+from django.db import transaction
+from django.db.models import F
+from django.http import StreamingHttpResponse
+from rest_framework import serializers, status
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.controlplane.access import get_project_membership
+from apps.controlplane.authentication import ControlPlaneTokenAuthentication
+from apps.security.passwordless import digest
+from apps.webhooks.models import Event
+
+from .ai import stream_answer
+from .knowledge import retrieve
+from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .tasks import enqueue_notifications, new_notification
+
+logger = logging.getLogger(__name__)
+SALT = "hookstride-support-conversation-v1"
+SECRET_RE = re.compile(
+    r"(?i)(?:whrk_[a-z0-9_]{12,}|whrctl_[a-z0-9_]{12,}|"
+    r"whsec_[a-z0-9]{12,}|sk_(?:test|live)_[a-z0-9]{8,}|"
+    r"(?:authorization\s*:\s*)?bearer\s+[^\s]{12,}|"
+    r"\b(?:otp|password|recovery[_ -]?code|secret|api[_ -]?key)\s*[:=]\s*[^\s]{6,})"
+)
+
+
+def safe_text(value):
+    if not isinstance(value, str) or SECRET_RE.search(value):
+        raise serializers.ValidationError(
+            "Please remove credentials, verification codes and other secrets."
+        )
+    return value.strip()
+
+
+def bucket(request, *, purpose, limit, window=3600):
+    """Atomic shared-cache throttle; fail closed when cache is unavailable."""
+    user = request.user
+    principal = str(user.pk) if user.is_authenticated else request.META.get("REMOTE_ADDR", "")
+    key = "support:" + purpose + ":" + digest(principal)
+    try:
+        if cache.add(key, 1, timeout=window):
+            return
+        if cache.incr(key) <= limit:
+            return
+    except Exception:
+        logger.warning("Support rate-limit cache unavailable")
+        raise PermissionDenied("Support is temporarily unavailable.") from None
+    raise serializers.ValidationError("Support limit reached. Please try later.", code="throttled")
+
+
+def resolve_project(request, project_id):
+    if not project_id:
+        return None
+    if not request.user.is_authenticated:
+        raise PermissionDenied("Sign in to view project details.")
+    project, _ = get_project_membership(request.user, project_id)
+    return project
+
+
+def conversation_token(conversation):
+    return signing.dumps({"id": str(conversation.pk)}, salt=SALT, compress=True)
+
+
+def get_conversation(request, token, *, project=None):
+    try:
+        data = signing.loads(token, salt=SALT, max_age=24 * 3600)
+        conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
+    except (signing.BadSignature, KeyError, ValueError, TypeError, SupportConversation.DoesNotExist):
+        raise PermissionDenied("Conversation expired or unavailable.") from None
+    requested_user = request.user.pk if request.user.is_authenticated else None
+    if conv.user_id != requested_user:
+        raise PermissionDenied("Conversation unavailable.")
+    # Never attach a previous public or different-project conversation to a project.
+    if project is not None and conv.project_id != project.pk:
+        raise PermissionDenied("This conversation belongs to another project.")
+    if conv.project_id and project is None:
+        # Explicit project authorization must be repeated on every request.
+        resolve_project(request, conv.project_id)
+    return conv
+
+
+def status_for_project(project, event_id=None):
+    events = Event.objects.filter(endpoint__project=project)
+    if event_id:
+        events = events.filter(id=event_id)
+    event = events.order_by("-created_at").values(
+        "id", "event_type", "status", "attempt_count", "created_at"
+    ).first()
+    data = {"project": project.name, "recent_event": None}
+    if event:
+        data["recent_event"] = {
+            "id": str(event["id"]),
+            "type": event["event_type"],
+            "status": event["status"],
+            "attempts": event["attempt_count"],
+            "created_at": event["created_at"].isoformat(),
+        }
+    # Do not read event payloads, destinations, headers, error bodies or keys.
+    return data
+
+
+def sse(name, data):
+    return "event: " + name + "\ndata: " + json.dumps(data) + "\n\n"
+
+
+class ChatInput(serializers.Serializer):
+    message = serializers.CharField(min_length=2, max_length=1200)
+    conversation = serializers.CharField(required=False, max_length=500)
+    project_id = serializers.UUIDField(required=False)
+    event_id = serializers.UUIDField(required=False)
+
+    def validate_message(self, value):
+        return safe_text(value)
+
+
+class SupportChatView(APIView):
+    authentication_classes = [ControlPlaneTokenAuthentication]
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        token = request.query_params.get("conversation", "")
+        if not token or len(token) > 500:
+            return Response({"messages": []})
+        conv = get_conversation(request, token)
+        history = [
+            {
+                "id": str(message.pk),
+                "role": message.role,
+                "content": message.content,
+                "references": message.references,
+                "feedback": message.feedback,
+            }
+            for message in conv.messages.order_by("created_at")[:40]
+        ]
+        response = Response({"messages": history, "conversation": token})
+        response["Cache-Control"] = "no-store"
+        return response
+
+    def post(self, request):
+        form = ChatInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 12)
+        project = resolve_project(request, data.get("project_id"))
+        token = data.get("conversation")
+        if token:
+            conv = get_conversation(request, token, project=project)
+            if conv.messages.count() >= 40:
+                return Response(
+                    {"detail": "Start a new support conversation."},
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+        else:
+            conv = SupportConversation.objects.create(
+                user=request.user if request.user.is_authenticated else None,
+                project=project,
+                account=project.account if project else None,
+            )
+            token = conversation_token(conv)
+        question = data["message"]
+        source_list = retrieve(question)
+        project_status = status_for_project(project, data.get("event_id")) if project else None
+        previous = list(conv.messages.order_by("-created_at").values("role", "content")[:8])
+        previous.reverse()
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.USER, content=question
+        )
+        message_list = [*previous, {"role": "user", "content": question}]
+        refs = [{"title": item["title"], "url": item["url"]} for item in source_list]
+        if not settings.SUPPORT_AI_API_KEY:
+            return Response(
+                {"detail": "AI support is not configured. Please contact Hookstride support."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        def generate():
+            answer = []
+            usage = {"prompt": 0, "completion": 0}
+            try:
+                yield sse("start", {"conversation": token, "references": refs})
+                for kind, value in stream_answer(
+                    messages=message_list, references=source_list, project_status=project_status
+                ):
+                    if kind == "usage":
+                        usage = value
+                    else:
+                        answer.append(value)
+                        yield sse("delta", {"text": value})
+                result = "".join(answer).strip()
+                if not result:
+                    yield sse("error", {"detail": "No response was available. Contact support."})
+                    return
+                message = SupportMessage.objects.create(
+                    conversation=conv, role=SupportMessage.Role.ASSISTANT,
+                    content=result, references=refs,
+                )
+                SupportConversation.objects.filter(pk=conv.pk).update(
+                    prompt_tokens=F("prompt_tokens") + usage["prompt"],
+                    completion_tokens=F("completion_tokens") + usage["completion"],
+                )
+                yield sse("done", {"id": str(message.pk)})
+            except (httpx.HTTPError, ValueError, RuntimeError, json.JSONDecodeError):
+                logger.warning("Support AI request failed (no content logged)")
+                yield sse("error", {"detail": "Support could not answer. Please try later."})
+
+        response = StreamingHttpResponse(generate(), content_type="text/event-stream")
+        response["Cache-Control"] = "no-store, no-transform"
+        response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class FeedbackInput(serializers.Serializer):
+    conversation = serializers.CharField(max_length=500)
+    message_id = serializers.UUIDField()
+    helpful = serializers.BooleanField()
+
+
+class SupportFeedbackView(APIView):
+    authentication_classes = [ControlPlaneTokenAuthentication]
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        form = FeedbackInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        bucket(request, purpose="feedback", limit=30)
+        conv = get_conversation(request, form.validated_data["conversation"])
+        updated = conv.messages.filter(
+            pk=form.validated_data["message_id"], role=SupportMessage.Role.ASSISTANT
+        ).update(feedback=1 if form.validated_data["helpful"] else -1)
+        return Response({"saved": bool(updated)})
+
+
+class TicketInput(serializers.Serializer):
+    subject = serializers.CharField(min_length=5, max_length=160)
+    description = serializers.CharField(min_length=15, max_length=4000)
+    category = serializers.ChoiceField(choices=SupportTicket.Category.choices)
+    email = serializers.EmailField(required=False)
+    project_id = serializers.UUIDField(required=False)
+    conversation = serializers.CharField(required=False, max_length=500)
+    website = serializers.CharField(required=False, allow_blank=True)
+
+    def validate_subject(self, value):
+        return safe_text(value)
+
+    def validate_description(self, value):
+        return safe_text(value)
+
+
+class SupportTicketView(APIView):
+    authentication_classes = [ControlPlaneTokenAuthentication]
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        form = TicketInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        bucket(request, purpose="tickets", limit=8 if request.user.is_authenticated else 2)
+        # Honeypot responses never create tickets or send mail.
+        if data.get("website"):
+            return Response({"detail": "Request received."}, status=202)
+        project = resolve_project(request, data.get("project_id"))
+        email = (
+            request.user.email or request.user.username
+            if request.user.is_authenticated
+            else data.get("email")
+        )
+        if not email:
+            return Response({"detail": "Email is required."}, status=400)
+        conv = get_conversation(request, data["conversation"], project=project) if data.get("conversation") else None
+        with transaction.atomic():
+            ticket = SupportTicket.objects.create(
+                user=request.user if request.user.is_authenticated else None,
+                account=project.account if project else None,
+                project=project,
+                conversation=conv,
+                email=email,
+                subject=data["subject"],
+                description=data["description"],
+                category=data["category"],
+                priority=(
+                    SupportTicket.Priority.URGENT
+                    if data["category"] == SupportTicket.Category.SECURITY
+                    else SupportTicket.Priority.HIGH
+                    if data["category"] in ("refund", "dispute", "account")
+                    else SupportTicket.Priority.NORMAL
+                ),
+            )
+            # The DB outbox survives broker or Resend failures.
+            new_notification(
+                ticket, "confirmation", email,
+                "Hookstride support " + ticket.reference,
+                "We received your request. Reference: " + ticket.reference
+                + "\nOur team will review it. Please do not share secret credentials.",
+            )
+            if settings.SUPPORT_NOTIFICATION_EMAIL:
+                new_notification(
+                    ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
+                    "Hookstride support escalation " + ticket.reference,
+                    "New support ticket " + ticket.reference
+                    + "\nCategory: " + ticket.category + "\nPriority: " + ticket.priority
+                    + "\nReview it in the support management console.",
+                )
+            transaction.on_commit(enqueue_notifications)
+        result = Response(
+            {"reference": ticket.reference, "status": ticket.status},
+            status=status.HTTP_201_CREATED,
+        )
+        result["Cache-Control"] = "no-store"
+        return result
+
+
+class StaffTicketsView(APIView):
+    authentication_classes = [ControlPlaneTokenAuthentication]
+
+    def get(self, request):
+        if not request.user.is_authenticated or not request.user.is_staff:
+            raise PermissionDenied("Support staff only.")
+        tickets = SupportTicket.objects.select_related("project").all()
+        state = request.query_params.get("status", "")
+        category = request.query_params.get("category", "")
+        if state:
+            tickets = tickets.filter(status=state)
+        if category:
+            tickets = tickets.filter(category=category)
+        return Response({"tickets": [
+            {
+                "id": str(t.pk), "reference": t.reference, "subject": t.subject,
+                "category": t.category, "priority": t.priority, "status": t.status,
+                "project": str(t.project_id) if t.project_id else None,
+                "created_at": t.created_at.isoformat(),
+            } for t in tickets[:100]
+        ]})
+
+
+class StaffTicketInput(serializers.Serializer):
+    status = serializers.ChoiceField(
+        choices=SupportTicket.Status.choices, required=False
+    )
+    note = serializers.CharField(max_length=4000, required=False)
+    reply = serializers.BooleanField(default=False)
+
+
+class StaffTicketDetailView(APIView):
+    authentication_classes = [ControlPlaneTokenAuthentication]
+
+    def _ticket(self, request, ticket_id):
+        if not request.user.is_authenticated or not request.user.is_staff:
+            raise PermissionDenied("Support staff only.")
+        try:
+            return SupportTicket.objects.get(pk=ticket_id)
+        except SupportTicket.DoesNotExist:
+            raise PermissionDenied("Ticket unavailable.") from None
+
+    def get(self, request, ticket_id):
+        ticket = self._ticket(request, ticket_id)
+        messages = []
+        if ticket.conversation_id:
+            messages = [
+                {"role": m.role, "content": m.content}
+                for m in ticket.conversation.messages.all()[:40]
+            ]
+        return Response({
+            "reference": ticket.reference, "email": ticket.email,
+            "subject": ticket.subject, "description": ticket.description,
+            "category": ticket.category, "status": ticket.status,
+            "priority": ticket.priority, "conversation": messages,
+            "notes": [
+                {"content": n.content, "public": n.is_public, "created_at": n.created_at}
+                for n in ticket.notes.all()
+            ],
+        })
+
+    def post(self, request, ticket_id):
+        ticket = self._ticket(request, ticket_id)
+        form = StaffTicketInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        if data.get("reply") and not data.get("note"):
+            return Response({"detail": "A reply needs a message."}, status=400)
+        with transaction.atomic():
+            if "status" in data and ticket.status != data["status"]:
+                ticket.status = data["status"]
+                ticket.save(update_fields=["status", "updated_at"])
+                new_notification(
+                    ticket, "status", ticket.email,
+                    "Hookstride support " + ticket.reference,
+                    "Your support ticket " + ticket.reference
+                    + " is now " + ticket.get_status_display() + ".",
+                )
+            if data.get("note"):
+                note = SupportTicketNote.objects.create(
+                    ticket=ticket, author=request.user,
+                    content=safe_text(data["note"]), is_public=data["reply"],
+                )
+                if note.is_public:
+                    new_notification(
+                        ticket, "reply", ticket.email,
+                        "Hookstride support reply " + ticket.reference,
+                        "Ticket " + ticket.reference + "\n\n" + note.content,
+                    )
+            transaction.on_commit(enqueue_notifications)
+        return Response({"reference": ticket.reference, "status": ticket.status})
