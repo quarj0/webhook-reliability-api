@@ -12,6 +12,8 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F
 from django.http import StreamingHttpResponse
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, Throttled
 from rest_framework.permissions import AllowAny
@@ -131,6 +133,7 @@ class SupportChatView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
     permission_classes = [AllowAny]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
         if not token or len(token) > 500:
@@ -150,6 +153,7 @@ class SupportChatView(APIView):
         response["Cache-Control"] = "no-store"
         return response
 
+    @extend_schema(request=ChatInput, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
@@ -233,6 +237,7 @@ class SupportFeedbackView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
     permission_classes = [AllowAny]
 
+    @extend_schema(request=FeedbackInput, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         form = FeedbackInput(data=request.data)
         form.is_valid(raise_exception=True)
@@ -264,6 +269,7 @@ class SupportTicketView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
     permission_classes = [AllowAny]
 
+    @extend_schema(request=TicketInput, responses=OpenApiTypes.OBJECT)
     def post(self, request):
         form = TicketInput(data=request.data)
         form.is_valid(raise_exception=True)
@@ -326,6 +332,7 @@ class SupportTicketView(APIView):
 class StaffTicketsView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         if not request.user.is_authenticated or not request.user.is_staff:
             raise PermissionDenied("Support staff only.")
@@ -365,6 +372,7 @@ class StaffTicketDetailView(APIView):
         except SupportTicket.DoesNotExist:
             raise PermissionDenied("Ticket unavailable.") from None
 
+    @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         messages = []
@@ -384,6 +392,7 @@ class StaffTicketDetailView(APIView):
             ],
         })
 
+    @extend_schema(request=StaffTicketInput, responses=OpenApiTypes.OBJECT)
     def post(self, request, ticket_id):
         ticket = self._ticket(request, ticket_id)
         form = StaffTicketInput(data=request.data)
