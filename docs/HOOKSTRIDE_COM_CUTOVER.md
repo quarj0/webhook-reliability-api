@@ -13,7 +13,7 @@ This checklist covers configuration **outside Git** as well as the repository. A
 - Configure a Cloudflare **301 Redirect Rule** from `https://www.hookstride.com/*` to `https://hookstride.com/*`, preserving paths and query strings. Registering `www` as a Worker custom domain is not itself a redirect. Check the rule separately after deployment.
 - Confirm that `https://hookstride.com/robots.txt` links to `https://hookstride.com/sitemap.xml` and the sitemap contains only the new production public URLs.
 - In the **production Worker**, configure `HOOKSTRIDE_SESSION_SECRET`, `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as Cloudflare secrets. These bindings are declared in `frontend/cloudflare.config.ts`; reconcile any existing plaintext OAuth client-ID binding with the newly declared secret before deploying. Do **not** place values in Git.
-- The frontend Worker config sets the callback to `https://hookstride.com/api/auth/google/callback`. In the Google Cloud OAuth client, add that **exact authorized redirect URI** and the JavaScript origin `https://hookstride.com`, as appropriate to the OAuth client configuration. Keep separate development credentials/redirects.
+- The frontend computes the callback `https://hookstride.com/api/auth/google/callback` from its existing `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` binding; it does not require a separate `HOOKSTRIDE_GOOGLE_REDIRECT_URI` Worker variable. In Google Cloud, add that **exact authorized redirect URI** and the JavaScript origin `https://hookstride.com` as appropriate. Keep separate development credentials/redirects.
 - If the OAuth consent screen requires an authorized domain, ensure the new domain is verified there.
 
 ## Coolify API

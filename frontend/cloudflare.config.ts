@@ -22,7 +22,8 @@ const deploymentTargets = {
     previewUrls: false,
     // Match both custom domains already attached to the production Worker.
     // Redirect www to the apex using a Cloudflare Redirect Rule.
-    domains: ["hookstride.com", "www.hookstride.com"],
+    // Keep the remote Dashboard order for strict config comparison.
+    domains: ["www.hookstride.com", "hookstride.com"],
   },
 } as const;
 
@@ -57,11 +58,8 @@ export default defineConfig({
       HOOKSTRIDE_PUBLIC_SITE_ORIGIN: bindings.text(target.publicOrigin),
       HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(target.backendOrigin),
       HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(target.backendOrigin),
-      // Keep the Google callback aligned with the deployed hostname.
-      // OAuth credentials remain managed in Cloudflare, never in Git.
-      HOOKSTRIDE_GOOGLE_REDIRECT_URI: bindings.text(
-        `${target.publicOrigin}/api/auth/google/callback`,
-      ),
+      // The Google callback is derived from HOOKSTRIDE_PUBLIC_SITE_ORIGIN
+      // at request time, without introducing a new remote Worker variable.
       NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(target.backendOrigin),
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
