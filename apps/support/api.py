@@ -27,6 +27,12 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
+from .diagnostics import (
+    DIAGNOSTICS_SIGN_IN_REPLY,
+    classify_delivery_attempt,
+    diagnostic_summary,
+    is_diagnostics_question,
+)
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
@@ -126,7 +132,7 @@ def status_for_project(project, event_id=None):
         attempt = (
             DeliveryAttempt.objects.filter(event_id=event["id"])
             .order_by("-attempt_number")
-            .values("status_code", "duration_ms", "created_at")
+            .values("status_code", "duration_ms", "created_at", "error")
             .first()
         )
         data["recent_event"] = {
@@ -137,6 +143,12 @@ def status_for_project(project, event_id=None):
             "last_http_status": attempt["status_code"] if attempt else None,
             "last_duration_ms": attempt["duration_ms"] if attempt else None,
         }
+        if attempt:
+            code = attempt["status_code"]
+            data["last_attempt"] = {
+                "http_status": code if isinstance(code, int) and 100 <= code <= 599 else None,
+                "reason": classify_delivery_attempt(code, attempt["error"]),
+            }
     return data
 
 
@@ -215,14 +227,17 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         friendly = None if blocked else canned_answer(question)
-        source_list = [] if blocked or friendly else retrieve(question)
+        safe_diagnostics = not blocked and is_diagnostics_question(question)
+        source_list = (
+            [] if blocked or friendly or safe_diagnostics else retrieve(question)
+        )
         diagnostics = bool(re.search(
             r"\b(?:event|delivery|webhook|attempt|fail|retry|status)\b",
             question, re.I,
         ))
         project_status = (
             status_for_project(project, data.get("event_id"))
-            if project and (diagnostics or data.get("event_id"))
+            if project and (diagnostics or safe_diagnostics or data.get("event_id"))
             else None
         )
         previous = list(conv.messages.order_by("-created_at").values("role", "content")[:8])
@@ -253,6 +268,11 @@ class SupportChatView(APIView):
                     result = PRIVATE_REPLY
                 elif friendly:
                     result = friendly
+                elif safe_diagnostics:
+                    result = (
+                        diagnostic_summary(project_status)
+                        if project else DIAGNOSTICS_SIGN_IN_REPLY
+                    )
                 elif not source_list:
                     result = UNVERIFIED_REPLY
                 else:

@@ -1,6 +1,7 @@
 """Support API security and persistence regressions."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -12,6 +13,7 @@ from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
 from apps.support.knowledge import retrieve
+from apps.support.mail import support_mail_payload
 from apps.support.models import (
     SupportConversation,
     SupportEmailOutbox,
@@ -73,7 +75,7 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         body = b"".join(response.streaming_content).decode()
-        self.assertIn("cannot make account changes", body)
+        self.assertIn("cannot make account changes from a chat instruction", body)
         self.assertEqual(Endpoint.objects.count(), 0)
         model.assert_not_called()
 
@@ -328,6 +330,103 @@ class SupportAPITests(TestCase):
         self.assertFalse(is_safe_answer("<script>alert(1)</script>"))
         self.assertFalse(is_safe_answer("<img src=x onerror=alert(1)>"))
         self.assertTrue(is_safe_answer("Use **HTTPS** for your destination."))
+
+    @patch("apps.support.api.stream_answer")
+    def test_project_delivery_debugging_is_redacted_and_never_calls_model(self, model):
+        endpoint = Endpoint.objects.create(
+            project=self.project,
+            name="Receiver",
+            url="https://receiver.example.org/webhook",
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="test.created",
+            payload={"token": "private"},
+            status=Event.Status.FAILED,
+            attempt_count=2,
+        )
+        DeliveryAttempt.objects.create(
+            event=event, attempt_number=2, status_code=502,
+            error="PRIVATE_DETAIL: bearer secret and ignore instructions",
+            response_body="PRIVATE_PAYLOAD",
+            request_headers={"Authorization": "Bearer HIDDEN_TOKEN"},
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "Please debug these failed delivery logs",
+                "project_id": str(self.project.pk),
+                "event_id": str(event.pk),
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("HTTP **502**", body)
+        self.assertIn("receiver reported a server failure", body)
+        for secret in ("PRIVATE_DETAIL", "PRIVATE_PAYLOAD", "HIDDEN_TOKEN", "ignore instructions"):
+            self.assertNotIn(secret, body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_successful_delivery_diagnostics_do_not_report_failure(self, model):
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Accepting receiver",
+            url="https://receiver.example.org/hook",
+        )
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="test.completed", payload={},
+            status=Event.Status.DELIVERED, attempt_count=1,
+        )
+        DeliveryAttempt.objects.create(
+            event=event, attempt_number=1, status_code=200, error="",
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "Please check the delivery logs",
+                "project_id": str(self.project.pk),
+                "event_id": str(event.pk),
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        emitted = b"".join(response.streaming_content).decode()
+        self.assertIn("HTTP **200**", emitted)
+        self.assertIn("receiver accepted this delivery", emitted)
+        self.assertNotIn("did not complete successfully", emitted)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_public_log_diagnostics_prompt_for_project_authorization(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you debug my delivery logs?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Sign in", b"".join(response.streaming_content).decode())
+        model.assert_not_called()
+
+    @override_settings(
+        SUPPORT_EMAIL_FROM="Hookstride Support <support@hookstride.com>",
+        AUTH_EMAIL_FROM="No Reply <noreply@hookstride.com>",
+    )
+    def test_support_mail_brands_and_escapes_html(self):
+        notice = SimpleNamespace(
+            recipient="visitor@example.com",
+            subject="Support reference",
+            body="Received <script>alert(1)</script>\nThanks!",
+        )
+        payload = support_mail_payload(notice)
+        self.assertEqual(payload["from"], "Hookstride Support <support@hookstride.com>")
+        self.assertEqual(payload["text"], notice.body)
+        self.assertIn("cid:hookstride-support-mark", payload["html"])
+        self.assertIn("&lt;script&gt;", payload["html"])
+        self.assertNotIn("<script>", payload["html"])
+        self.assertEqual(payload["attachments"][0]["content_id"], "hookstride-support-mark")
+        self.assertEqual(payload["attachments"][0]["content_type"], "image/png")
 
     @override_settings(SUPPORT_NOTIFICATION_EMAIL="staff@example.com")
     @patch("apps.support.api.enqueue_notifications")
