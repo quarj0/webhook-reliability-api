@@ -115,3 +115,21 @@ class SupportTicketNote(models.Model):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class SupportActionApproval(models.Model):
+    """One-use, project-scoped approval for an explicitly reviewed UI action."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    project = models.ForeignKey(Project, on_delete=models.PROTECT)
+    action = models.CharField(max_length=40)
+    payload_digest = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["project", "created_at"], name="sup_action_project_idx"),
+        ]
