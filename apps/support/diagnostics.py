@@ -2,6 +2,13 @@
 
 import re
 
+DIAGNOSTICS_SIGN_IN_REPLY = (
+    "I can help troubleshoot delivery failures in a project you can access. "
+    "Sign in, open that project's dashboard, and ask me to check its latest delivery. "
+    "I can summarize event status, response codes and retry attempts without "
+    "sharing private logs, payloads or secrets."
+)
+
 _DIAGNOSTICS = re.compile(
     r"\b(?:debug|diagnos(?:e|is|tic)|investigate|check|review|inspect|analy[sz]e)\b"
     r".{0,80}\b(?:deliver(?:y|ies)|events?|attempts?|failures?|logs?|webhooks?)\b|"
