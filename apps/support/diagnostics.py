@@ -73,7 +73,7 @@ def classify_delivery_attempt(code, error):
         if code in (408, 504):
             return "The receiver did not respond in time."
         if 500 <= code <= 599:
-            return "The receiver reported a server error."
+            return "The receiver reported a server failure."
         if 400 <= code <= 499:
             return "The receiver rejected the request."
     error = str(error or "").lower()
