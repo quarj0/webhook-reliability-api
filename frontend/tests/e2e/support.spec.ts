@@ -84,16 +84,16 @@ test("support Markdown renders safely without script execution or external links
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"markdown-test","references":[]}\\n\\n' +
-        'event: delta\\ndata: ' + JSON.stringify({
-          text: "## How to configure\\n\\n**Add a destination** and use `HTTPS`.\\n" +
-            "- Check the receiver\\n- Inspect delivery history\\n\\n" +
+      body: 'event: start\ndata: {"conversation":"markdown-test","references":[]}\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: "## How to configure\n\n**Add a destination** and use `HTTPS`.\n" +
+            "- Check the receiver\n- Inspect delivery history\n\n" +
             "[Public guide](/docs) [Unsafe](javascript:alert(1)) " +
-            "[External](https://evil.example/path)\\n\\n" +
-            "<img src=x onerror=alert(1)>\\n\\n" +
-            "```js\\nconst status = \"ok\";\\n```",
-        }) + '\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\\n\\n',
+            "[External](https://evil.example/path)\n\n" +
+            "<img src=x onerror=alert(1)>\n\n" +
+            "```js\nconst status = \"ok\";\n```",
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\n\n',
     });
   });
   await page.goto("/docs");
