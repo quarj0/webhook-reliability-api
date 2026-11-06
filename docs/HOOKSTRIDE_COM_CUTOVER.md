@@ -8,9 +8,9 @@ This checklist covers configuration **outside Git** as well as the repository. A
 
 ## Cloudflare frontend
 
-- Keep the `hookstride.com` Worker custom domain on the existing production Worker `webhook-reliability-api`.
+- Keep **both** `hookstride.com` and `www.hookstride.com` attached to the existing production Worker `webhook-reliability-api`. Both are declared in `frontend/cloudflare.config.ts` so strict Cloudflare deployments preserve the Dashboard configuration.
 - Use `pnpm deploy:vinext` on `main`; `pnpm run deploy:dev:vinext` still targets the isolated development Worker.
-- Confirm `www.hookstride.com` redirects permanently to `https://hookstride.com` if that hostname is enabled.
+- Configure a Cloudflare **301 Redirect Rule** from `https://www.hookstride.com/*` to `https://hookstride.com/*`, preserving paths and query strings. Registering `www` as a Worker custom domain is not itself a redirect. Check the rule separately after deployment.
 - Confirm that `https://hookstride.com/robots.txt` links to `https://hookstride.com/sitemap.xml` and the sitemap contains only the new production public URLs.
 - In the **production Worker**, configure `HOOKSTRIDE_SESSION_SECRET`, `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as Cloudflare secrets. These bindings are declared in `frontend/cloudflare.config.ts`; reconcile any existing plaintext OAuth client-ID binding with the newly declared secret before deploying. Do **not** place values in Git.
 - The frontend Worker config sets the callback to `https://hookstride.com/api/auth/google/callback`. In the Google Cloud OAuth client, add that **exact authorized redirect URI** and the JavaScript origin `https://hookstride.com`, as appropriate to the OAuth client configuration. Keep separate development credentials/redirects.
