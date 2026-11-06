@@ -127,3 +127,81 @@ test("support offers help once per session and respects dismissal", async ({ pag
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
 });
 
+
+test("support can start a new chat after the current conversation reaches its limit", async ({ page }) => {
+  const requests: Array<{ message: string; conversation?: string }> = [];
+  await page.route("**/api/support/ai", async (route) => {
+    const body = route.request().postDataJSON() as { message: string; conversation?: string };
+    requests.push(body);
+    if (requests.length === 2) {
+      await route.fulfill({
+        status: 429,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "Start a new support conversation." }),
+      });
+      return;
+    }
+    const token = requests.length === 1 ? "first-conversation" : "second-conversation";
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'event: start\ndata: ' + JSON.stringify({ conversation: token, references: [] }) +
+        '\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: requests.length === 1 ? "First reply." : "Fresh reply.",
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000011"}\n\n',
+    });
+  });
+
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const textbox = page.getByRole("textbox", { name: "Your support question" });
+  await textbox.fill("How do I add a destination?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("First reply.")).toBeVisible();
+
+  await textbox.fill("Another question about the destination");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText(
+    "Start a new support conversation.",
+  );
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByText("First reply.")).toHaveCount(0);
+  await expect(textbox).toHaveValue("");
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+
+  await textbox.fill("Help me with webhook delivery");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("Fresh reply.")).toBeVisible();
+  expect(requests).toHaveLength(3);
+  expect(requests[0].conversation).toBeUndefined();
+  expect(requests[1].conversation).toBe("first-conversation");
+  expect(requests[2].conversation).toBeUndefined();
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public")))
+    .toBe("second-conversation");
+});
+
+test("new chat prevents an old pending history request from restoring messages", async ({ page }) => {
+  await page.addInitScript(() => sessionStorage.setItem("hookstride:support:public", "old-conversation"));
+  let releaseHistory: (() => void) | undefined;
+  await page.route("**/api/support/ai?conversation=*", async (route) => {
+    await new Promise<void>((resolve) => { releaseHistory = resolve; });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        messages: [{ id: "old-message", role: "assistant", content: "Old history" }],
+      }),
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("button", { name: "New chat" })).toBeVisible();
+  await page.getByRole("button", { name: "New chat" }).click();
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+  // The old GET may still resolve after the user has explicitly reset the chat.
+  releaseHistory?.();
+  await expect(page.getByText("Old history")).toHaveCount(0);
+  await expect(page.getByText("How can we help?")).toBeVisible();
+});
