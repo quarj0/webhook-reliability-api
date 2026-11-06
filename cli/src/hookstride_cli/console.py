@@ -1,8 +1,7 @@
-"""Interactive, read-only Hookstride console.
+"""Interactive Hookstride console with allowlisted project and destination writes.
 
-The console intentionally does not execute shell commands. It uses the same
-project-scoped Control API commands as the CLI, keeps tokens only in memory,
-and stores no history on disk.
+The console never executes shell commands, retains tokens only in memory,
+and stores no command history on disk.
 """
 
 from __future__ import annotations
@@ -25,11 +24,11 @@ from typer.main import get_command
 from . import main as cli
 
 # Only these typed commands may execute through the console.
-# Future write actions must be explicitly reviewed, not implicitly unlocked.
-READ_COMMANDS: dict[str, set[str]] = {
+# Write actions are intentionally allowlisted, never automatically unlocked.
+ALLOWED_COMMANDS: dict[str, set[str]] = {
     "auth": {"status"},
-    "projects": {"list", "use"},
-    "destinations": {"list"},
+    "projects": {"list", "use", "create", "update"},
+    "destinations": {"list", "create", "update"},
     "keys": {"list"},
     "events": {"list", "show"},
     "billing": {"status", "history"},
@@ -38,7 +37,7 @@ READ_COMMANDS: dict[str, set[str]] = {
 }
 ROOT_COMMANDS = {"status", "stats"}
 
-# Aliases that feel like a familiar operator console, but remain read-only.
+# Aliases that feel like a familiar operator console.
 SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
     "options": None,
     "projects": ("projects", "list"),
@@ -72,6 +71,8 @@ COMMAND_COMPLETIONS = sorted(
         *SAFE_HISTORY_COMMANDS,
         "use ", "projects use ", "events show ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
+        "projects create --name ", "projects update ",
+        "destinations create --name ", "destinations update ",
         "set env ", "json ", "show ", "auth ",
     }
 )
@@ -194,6 +195,8 @@ class HookstrideConsole:
             "[bold]help[/bold]                  Show console help\n"
             "[bold]show options[/bold]          Display environment, project and authentication\n"
             "[bold]show projects[/bold]         List accessible projects\n"
+            "[bold]projects create --name N --account UUID[/bold]   Create a project\n"
+            "[bold]projects update UUID --name N[/bold]     Rename a project\n"
             "[bold]use UUID[/bold]              Select a project (also saves preference)\n"
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
@@ -202,6 +205,8 @@ class HookstrideConsole:
             "[bold]auth logout[/bold]           Clear the current environment's session token\n"
             "[bold]auth status[/bold]           Validate current token\n"
             "[bold]show destinations[/bold]     Inspect outgoing webhooks\n"
+            "[bold]destinations create --name N --url HTTPS_URL[/bold]   Add receiver\n"
+            "[bold]destinations update UUID --pause[/bold]   Pause a receiver\n"
             "[bold]show events[/bold]           View recent events\n"
             "[bold]events list --status failed[/bold]   Filter delivery history\n"
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
@@ -223,7 +228,6 @@ class HookstrideConsole:
             ["API", self.session.origin],
             ["Project", project],
             ["Authenticated token", "configured" if self._current_token() else "missing"],
-            ["Mode", "read-only"],
         ]
         cli._table(_FakeContext(self.session), "Session options", ["Setting", "Value"], rows)
 
@@ -294,7 +298,7 @@ class HookstrideConsole:
         self._write("[green]✓[/green] Signed out for this console environment.")
 
     def _execute_cli(self, args: list[str], *, json_output: bool = False) -> None:
-        """Invoke existing read-only Click/Typer commands, never a shell."""
+        """Invoke explicitly allowed Click/Typer commands, never a shell."""
         if not _allowed_cli(args):
             raise cli.CLIError("Unknown or unavailable command. Type 'help'.")
         group = args[0]
@@ -431,8 +435,8 @@ def _allowed_cli(parts: list[str]) -> bool:
         return len(parts) == 1
     return (
         len(parts) >= 2
-        and parts[0] in READ_COMMANDS
-        and parts[1] in READ_COMMANDS[parts[0]]
+        and parts[0] in ALLOWED_COMMANDS
+        and parts[1] in ALLOWED_COMMANDS[parts[0]]
     )
 
 
