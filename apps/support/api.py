@@ -13,7 +13,7 @@ from django.db import transaction
 from django.db.models import F
 from django.http import StreamingHttpResponse
 from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import PermissionDenied, Throttled
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -59,7 +59,7 @@ def bucket(request, *, purpose, limit, window=3600):
     except Exception:
         logger.warning("Support rate-limit cache unavailable")
         raise PermissionDenied("Support is temporarily unavailable.") from None
-    raise serializers.ValidationError("Support limit reached. Please try later.", code="throttled")
+    raise Throttled(detail="Support limit reached. Please try later.")
 
 
 def resolve_project(request, project_id):
