@@ -9,6 +9,7 @@ from apps.controlplane.base import _issue_control_token
 from apps.controlplane.models import AccountMembership
 from apps.security.mfa import _totp, check_code, start_enrollment
 from apps.security.passwordless import verified_user
+from apps.ingress.models import IncomingMessage, IncomingSource
 from apps.webhooks.models import APIKey, Project
 
 
@@ -76,3 +77,90 @@ class CustomSourceSecretSecurityTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertIn("signing_secret", response.json())
+
+    def test_scoped_source_read_update_and_delete(self):
+        created = self.client.post(
+            self.control_url,
+            '{"name":"Worker","provider":"custom","routing":"rules"}',
+            content_type="application/json",
+            **self.control_auth,
+        )
+        self.assertEqual(created.status_code, 201)
+        source_id = created.json()["id"]
+        detail = self.control_url + source_id + "/"
+        read = self.client.get(detail, **self.control_auth)
+        self.assertEqual(read.status_code, 200)
+        self.assertNotIn("signing_secret", read.json())
+
+        update = self.client.patch(
+            detail,
+            json.dumps({"name": "Updated receiver", "is_active": False}),
+            content_type="application/json",
+            **self.control_auth,
+        )
+        self.assertEqual(update.status_code, 200, update.content)
+        self.assertEqual(update.json()["name"], "Updated receiver")
+        self.assertFalse(update.json()["is_active"])
+        self.assertNotIn("signing_secret", update.json())
+        self.assertEqual(
+            self.client.patch(
+                detail, json.dumps({"provider": "github"}),
+                content_type="application/json", **self.control_auth,
+            ).status_code,
+            400,
+        )
+        deleted = self.client.delete(detail, **self.control_auth)
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json()["deleted"])
+        self.assertFalse(IncomingSource.objects.filter(pk=source_id).exists())
+
+    def test_delete_preserves_incoming_delivery_history(self):
+        created = self.client.post(
+            self.control_url,
+            '{"name":"Sender","provider":"custom","routing":"rules"}',
+            content_type="application/json",
+            **self.control_auth,
+        )
+        source = IncomingSource.objects.get(pk=created.json()["id"])
+        IncomingMessage.objects.create(
+            source=source, external_id="event-1", event_type="order.created",
+            payload={"private": "never"}, content_hash="a" * 64,
+        )
+        detail = self.control_url + str(source.pk) + "/"
+        result = self.client.delete(detail, **self.control_auth)
+        self.assertEqual(result.status_code, 409)
+        self.assertTrue(IncomingSource.objects.filter(pk=source.pk).exists())
+        disabled = self.client.patch(
+            detail, json.dumps({"is_active": False}),
+            content_type="application/json", **self.control_auth,
+        )
+        self.assertEqual(disabled.status_code, 200)
+        self.assertFalse(disabled.json()["is_active"])
+
+    def test_viewer_cannot_change_connection(self):
+        created = self.client.post(
+            self.control_url,
+            '{"name":"Sender","provider":"custom","routing":"rules"}',
+            content_type="application/json",
+            **self.control_auth,
+        )
+        detail = self.control_url + created.json()["id"] + "/"
+        membership = AccountMembership.objects.get(
+            account=self.project.account, user=self.user
+        )
+        membership.role = AccountMembership.Role.VIEWER
+        membership.save(update_fields=["role"])
+        self.assertEqual(
+            self.client.get(detail, **self.control_auth).status_code, 200
+        )
+        self.assertEqual(
+            self.client.patch(
+                detail, '{"name":"No"}', content_type="application/json",
+                **self.control_auth,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.delete(detail, **self.control_auth).status_code, 403
+        )
+
