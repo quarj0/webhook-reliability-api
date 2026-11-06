@@ -24,6 +24,7 @@ from apps.ingress.control_api import (
     IncomingRegistrationKeysView,
     IncomingRegistrationRevokeView,
     IncomingRoutesView,
+    IncomingSourceDetailView,
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
@@ -41,6 +42,7 @@ from apps.support.api import (
     StaffTicketDetailView,
     StaffTicketsView,
     SupportChatView,
+    SupportDiagnosticsView,
     SupportFeedbackView,
     SupportTicketView,
 )
@@ -84,6 +86,7 @@ urlpatterns = [
     ),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
+    path("support/diagnostics/", SupportDiagnosticsView.as_view(), name="support-diagnostics"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
     path(
@@ -121,6 +124,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/incoming/sources/",
         IncomingSourcesView.as_view(),
         name="control-incoming-sources",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/",
+        IncomingSourceDetailView.as_view(),
+        name="control-incoming-source-detail",
     ),
     path(
         "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
