@@ -17,7 +17,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, Throttled
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -29,6 +29,9 @@ from apps.webhooks.models import DeliveryAttempt, Event
 from .ai import stream_answer
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
+    connection_summary,
+    is_connection_diagnostics_question,
+    summarize_project,
     classify_delivery_attempt,
     diagnostic_summary,
     is_diagnostics_question,
@@ -127,7 +130,7 @@ def status_for_project(project, event_id=None):
         "id", "event_type", "status", "attempt_count", "created_at"
     ).first()
     # Only status fields, never user-controlled messages, raw logs or payloads.
-    data = {"recent_event": None}
+    data = {"recent_event": None, "project_summary": summarize_project(project)}
     if event:
         attempt = (
             DeliveryAttempt.objects.filter(event_id=event["id"])
@@ -227,7 +230,14 @@ class SupportChatView(APIView):
         question = data["message"]
         blocked = is_private_question(question)
         friendly = None if blocked else canned_answer(question)
-        safe_diagnostics = not blocked and is_diagnostics_question(question)
+        connection_diagnostics = (
+            not blocked and is_connection_diagnostics_question(question)
+        )
+        safe_diagnostics = (
+            not blocked and (
+                is_diagnostics_question(question) or connection_diagnostics
+            )
+        )
         source_list = (
             [] if blocked or friendly or safe_diagnostics else retrieve(question)
         )
@@ -270,8 +280,10 @@ class SupportChatView(APIView):
                     result = friendly
                 elif safe_diagnostics:
                     result = (
-                        diagnostic_summary(project_status)
-                        if project else DIAGNOSTICS_SIGN_IN_REPLY
+                        connection_summary(project_status)
+                        if connection_diagnostics else
+                        (diagnostic_summary(project_status)
+                         if project else DIAGNOSTICS_SIGN_IN_REPLY)
                     )
                 elif not source_list:
                     result = UNVERIFIED_REPLY
@@ -308,6 +320,29 @@ class SupportChatView(APIView):
         response = StreamingHttpResponse(generate(), content_type="text/event-stream")
         response["Cache-Control"] = "no-store, no-transform"
         response["X-Accel-Buffering"] = "no"
+        return response
+
+
+class SupportDiagnosticsView(APIView):
+    """Read-only, permission-scoped dashboard diagnostics without raw logs."""
+
+    authentication_classes = [ControlPlaneTokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(operation_id="support_project_diagnostics", responses={200: dict})
+    def get(self, request):
+        field = serializers.UUIDField()
+        try:
+            project_id = field.run_validation(request.query_params.get("project_id"))
+        except serializers.ValidationError:
+            return Response(
+                {"detail": "Select a valid project."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        bucket(request, purpose="diagnostics", limit=60)
+        project, _membership = get_project_membership(request.user, project_id)
+        response = Response(summarize_project(project))
+        response["Cache-Control"] = "private, no-store"
         return response
 
 
