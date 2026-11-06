@@ -99,15 +99,16 @@ Errors go to standard error; unsuccessful requests return a nonzero exit code.
 
 ## Environments and local settings
 
-The CLI connects to the development API by default: `https://api-dev.hookstride.com`.
+The CLI connects to the production API by default: `https://api.hookstride.com`.
+The published CLI package must be updated separately before existing installations receive this change.
 
-To access production, select it explicitly:
+To inspect the development API explicitly, select it:
 
 ```bash
-hookstride --env production console
+hookstride --env dev console
 ```
 
-Production requests use `https://api.hookstride.com`. Use a Control API token issued for the selected environment. A custom HTTPS API origin can be supplied with `--api-url`.
+Development requests use `https://api-dev.hookstride.com`. Use a Control API token issued for the selected environment. A custom HTTPS API origin can be supplied with `--api-url`.
 
 Project selections are stored separately by environment in `~/.config/hookstride/settings.json`. This file contains project identifiers, **not authentication tokens**. Console tokens and command history remain in memory and are discarded at exit.
 

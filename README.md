@@ -65,7 +65,7 @@ unformatted JSON. It shows readable projects, destinations, incoming sources,
 delivery attempts, activity summaries, and project-isolated billing status.
 
 ```bash
-uv tool install ./cli
+uv tool install hookstride-cli
 # Launch the interactive operator console
 hookstride console
 hookstride projects list

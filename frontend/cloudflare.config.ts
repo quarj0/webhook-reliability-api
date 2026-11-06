@@ -1,6 +1,8 @@
 import { bindings, defineConfig, defineWorker } from "cf/config";
 
-const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "dev";
+// A plain `pnpm deploy:vinext` on main must target production.
+// The dev deploy script sets HOOKSTRIDE_CF_ENV=dev explicitly.
+const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "production";
 const deploymentTargets = {
   dev: {
     workerName: "hookstride-dev",
@@ -18,7 +20,9 @@ const deploymentTargets = {
     compatibilityDate: "2026-11-04",
     workersDev: false,
     previewUrls: false,
-    domains: ["hookstride.com"],
+    // Match both custom domains already attached to the production Worker.
+    // Redirect www to the apex using a Cloudflare Redirect Rule.
+    domains: ["hookstride.com", "www.hookstride.com"],
   },
 } as const;
 
@@ -53,10 +57,19 @@ export default defineConfig({
       HOOKSTRIDE_PUBLIC_SITE_ORIGIN: bindings.text(target.publicOrigin),
       HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(target.backendOrigin),
       HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(target.backendOrigin),
+      // Keep the Google callback aligned with the deployed hostname.
+      // OAuth credentials remain managed in Cloudflare, never in Git.
+      HOOKSTRIDE_GOOGLE_REDIRECT_URI: bindings.text(
+        `${target.publicOrigin}/api/auth/google/callback`,
+      ),
       NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(target.backendOrigin),
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
+      // OAuth server-side credentials must survive each Worker deployment.
+      // Store both values as encrypted Worker secrets in Cloudflare.
+      GOOGLE_OAUTH_CLIENT_ID: bindings.secret(),
+      GOOGLE_OAUTH_CLIENT_SECRET: bindings.secret(),
       // These are optional PUBLIC business particulars, not private credentials.
       // Set Cloudflare Git build variables only after verifying registered details.
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(

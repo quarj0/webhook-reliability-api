@@ -1,0 +1,28 @@
+name: Verify Hookstride production domains
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "frontend/cloudflare.config.ts"
+      - "frontend/src/app/layout.tsx"
+      - "frontend/src/app/robots.ts"
+      - "frontend/src/app/sitemap.ts"
+      - ".env.production.example"
+      - "docker-compose.coolify.yml"
+      - "cli/**"
+      - "scripts/check-production-domain.sh"
+      - ".github/workflows/check-production-domain.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-domain-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check public frontend and API URLs (read-only)
+        run: bash scripts/check-production-domain.sh

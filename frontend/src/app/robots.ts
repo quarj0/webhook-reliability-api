@@ -8,7 +8,8 @@ export default function robots(): MetadataRoute.Robots {
 
   if (deploymentOrigin !== siteOrigin) {
     return {
-      rules: { userAgent: "*", allow: "/" },
+      // Do not invite crawlers to index the separate development Worker.
+      rules: { userAgent: "*", disallow: "/" },
     };
   }
 

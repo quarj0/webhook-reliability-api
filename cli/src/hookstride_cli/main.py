@@ -206,7 +206,7 @@ def _request(
             follow_redirects=False,
         ) as client:
             response = client.get(path, params=params)
-    except httpx.HTTPError, httpx.InvalidURL, ValueError:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
         # Never print provider errors: transport exceptions may include headers.
         raise CLIError(
             "Unable to reach the Hookstride API. Check the URL and connection."
@@ -392,7 +392,7 @@ def console_entry(ctx: typer.Context) -> None:
 @app.callback(invoke_without_command=True)
 def root(
     ctx: typer.Context,
-    env: str = typer.Option("dev", "--env", help="dev or production."),
+    env: str = typer.Option("production", "--env", help="production (default) or dev."),
     api_url: str | None = typer.Option(
         None, "--api-url", help="Override the API origin."
     ),
