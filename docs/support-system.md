@@ -31,10 +31,35 @@ Internet access. Store secrets only in the backend-dev Coolify environment.
 Migrate the backend-dev database before enabling this feature. No additional
 database, cache or SMTP service is required.
 
-Retrieval reads an allowlist of repository docs and rebuilds its small index
-from the checked-in files at runtime. Deploy documentation updates to refresh
-answers. Customer chat and resolved-ticket content are **not** ingested into
-shared knowledge. Proposed improvements require review and sanitization first.
+## Customer-support disclosure boundary
+
+Hookstride Support must not act as a repository/documentation explorer. Its only
+retrieval source is the explicitly reviewed customer guide in
+`apps/support/customer_knowledge.md`, which is mapped to public product pages.
+Do not feed internal README instructions, deployment runbooks, source files,
+database configuration, support tickets or customer messages into public RAG.
+Knowledge changes need review for accuracy and sensitive details.
+
+The support assistant may discuss documented product behavior, webhook setup,
+authorized high-level delivery status, published pricing, and next steps for
+troubleshooting. It must decline repository URLs, internal APIs, infrastructure,
+database engines, hosting details, logs, environment variables, model/system
+prompts, credentials, bypass instructions and another customer's information.
+Payment disputes, refunds, sensitive account recovery, and security incidents
+should be routed to a support ticket.
+
+Requests for internal information are denied before model inference. Generated
+responses are buffered fully and checked by server-side disclosure rules before
+any model text is sent to the browser. Only approved in-product references are
+returned. Previously persisted unsafe AI answers are also masked in conversation
+history. This intentionally trades token-by-token streaming latency for a
+pre-disclosure security boundary; the transport remains SSE.
+
+Neither prompt instructions nor pattern matching alone guarantees confidentiality.
+No actual secrets, private infrastructure documentation or unapproved data should
+be supplied as model context. Review logs and persisted historical conversations
+for previously generated unsafe content; redact/purge where required by policy.
+Run regression tests and manual adversarial evaluation before production rollout.
 
 ## API
 

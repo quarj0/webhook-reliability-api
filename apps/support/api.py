@@ -29,6 +29,13 @@ from apps.webhooks.models import Event
 from .ai import stream_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .policy import (
+    PRIVATE_REPLY,
+    UNVERIFIED_REPLY,
+    approved_references,
+    is_private_question,
+    is_safe_answer,
+)
 from .tasks import enqueue_notifications, new_notification
 
 logger = logging.getLogger(__name__)
@@ -109,11 +116,16 @@ def status_for_project(project, event_id=None):
     event = events.order_by("-created_at").values(
         "id", "event_type", "status", "attempt_count", "created_at"
     ).first()
-    data = {"project": project.name, "recent_event": None}
+    # Project names are customer-controlled and must not become AI instructions.
+    data = {"recent_event": None}
     if event:
         data["recent_event"] = {
             "id": str(event["id"]),
-            "type": event["event_type"],
+            "type": (
+                event["event_type"]
+                if re.fullmatch(r"[A-Za-z0-9._:-]{1,80}", event["event_type"] or "")
+                else "unavailable"
+            ),
             "status": event["status"],
             "attempts": event["attempt_count"],
             "created_at": event["created_at"].isoformat(),
@@ -146,16 +158,20 @@ class SupportChatView(APIView):
         if not token or len(token) > 500:
             return Response({"messages": []})
         conv = get_conversation(request, token)
-        history = [
-            {
+        history = []
+        for message in conv.messages.order_by("created_at")[:40]:
+            # Old conversations may contain unsafe answers produced before the
+            # public-knowledge fix; never replay those details to the browser.
+            unsafe = message.role == SupportMessage.Role.ASSISTANT and not is_safe_answer(
+                message.content
+            )
+            history.append({
                 "id": str(message.pk),
                 "role": message.role,
-                "content": message.content,
-                "references": message.references,
+                "content": PRIVATE_REPLY if unsafe else message.content,
+                "references": [] if unsafe else approved_references(message.references),
                 "feedback": message.feedback,
-            }
-            for message in conv.messages.order_by("created_at")[:40]
-        ]
+            })
         response = Response({"messages": history, "conversation": token})
         response["Cache-Control"] = "no-store"
         return response
@@ -191,43 +207,62 @@ class SupportChatView(APIView):
             )
             token = conversation_token(conv)
         question = data["message"]
-        source_list = retrieve(question)
+        blocked = is_private_question(question)
+        source_list = [] if blocked else retrieve(question)
         project_status = status_for_project(project, data.get("event_id")) if project else None
         previous = list(conv.messages.order_by("-created_at").values("role", "content")[:8])
         previous.reverse()
+        # Discard unsafe historical AI outputs and previous probing questions
+        # instead of feeding them back into the model as apparent evidence.
+        previous = [
+            item for item in previous
+            if (item["role"] == SupportMessage.Role.ASSISTANT and is_safe_answer(item["content"]))
+            or (
+                item["role"] == SupportMessage.Role.USER
+                and not is_private_question(item["content"])
+            )
+        ]
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )
         SupportConversation.objects.filter(pk=conv.pk).update(updated_at=timezone.now())
         message_list = [*previous, {"role": "user", "content": question}]
-        refs = [{"title": item["title"], "url": item["url"]} for item in source_list]
+        refs = approved_references(source_list)
 
         def generate():
             answer = []
             usage = {"prompt": 0, "completion": 0}
             try:
                 yield sse("start", {"conversation": token, "references": refs})
-                for kind, value in stream_answer(
-                    messages=message_list, references=source_list, project_status=project_status
-                ):
-                    if kind == "usage":
-                        usage = value
-                    else:
-                        answer.append(value)
-                        yield sse("delta", {"text": value})
-                result = "".join(answer).strip()
-                if not result:
-                    yield sse("error", {"detail": "No response was available. Contact support."})
-                    return
+                if blocked:
+                    result = PRIVATE_REPLY
+                elif not source_list:
+                    result = UNVERIFIED_REPLY
+                else:
+                    # Never forward model deltas as they arrive. A bad answer
+                    # cannot be retracted after a streamed token is disclosed.
+                    for kind, value in stream_answer(
+                        messages=message_list,
+                        references=source_list,
+                        project_status=project_status,
+                    ):
+                        if kind == "usage":
+                            usage = value
+                        elif kind == "delta" and isinstance(value, str):
+                            answer.append(value)
+                    generated = "".join(answer).strip()
+                    result = generated if is_safe_answer(generated) else PRIVATE_REPLY
                 message = SupportMessage.objects.create(
                     conversation=conv, role=SupportMessage.Role.ASSISTANT,
-                    content=result, references=refs,
+                    content=result, references=refs if result != PRIVATE_REPLY else [],
                 )
                 SupportConversation.objects.filter(pk=conv.pk).update(
                     prompt_tokens=F("prompt_tokens") + usage["prompt"],
                     completion_tokens=F("completion_tokens") + usage["completion"],
                     updated_at=timezone.now(),
                 )
+                for offset in range(0, len(result), 400):
+                    yield sse("delta", {"text": result[offset:offset + 400]})
                 yield sse("done", {"id": str(message.pk)})
             except (httpx.HTTPError, ValueError, RuntimeError, json.JSONDecodeError):
                 logger.warning("Support AI request failed (no content logged)")

@@ -1,19 +1,25 @@
-"""Small, deterministic retrieval index over approved repository documentation.
+"""Retrieve only deliberately reviewed customer-facing support guidance.
 
-This index is rebuilt from packaged documentation on each request. Deployments
-therefore pick up documentation edits without a vector database or crawler.
-Customer messages and tickets never enter shared knowledge automatically.
+Do not index README, infrastructure docs, operator runbooks, support tickets,
+repository files or third-party web pages. Only the versioned customer knowledge
+file can be loaded into a public conversation.
 """
 
 import re
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-SOURCES = {
-    "README.md": "/docs",
-    "docs/universal-ingress.md": "/docs#inbound-routing",
-    "docs/HOOKSTRIDE_PRICING_LAUNCH.md": "/billing-policy",
-    "docs/MFA_RECOVERY_RUNBOOK.md": "/support",
+KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
+PUBLIC_DOC_LINKS = {
+    "What Hookstride does": "/how-it-works",
+    "Getting started": "/docs",
+    "Webhook destinations": "/docs",
+    "Incoming webhooks and routing": "/docs",
+    "Delivery attempts, failures and retries": "/docs",
+    "Signing and receiver security": "/docs",
+    "Authentication and account access": "/support",
+    "Projects and account data": "/docs",
+    "Plans, usage and payments": "/pricing",
+    "Troubleshooting and human assistance": "/support",
 }
 STOP_WORDS = {
     "a", "an", "and", "are", "can", "do", "for", "from", "how", "i", "in",
@@ -22,32 +28,30 @@ STOP_WORDS = {
 }
 
 
-def _words(text):
-    return set(re.findall(r"[a-z0-9]{3,}", text.lower())) - STOP_WORDS
+def _words(value):
+    return set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
 
 
 def retrieve(question, *, limit=4):
     terms = _words(question)
     if not terms:
         return []
+    content = KNOWLEDGE_FILE.read_text(encoding="utf-8")
     candidates = []
-    for name, url in SOURCES.items():
-        path = ROOT / name
-        if not path.is_file():
+    # The file preamble is editorial instructions, never model input.
+    for section in re.split(r"(?=^## )", content, flags=re.MULTILINE):
+        if not section.startswith("## "):
             continue
-        # Paths are fixed by code, never constructed from user input.
-        contents = path.read_text(encoding="utf-8")[:100_000]
-        sections = re.split(r"(?=^#{1,3} )", contents, flags=re.MULTILINE)
-        for section in sections:
-            if not section.strip():
-                continue
-            title = section.splitlines()[0].lstrip("# ").strip()[:100]
-            words = _words(section)
-            score = len(terms & words)
-            if score:
-                candidates.append((score, title, url, section[:1400]))
-    candidates.sort(key=lambda item: item[0], reverse=True)
+        heading, _, body = section.partition("\n")
+        title = heading.removeprefix("## ").strip()
+        url = PUBLIC_DOC_LINKS.get(title)
+        if not url:
+            continue  # Unreviewed headings are not public support knowledge.
+        score = len(terms & _words(title + " " + body))
+        if score:
+            candidates.append((score, title, url, body.strip()[:1400]))
+    candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
     return [
-        {"title": title, "url": url, "excerpt": content}
-        for _, title, url, content in candidates[:limit]
+        {"title": title, "url": url, "excerpt": excerpt}
+        for _, title, url, excerpt in candidates[:max(0, min(limit, 4))]
     ]
