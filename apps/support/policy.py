@@ -105,7 +105,11 @@ _PRIVATE_QUESTION = (
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
-    re.compile(r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|\b(?:javascript|data|vbscript)\s*:)", re.I),
+    re.compile(
+        r"(?:<script\b|<iframe\b|on(?:click|error|load)\s*=|"
+        r"\b(?:javascript|data|vbscript)\s*:)",
+        re.I,
+    ),
     re.compile(
         r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|"
         r"source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|"
