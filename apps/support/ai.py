@@ -5,6 +5,23 @@ import json
 import httpx
 from django.conf import settings
 
+# Keys and private conversations may be sent only to explicitly reviewed
+# inference endpoints. Do not allow an arbitrary HTTPS URL to collect them.
+APPROVED_CHAT_BASE_URLS = frozenset({
+    "https://api.openai.com/v1",
+    "https://api.groq.com/openai/v1",
+    "https://openrouter.ai/api/v1",
+    "https://generativelanguage.googleapis.com/v1beta/openai",
+})
+
+
+def support_chat_url(base_url):
+    cleaned = base_url.rstrip("/")
+    if cleaned not in APPROVED_CHAT_BASE_URLS:
+        raise ValueError("The support AI provider endpoint is not approved.")
+    return cleaned + "/chat/completions"
+
+
 SYSTEM_PROMPT = """You are Hookstride Support, a public customer-support assistant.
 You may explain only product functionality, public onboarding, approved webhook
 integration guidance and troubleshooting that is supported by supplied approved
@@ -56,7 +73,7 @@ def stream_answer(*, messages, references, project_status=None):
     }
     if settings.SUPPORT_AI_MODEL.startswith("gpt-6"):
         payload["reasoning_effort"] = "none"
-    url = settings.SUPPORT_AI_BASE_URL.rstrip("/") + "/chat/completions"
+    url = support_chat_url(settings.SUPPORT_AI_BASE_URL)
     with (
         httpx.Client(timeout=httpx.Timeout(35.0, connect=5.0)) as client,
         client.stream(
