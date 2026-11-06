@@ -14,8 +14,8 @@ from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
-    ProjectUpdateSerializer,
     ProjectSubscriptionSerializer,
+    ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
 from apps.webhooks.models import Project, UsageMonthly
