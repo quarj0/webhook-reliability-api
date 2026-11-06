@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./support.css";
+import "./support-admin.css";
 import { ToastProvider } from "@/components/toast-provider";
 import { SupportWidget } from "@/components/support-widget";
 
