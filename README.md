@@ -33,14 +33,14 @@ Hookstride is **general-purpose reliable event delivery**—not a payment webhoo
 product. Your application chooses the event types and sends them to a configured
 destination. Examples:
 
-| Application | Event | Example receiver |
-| --- | --- | --- |
-| Messaging & notifications | `message.created` | Notification-processing backend |
-| Booking & logistics | `booking.confirmed` | Scheduling or fulfillment service |
-| SaaS & collaboration | `task.updated` | Integration or audit service |
-| Commerce & fintech | `order.paid` | Order-processing backend |
-| Identity workflows | `verification.completed` | Customer's identity approval handler |
-| Devices & operations | `device.alert` | Incident or monitoring service |
+| Application               | Event                    | Example receiver                     |
+| ------------------------- | ------------------------ | ------------------------------------ |
+| Messaging & notifications | `message.created`        | Notification-processing backend      |
+| Booking & logistics       | `booking.confirmed`      | Scheduling or fulfillment service    |
+| SaaS & collaboration      | `task.updated`           | Integration or audit service         |
+| Commerce & fintech        | `order.paid`             | Order-processing backend             |
+| Identity workflows        | `verification.completed` | Customer's identity approval handler |
+| Devices & operations      | `device.alert`           | Incident or monitoring service       |
 
 These are **examples**, not hard-coded event names or automatic provider
 integrations. Hookstride does not create bookings, send messages or push
@@ -313,7 +313,7 @@ GET  /api/v1/stats/
 
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
 
-The developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, copyable cURL/JavaScript/Python examples, and dark mode. 
+The developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, copyable cURL/JavaScript/Python examples, and dark mode.
 
 List endpoints and events are paginated. Events can currently be filtered with:
 
@@ -552,7 +552,7 @@ For a reverse-proxy deployment, configure production settings explicitly, for ex
 ```env
 DJANGO_DEBUG=0
 DJANGO_SECRET_KEY=<long-random-production-secret>
-DJANGO_ALLOWED_HOSTS=api.hookstride.voteeasy.net
+DJANGO_ALLOWED_HOSTS=api.hookstride.com
 DJANGO_TRUST_PROXY_SSL_HEADER=1
 DJANGO_SECURE_SSL_REDIRECT=1
 DJANGO_SESSION_COOKIE_SECURE=1
@@ -572,8 +572,8 @@ HTTPS redirect defaults are defined in `config/settings.py`: enabled in producti
 
 For deployment in Coolify, select `/docker-compose.coolify.yml` and choose
 **Docker Compose** for the build pack. Add
-`https://api.hookstride.voteeasy.net` under **Domains** for the `api` service,
-with **internal port 8000**. The apex `https://hookstride.voteeasy.net` is
+`https://api.hookstride.com` under **Domains** for the `api` service,
+with **internal port 8000**. The apex `https://hookstride.com` is
 reserved for the Cloudflare frontend Worker.
 Coolify's proxy handles external HTTPS traffic and forwards it to the API's
 container. The Compose file intentionally uses `expose: ["8000"]`
@@ -581,8 +581,8 @@ rather than `ports:` to avoid conflicts with other services already using
 port 8000 on the host. Redis, Celery worker, and Beat have no public ports.
 
 If Coolify requires an internal-port hint, use
-`https://api.hookstride.voteeasy.net:8000`; visitors browse
-`https://api.hookstride.voteeasy.net` without a port suffix.
+`https://api.hookstride.com:8000`; visitors browse
+`https://api.hookstride.com` without a port suffix.
 
 After changing the Compose file in Git, reload/refresh its source
 configuration in Coolify, save the domain association to the `api` service,

@@ -8,12 +8,12 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1 };
 
 export function generateMetadata(): Metadata {
   const isProductionSite =
-    (process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN ||
-      "https://hookstride.voteeasy.net") === "https://hookstride.voteeasy.net";
+    (process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN || "https://hookstride.com") ===
+    "https://hookstride.com";
 
   return {
     title: { default: "Hookstride", template: "%s — Hookstride" },
-    metadataBase: new URL("https://hookstride.voteeasy.net"),
+    metadataBase: new URL("https://hookstride.com"),
     description:
       "Reliable webhook delivery for SaaS teams: signed events, automatic retries, and delivery tracking.",
     robots: isProductionSite
@@ -25,7 +25,7 @@ export function generateMetadata(): Metadata {
       title: "Hookstride — Reliable Webhook Delivery",
       description:
         "Send signed webhook events with automatic retries and delivery tracking.",
-      url: "https://hookstride.voteeasy.net",
+      url: "https://hookstride.com",
     },
     icons: {
       icon: [{ url: "/mark.svg", type: "image/svg+xml", sizes: "any" }],
@@ -47,7 +47,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <link rel="shortcut icon" href="/mark.svg" type="image/svg+xml" />
         <script src="/js/hookstride-interactions.js" defer />
       </head>
-      <body><ToastProvider />{children}</body>
+      <body>
+        <ToastProvider />
+        {children}
+      </body>
     </html>
   );
 }

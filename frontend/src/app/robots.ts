@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const siteOrigin = "https://hookstride.voteeasy.net";
+const siteOrigin = "https://hookstride.com";
 
 export default function robots(): MetadataRoute.Robots {
   const deploymentOrigin =
@@ -16,7 +16,13 @@ export default function robots(): MetadataRoute.Robots {
     rules: {
       userAgent: "*",
       allow: "/",
-      disallow: ["/api/", "/app/invitations/accept", "/dashboard", "/login", "/mfa"],
+      disallow: [
+        "/api/",
+        "/app/invitations/accept",
+        "/dashboard",
+        "/login",
+        "/mfa",
+      ],
     },
     sitemap: new URL("/sitemap.xml", siteOrigin).toString(),
   };

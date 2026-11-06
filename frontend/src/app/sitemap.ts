@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-const siteOrigin = "https://hookstride.voteeasy.net";
+const siteOrigin = "https://hookstride.com";
 const publicPaths = [
   "/",
   "/docs",

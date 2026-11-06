@@ -44,7 +44,7 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 4. Deploy command: `pnpm run deploy:dev:vinext`. Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
-   and automatically point to `https://api-dev.hookstride.voteeasy.net`.
+   and automatically point to `https://api-dev.hookstride.com`.
    In the **beta Worker** configure these runtime secrets and optional values:
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
@@ -84,7 +84,7 @@ integration with branch **`main`** and root directory **`frontend`**:
 2. Deploy command: `pnpm run deploy:prod:vinext` (not `pnpm run dev:vinext`).
 3. The script explicitly targets Worker `webhook-reliability-api`; the config
    rejects a different Worker name and binds backend/API traffic to
-   `https://api.hookstride.voteeasy.net`. It also keeps `workers_dev` and
+   `https://api.hookstride.com`. It also keeps `workers_dev` and
    preview URLs disabled and uses the existing Worker compatibility date.
 4. Configure the production Worker's `HOOKSTRIDE_SESSION_SECRET` as a Cloudflare
    secret (32+ random characters). Configure any OAuth secrets, callback URL,

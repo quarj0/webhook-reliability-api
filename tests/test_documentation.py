@@ -71,7 +71,7 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
             response.headers["Location"],
-            "https://hookstride.voteeasy.net/how-it-works/",
+            "https://hookstride.com/how-it-works/",
         )
         self.assertEqual(self.client.head("/how-it-works/").status_code, 302)
         self.assertEqual(self.client.post("/how-it-works/").status_code, 405)

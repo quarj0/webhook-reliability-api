@@ -11,8 +11,8 @@ region nearest to the Contabo host, and use its **pooled** connection hostname.
 The repository ships with Python 3.14.6, Django 6.1 and a Dockerfile.
 
 The production frontend is served by the Cloudflare Worker at
-`https://hookstride.voteeasy.net`. This Compose stack serves the Django API at
-`https://api.hookstride.voteeasy.net`; keep the two hostnames assigned to their
+`https://hookstride.com`. This Compose stack serves the Django API at
+`https://api.hookstride.com`; keep the two hostnames assigned to their
 respective services.
 
 No production Stripe/Paystack secrets are required: this is a provider-neutral
@@ -20,23 +20,23 @@ No production Stripe/Paystack secrets are required: this is a provider-neutral
 
 ## Production hostname cutover
 
-1. Leave the apex `hookstride.voteeasy.net` assigned to the Cloudflare
+1. Leave the apex `hookstride.com` assigned to the Cloudflare
    frontend Worker. In Cloudflare DNS, configure an `api` A record pointing
-   `api.hookstride.voteeasy.net` to the confirmed Contabo server IP.
+   `api.hookstride.com` to the confirmed Contabo server IP.
 2. In the **existing** Coolify application, replace any apex-domain
-   association with `https://api.hookstride.voteeasy.net` on the `api`
+   association with `https://api.hookstride.com` on the `api`
    service's internal port `8000`. Configure TLS/Let's Encrypt and verify
    the certificate.
-3. Set Coolify `DJANGO_ALLOWED_HOSTS=api.hookstride.voteeasy.net` (no scheme).
+3. Set Coolify `DJANGO_ALLOWED_HOSTS=api.hookstride.com` (no scheme).
    Keep the existing `DATABASE_URL` and `DJANGO_SECRET_KEY`, and do not
    create another application or database to change the hostname.
 4. In the Google OAuth client's **Authorized redirect URIs**, register the
    frontend callback:
-   `https://hookstride.voteeasy.net/api/auth/google/callback`.
+   `https://hookstride.com/api/auth/google/callback`.
    The frontend exchanges the authorization code and sends the verified-login
    token to the API; do not use the API hostname as this callback.
    Configure Paystack's webhook as
-   `https://api.hookstride.voteeasy.net/billing/webhooks/paystack/`.
+   `https://api.hookstride.com/billing/webhooks/paystack/`.
 5. Redeploy only after DNS and TLS are ready, then run the smoke check.
    Do not send production sign-in or billing traffic over HTTP.
 
@@ -53,9 +53,9 @@ No production Stripe/Paystack secrets are required: this is a provider-neutral
    resource before redeploying. Preserve its existing Neon database and
    persistent Redis volume.
 5. In the Domains setting select **api** service, internal port **8000**.
-   Set `https://api.hookstride.voteeasy.net:8000` if Coolify requires the
+   Set `https://api.hookstride.com:8000` if Coolify requires the
    internal port in its domain field. The `:8000` part selects the internal
-   service port; public visitors use `https://api.hookstride.voteeasy.net`
+   service port; public visitors use `https://api.hookstride.com`
    without a port.
 6. Route only `api` publicly. Do **not** publish `worker`, `beat`, `redis`
    or `migrate`, and do not open host ports for them.
@@ -67,11 +67,11 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 
 **Required — enter actual values privately in Coolify:**
 
-| Variable | Meaning |
-| --- | --- |
-| `DATABASE_URL` | Your existing Neon PostgreSQL URL, including credentials and TLS query options |
-| `DJANGO_ALLOWED_HOSTS` | `api.hookstride.voteeasy.net` (hostname only; no scheme or port) |
-| `DJANGO_SECRET_KEY` | Your existing Django secret, at least 50 characters |
+| Variable               | Meaning                                                                        |
+| ---------------------- | ------------------------------------------------------------------------------ |
+| `DATABASE_URL`         | Your existing Neon PostgreSQL URL, including credentials and TLS query options |
+| `DJANGO_ALLOWED_HOSTS` | `api.hookstride.com` (hostname only; no scheme or port)                        |
+| `DJANGO_SECRET_KEY`    | Your existing Django secret, at least 50 characters                            |
 
 These are the **only three required Coolify variables**. Keep the existing
 Neon connection string and Django secret: changing them is not necessary.
@@ -131,12 +131,12 @@ The initial deployment should use direct control-plane API keys.
 2. Check deployment logs: `redis` healthy; `migrate` completes successfully;
    `api`, `worker`, `beat` running. The worker should use the
    `gevent` pool and 100 greenlets by default.
-3. Check HTTPS and the reverse proxy on `https://api.hookstride.voteeasy.net`.
+3. Check HTTPS and the reverse proxy on `https://api.hookstride.com`.
 
 From a terminal, using your actual deployed HTTPS URL:
 
 ```bash
-export WEBHOOK_API_BASE_URL="https://api.hookstride.voteeasy.net"
+export WEBHOOK_API_BASE_URL="https://api.hookstride.com"
 bash scripts/smoke-deployment.sh
 ```
 
@@ -170,7 +170,7 @@ Create an endpoint pointing to a receiver **you control** (for instance a
 test service that returns HTTP 200 and records the raw request):
 
 ```bash
-export WEBHOOK_API_BASE_URL="https://api.hookstride.voteeasy.net"
+export WEBHOOK_API_BASE_URL="https://api.hookstride.com"
 export WEBHOOK_API_KEY="<project-key>"
 export WEBHOOK_TEST_RECEIVER_URL="https://your-test-receiver.example/webhook"
 

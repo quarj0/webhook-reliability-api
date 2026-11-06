@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 5
     environment: development
     env:
-      HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.voteeasy.net
+      HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
       HOOKSTRIDE_QA_CONTROL_TOKEN: ${{ secrets.HOOKSTRIDE_QA_CONTROL_TOKEN }}
       HOOKSTRIDE_QA_PROJECT_ID: ${{ secrets.HOOKSTRIDE_QA_PROJECT_ID }}
       HOOKSTRIDE_QA_EMAIL: ${{ secrets.HOOKSTRIDE_QA_EMAIL }}

@@ -99,7 +99,7 @@ Errors go to standard error; unsuccessful requests return a nonzero exit code.
 
 ## Environments and local settings
 
-The CLI connects to the development API by default: `https://api-dev.hookstride.voteeasy.net`.
+The CLI connects to the development API by default: `https://api-dev.hookstride.com`.
 
 To access production, select it explicitly:
 
@@ -107,12 +107,12 @@ To access production, select it explicitly:
 hookstride --env production console
 ```
 
-Production requests use `https://api.hookstride.voteeasy.net`. Use a Control API token issued for the selected environment. A custom HTTPS API origin can be supplied with `--api-url`.
+Production requests use `https://api.hookstride.com`. Use a Control API token issued for the selected environment. A custom HTTPS API origin can be supplied with `--api-url`.
 
 Project selections are stored separately by environment in `~/.config/hookstride/settings.json`. This file contains project identifiers, **not authentication tokens**. Console tokens and command history remain in memory and are discarded at exit.
 
 ## Documentation
 
-Product documentation: https://hookstride.voteeasy.net/docs
+Product documentation: https://hookstride.com/docs
 
 Source: https://github.com/quarj0/webhook-reliability-api/tree/main/cli

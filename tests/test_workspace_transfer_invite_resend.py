@@ -23,7 +23,7 @@ from apps.security.passwordless import send_invitation, verified_user
 
 @override_settings(
     DEBUG=True,
-    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.voteeasy.net",
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
 )
 class OwnershipAndInvitationsTests(TestCase):
     def setUp(self):
@@ -156,7 +156,7 @@ class OwnershipAndInvitationsTests(TestCase):
             email="invitee@example.com",
             role=AccountMembership.Role.VIEWER,
             invited_by=self.owner,
-            base_url="https://hookstride.voteeasy.net",
+            base_url="https://hookstride.com",
         )
         original_mail = mail.call_args.args[2]
         path = self.url + f"/invitations/{old.pk}/resend/"
@@ -187,7 +187,7 @@ class OwnershipAndInvitationsTests(TestCase):
             email="unreachable@example.com",
             role=AccountMembership.Role.VIEWER,
             invited_by=self.owner,
-            base_url="https://hookstride.voteeasy.net",
+            base_url="https://hookstride.com",
         )
         mail.side_effect = ValueError("test mail failure")
         with self.assertRaises(ValueError):

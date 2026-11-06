@@ -76,7 +76,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
                 "HOOKSTRIDE_SUPPORT_EMAIL:-",
-                "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.voteeasy.net",
+                "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com",
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
@@ -89,7 +89,9 @@ class DatabaseUrlTests(SimpleTestCase):
         # The redirect policy belongs to Django settings, not Compose.
         self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
-        self.assertIn('WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose)
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose
+        )
         self.assertIn('WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"', compose)
 
     def test_production_settings_use_only_three_coolify_variables(self):

@@ -1,8 +1,9 @@
 # Hookstride deployed-development QA (Google excluded)
 
 Targets:
+
 - Frontend: https://hookstride-dev.quarjoba.workers.dev
-- Backend: https://api-dev.hookstride.voteeasy.net
+- Backend: https://api-dev.hookstride.com
 
 ## Automated read-only checks
 
@@ -12,10 +13,10 @@ theme persistence and horizontal overflow at widths 320–1440px.
 It does not submit credentials, deliver email, create accounts/events, or test Google.
 
 To run on a machine with internet access:
-  cd frontend
-  pnpm install --frozen-lockfile
-  pnpm exec playwright install chromium
-  pnpm exec playwright test --config=playwright.live.config.ts
+cd frontend
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm exec playwright test --config=playwright.live.config.ts
 
 ## Real email OTP and MFA acceptance
 

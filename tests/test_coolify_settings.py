@@ -86,8 +86,12 @@ class OptionalEnvironmentTests(unittest.TestCase):
         self.assertIn("DJANGO_DEBUG must be a boolean value", result.stderr)
 
     def test_production_compose_does_not_force_disable_incoming_webhooks(self):
-        compose = (Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml").read_text()
-        self.assertIn('WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose)
+        compose = (
+            Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml"
+        ).read_text()
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose
+        )
         self.assertIn(
             'WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"',
             compose,
@@ -108,9 +112,9 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
     def test_ssl_redirect_defaults_to_https_for_production_hosts(self):
         for hosts, expected_redirect in (
-            ("hookstride.voteeasy.net", True),
+            ("hookstride.com", True),
             ("api.example.com", True),
-            ("hookstride.voteeasy.net,api.example.com", True),
+            ("hookstride.com,api.example.com", True),
         ):
             with self.subTest(hosts=hosts):
                 environment = os.environ.copy()
@@ -149,7 +153,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
             {
                 "PYTHON_DOTENV_DISABLED": "1",
                 "DJANGO_DEBUG": "0",
-                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.com",
                 "DJANGO_SECRET_KEY": "x" * 64,
                 "DATABASE_URL": (
                     "postgresql://user:password@db.example.com/webhooks"
@@ -189,7 +193,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
             {
                 "PYTHON_DOTENV_DISABLED": "1",
                 "DJANGO_DEBUG": "0",
-                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.com",
                 "DJANGO_SECRET_KEY": "x" * 64,
                 "DATABASE_URL": (
                     "postgresql://user:password@db.example.com/webhooks"

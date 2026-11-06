@@ -1,7 +1,7 @@
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
-# API domain https://api.hookstride.voteeasy.net to 'api' (internal port 8000).
-# The apex https://hookstride.voteeasy.net belongs to the Cloudflare frontend.
+# API domain https://api.hookstride.com to 'api' (internal port 8000).
+# The apex https://hookstride.com belongs to the Cloudflare frontend.
 # Do NOT use Raw deployment.
 #
 # All secrets are supplied via Coolify Environment Variables. No local
@@ -14,7 +14,7 @@ x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
-  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.voteeasy.net}"
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback
@@ -74,7 +74,21 @@ services:
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
-    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
+    command:
+      [
+        "gunicorn",
+        "config.wsgi:application",
+        "--bind",
+        "0.0.0.0:8000",
+        "--workers",
+        "3",
+        "--timeout",
+        "30",
+        "--access-logfile",
+        "-",
+        "--error-logfile",
+        "-",
+      ]
     expose:
       - "8000"
     depends_on:
@@ -95,7 +109,21 @@ services:
 
   worker:
     <<: *app
-    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-P",
+        "gevent",
+        "-c",
+        "100",
+        "--prefetch-multiplier",
+        "1",
+        "-l",
+        "info",
+      ]
     # Production uses an external DATABASE_URL, so retain its default network.
     # The extra internal network connects the worker to a restricted Squid proxy.
     networks:
@@ -112,7 +140,17 @@ services:
 
   beat:
     <<: *app
-    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/webhook-celerybeat-schedule"]
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "beat",
+        "-l",
+        "info",
+        "--schedule",
+        "/tmp/webhook-celerybeat-schedule",
+      ]
     depends_on:
       redis:
         condition: service_healthy

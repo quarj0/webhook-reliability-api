@@ -6,18 +6,18 @@ worker. Production `main` remains untouched.
 
 ## Deployment wiring
 
-| Component | Configuration |
-| --- | --- |
-| Git repository | `quarj0/webhook-reliability-api` |
-| Git branch | **`backend-dev`** (NOT `main` or frontend `frontend-dev`) |
-| Coolify resource | **New** Git-based Docker Compose app, independent of production |
-| Compose file | `/docker-compose.api-dev.yml` |
-| Base directory | `/` |
-| Public service | `api` on internal port `8000` only |
-| Example API hostname | `https://api-dev.hookstride.voteeasy.net` (or your chosen beta API hostname) |
-| Data services | Private `postgres:17-alpine` and `redis:7-alpine` containers |
-| Durable storage | Two new Compose-owned volumes: `api_dev_postgres_data` and `api_dev_redis_data` |
-| Background jobs | Celery `worker`, Celery `beat`, and one-shot `migrate` |
+| Component            | Configuration                                                                   |
+| -------------------- | ------------------------------------------------------------------------------- |
+| Git repository       | `quarj0/webhook-reliability-api`                                                |
+| Git branch           | **`backend-dev`** (NOT `main` or frontend `frontend-dev`)                       |
+| Coolify resource     | **New** Git-based Docker Compose app, independent of production                 |
+| Compose file         | `/docker-compose.api-dev.yml`                                                   |
+| Base directory       | `/`                                                                             |
+| Public service       | `api` on internal port `8000` only                                              |
+| Example API hostname | `https://api-dev.hookstride.com` (or your chosen beta API hostname)             |
+| Data services        | Private `postgres:17-alpine` and `redis:7-alpine` containers                    |
+| Durable storage      | Two new Compose-owned volumes: `api_dev_postgres_data` and `api_dev_redis_data` |
+| Background jobs      | Celery `worker`, Celery `beat`, and one-shot `migrate`                          |
 
 Create the **new** Coolify app before deploying. Do not edit the existing
 production Coolify resource, reuse production storage, point the dev API at
@@ -27,11 +27,11 @@ Neon production, or change production DNS.
 
 Enter these **three required secrets/settings** in this new Coolify app only:
 
-| Name | Value |
-| --- | --- |
-| `DJANGO_SECRET_KEY` | A new random secret of at least 50 characters (different from production) |
-| `DJANGO_ALLOWED_HOSTS` | Your beta API hostname **without** `https://` or a port |
-| `POSTGRES_PASSWORD` | A newly generated PostgreSQL password of at least 16 characters (different from production) |
+| Name                   | Value                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------- |
+| `DJANGO_SECRET_KEY`    | A new random secret of at least 50 characters (different from production)                   |
+| `DJANGO_ALLOWED_HOSTS` | Your beta API hostname **without** `https://` or a port                                     |
+| `POSTGRES_PASSWORD`    | A newly generated PostgreSQL password of at least 16 characters (different from production) |
 
 Generate secrets locally with Python and paste them directly into Coolify
 as secret variables. Do not include the secrets in Git, URLs, or screenshots.
@@ -99,7 +99,7 @@ expose port 3128 on the VPS. It is an internal Docker service address.
 
 The `egress` network uses `10.240.241.0/29` with worker `.2` and Squid `.3`.
 If this overlaps an existing Docker/VPS network, change the subnet, both
-service IPs and the Squid source/bind ACLs *together* before deploying.
+service IPs and the Squid source/bind ACLs _together_ before deploying.
 Coolify sometimes adjusts generated Compose networking; verify the **deployed**
 worker has only these internal networks and no unexpected external route.
 
@@ -182,12 +182,12 @@ In the **separate** `hookstride-dev` Cloudflare Worker settings, set
 the runtime variables:
 
 ```text
-HOOKSTRIDE_BACKEND_ORIGIN=https://api-dev.hookstride.voteeasy.net
-HOOKSTRIDE_PUBLIC_API_ORIGIN=https://api-dev.hookstride.voteeasy.net
-NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://api-dev.hookstride.voteeasy.net
+HOOKSTRIDE_BACKEND_ORIGIN=https://api-dev.hookstride.com
+HOOKSTRIDE_PUBLIC_API_ORIGIN=https://api-dev.hookstride.com
+NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN=https://api-dev.hookstride.com
 ```
 
-The approved beta frontend origin is **`https://hookstride-dev.quarjoba.workers.dev`**. This is **not** a Django `ALLOWED_HOSTS` entry: that setting must contain the backend API hostname (for example, `api-dev.hookstride.voteeasy.net`). The beta frontend communicates with Django through its server-side Next.js API handlers, so ordinary dashboard requests do not require browser CORS allowances.
+The approved beta frontend origin is **`https://hookstride-dev.quarjoba.workers.dev`**. This is **not** a Django `ALLOWED_HOSTS` entry: that setting must contain the backend API hostname (for example, `api-dev.hookstride.com`). The beta frontend communicates with Django through its server-side Next.js API handlers, so ordinary dashboard requests do not require browser CORS allowances.
 
 Replace the example with the actual hostname you add in Coolify.
 Do not point these variables at production for beta tests.
@@ -205,7 +205,7 @@ to destination URLs, so use receivers you own.
 ## Verify after deployment
 
 ```bash
-API_DEV_ORIGIN=https://api-dev.hookstride.voteeasy.net
+API_DEV_ORIGIN=https://api-dev.hookstride.com
 curl -fsS "$API_DEV_ORIGIN/health/"
 curl -fsS "$API_DEV_ORIGIN/ready/"
 curl -fsS "$API_DEV_ORIGIN/status/"

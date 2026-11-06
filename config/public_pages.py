@@ -8,8 +8,7 @@ from django.views.decorators.http import require_safe
 
 def _frontend_origin():
     return (
-        getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "")
-        or "https://hookstride.voteeasy.net"
+        getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "") or "https://hookstride.com"
     ).rstrip("/")
 
 

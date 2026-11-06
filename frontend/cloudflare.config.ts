@@ -5,7 +5,7 @@ const deploymentTargets = {
   dev: {
     workerName: "hookstride-dev",
     publicOrigin: "https://hookstride-dev.quarjoba.workers.dev",
-    backendOrigin: "https://api-dev.hookstride.voteeasy.net",
+    backendOrigin: "https://api-dev.hookstride.com",
     compatibilityDate: "2026-10-23",
     workersDev: true,
     previewUrls: true,
@@ -13,12 +13,12 @@ const deploymentTargets = {
   },
   production: {
     workerName: "webhook-reliability-api",
-    publicOrigin: "https://hookstride.voteeasy.net",
-    backendOrigin: "https://api.hookstride.voteeasy.net",
+    publicOrigin: "https://hookstride.com",
+    backendOrigin: "https://api.hookstride.com",
     compatibilityDate: "2026-11-04",
     workersDev: false,
     previewUrls: false,
-    domains: ["hookstride.voteeasy.net"],
+    domains: ["hookstride.com"],
   },
 } as const;
 

@@ -28,8 +28,8 @@ from . import __version__
 
 VERSION = __version__
 ORIGINS = {
-    "dev": "https://api-dev.hookstride.voteeasy.net",
-    "production": "https://api.hookstride.voteeasy.net",
+    "dev": "https://api-dev.hookstride.com",
+    "production": "https://api.hookstride.com",
 }
 app = typer.Typer(
     help="Hookstride · inspect your projects and webhook deliveries.",
@@ -61,8 +61,12 @@ class CLIError(Exception):
 
 class Session:
     def __init__(
-        self, environment: str, api_url: str | None, project: str | None,
-        json_output: bool, no_color: bool,
+        self,
+        environment: str,
+        api_url: str | None,
+        project: str | None,
+        json_output: bool,
+        no_color: bool,
     ) -> None:
         if environment not in ORIGINS:
             raise CLIError("Choose --env dev or --env production.")
@@ -71,7 +75,8 @@ class Session:
         self.project = _uuid(project) if project else None
         self.json_output = json_output
         self.console = Console(
-            stderr=False, no_color=no_color or json_output,
+            stderr=False,
+            no_color=no_color or json_output,
             force_terminal=False if json_output else None,
         )
 
@@ -83,10 +88,17 @@ def _origin(value: str) -> str:
         port = parts.port
         hostname = parts.hostname
     except ValueError:
-        raise CLIError("Invalid API origin. Specify a hostname and valid port.") from None
+        raise CLIError(
+            "Invalid API origin. Specify a hostname and valid port."
+        ) from None
     if (
-        not hostname or port == 0 or parts.username or parts.password
-        or parts.query or parts.fragment or parts.path not in ("", "/")
+        not hostname
+        or port == 0
+        or parts.username
+        or parts.password
+        or parts.query
+        or parts.fragment
+        or parts.path not in ("", "/")
     ):
         raise CLIError("API URL must be an origin, without path, credentials or query.")
     if parts.scheme != "https" and not (
@@ -105,8 +117,10 @@ def _uuid(value: str) -> str:
 
 def _config_file() -> Path:
     configured = os.environ.get("HOOKSTRIDE_CONFIG_FILE")
-    return Path(configured).expanduser() if configured else (
-        Path.home() / ".config" / "hookstride" / "settings.json"
+    return (
+        Path(configured).expanduser()
+        if configured
+        else (Path.home() / ".config" / "hookstride" / "settings.json")
     )
 
 
@@ -158,7 +172,9 @@ def _project(ctx: typer.Context) -> str:
     saved = _read_config().get("projects", {})
     selected = saved.get(session.environment) if isinstance(saved, dict) else None
     if not selected:
-        raise CLIError("Select a project with 'hookstride projects use UUID' or --project UUID.")
+        raise CLIError(
+            "Select a project with 'hookstride projects use UUID' or --project UUID."
+        )
     return _uuid(selected)
 
 
@@ -173,23 +189,32 @@ def _token() -> str:
 
 
 def _request(
-    session: Session, path: str, *,
-    authenticate: bool = True, params: dict[str, Any] | None = None,
+    session: Session,
+    path: str,
+    *,
+    authenticate: bool = True,
+    params: dict[str, Any] | None = None,
 ) -> Any:
     headers = {"Accept": "application/json"}
     if authenticate:
         headers["Authorization"] = "Bearer " + _token()
     try:
         with httpx.Client(
-            base_url=session.origin, headers=headers, timeout=15,
+            base_url=session.origin,
+            headers=headers,
+            timeout=15,
             follow_redirects=False,
         ) as client:
             response = client.get(path, params=params)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except httpx.HTTPError, httpx.InvalidURL, ValueError:
         # Never print provider errors: transport exceptions may include headers.
-        raise CLIError("Unable to reach the Hookstride API. Check the URL and connection.") from None
+        raise CLIError(
+            "Unable to reach the Hookstride API. Check the URL and connection."
+        ) from None
     if response.status_code == 401:
-        raise CLIError("Authentication rejected. Check that your control token is valid.")
+        raise CLIError(
+            "Authentication rejected. Check that your control token is valid."
+        )
     if response.status_code == 403:
         raise CLIError("Access denied for this account or project (HTTP 403).")
     if response.status_code == 404:
@@ -246,16 +271,26 @@ def _escaped(value: Any) -> str:
 def _colored_status(value: Any) -> Text:
     label = _safe_terminal_text(value or "unknown")
     style = {
-        "active": "green", "delivered": "green", "succeeded": "green",
-        "success": "green", "failed": "red", "revoked": "red",
-        "abandoned": "yellow", "pending": "yellow", "delivering": "cyan",
+        "active": "green",
+        "delivered": "green",
+        "succeeded": "green",
+        "success": "green",
+        "failed": "red",
+        "revoked": "red",
+        "abandoned": "yellow",
+        "pending": "yellow",
+        "delivering": "cyan",
     }.get(label.lower(), "white")
     return Text(label.upper(), style=style)
 
 
 def _table(
-    ctx: typer.Context, title: str, columns: list[str],
-    rows: list[list[Any]], *, status_column: int | None = None,
+    ctx: typer.Context,
+    title: str,
+    columns: list[str],
+    rows: list[list[Any]],
+    *,
+    status_column: int | None = None,
 ) -> None:
     """Render Metasploit-style columns without borders or wrapped identifiers."""
     session = _session(ctx)
@@ -280,19 +315,18 @@ def _table(
     # Keep names, dates, plans and statuses readable. On narrow terminals,
     # trim identifiers/references first instead of wrapping them across lines.
     priority = [
-        100 if ("id" in header.lower() or "reference" in header.lower())
-        else 50 if header.lower() in {"url", "error"}
-        else 0
+        (
+            100
+            if ("id" in header.lower() or "reference" in header.lower())
+            else 50 if header.lower() in {"url", "error"} else 0
+        )
         for header in columns
     ]
     minimums = [
-        min(width, 8 if priority[i] == 100 else 4)
-        for i, width in enumerate(widths)
+        min(width, 8 if priority[i] == 100 else 4) for i, width in enumerate(widths)
     ]
     while sum(widths) + gap * (len(widths) - 1) > available:
-        candidates = [
-            i for i in range(len(widths)) if widths[i] > minimums[i]
-        ]
+        candidates = [i for i in range(len(widths)) if widths[i] > minimums[i]]
         if not candidates:
             break
         index = max(candidates, key=lambda i: (priority[i], widths[i] - minimums[i]))
@@ -314,7 +348,9 @@ def _table(
         return result
 
     session.console.print(row_text([Text(col) for col in columns]), highlight=False)
-    session.console.print(row_text([Text("-" * size) for size in widths]), highlight=False)
+    session.console.print(
+        row_text([Text("-" * size) for size in widths]), highlight=False
+    )
     for values in styled_rows:
         session.console.print(row_text(values), highlight=False)
 
@@ -331,8 +367,13 @@ def _entries(data: Any, label: str) -> list[dict[str, Any]]:
 
 
 def _print_or_table(
-    ctx: typer.Context, data: Any, title: str, columns: list[str],
-    rows: list[list[Any]], *, status_column: int | None = None,
+    ctx: typer.Context,
+    data: Any,
+    title: str,
+    columns: list[str],
+    rows: list[list[Any]],
+    *,
+    status_column: int | None = None,
 ) -> None:
     if _session(ctx).json_output:
         _print(ctx, data)
@@ -352,11 +393,19 @@ def console_entry(ctx: typer.Context) -> None:
 def root(
     ctx: typer.Context,
     env: str = typer.Option("dev", "--env", help="dev or production."),
-    api_url: str | None = typer.Option(None, "--api-url", help="Override the API origin."),
-    project: str | None = typer.Option(None, "--project", help="Project UUID override."),
-    json_output: bool = typer.Option(False, "--json", help="Machine-readable JSON, no styling."),
+    api_url: str | None = typer.Option(
+        None, "--api-url", help="Override the API origin."
+    ),
+    project: str | None = typer.Option(
+        None, "--project", help="Project UUID override."
+    ),
+    json_output: bool = typer.Option(
+        False, "--json", help="Machine-readable JSON, no styling."
+    ),
     no_color: bool = typer.Option(False, "--no-color", help="Disable ANSI colors."),
-    version: bool = typer.Option(False, "--version", is_eager=True, help="Show CLI version."),
+    version: bool = typer.Option(
+        False, "--version", is_eager=True, help="Show CLI version."
+    ),
 ) -> None:
     if version:
         typer.echo(f"hookstride {VERSION}")
@@ -412,7 +461,9 @@ def status(ctx: typer.Context) -> None:
     color = "green" if online else "red"
     label = "Online" if online else "Offline"
     session.console.print(
-        Panel.fit(f"[{color}]● {label}[/{color}]", title="Hookstride", border_style=color)
+        Panel.fit(
+            f"[{color}]● {label}[/{color}]", title="Hookstride", border_style=color
+        )
     )
     if not online:
         raise typer.Exit(code=1)
@@ -427,12 +478,15 @@ def auth_status(ctx: typer.Context) -> None:
         _print(ctx, {"authenticated": True, "email": data.get("user", {}).get("email")})
         return
     user = data.get("user", {})
-    _session(ctx).console.print(Panel.fit(
-        f"[green]✓ Authenticated[/green]\n"
-        f"Account: {_escaped(user.get('email'))}\n"
-        f"Workspace memberships: {len(data.get('memberships', []))}",
-        title="Control API", border_style="green",
-    ))
+    _session(ctx).console.print(
+        Panel.fit(
+            f"[green]✓ Authenticated[/green]\n"
+            f"Account: {_escaped(user.get('email'))}\n"
+            f"Workspace memberships: {len(data.get('memberships', []))}",
+            title="Control API",
+            border_style="green",
+        )
+    )
 
 
 @projects_app.command("list")
@@ -441,15 +495,27 @@ def projects_list(ctx: typer.Context) -> None:
     data = _request(_session(ctx), "/control/v1/projects/")
     items = _entries(data, "projects")
     _print_or_table(
-        ctx, data, "Projects", ["Name", "Workspace", "Role", "Plan", "Project ID"],
-        [[p.get("name"), p.get("account_name"), p.get("role"),
-          (p.get("subscription") or {}).get("plan_code"), p.get("id")]
-         for p in items],
+        ctx,
+        data,
+        "Projects",
+        ["Name", "Workspace", "Role", "Plan", "Project ID"],
+        [
+            [
+                p.get("name"),
+                p.get("account_name"),
+                p.get("role"),
+                (p.get("subscription") or {}).get("plan_code"),
+                p.get("id"),
+            ]
+            for p in items
+        ],
     )
 
 
 @projects_app.command("use")
-def projects_use(ctx: typer.Context, project_id: str = typer.Argument(..., help="Project UUID.")) -> None:
+def projects_use(
+    ctx: typer.Context, project_id: str = typer.Argument(..., help="Project UUID.")
+) -> None:
     """Choose a default project for this environment (only saves its UUID)."""
     session = _session(ctx)
     project_id = _uuid(project_id)
@@ -468,12 +534,26 @@ def projects_use(ctx: typer.Context, project_id: str = typer.Argument(..., help=
 def destinations_list(ctx: typer.Context, page: int = typer.Option(1, min=1)) -> None:
     """List the selected project's outgoing destinations."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/destinations/", params={"page": page})
+    data = _request(
+        _session(ctx),
+        f"/control/v1/projects/{project}/destinations/",
+        params={"page": page},
+    )
     items = _entries(data, "destinations")
     _print_or_table(
-        ctx, data, "Destinations", ["Name", "URL", "Active", "Destination ID"],
-        [[x.get("name"), x.get("url"), "yes" if x.get("is_active") else "no", x.get("id")]
-         for x in items],
+        ctx,
+        data,
+        "Destinations",
+        ["Name", "URL", "Active", "Destination ID"],
+        [
+            [
+                x.get("name"),
+                x.get("url"),
+                "yes" if x.get("is_active") else "no",
+                x.get("id"),
+            ]
+            for x in items
+        ],
     )
 
 
@@ -484,12 +564,20 @@ def keys_list(ctx: typer.Context) -> None:
     data = _request(_session(ctx), f"/control/v1/projects/{project}/api-keys/")
     items = _entries(data, "API keys")
     _print_or_table(
-        ctx, data, "API keys",
+        ctx,
+        data,
+        "API keys",
         ["Name", "Masked key", "Enabled", "Expires", "Key ID"],
-        [[key.get("name"), key.get("masked_key"),
-          "yes" if key.get("is_active") else "no",
-          _date(key.get("expires_at")), key.get("id")]
-         for key in items],
+        [
+            [
+                key.get("name"),
+                key.get("masked_key"),
+                "yes" if key.get("is_active") else "no",
+                _date(key.get("expires_at")),
+                key.get("id"),
+            ]
+            for key in items
+        ],
     )
 
 
@@ -497,9 +585,15 @@ def keys_list(ctx: typer.Context) -> None:
 def events_list(
     ctx: typer.Context,
     page: int = typer.Option(1, min=1),
-    status_filter: str | None = typer.Option(None, "--status", help="delivered, failed, pending..."),
-    origin: str | None = typer.Option(None, "--origin", help="api, incoming or replay."),
-    search: str | None = typer.Option(None, "--search", help="Event ID, type or destination."),
+    status_filter: str | None = typer.Option(
+        None, "--status", help="delivered, failed, pending..."
+    ),
+    origin: str | None = typer.Option(
+        None, "--origin", help="api, incoming or replay."
+    ),
+    search: str | None = typer.Option(
+        None, "--search", help="Event ID, type or destination."
+    ),
 ) -> None:
     """List recent delivery activity with optional filters."""
     project = _project(ctx)
@@ -510,12 +604,26 @@ def events_list(
         params["origin"] = origin
     if search:
         params["q"] = search
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/events/", params=params)
+    data = _request(
+        _session(ctx), f"/control/v1/projects/{project}/events/", params=params
+    )
     items = _entries(data, "events")
     _print_or_table(
-        ctx, data, "Activity", ["Created", "Event", "Destination", "Status", "Attempts", "Event ID"],
-        [[_date(x.get("created_at")), x.get("event_type"), x.get("destination_name"),
-          x.get("status"), x.get("attempt_count"), x.get("id")] for x in items],
+        ctx,
+        data,
+        "Activity",
+        ["Created", "Event", "Destination", "Status", "Attempts", "Event ID"],
+        [
+            [
+                _date(x.get("created_at")),
+                x.get("event_type"),
+                x.get("destination_name"),
+                x.get("status"),
+                x.get("attempt_count"),
+                x.get("id"),
+            ]
+            for x in items
+        ],
         status_column=3,
     )
 
@@ -524,22 +632,37 @@ def events_list(
 def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None:
     """Inspect an event and its delivery attempts (redacted by the API)."""
     project = _project(ctx)
-    data = _request(_session(ctx), f"/control/v1/projects/{project}/events/{_uuid(event_id)}/")
+    data = _request(
+        _session(ctx), f"/control/v1/projects/{project}/events/{_uuid(event_id)}/"
+    )
     if _session(ctx).json_output:
         _print(ctx, data)
         return
     session = _session(ctx)
-    session.console.print(Panel.fit(
-        f"[bold]{_escaped(data.get('event_type'))}[/bold]\n"
-        f"Status: {_escaped(str(_colored_status(data.get('status'))))}\n"
-        f"Destination: {_escaped(data.get('destination_name'))}\n"
-        f"Event ID: {_escaped(data.get('id'))}",
-        title="Delivery", border_style="cyan",
-    ))
+    session.console.print(
+        Panel.fit(
+            f"[bold]{_escaped(data.get('event_type'))}[/bold]\n"
+            f"Status: {_escaped(str(_colored_status(data.get('status'))))}\n"
+            f"Destination: {_escaped(data.get('destination_name'))}\n"
+            f"Event ID: {_escaped(data.get('id'))}",
+            title="Delivery",
+            border_style="cyan",
+        )
+    )
     _table(
-        ctx, "Delivery attempts", ["Attempt", "HTTP", "Duration (ms)", "Time", "Error"],
-        [[x.get("attempt_number"), x.get("status_code"), x.get("duration_ms"),
-          _date(x.get("created_at")), x.get("error")] for x in data.get("attempts", [])],
+        ctx,
+        "Delivery attempts",
+        ["Attempt", "HTTP", "Duration (ms)", "Time", "Error"],
+        [
+            [
+                x.get("attempt_number"),
+                x.get("status_code"),
+                x.get("duration_ms"),
+                _date(x.get("created_at")),
+                x.get("error"),
+            ]
+            for x in data.get("attempts", [])
+        ],
     )
 
 
@@ -552,14 +675,17 @@ def billing_status(ctx: typer.Context) -> None:
         _print(ctx, data)
         return
     plan = data.get("subscription") or {}
-    _session(ctx).console.print(Panel.fit(
-        f"Plan: [bold]{_escaped(plan.get('plan_code'))}[/bold]\n"
-        f"Status: {_escaped(str(_colored_status(plan.get('status'))))}\n"
-        f"Flex credits: {_escaped(plan.get('flex_credits'))}\n"
-        f"Current period ends: {_escaped(_date(plan.get('current_period_end')))}\n"
-        f"Payment attempts: {len(data.get('records', []))}",
-        title="Project Billing", border_style="cyan",
-    ))
+    _session(ctx).console.print(
+        Panel.fit(
+            f"Plan: [bold]{_escaped(plan.get('plan_code'))}[/bold]\n"
+            f"Status: {_escaped(str(_colored_status(plan.get('status'))))}\n"
+            f"Flex credits: {_escaped(plan.get('flex_credits'))}\n"
+            f"Current period ends: {_escaped(_date(plan.get('current_period_end')))}\n"
+            f"Payment attempts: {len(data.get('records', []))}",
+            title="Project Billing",
+            border_style="cyan",
+        )
+    )
 
 
 @billing_app.command("history")
@@ -569,11 +695,20 @@ def billing_history(ctx: typer.Context) -> None:
     data = _request(_session(ctx), f"/control/v1/projects/{project}/billing/")
     records = data.get("records", [])
     _print_or_table(
-        ctx, records, "Payment history",
+        ctx,
+        records,
+        "Payment history",
         ["Date", "Plan", "Amount", "Status", "Reference"],
-        [[_date(r.get("created_at")), r.get("plan_code"),
-          f"{r.get('currency', '')} {int(r.get('amount_minor', 0)) / 100:.2f}",
-          r.get("status"), r.get("reference")] for r in records],
+        [
+            [
+                _date(r.get("created_at")),
+                r.get("plan_code"),
+                f"{r.get('currency', '')} {int(r.get('amount_minor', 0)) / 100:.2f}",
+                r.get("status"),
+                r.get("reference"),
+            ]
+            for r in records
+        ],
         status_column=3,
     )
 
@@ -585,9 +720,20 @@ def incoming_sources(ctx: typer.Context) -> None:
     data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/sources/")
     items = data.get("sources", [])
     _print_or_table(
-        ctx, data, "Incoming sources", ["Name", "Provider", "Routing", "Active", "Source ID"],
-        [[s.get("name"), s.get("provider"), s.get("routing"),
-          "yes" if s.get("is_active") else "no", s.get("id")] for s in items],
+        ctx,
+        data,
+        "Incoming sources",
+        ["Name", "Provider", "Routing", "Active", "Source ID"],
+        [
+            [
+                s.get("name"),
+                s.get("provider"),
+                s.get("routing"),
+                "yes" if s.get("is_active") else "no",
+                s.get("id"),
+            ]
+            for s in items
+        ],
     )
 
 
@@ -598,11 +744,20 @@ def incoming_routes(ctx: typer.Context) -> None:
     data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/routes/")
     routes = data.get("routes", [])
     _print_or_table(
-        ctx, data, "Incoming routes",
+        ctx,
+        data,
+        "Incoming routes",
         ["Source", "Destination", "Pattern", "Active", "Route ID"],
-        [[route.get("source"), route.get("endpoint"),
-          route.get("event_pattern"), "yes" if route.get("is_active") else "no",
-          route.get("id")] for route in routes],
+        [
+            [
+                route.get("source"),
+                route.get("endpoint"),
+                route.get("event_pattern"),
+                "yes" if route.get("is_active") else "no",
+                route.get("id"),
+            ]
+            for route in routes
+        ],
     )
 
 
@@ -613,10 +768,19 @@ def incoming_bindings(ctx: typer.Context) -> None:
     data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/bindings/")
     bindings = data.get("bindings", [])
     _print_or_table(
-        ctx, data, "Incoming bindings",
+        ctx,
+        data,
+        "Incoming bindings",
         ["Reference", "Source", "Destination", "Binding ID"],
-        [[item.get("reference"), item.get("source"),
-          item.get("endpoint"), item.get("id")] for item in bindings],
+        [
+            [
+                item.get("reference"),
+                item.get("source"),
+                item.get("endpoint"),
+                item.get("id"),
+            ]
+            for item in bindings
+        ],
     )
 
 
@@ -629,11 +793,20 @@ def incoming_registration_keys(ctx: typer.Context) -> None:
     )
     keys = data.get("keys", [])
     _print_or_table(
-        ctx, data, "Registration keys",
+        ctx,
+        data,
+        "Registration keys",
         ["Name", "Masked key", "Active", "Expiry", "Key ID"],
-        [[item.get("name"), item.get("masked_key"),
-          "yes" if item.get("is_active") else "no",
-          _date(item.get("expires_at")), item.get("id")] for item in keys],
+        [
+            [
+                item.get("name"),
+                item.get("masked_key"),
+                "yes" if item.get("is_active") else "no",
+                _date(item.get("expires_at")),
+                item.get("id"),
+            ]
+            for item in keys
+        ],
     )
 
 
@@ -647,9 +820,18 @@ def delivery_stats(ctx: typer.Context) -> None:
         return
     counts = data.get("events", {})
     _table(
-        ctx, "Delivery overview", ["Total", "Delivered", "Failed", "Pending", "Success"],
-        [[counts.get("total"), counts.get("delivered"), counts.get("failed"),
-          counts.get("pending"), f"{counts.get('success_rate', 0)}%"]],
+        ctx,
+        "Delivery overview",
+        ["Total", "Delivered", "Failed", "Pending", "Success"],
+        [
+            [
+                counts.get("total"),
+                counts.get("delivered"),
+                counts.get("failed"),
+                counts.get("pending"),
+                f"{counts.get('success_rate', 0)}%",
+            ]
+        ],
     )
 
 
@@ -658,18 +840,31 @@ def config_show(ctx: typer.Context) -> None:
     """Print the active API/profile settings, never the token value."""
     session = _session(ctx)
     saved = _read_config().get("projects", {})
-    selected = session.project or (saved.get(session.environment) if isinstance(saved, dict) else None)
+    selected = session.project or (
+        saved.get(session.environment) if isinstance(saved, dict) else None
+    )
     data = {
         "environment": session.environment,
         "api_url": session.origin,
         "project": selected,
-        "token_configured": bool(os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")),
-        "token_source": "environment" if os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_") else None,
+        "token_configured": bool(
+            os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
+        ),
+        "token_source": (
+            "environment"
+            if os.environ.get("HOOKSTRIDE_CONTROL_TOKEN", "").startswith("whrctl_")
+            else None
+        ),
     }
     if session.json_output:
         _print(ctx, data)
     else:
-        _table(ctx, "Configuration", ["Setting", "Value"], [[k, v] for k, v in data.items()])
+        _table(
+            ctx,
+            "Configuration",
+            ["Setting", "Value"],
+            [[k, v] for k, v in data.items()],
+        )
 
 
 def main() -> None:

@@ -5,7 +5,7 @@ from django.test import SimpleTestCase, override_settings
 
 @override_settings(
     DEBUG=False,
-    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.voteeasy.net",
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
 )
 class PublicPageRoutingTests(SimpleTestCase):
     def test_api_root_returns_json(self):
@@ -27,7 +27,7 @@ class PublicPageRoutingTests(SimpleTestCase):
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(
                     response.headers["Location"],
-                    f"https://hookstride.voteeasy.net{path}",
+                    f"https://hookstride.com{path}",
                 )
 
     def test_contact_alias_redirects_to_frontend_support_page(self):
@@ -36,7 +36,7 @@ class PublicPageRoutingTests(SimpleTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(
             response.headers["Location"],
-            "https://hookstride.voteeasy.net/support/?topic=account",
+            "https://hookstride.com/support/?topic=account",
         )
 
     def test_public_pages_do_not_accept_posted_html_forms(self):
