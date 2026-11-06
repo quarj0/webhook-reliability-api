@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.ai import support_chat_url
+from apps.ingress.models import IncomingSource
 from apps.support.api import conversation_token, status_for_project
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
@@ -102,6 +103,53 @@ class SupportAPITests(TestCase):
             self.assertNotIn(field, str(result).lower())
         self.assertNotIn("private@example.org", str(result))
         self.assertNotIn("Internal endpoint", str(result))
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+    )
+    @patch("apps.support.api.stream_answer")
+    def test_connection_health_is_scoped_and_not_model_generated(self, model):
+        IncomingSource.objects.create(
+            project=self.project, name="private-source", provider="custom",
+            routing="rules", signing_secret="never-expose",
+        )
+        url = "/control/v1/support/diagnostics/"
+        anon = self.client.get(url, {"project_id": str(self.project.pk)})
+        self.assertIn(anon.status_code, (401, 403))
+        result = self.client.get(
+            url, {"project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(result.status_code, 200, result.content)
+        self.assertEqual(result.json()["incoming"]["without_active_routing"], 1)
+        self.assertNotIn("never-expose", result.content.decode())
+        self.assertNotIn("private-source", result.content.decode())
+        self.assertEqual(result["Cache-Control"], "private, no-store")
+
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "Please check my incoming connections",
+                "project_id": str(self.project.pk),
+            },
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("active incoming", body)
+        self.assertNotIn("never-expose", body)
+        model.assert_not_called()
+
+        outside_account = Account.objects.create(
+            name="Outside", slug="outside-connections"
+        )
+        outside = Project.objects.create(
+            account=outside_account, name="Other", slug="outside-connections"
+        )
+        denied = self.client.get(
+            url, {"project_id": str(outside.pk)}, **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 404)
 
     def test_guest_cannot_query_private_project(self):
         response = self.client.post(
