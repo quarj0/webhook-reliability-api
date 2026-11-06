@@ -230,7 +230,7 @@ test("destination creation needs a separate form and explicit confirmation", asy
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", { name: /Add destination/ }).click();
-  await expect(page.getByRole("heading", { name: "Add a destination" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" }).getByRole("heading", { name: "Add a destination" })).toBeVisible();
   await page.getByRole("textbox", { name: "Name" }).fill("My app");
   await page.getByRole("textbox", { name: "HTTPS receiver URL" })
     .fill("https://example.com/hooks");
