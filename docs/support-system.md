@@ -21,6 +21,13 @@ restricted to Django staff users with valid control-plane authentication.
 - Existing Redis cache, Celery worker and beat enforce rate limits and deliver
   the persisted email outbox. Resend Receiving is not needed.
 
+Coolify backend-dev uses `docker-compose.api-dev.yml`. Its explicit container
+environment mapping passes `SUPPORT_AI_API_KEY`, `SUPPORT_AI_MODEL`, and
+`SUPPORT_AI_BASE_URL` only to the API service, and passes
+`SUPPORT_NOTIFICATION_EMAIL` to the app services. The Celery worker uses the
+existing restricted HTTPS-only egress proxy to reach Resend; it has no direct
+Internet access. Store secrets only in the backend-dev Coolify environment.
+
 Migrate the backend-dev database before enabling this feature. No additional
 database, cache or SMTP service is required.
 
