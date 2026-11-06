@@ -1,0 +1,52 @@
+import { expect, test } from "@playwright/test";
+
+const projectId = "00000000-0000-0000-0000-000000000020";
+const sourceId = "00000000-0000-0000-0000-000000000021";
+const base = "/api/support/projects/" + projectId + "/connections";
+
+test("support connection and diagnostics APIs require a signed-in project", async ({ page }) => {
+  await page.goto("/docs");
+  const listing = await page.request.get(base);
+  expect(listing.status()).toBe(401);
+  const diagnostics = await page.request.get(
+    "/api/support/diagnostics?project_id=" + projectId,
+  );
+  expect(diagnostics.status()).toBe(401);
+  const source = await page.request.get(base + "/" + sourceId);
+  expect(source.status()).toBe(401);
+});
+
+test("support connection writes require same-origin confirmation requests", async ({ page }) => {
+  await page.goto("/docs");
+  const created = await page.request.post(base, {
+    data: { name: "Receiver", provider: "custom", routing: "rules" },
+  });
+  expect(created.status()).toBe(403);
+  const updated = await page.request.patch(base + "/" + sourceId, {
+    data: { name: "Changed" },
+  });
+  expect(updated.status()).toBe(403);
+  const removed = await page.request.delete(base + "/" + sourceId);
+  expect(removed.status()).toBe(403);
+});
+
+test("support connection proxy rejects invalid project ids and input shapes", async ({ page }) => {
+  await page.goto("/docs");
+  const invalidProject = await page.request.get("/api/support/projects/not-a-project/connections");
+  expect(invalidProject.status()).toBe(400);
+  const invalidDiagnostic = await page.request.get("/api/support/diagnostics?project_id=nope");
+  expect(invalidDiagnostic.status()).toBe(400);
+  const invalidCreate = await page.request.post(base, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      name: "Receiver", provider: "custom", routing: "rules",
+      signing_secret: "must-not-be-passed",
+    },
+  });
+  expect(invalidCreate.status()).toBe(400);
+  const invalidUpdate = await page.request.patch(base + "/" + sourceId, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: { signing_secret: "must-not-be-passed" },
+  });
+  expect(invalidUpdate.status()).toBe(400);
+});
