@@ -171,6 +171,18 @@ class ProjectCreateSerializer(serializers.Serializer):
         return attrs
 
 
+class ProjectUpdateSerializer(serializers.Serializer):
+    """Rename an existing project without changing its immutable slug or workspace."""
+
+    name = serializers.CharField(max_length=120)
+
+    def validate_name(self, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError("Project name is required.")
+        return value
+
+
 class ControlAPIKeySerializer(serializers.ModelSerializer):
     masked_key = serializers.CharField(read_only=True)
 
