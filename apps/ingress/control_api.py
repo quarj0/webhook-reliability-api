@@ -168,6 +168,9 @@ class SourceUpdateInput(serializers.Serializer):
     is_active = serializers.BooleanField(required=False)
 
     def validate(self, attrs):
+        unknown = set(self.initial_data) - {"name", "reference_path", "is_active"}
+        if unknown:
+            raise ValidationError("Only name, reference path and status can change.")
         if not attrs:
             raise ValidationError("Specify at least one editable field.")
         if attrs.get("reference_path") and not valid_match_path(
