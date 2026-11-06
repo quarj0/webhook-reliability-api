@@ -63,6 +63,9 @@ def diagnostic_summary(status):
 
 def classify_delivery_attempt(code, error):
     """Only fixed, non-secret descriptions reach the assistant and client."""
+    if isinstance(code, int) and 200 <= code <= 299 and not error:
+        # An acknowledged delivery is not a transport failure.
+        return ""
     if isinstance(code, int):
         if code in (401, 403):
             return "The receiver rejected authorization; check its authentication setup."
