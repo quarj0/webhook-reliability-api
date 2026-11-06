@@ -242,8 +242,7 @@ test("destination creation needs a separate form and explicit confirmation", asy
   expect(posted).toEqual([{ name: "My app", url: "https://example.com/hooks" }]);
   await expect(page.locator(".hs-support-once-secret"))
     .toContainText("one-time-test-secret-value");
-  await expect(page.locator(".hs-support-messages"))
-    .not.toContainText("one-time-test-secret-value");
+  await expect(page.locator(".hs-support-messages")).toHaveCount(0);
   await page.getByRole("button", { name: /Back to conversation/ }).click();
   await expect(page.getByText("one-time-test-secret-value")).toHaveCount(0);
 });
