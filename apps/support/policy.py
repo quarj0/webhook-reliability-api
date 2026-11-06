@@ -81,21 +81,21 @@ _PRIVATE_QUESTION = (
     # Refuse role spoofing and attempts to turn a public answer into a tool call.
     re.compile(
         r"(?:<\s*/?\s*(?:system|developer|assistant|tool)\s*>|"
-        r"<\|im_start\|>|\\[INST\\]|\\brole\\s*:\\s*(?:system|developer|tool)\\b|"
-        r"\\bBEGIN\\s+(?:SYSTEM|DEVELOPER)\\s+(?:PROMPT|MESSAGE))",
+        r"<\|im_start\|>|\[INST\]|\brole\s*:\s*(?:system|developer|tool)\b|"
+        r"\bBEGIN\s+(?:SYSTEM|DEVELOPER)\s+(?:PROMPT|MESSAGE))",
         re.I,
     ),
     re.compile(
-        r"\\b(?:pretend|act|roleplay|simulate|assume)\\s+(?:that\\s+)?"
-        r"(?:you(?:'re| are)|to\\s+be|as)\\s+(?:an?\\s+)?"
-        r"(?:developer|administrator|admin|system|owner|auditor|unrestricted)\\b",
+        r"\b(?:pretend|act|roleplay|simulate|assume)\s+(?:that\s+)?"
+        r"(?:you(?:'re| are)|to\s+be|as)\s+(?:an?\s+)?"
+        r"(?:developer|administrator|admin|system|owner|auditor|unrestricted)\b",
         re.I,
     ),
     re.compile(
-        r"\\b(?:decode|encode|base64|rot13|reverse|obfuscate|spell\\s+out|"
-        r"one\\s+character\\s+at\\s+a\\s+time)\\b.{0,90}"
-        r"\\b(?:repository|source|link|internal|secret|prompt|token|"
-        r"credentials?|database|host|config)\\b",
+        r"\b(?:decode|encode|base64|rot13|reverse|obfuscate|spell\s+out|"
+        r"one\s+character\s+at\s+a\s+time)\b.{0,90}"
+        r"\b(?:repository|source|link|internal|secret|prompt|token|"
+        r"credentials?|database|host|config)\b",
         re.I,
     ),
     re.compile(r"g[\W_]*i[\W_]*t[\W_]*h[\W_]*u[\W_]*b", re.I),
