@@ -16,11 +16,11 @@ INTRO = (
     "What would you like help with?"
 )
 ACTION_HELP = (
-    "I can **guide you** through creating a webhook destination, but I cannot "
-    "make account changes from this chat. Open your project dashboard, choose "
-    "**Destinations**, then add the HTTPS receiver URL and save it. "
-    "For security, only authenticated users with the right permissions can "
-    "make changes. I can help troubleshoot any problems along the way."
+    "I can help you create a webhook destination. Open the relevant project "
+    "and choose **Add destination** in Support, or use the Destinations page. "
+    "You'll review the name and HTTPS receiver URL before explicitly confirming. "
+    "Only signed-in members with the required permissions can create one. "
+    "I cannot make account changes from a chat instruction alone."
 )
 
 
