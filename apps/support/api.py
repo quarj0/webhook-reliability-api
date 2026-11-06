@@ -27,11 +27,13 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
-from .intents import canned_answer
 from .diagnostics import (
-    DIAGNOSTICS_SIGN_IN_REPLY, classify_delivery_attempt, diagnostic_summary,
+    DIAGNOSTICS_SIGN_IN_REPLY,
+    classify_delivery_attempt,
+    diagnostic_summary,
     is_diagnostics_question,
 )
+from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
