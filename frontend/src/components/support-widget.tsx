@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
-import { ArrowUp, Check, HelpCircle, MessageCircle, X } from "lucide-react";
+import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 
 type Reference = { title: string; url: string };
@@ -58,9 +58,11 @@ export function SupportWidget() {
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    const requestVersion = ++historyRequestVersion.current;
     const key = "hookstride:support:" + scope;
     const saved = sessionStorage.getItem(key) ?? "";
     setConversation(saved);
@@ -74,10 +76,12 @@ export function SupportWidget() {
           return response.json() as Promise<{ messages?: Message[] }>;
         })
         .then((data) => {
-          if (!cancelled) setMessages(Array.isArray(data.messages) ? data.messages : []);
+          if (!cancelled && historyRequestVersion.current === requestVersion) {
+            setMessages(Array.isArray(data.messages) ? data.messages : []);
+          }
         })
         .catch(() => {
-          if (!cancelled) {
+          if (!cancelled && historyRequestVersion.current === requestVersion) {
             sessionStorage.removeItem(key);
             setConversation("");
             setMessages([]);
@@ -103,6 +107,20 @@ export function SupportWidget() {
   function openSupport() {
     dismissNudge();
     setOpen(true);
+  }
+
+  function startNewChat() {
+    if (busy || ticketBusy) return;
+    // Invalidate any pending history response, so a previous conversation
+    // cannot reappear after the user deliberately starts a new chat.
+    historyRequestVersion.current++;
+    sessionStorage.removeItem("hookstride:support:" + scope);
+    setConversation("");
+    setMessages([]);
+    setQuestion("");
+    setShowTicket(false);
+    setTicketReference("");
+    setCategory("technical");
   }
 
   useEffect(() => {
@@ -266,9 +284,19 @@ export function SupportWidget() {
               <strong>Hookstride Support</strong>
               <span>Answers and human support</span>
             </div>
-            <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
-              <X size={18} />
-            </button>
+            <div className="hs-support-header-actions">
+              {!showTicket && (conversation || messages.length > 0) && (
+                <button type="button" className="hs-support-new-chat"
+                  onClick={startNewChat} disabled={busy || ticketBusy}
+                  aria-label="New chat" title="Start a new conversation">
+                  <Plus size={15} aria-hidden="true" />
+                  <span>New chat</span>
+                </button>
+              )}
+              <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
+                <X size={18} />
+              </button>
+            </div>
           </header>
           {showTicket ? (
             <div className="hs-support-ticket-view">
