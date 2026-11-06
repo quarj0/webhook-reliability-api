@@ -114,6 +114,4 @@ Project selections are stored separately by environment in `~/.config/hookstride
 
 ## Documentation
 
-Product documentation: https://hookstride.com/docs
-
-Source: https://github.com/quarj0/webhook-reliability-api/tree/main/cli
+Documentation: https://hookstride.com
