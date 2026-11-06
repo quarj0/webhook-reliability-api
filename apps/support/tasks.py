@@ -1,9 +1,11 @@
 """Durable notification outbox using the existing Resend sender and Celery."""
 
 import logging
+from datetime import timedelta
 
 from celery import shared_task
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from apps.security.passwordless import _mail
@@ -34,16 +36,42 @@ def deliver_support_outbox():
     if not settings.RESEND_API_KEY or not settings.AUTH_EMAIL_FROM:
         return 0
     sent = 0
-    for notice in SupportEmailOutbox.objects.filter(sent_at__isnull=True).order_by(
-        "created_at"
-    )[:25]:
-        try:
-            _mail(notice.recipient, notice.subject, notice.body)
-        except Exception:
-            logger.warning("Support email sending failed; queued for retry")
-            continue
-        SupportEmailOutbox.objects.filter(pk=notice.pk, sent_at__isnull=True).update(
-            sent_at=timezone.now()
-        )
-        sent += 1
+    pending = list(
+        SupportEmailOutbox.objects.filter(sent_at__isnull=True)
+        .order_by("created_at")
+        .values_list("pk", flat=True)[:25]
+    )
+    for notice_id in pending:
+        with transaction.atomic():
+            # Prevent overlapping Beat/workers from sending duplicate notices.
+            notice = (
+                SupportEmailOutbox.objects.select_for_update(skip_locked=True)
+                .filter(pk=notice_id, sent_at__isnull=True)
+                .first()
+            )
+            if notice is None:
+                continue
+            try:
+                _mail(notice.recipient, notice.subject, notice.body)
+            except Exception:
+                logger.warning("Support email sending failed; queued for retry")
+                continue
+            notice.sent_at = timezone.now()
+            notice.save(update_fields=["sent_at"])
+            sent += 1
     return sent
+
+
+@shared_task
+def prune_support_conversations():
+    """Remove aged chats not attached to a support ticket."""
+    from .models import SupportConversation
+
+    cutoff = timezone.now() - timedelta(
+        days=settings.SUPPORT_CONVERSATION_RETENTION_DAYS
+    )
+    expired = SupportConversation.objects.filter(
+        updated_at__lt=cutoff, supportticket__isnull=True
+    )
+    deleted, _ = expired.delete()
+    return deleted

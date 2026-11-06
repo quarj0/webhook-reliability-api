@@ -11,6 +11,9 @@ restricted to Django staff users with valid control-plane authentication.
   browser or repository variables.
 - `SUPPORT_AI_MODEL`: defaults to `gpt-6-luna`; configure for another model.
 - `SUPPORT_AI_BASE_URL`: defaults to `https://api.openai.com/v1` and must use HTTPS.
+- `SUPPORT_CONVERSATION_RETENTION_DAYS`: 30 days by default. Celery Beat
+  purges expired conversations not linked to an open or historical ticket.
+  Ticket-linked context remains until support ticket retention is reviewed.
 - `SUPPORT_NOTIFICATION_EMAIL`: inbox for human escalations; defaults to the
   existing `HOOKSTRIDE_SUPPORT_EMAIL`.
 - Existing `RESEND_API_KEY` and `AUTH_EMAIL_FROM` send ticket confirmations,

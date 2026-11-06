@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F
 from django.http import StreamingHttpResponse
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
@@ -164,12 +165,15 @@ class SupportChatView(APIView):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 12)
+        # Public requests share a trusted backend egress IP behind a Worker.
+        # The global ceiling stays finite; per-conversation caps limit individuals.
+        bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 120)
         project = resolve_project(request, data.get("project_id"))
         token = data.get("conversation")
         if token:
             conv = get_conversation(request, token, project=project)
-            if conv.messages.count() >= 40:
+            limit = 40 if request.user.is_authenticated else 24
+            if conv.messages.count() >= limit:
                 return Response(
                     {"detail": "Start a new support conversation."},
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -189,6 +193,7 @@ class SupportChatView(APIView):
         SupportMessage.objects.create(
             conversation=conv, role=SupportMessage.Role.USER, content=question
         )
+        SupportConversation.objects.filter(pk=conv.pk).update(updated_at=timezone.now())
         message_list = [*previous, {"role": "user", "content": question}]
         refs = [{"title": item["title"], "url": item["url"]} for item in source_list]
         if not settings.SUPPORT_AI_API_KEY:
@@ -221,6 +226,7 @@ class SupportChatView(APIView):
                 SupportConversation.objects.filter(pk=conv.pk).update(
                     prompt_tokens=F("prompt_tokens") + usage["prompt"],
                     completion_tokens=F("completion_tokens") + usage["completion"],
+                    updated_at=timezone.now(),
                 )
                 yield sse("done", {"id": str(message.pk)})
             except (httpx.HTTPError, ValueError, RuntimeError, json.JSONDecodeError):

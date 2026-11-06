@@ -395,6 +395,9 @@ HOOKSTRIDE_SUPPORT_EMAIL = os.getenv("HOOKSTRIDE_SUPPORT_EMAIL", "").strip()
 SUPPORT_NOTIFICATION_EMAIL = (
     os.getenv("SUPPORT_NOTIFICATION_EMAIL", "").strip() or HOOKSTRIDE_SUPPORT_EMAIL
 )
+SUPPORT_CONVERSATION_RETENTION_DAYS = env_optional_int(
+    "SUPPORT_CONVERSATION_RETENTION_DAYS", 30
+)
 SUPPORT_AI_API_KEY = os.getenv("SUPPORT_AI_API_KEY", "")
 SUPPORT_AI_MODEL = env_optional_text("SUPPORT_AI_MODEL", "gpt-6-luna")
 SUPPORT_AI_BASE_URL = env_optional_text("SUPPORT_AI_BASE_URL", "https://api.openai.com/v1")
@@ -502,6 +505,10 @@ CELERY_BEAT_SCHEDULE = {
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
+    },
+    "prune-support-conversations": {
+        "task": "apps.support.tasks.prune_support_conversations",
+        "schedule": 86400.0,
     },
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",

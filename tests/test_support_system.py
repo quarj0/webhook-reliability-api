@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
 from apps.support.api import conversation_token
+from apps.support.tasks import prune_support_conversations
 from apps.support.models import (
     SupportConversation,
     SupportEmailOutbox,
@@ -120,3 +121,39 @@ class SupportAPITests(TestCase):
             "/control/v1/support/admin/tickets/", **self.auth()
         )
         self.assertEqual(response.status_code, 403)
+    def test_other_workspace_project_is_not_visible(self):
+        outside = Account.objects.create(name="Outside", slug="outside-test")
+        target = Project.objects.create(account=outside, name="Private", slug="private")
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "Why did my webhook fail?",
+                "project_id": str(target.pk),
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(SupportConversation.objects.count(), 0)
+
+    @override_settings(SUPPORT_CONVERSATION_RETENTION_DAYS=30)
+    def test_chat_retention_preserves_ticket_context(self):
+        from apps.support.models import SupportConversation, SupportTicket
+
+        old = timezone.now() - timedelta(days=31)
+        removable = SupportConversation.objects.create()
+        retained = SupportConversation.objects.create()
+        SupportTicket.objects.create(
+            conversation=retained,
+            subject="Investigate an event",
+            description="A webhook delivery appears to be missing.",
+            category="technical",
+            email="visitor@example.com",
+        )
+        SupportConversation.objects.filter(pk__in=[removable.pk, retained.pk]).update(
+            updated_at=old
+        )
+        prune_support_conversations()
+        self.assertFalse(SupportConversation.objects.filter(pk=removable.pk).exists())
+        self.assertTrue(SupportConversation.objects.filter(pk=retained.pk).exists())
+
