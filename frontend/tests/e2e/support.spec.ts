@@ -31,8 +31,8 @@ test("Hookstride Support streams grounded answers and feedback", async ({ page }
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(page.getByText("Add an HTTPS destination to your project.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Incoming webhooks" })).toHaveAttribute("href", "/docs#inbound-routing");
-  await page.getByRole("button", { name: "Helpful answer" }).click();
-  await expect(page.getByRole("button", { name: "Helpful answer" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Helpful answer", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Helpful answer", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
 
 test("visitors can create a human escalation without sharing a bearer token", async ({ page }) => {
