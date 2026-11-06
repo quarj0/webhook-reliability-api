@@ -56,8 +56,9 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
      source-controlled text bindings; do not override them with production values.
    - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth):
      stored as encrypted Worker secrets; both are declared in the Worker config.
-   - `HOOKSTRIDE_GOOGLE_REDIRECT_URI` is configured automatically for the
-     selected Worker hostname; do not keep an old callback URL in Cloudflare.
+   - Google OAuth derives its callback from the existing
+     `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` Worker binding; an additional
+     `HOOKSTRIDE_GOOGLE_REDIRECT_URI` Worker variable is not required.
    - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
 7. Register only the beta frontend callback URI in Google Cloud; configure the
    same OAuth client ID in Django for ID-token audience verification. Do not
@@ -90,12 +91,13 @@ integration with branch **`main`** and root directory **`frontend`**:
    rejects a different Worker name and binds backend/API traffic to
    `https://api.hookstride.com`. It also keeps `workers_dev` and
    preview URLs disabled and uses the existing Worker compatibility date.
-   Both `hookstride.com` and `www.hookstride.com` are declared as Worker
-   custom domains to match Cloudflare's existing remote configuration. Set a
+   Both `www.hookstride.com` and `hookstride.com` are declared in the same
+   order as the existing remote Worker routes for strict config matching. Set a
    Cloudflare 301 Redirect Rule for `www` to the apex hostname.
 4. Configure `HOOKSTRIDE_SESSION_SECRET` (32+ random characters),
    `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as encrypted
-   Cloudflare Worker secrets. The Google callback is bound to
+   Cloudflare Worker secrets. The Google callback derives from the production
+   `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` and becomes
    `https://hookstride.com/api/auth/google/callback`; register this exact URI
    with Google Cloud. Never commit credentials. Configure legal details and
    other required values separately for this production Worker.
