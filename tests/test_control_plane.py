@@ -251,6 +251,42 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("slug", response.data)
 
+    def test_project_patch_allows_admin_rename_only(self):
+        owner, auth = self.authorize_owner()
+        membership = AccountMembership.objects.get(user=owner)
+        project = Project.objects.get(account=membership.account)
+        old_slug = project.slug
+        old_workspace = project.account_id
+        endpoint = f"/control/v1/projects/{project.id}/"
+
+        response = self.client.patch(
+            endpoint,
+            {"name": "  Updated Project  ", "slug": "malicious-change"},
+            format="json", secure=True, **auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "Updated Project")
+        self.assertEqual(project.slug, old_slug)
+        self.assertEqual(project.account_id, old_workspace)
+        self.assertEqual(response.data["name"], "Updated Project")
+
+        invalid = self.client.patch(
+            endpoint, {"name": "   "}, format="json", secure=True, **auth,
+        )
+        self.assertEqual(invalid.status_code, 400)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "Updated Project")
+
+        membership.role = AccountMembership.Role.VIEWER
+        membership.save(update_fields=["role"])
+        forbidden = self.client.patch(
+            endpoint, {"name": "Not allowed"}, format="json", secure=True, **auth,
+        )
+        self.assertEqual(forbidden.status_code, 403)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "Updated Project")
+
     def test_inactive_projects_and_accounts_cannot_be_accessed_directly(self):
         _, auth = self.authorize_owner()
         project = Project.objects.select_related("account").get()
