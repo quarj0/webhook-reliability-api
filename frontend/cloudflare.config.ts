@@ -20,7 +20,9 @@ const deploymentTargets = {
     compatibilityDate: "2026-11-04",
     workersDev: false,
     previewUrls: false,
-    domains: ["hookstride.com"],
+    // Match both custom domains already attached to the production Worker.
+    // Redirect www to the apex using a Cloudflare Redirect Rule.
+    domains: ["hookstride.com", "www.hookstride.com"],
   },
 } as const;
 
