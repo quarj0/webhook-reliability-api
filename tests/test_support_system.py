@@ -74,7 +74,7 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         body = b"".join(response.streaming_content).decode()
-        self.assertIn("cannot make account changes", body)
+        self.assertIn("cannot execute account changes from a chat message alone", body)
         self.assertEqual(Endpoint.objects.count(), 0)
         model.assert_not_called()
 
