@@ -7,6 +7,7 @@ import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 import { SupportConnections } from "@/components/support-connections";
 import { SupportDiagnostics } from "@/components/support-diagnostics";
+import { SupportCreateDestination } from "@/components/support-create-destination";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -54,6 +55,7 @@ export function SupportWidget() {
   const [showTicket, setShowTicket] = useState(false);
   const [showConnections, setShowConnections] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
+  const [showDestination, setShowDestination] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -74,6 +76,7 @@ export function SupportWidget() {
     setShowTicket(false);
     setShowConnections(false);
     setShowDiagnostics(false);
+    setShowDestination(false);
     setTicketReference("");
     if (saved) {
       fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
@@ -310,6 +313,8 @@ export function SupportWidget() {
             <SupportConnections projectId={projectId} onBack={() => setShowConnections(false)} />
           ) : showDiagnostics && projectId ? (
             <SupportDiagnostics projectId={projectId} onBack={() => setShowDiagnostics(false)} />
+          ) : showDestination && projectId ? (
+            <SupportCreateDestination projectId={projectId} onBack={() => setShowDestination(false)} />
           ) : showTicket ? (
             <div className="hs-support-ticket-view">
               <button type="button" className="hs-support-back" onClick={() => setShowTicket(false)}>
@@ -424,6 +429,10 @@ export function SupportWidget() {
                   <button type="button" disabled={busy}
                     onClick={() => { setShowConnections(true); setShowDiagnostics(false); }}>
                     Manage incoming connections
+                  </button>
+                  <button type="button" disabled={busy}
+                    onClick={() => { setShowDestination(true); setShowDiagnostics(false); }}>
+                    Create a destination
                   </button>
                 </div>
               )}
