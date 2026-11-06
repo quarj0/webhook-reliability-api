@@ -165,6 +165,11 @@ class SupportChatView(APIView):
         form = ChatInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
+        if not settings.SUPPORT_AI_API_KEY:
+            return Response(
+                {"detail": "AI support is not configured. Please contact Hookstride support."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         # Public requests share a trusted backend egress IP behind a Worker.
         # The global ceiling stays finite; per-conversation caps limit individuals.
         bucket(request, purpose="chat", limit=60 if request.user.is_authenticated else 120)
@@ -196,11 +201,6 @@ class SupportChatView(APIView):
         SupportConversation.objects.filter(pk=conv.pk).update(updated_at=timezone.now())
         message_list = [*previous, {"role": "user", "content": question}]
         refs = [{"title": item["title"], "url": item["url"]} for item in source_list]
-        if not settings.SUPPORT_AI_API_KEY:
-            return Response(
-                {"detail": "AI support is not configured. Please contact Hookstride support."},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
 
         def generate():
             answer = []
