@@ -1,9 +1,11 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
+import logging
 from datetime import timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -17,12 +19,16 @@ from apps.controlplane.models import AccountMembership
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
+    IncomingMessage,
     ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
+
+
+logger = logging.getLogger(__name__)
 
 
 class SourceInput(serializers.Serializer):
@@ -155,7 +161,103 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         result = _source_dict(source)
         if source.provider == "custom":
             result["signing_secret"] = source.get_signing_secret()
+        logger.info(
+            "Incoming source created: project=%s actor=%s source=%s",
+            project.pk, request.user.pk, source.pk,
+        )
         return Response(result, status=status.HTTP_201_CREATED)
+
+
+class SourceUpdateInput(serializers.Serializer):
+    name = serializers.CharField(max_length=120, required=False)
+    reference_path = serializers.CharField(
+        max_length=160, allow_blank=True, required=False
+    )
+    is_active = serializers.BooleanField(required=False)
+
+    def validate(self, attrs):
+        unknown = set(self.initial_data) - {"name", "reference_path", "is_active"}
+        if unknown:
+            raise ValidationError("Only name, reference path and status can change.")
+        if not attrs:
+            raise ValidationError("Specify at least one editable field.")
+        if attrs.get("reference_path") and not valid_match_path(
+            attrs["reference_path"]
+        ):
+            raise ValidationError({"reference_path": "Invalid JSON field path."})
+        return attrs
+
+
+class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
+    """Read/update a connection, or delete one with no delivery history.
+
+    Provider and routing type cannot change in place: existing signed senders
+    and routing rules depend on them. Signing secrets use the dedicated API.
+    """
+
+    def _source(self, request, project_id, source_id, *, write=False):
+        project = _project(request, project_id, write=write)
+        return get_object_or_404(IncomingSource, pk=source_id, project=project)
+
+    @extend_schema(operation_id="control_incoming_source_detail_read", responses={200: dict})
+    def get(self, request, project_id, source_id):
+        source = self._source(request, project_id, source_id)
+        return Response(_source_dict(source))
+
+    @extend_schema(
+        operation_id="control_incoming_source_detail_update",
+        request=SourceUpdateInput, responses={200: dict},
+    )
+    def patch(self, request, project_id, source_id):
+        source = self._source(request, project_id, source_id, write=True)
+        serializer = SourceUpdateInput(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if (
+            source.provider == IncomingSource.Provider.STRIPE
+            and not source.is_active
+            and data.get("is_active") is True
+        ):
+            raise ValidationError(
+                "Set the Stripe verification secret in the dashboard first."
+            )
+        for field, value in data.items():
+            setattr(source, field, value)
+        source.save(update_fields=[*data, "updated_at"])
+        logger.info(
+            "Incoming source updated: project=%s actor=%s source=%s",
+            source.project_id, request.user.pk, source.pk,
+        )
+        return Response(_source_dict(source))
+
+    @extend_schema(operation_id="control_incoming_source_detail_delete", responses={200: dict, 409: dict})
+    def delete(self, request, project_id, source_id):
+        source = self._source(request, project_id, source_id, write=True)
+        # Never erase evidence needed for delivery troubleshooting/auditing.
+        with transaction.atomic():
+            source = IncomingSource.objects.select_for_update().get(pk=source.pk)
+            if IncomingMessage.objects.filter(source=source).exists():
+                return Response(
+                    {
+                        "detail": (
+                            "This connection has delivery history and cannot "
+                            "be permanently deleted. Deactivate it instead."
+                        )
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            try:
+                source.delete()
+            except ProtectedError:
+                return Response(
+                    {"detail": "This connection is in use. Deactivate it instead."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+        logger.info(
+            "Incoming source deleted: project=%s actor=%s source=%s",
+            project_id, request.user.pk, source_id,
+        )
+        return Response({"deleted": True})
 
 
 class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
