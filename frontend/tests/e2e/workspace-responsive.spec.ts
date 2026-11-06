@@ -9,7 +9,7 @@ const workspace = `
     <a class="console-brand" href="/dashboard"><span class="auth-mark">W.</span><strong>HOOKSTRIDE<small>WORKSPACE</small></strong></a>
     <button class="console-mobile-menu" type="button">Menu</button>
     <span class="side-label">WORKSPACE</span>
-    <div class="sidebar-workspace"><span class="workspace-avatar">J</span><span>Jerome<small>Production</small></span></div>
+    <div class="sidebar-workspace"><span class="workspace-avatar">E</span><span>Example Workspace<small>Production</small></span></div>
     <nav class="console-nav is-open">
       <a href="#">Overview</a><a href="#">Destinations</a><a href="#">API keys</a>
       <a href="#">Connections</a><a href="#">Activity</a><a href="#">Authenticator</a>
@@ -37,8 +37,8 @@ const workspace = `
               <table class="workspace-table destination-table">
                 <thead><tr><th>Destination</th><th>Receiving URL</th><th>Status</th><th>Actions</th></tr></thead>
                 <tbody><tr class="destination-row">
-                  <td data-label="Destination"><strong>Lodvex</strong><br/><code class="workspace-muted">091cca81-c714-41da-bf7c-29a56f370c2f</code></td>
-                  <td class="workspace-url" data-label="Receiving URL">https://lodvex.voteeasy.com/api/webhook/hookstride</td>
+                  <td data-label="Destination"><strong>Notification receiver</strong><br/><code class="workspace-muted">11111111-2222-4333-8444-555555555555</code></td>
+                  <td class="workspace-url" data-label="Receiving URL">https://app.example.com/api/webhook/notifications</td>
                   <td data-label="Status"><span class="workspace-badge destination-status-badge">Active</span></td>
                   <td data-label="Actions"><div class="workspace-actions workspace-row-actions destination-actions">
                     <a class="destination-action">Delivery settings ↗</a><button class="destination-action">Pause</button>
@@ -58,7 +58,7 @@ const workspace = `
           </form>
           <div class="item-list"><div class="list-item key-management-item">
             <span class="item-icon key-icon">⌘</span>
-            <div class="item-main"><strong>Lodvex</strong><span class="mono">whrk_44f82c63e8bd5c6d</span><small>Expires 30 Jan 2027 · Active</small></div>
+            <div class="item-main"><strong>Example application</strong><span class="mono">whrk_example_masked_key</span><small>Expires 30 Jan 2027 · Active</small></div>
             <div class="key-row-actions"><button class="workspace-button workspace-button-alt">Rotate</button>
               <button class="workspace-button workspace-button-alt">Revoke</button>
               <button class="workspace-button workspace-button-danger">Delete</button>
