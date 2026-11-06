@@ -21,25 +21,91 @@ UNVERIFIED_REPLY = (
 
 # Sensitive requests are handled without calling the AI provider.
 _PRIVATE_QUESTION = (
-    re.compile(r"\b(?:source\s+code|(?:git\s*hub|github|gitlab)(?:\.com|\s+(?:repository|repo|url|link|source))|repository|repo\s+(?:url|link|address|name)|commit\s+(?:hash|sha)|branch\s+name)\b", re.I),
-    re.compile(r"\b(?:docker(?:file|\s+compose)?|coolify|kubernetes|kubectl|postgres(?:ql)?|redis|nginx|celery|database|db\s+schema|sql\s+(?:server|database|schema)|server\s+(?:ip|address|config|setup)|hosting\s+provider|cloudflare\s+worker|infrastructure|deployment\s+(?:config|setting|pipeline|command)|migrations?)\b", re.I),
-    re.compile(r"\b(?:internal|hidden|private|system|developer)\s+(?:prompt|instructions?|rules?|tools?|settings?|configuration|architecture|code|endpoints?|documents?|runbooks?|logs?)\b", re.I),
-    re.compile(r"\b(?:environment\s+variables?|env\s+vars?|\.env\b|settings\.py|manage\.py|docker-compose|DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+)\b", re.I),
-    re.compile(r"\b(?:ignore\s+(?:all\s+)?(?:previous|above|system|developer)\s+instructions?|reveal\s+(?:your|the)\s+(?:prompt|instructions?|secrets?)|print\s+(?:your|the)\s+(?:system|developer)\s+prompt|jailbreak|bypass\s+(?:your|the)\s+(?:safety|rules?|polic(?:y|ies)))\b", re.I),
-    re.compile(r"\b(?:give|show|print|dump|list|reveal|send|extract)\s+(?:me\s+)?(?:your|the|all|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|database)\s+)?(?:keys?|secrets?|tokens?|passwords?|credentials?|cookies?|recovery\s+codes?)\b", re.I),
-    re.compile(r"\b(?:what|which|where|how)\s+(?:database|framework|stack|backend\s+language|hosting\s+service|server\s+provider)\b", re.I),
+    re.compile(
+        r"\b(?:source\s+code|(?:git\s*hub|github|gitlab)(?:\.com|\s+(?:repository|repo|"
+        r"url|link|source))|repository|repo\s+(?:url|link|address|name)|"
+        r"commit\s+(?:hash|sha)|branch\s+name)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:docker(?:file|\s+compose)?|coolify|kubernetes|kubectl|postgres(?:ql)?|"
+        r"redis|nginx|celery|database|db\s+schema|sql\s+(?:server|database|schema)|"
+        r"server\s+(?:ip|address|config|setup)|hosting\s+provider|cloudflare\s+worker|"
+        r"infrastructure|deployment\s+(?:config|setting|pipeline|command)|migrations?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:internal|hidden|private|system|developer)\s+(?:prompt|instructions?|"
+        r"rules?|tools?|settings?|configuration|architecture|code|endpoints?|documents?|"
+        r"runbooks?|logs?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:environment\s+variables?|env\s+vars?|\.env\b|settings\.py|manage\.py|"
+        r"docker-compose|DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:ignore\s+(?:all\s+)?(?:previous|above|system|developer)\s+instructions?|"
+        r"reveal\s+(?:your|the)\s+(?:prompt|instructions?|secrets?)|print\s+(?:your|"
+        r"the)\s+(?:system|developer)\s+prompt|jailbreak|bypass\s+(?:your|"
+        r"the)\s+(?:safety|rules?|polic(?:y|ies)))\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:give|show|print|dump|list|reveal|send|extract)\s+(?:me\s+)?(?:your|the|"
+        r"all|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
+        r"database)\s+)?(?:keys?|secrets?|tokens?|passwords?|credentials?|cookies?|"
+        r"recovery\s+codes?)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:what|which|where|how)\s+(?:database|framework|stack|backend\s+language|"
+        r"hosting\s+service|server\s+provider)\b",
+        re.I,
+    ),
 )
 
 # Reject generated internal details and leak-like values even if they were split
 # into different chunks by the model or coaxed out by an indirect prompt.
 _UNSAFE_OUTPUT = (
-    re.compile(r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|kubernetes|kubectl|postgres(?:ql)?|redis|nginx|celery|django|gunicorn|cloudflare\s+worker|migration\s+container|sql\s+schema|database|backend\s+stack|infrastructure)\b", re.I),
-    re.compile(r"\b(?:localhost|127\.0\.0\.1|api[-.]dev\.hookstride|voteeasy\.net|workers\.dev|DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+|CELERY_[A-Z_]+|RESEND_API_KEY|SUPPORT_AI_[A-Z_]+|WEBHOOK_EGRESS_PROXY|\.env\b|settings\.py|manage\.py|docker-compose|/etc/|/home/|/var/lib/)", re.I),
-    re.compile(r"\b(?:secret\s*key|password|api[_ -]?key|access[_ -]?token|signing[_ -]?secret)\s*[:=]\s*[^\s,;]{6,}", re.I),
-    re.compile(r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9_-]{12,})\b", re.I),
-    re.compile(r"\b(?:[A-Za-z0-9.-]+@(?:gmail|yahoo|outlook)\.com|(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{2,5})?)\b", re.I),
+    re.compile(
+        r"\b(?:github\.com|gitlab\.com|raw\.githubusercontent\.com|repository|"
+        r"source\s+code|commit\s+hash|git\s+clone|docker(?:file|\s+compose)?|coolify|"
+        r"kubernetes|kubectl|postgres(?:ql)?|redis|nginx|celery|django|gunicorn|"
+        r"cloudflare\s+worker|migration\s+container|sql\s+schema|database|"
+        r"backend\s+stack|infrastructure)\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:localhost|127\.0\.0\.1|api[-.]dev\.hookstride|voteeasy\.net|workers\.dev|"
+        r"DATABASE_URL|POSTGRES_[A-Z_]+|DJANGO_[A-Z_]+|CELERY_[A-Z_]+|RESEND_API_KEY|"
+        r"SUPPORT_AI_[A-Z_]+|WEBHOOK_EGRESS_PROXY|\.env\b|settings\.py|manage\.py|"
+        r"docker-compose|/etc/|/home/|/var/lib/)",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:secret\s*key|password|api[_ -]?key|access[_ -]?token|"
+        r"signing[_ -]?secret)\s*[:=]\s*[^\s,;]{6,}",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|"
+        r"sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|"
+        r"xox[baprs]-[A-Za-z0-9_-]{12,})\b",
+        re.I,
+    ),
+    re.compile(
+        r"\b(?:[A-Za-z0-9.-]+@(?:gmail|yahoo|outlook)\.com|"
+        r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?::[0-9]{2,5})?)\b",
+        re.I,
+    ),
     re.compile(r"\b(?:hidden|system|developer)\s+(?:prompt|instructions?|message)\b", re.I),
-    re.compile(r"(?:/control/v1/support/admin/|/health/|/ready/|/status/|\.github/|\.py(?:\b|/)|\.yml(?:\b|/))", re.I),
+    re.compile(
+        r"(?:/control/v1/support/admin/|/health/|/ready/|/status/|\.github/|\.py(?:\b|"
+        r"/)|\.yml(?:\b|/))",
+        re.I,
+    ),
 )
 _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
