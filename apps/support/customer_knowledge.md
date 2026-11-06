@@ -54,9 +54,16 @@ assistant cannot bypass verification or disable account protections.
 ## Projects and account data
 Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with
-permission to access the selected project. Support can describe a limited
-summary of an authorized recent delivery; it cannot expose other projects,
-credentials, request bodies, private logs, or customer records.
+permission to access the selected project. Support can review sanitized
+connection counts, missing routing, destination availability and recent
+delivery status/HTTP codes. It never reads raw headers, request bodies,
+response bodies, signing secrets, private logs, or another project's data.
+Signed-in users with sufficient permissions can create and update incoming
+connections or create destinations using a separate reviewed form and an
+explicit confirmation button. Deleting an unused connection is possible,
+but a source with event history must be deactivated to preserve that history.
+Provider credentials entered in a connection form are not sent to the AI.
+The assistant cannot act based on free-form chat instructions alone.
 
 ## Plans, usage and payments
 The pricing page and authenticated billing dashboard provide the current
