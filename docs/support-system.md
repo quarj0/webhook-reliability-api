@@ -9,7 +9,7 @@ restricted to Django staff users with valid control-plane authentication.
 
 - `SUPPORT_AI_API_KEY`: enables the assistant. Add only to Coolify, never to
   browser or repository variables.
-- `SUPPORT_AI_MODEL`: defaults to `gpt-4.1-mini` (a cost-conscious, supported Chat Completions model); configure another supported model if needed.
+- `SUPPORT_AI_MODEL`: defaults to `gpt-6-luna` for cost-effective support conversations; configure another supported model if needed.
 - `SUPPORT_AI_BASE_URL`: defaults to `https://api.openai.com/v1` and must use HTTPS.
 - `SUPPORT_CONVERSATION_RETENTION_DAYS`: 30 days by default. Celery Beat
   purges expired conversations not linked to an open or historical ticket.
