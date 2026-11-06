@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
+import { SupportDestinationSetup } from "@/components/support-destination-setup";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -45,11 +46,22 @@ function parseEvent(raw: string): { event: string; data: Record<string, unknown>
 
 export function SupportWidget() {
   const pathname = usePathname();
-  const projectId = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
+  const projectOnPage = pathname?.match(/^\/dashboard\/projects\/([a-f0-9-]{36})(?:\/|$)/i)?.[1];
+  const [linkedProject, setLinkedProject] = useState<string | undefined>();
+  // A project-scoped documentation link can keep Support in context. This
+  // client-side value never grants permission: the API revalidates membership.
+  useEffect(() => {
+    const candidate = new URLSearchParams(window.location.search).get("support_project_id");
+    setLinkedProject(
+      candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
+    );
+  }, [pathname]);
+  const projectId = projectOnPage || linkedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [showDestination, setShowDestination] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -68,6 +80,7 @@ export function SupportWidget() {
     setConversation(saved);
     setMessages([]);
     setShowTicket(false);
+    setShowDestination(false);
     setTicketReference("");
     if (saved) {
       fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
@@ -119,6 +132,7 @@ export function SupportWidget() {
     setMessages([]);
     setQuestion("");
     setShowTicket(false);
+    setShowDestination(false);
     setTicketReference("");
     setCategory("technical");
   }
@@ -285,7 +299,7 @@ export function SupportWidget() {
               <span>Answers and human support</span>
             </div>
             <div className="hs-support-header-actions">
-              {!showTicket && (conversation || messages.length > 0) && (
+              {!showTicket && !showDestination && (conversation || messages.length > 0) && (
                 <button type="button" className="hs-support-new-chat"
                   onClick={startNewChat} disabled={busy || ticketBusy}
                   aria-label="New chat" title="Start a new conversation">
@@ -298,7 +312,10 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showTicket ? (
+          {showDestination && projectId ? (
+            <SupportDestinationSetup projectId={projectId}
+              onBack={() => setShowDestination(false)} />
+          ) : showTicket ? (
             <div className="hs-support-ticket-view">
               <button type="button" className="hs-support-back" onClick={() => setShowTicket(false)}>
                 ← Back to conversation
@@ -403,9 +420,21 @@ export function SupportWidget() {
                   <ArrowUp size={19} />
                 </button>
               </form>
-              <button type="button" className="hs-support-escalate" onClick={() => setShowTicket(true)}>
-                Need a person? Create a support ticket →
-              </button>
+              <div className="hs-support-quick-actions">
+                {projectId && (
+                  <button type="button" onClick={() => {
+                    if (busy || ticketBusy) return;
+                    setShowTicket(false);
+                    setShowDestination(true);
+                  }}>
+                    + Add destination
+                  </button>
+                )}
+                <button type="button" className="hs-support-escalate"
+                  onClick={() => { setShowDestination(false); setShowTicket(true); }}>
+                  Need a person? Create a support ticket →
+                </button>
+              </div>
             </>
           )}
         </section>

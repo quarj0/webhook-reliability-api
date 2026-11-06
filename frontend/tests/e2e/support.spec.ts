@@ -208,3 +208,59 @@ test("new chat prevents an old pending history request from restoring messages",
   await expect(page.getByText("Old history")).toHaveCount(0);
   await expect(page.getByText("How can we help?")).toBeVisible();
 });
+
+
+test("destination creation needs a separate form and explicit confirmation", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const posted: Array<{ name: string; url: string }> = [];
+  await page.route("**/api/projects/" + projectId + "/destinations", async (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("POST");
+    const data = request.postDataJSON() as { name: string; url: string };
+    posted.push(data);
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        destination: { id: "22222222-2222-4222-8222-222222222222", ...data },
+        signing_secret: "one-time-test-secret-value",
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" }).getByRole("heading", { name: "Add a destination" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Name" }).fill("My app");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/hooks");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await expect(page.getByRole("heading", { name: "Confirm destination" })).toBeVisible();
+  expect(posted).toHaveLength(0);
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect(page.getByRole("heading", { name: "Destination created" })).toBeVisible();
+  expect(posted).toEqual([{ name: "My app", url: "https://example.com/hooks" }]);
+  await expect(page.locator(".hs-support-once-secret"))
+    .toContainText("one-time-test-secret-value");
+  await expect(page.locator(".hs-support-messages")).toHaveCount(0);
+  await page.getByRole("button", { name: /Back to conversation/ }).click();
+  await expect(page.getByText("one-time-test-secret-value")).toHaveCount(0);
+});
+
+test("support cannot create a destination when the server refuses the user's role", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  await page.route("**/api/projects/" + projectId + "/destinations", async (route) => {
+    await route.fulfill({ status: 403, contentType: "application/json",
+      body: JSON.stringify({ detail: "Forbidden." }) });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Receiver");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/hooks");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect(page.getByText("Your project role cannot create destinations.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Destination created" })).toHaveCount(0);
+});
