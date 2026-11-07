@@ -54,7 +54,10 @@ def _normalize_product_words(value):
 
 def _topic(question):
     question = _normalize_product_words(question)
-    if re.search(r"\b(?:destinations?|receivers?|(?:receiving|receiver|webhook)\s+endpoints?|endpoints?)\b", question, re.I):
+    if re.search(
+        r"\b(?:destinations?|receivers?|(?:receiving|receiver|webhook)\s+"
+        r"endpoints?|endpoints?)\b", question, re.I,
+    ):
         return "destination"
     if re.search(r"\b(?:incoming|connection|source|routing|route)\b", question, re.I):
         return "connection"
