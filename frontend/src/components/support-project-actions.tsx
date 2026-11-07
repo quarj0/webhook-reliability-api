@@ -259,6 +259,21 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
           </ul>
         ) : <p>No incoming connections configured.</p>}
       </section>
+      <section className="hs-support-project-health" aria-label="Destinations">
+        <div className="hs-support-project-head">
+          <strong>Destinations</strong>
+          <small>{snapshot?.destinations.length ?? 0} configured</small>
+        </div>
+        {snapshot?.destinations.length ? (
+          <ul>{snapshot.destinations.slice(0, 25).map(item => (
+            <li key={item.id}>
+              <strong>{item.name}</strong>
+              <span>{item.is_active ? "Active" : "Disabled"}</span>
+              <small>{item.url}</small>
+            </li>
+          ))}</ul>
+        ) : <p>No destinations configured.</p>}
+      </section>
       <section className="hs-support-action-area">
         <h4>Connection and destination actions</h4>
         <label>Choose an action
@@ -324,6 +339,7 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
                   setForm(current => ({
                     ...current, source_id: e.target.value,
                     name: selected?.name || "", is_active: String(selected?.is_active ?? true),
+                    reference_path: selected?.reference_path || "",
                   }));
                   setApproval(null); setPreview(null); setApprovedPayload(null);
                 }}>
@@ -346,44 +362,121 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
                   <option value="false">Disabled</option>
                 </select>
               </label>
+              {source.routing === "reference" && (
+                <label>Reference field path
+                  <input maxLength={160} value={form.reference_path}
+                    onChange={e => field("reference_path", e.target.value)} />
+                </label>
+              )}
+              <p>Provider and signing verification settings are managed separately.</p>
             </>
           )}
           {action === "source.delete" && (
             <p>Deletion is allowed only for unused connections without routing or history.
               Disable a connection instead if it has existing activity.</p>
           )}
-          {action === "route.create" && (
+          {(action === "route.create" || action === "route.update") && (
             <>
-              <label>Incoming connection
+              {action === "route.create" && <label>Incoming connection
                 <select required value={form.source} onChange={e => field("source", e.target.value)}>
                   <option value="">Choose connection</option>
                   {snapshot?.sources.filter(s => s.routing === "rules").map(s =>
                     <option key={s.id} value={s.id}>{s.name}</option>)}
                 </select>
-              </label>
+              </label>}
               <label>Destination
                 <select required value={form.endpoint} onChange={e => field("endpoint", e.target.value)}>
                   <option value="">Choose destination</option>
-                  {snapshot?.destinations.filter(d => d.is_active).map(d =>
-                    <option key={d.id} value={d.id}>{d.name}</option>)}
+                  {snapshot?.destinations.filter(d => d.is_active || d.id === form.endpoint).map(d =>
+                    <option key={d.id} value={d.id}>{d.name}{d.is_active ? "" : " (disabled)"}</option>)}
                 </select>
               </label>
               <label>Event pattern
                 <input required maxLength={160} value={form.event_pattern}
                   onChange={e => field("event_pattern", e.target.value)} />
               </label>
+              <label>Match field path (optional)
+                <input maxLength={160} value={form.match_path}
+                  onChange={e => field("match_path", e.target.value)} />
+              </label>
+              <label>Match field value (optional)
+                <input maxLength={255} value={form.match_value}
+                  onChange={e => field("match_value", e.target.value)} />
+              </label>
+              {action === "route.update" && <label>Route status
+                <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
+                  <option value="true">Active</option>
+                  <option value="false">Disabled</option>
+                </select>
+              </label>}
             </>
           )}
-          {action === "route.delete" && (
+          {(action === "route.delete" || action === "route.update") && (
             <label>Event route
               <select required value={form.route_id}
-                onChange={e => field("route_id", e.target.value)}>
+                onChange={e => {
+                  const selected = snapshot?.routes.find(v => v.id === e.target.value);
+                  setForm(current => ({
+                    ...current, route_id: e.target.value,
+                    endpoint: selected?.endpoint || "",
+                    event_pattern: selected?.event_pattern || "*",
+                    match_path: selected?.match_path || "",
+                    match_value: selected?.match_value || "",
+                    is_active: String(selected?.is_active ?? true),
+                  }));
+                  setApproval(null); setPreview(null); setApprovedPayload(null);
+                }}>
                 <option value="">Choose route</option>
                 {snapshot?.routes.map(route => <option key={route.id} value={route.id}>
                   {route.event_pattern} ({route.id.slice(0, 8)}…)
                 </option>)}
               </select>
             </label>
+          )}
+          {(action === "destination.update" || action === "destination.delete") && (
+            <label>Receiving endpoint
+              <select required value={form.destination_id}
+                onChange={e => {
+                  const selected = snapshot?.destinations.find(v => v.id === e.target.value);
+                  setForm(current => ({
+                    ...current, destination_id: e.target.value,
+                    name: selected?.name || "", url: selected?.url || "",
+                    is_active: String(selected?.is_active ?? true),
+                  }));
+                  setApproval(null); setPreview(null); setApprovedPayload(null);
+                }}>
+                <option value="">Select a destination</option>
+                {snapshot?.destinations.map(item => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({item.is_active ? "active" : "disabled"})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {action === "destination.delete" && destination && (
+            <p>This permanently deletes an unused destination. Destinations with
+              delivery history, routing dependencies, or registration credentials must
+              be disabled instead.</p>
+          )}
+          {action === "destination.update" && destination && (
+            <>
+              <label>Destination name
+                <input required maxLength={120} value={form.name}
+                  onChange={e => field("name", e.target.value)} />
+              </label>
+              <label>HTTPS receiving endpoint
+                <input required type="url" maxLength={500} value={form.url}
+                  onChange={e => field("url", e.target.value)} />
+              </label>
+              <label>Destination status
+                <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
+                  <option value="true">Active</option>
+                  <option value="false">Disabled</option>
+                </select>
+              </label>
+              <p>Changing the URL does not rotate the signing secret or replay events.</p>
+            </>
           )}
           {action === "destination.create" && (
             <>
@@ -407,7 +500,8 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
             <dl>{Object.entries(preview).map(([key, value]) => (
               <div key={key}><dt>{key.replaceAll("_", " ")}</dt><dd>{String(value)}</dd></div>
             ))}</dl>
-            <p>Approval expires after five minutes. Check the project and values carefully.</p>
+            <p>Approval expires after five minutes. Check the project and values carefully.
+              Updates and deletions affect live routing; nothing is applied without confirmation.</p>
             <div className="hs-support-action-buttons">
               <button type="button" disabled={busy} onClick={() => {
                 setApproval(null); setPreview(null); setApprovedPayload(null);
