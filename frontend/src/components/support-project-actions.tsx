@@ -272,6 +272,21 @@ export function SupportProjectActions({
           </ul>
         ) : <p>No incoming connections configured.</p>}
       </section>
+      <section className="hs-support-project-health" aria-label="Destinations">
+        <div className="hs-support-project-head">
+          <strong>Destinations</strong>
+          <small>{snapshot?.destinations.length ?? 0} configured</small>
+        </div>
+        {snapshot?.destinations.length ? (
+          <ul>{snapshot.destinations.slice(0, 25).map(destination => (
+            <li key={destination.id}>
+              <strong>{destination.name}</strong>
+              <span>{destination.is_active ? "Active" : "Disabled"}</span>
+              <small>{destination.url}</small>
+            </li>
+          ))}</ul>
+        ) : <p>No destinations configured.</p>}
+      </section>
       <section className="hs-support-action-area">
         <h4>Connection and destination actions</h4>
         <label>Choose an action
@@ -337,6 +352,7 @@ export function SupportProjectActions({
                   setForm(current => ({
                     ...current, source_id: e.target.value,
                     name: selected?.name || "", is_active: String(selected?.is_active ?? true),
+                    reference_path: selected?.reference_path || "",
                   }));
                   setApproval(null); setPreview(null); setApprovedPayload(null);
                 }}>
@@ -359,6 +375,13 @@ export function SupportProjectActions({
                   <option value="false">Disabled</option>
                 </select>
               </label>
+              {source.routing === "reference" && (
+                <label>Reference field path
+                  <input maxLength={160} value={form.reference_path}
+                    onChange={e => field("reference_path", e.target.value)} />
+                </label>
+              )}
+              <p>Provider and signing verification settings stay in the secure dashboard.</p>
             </>
           )}
           {action === "source.delete" && (
@@ -385,6 +408,14 @@ export function SupportProjectActions({
                 <input required maxLength={160} value={form.event_pattern}
                   onChange={e => field("event_pattern", e.target.value)} />
               </label>
+              <label>Match field path (optional)
+                <input maxLength={160} value={form.match_path}
+                  onChange={e => field("match_path", e.target.value)} />
+              </label>
+              <label>Match field value (optional)
+                <input maxLength={255} value={form.match_value}
+                  onChange={e => field("match_value", e.target.value)} />
+              </label>
             </>
           )}
           {(action === "route.delete" || action === "route.update") && (
@@ -395,6 +426,7 @@ export function SupportProjectActions({
                   setForm(current => ({
                     ...current, route_id: e.target.value,
                     endpoint: selected?.endpoint || "", event_pattern: selected?.event_pattern || "*",
+                    match_path: selected?.match_path || "", match_value: selected?.match_value || "",
                     is_active: String(selected?.is_active ?? true),
                   }));
                   setApproval(null); setPreview(null); setApprovedPayload(null);
@@ -420,6 +452,14 @@ export function SupportProjectActions({
                 <input required maxLength={160} value={form.event_pattern}
                   onChange={e => field("event_pattern", e.target.value)} />
               </label>
+              <label>Match field path (optional)
+                <input maxLength={160} value={form.match_path}
+                  onChange={e => field("match_path", e.target.value)} />
+              </label>
+              <label>Match field value (optional)
+                <input maxLength={255} value={form.match_value}
+                  onChange={e => field("match_value", e.target.value)} />
+              </label>
               <label>Route status
                 <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
                   <option value="true">Active</option>
@@ -434,7 +474,8 @@ export function SupportProjectActions({
                 const selected = snapshot?.destinations.find(d => d.id === e.target.value);
                 setForm(current => ({
                   ...current, destination_id: e.target.value,
-                  name: selected?.name || "", url: selected?.url || "",
+                  name: selected?.name || "",
+                  url: suggestNetHost(selected?.url || "", suggestNetFromCom),
                   is_active: String(selected?.is_active ?? true),
                 }));
                 setApproval(null); setPreview(null); setApprovedPayload(null);
@@ -455,6 +496,8 @@ export function SupportProjectActions({
                 <input required type="url" maxLength={500} value={form.url}
                   onChange={e => field("url", e.target.value)} />
               </label>
+              <p>The current URL is shown when you select a destination.
+                Verify any suggested hostname and preserve the receiving path.</p>
               <label>Destination status
                 <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
                   <option value="true">Active</option>
