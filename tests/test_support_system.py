@@ -185,18 +185,54 @@ class SupportAPITests(TestCase):
         # Support must know how to use every customer-facing feature, even when
         # it must not perform the requested mutation itself.
         topics = (
-            ("How do I create or rotate project API keys?", "Project API keys"),
-            ("How can I revoke my Control API management token?", "Control API management tokens"),
-            ("How do I replace my authenticator recovery codes?", "Authenticator, recovery codes and MFA"),
-            ("How do I create a new project in my workspace?", "Workspace projects and environments"),
-            ("How do I subscribe to Team and buy Flex credits?", "Plans, subscribing and making payments"),
-            ("Can I get a refund for a successful payment?", "Payments, refunds and billing disputes"),
-            ("How do I send an invitation and update member roles?", "Team invitations, roles and workspace ownership"),
-            ("How do I configure a Paystack incoming connection?", "Incoming connections and provider verification"),
-            ("How can I route webhook events by reference bindings?", "Routing rules, reference bindings and event selection"),
-            ("How do I rotate the signing secret for a destination?", "Destination lifecycle and signing secrets"),
-            ("How do I send test events with the CLI?", "CLI installation and event testing"),
-            ("What does the delivery activity page show?", "Sending events, delivery attempts and activity"),
+            (
+                "How do I create or rotate project API keys?",
+                "Project API keys",
+            ),
+            (
+                "How can I revoke my Control API management token?",
+                "Control API management tokens",
+            ),
+            (
+                "How do I replace my authenticator recovery codes?",
+                "Authenticator, recovery codes and MFA",
+            ),
+            (
+                "How do I create a new project in my workspace?",
+                "Workspace projects and environments",
+            ),
+            (
+                "How do I subscribe to Team and buy Flex credits?",
+                "Plans, subscribing and making payments",
+            ),
+            (
+                "Can I get a refund for a successful payment?",
+                "Payments, refunds and billing disputes",
+            ),
+            (
+                "How do I send an invitation and update member roles?",
+                "Team invitations, roles and workspace ownership",
+            ),
+            (
+                "How do I configure a Paystack incoming connection?",
+                "Incoming connections and provider verification",
+            ),
+            (
+                "How can I route webhook events by reference bindings?",
+                "Routing rules, reference bindings and event selection",
+            ),
+            (
+                "How do I rotate the signing secret for a destination?",
+                "Destination lifecycle and signing secrets",
+            ),
+            (
+                "How do I send test events with the CLI?",
+                "CLI installation and event testing",
+            ),
+            (
+                "What does the delivery activity page show?",
+                "Sending events, delivery attempts and activity",
+            ),
         )
         for question, guide in topics:
             with self.subTest(question=question):
