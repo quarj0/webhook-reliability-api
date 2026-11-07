@@ -80,7 +80,8 @@ class SupportAPITests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 body = b"".join(response.streaming_content).decode()
                 self.assertIn("uv tool install hookstride-cli", body)
-                self.assertIn("hookstride console", body)
+                self.assertIn("hookstride --env production console", body)
+                self.assertIn("--env production", body)
                 self.assertIn("Control API token", body)
                 self.assertNotIn("I don", body)
         self.assertTrue(any(
@@ -88,6 +89,40 @@ class SupportAPITests(TestCase):
             for item in retrieve("How can I use the Hookstride CLI?")
         ))
         model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_cli_command_line_and_terminal_questions_are_safe(self, model):
+        questions = (
+            "do you have a cli I can use?",
+            "How do I install the Hookstride command-line tool?",
+            "Is there a terminal client for Hookstride?",
+        )
+        for question in questions:
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("hookstride --env production console", body)
+                self.assertIn("Control API token", body)
+                self.assertNotIn("unverified", body.lower())
+        model.assert_not_called()
+
+    def test_reviewed_public_capabilities_are_indexed(self):
+        cases = (
+            ("How can I use the CLI?", "Command-line interface (CLI)"),
+            ("How can I sign in to the console?", "CLI authentication and console"),
+            ("Can I replay a failed delivery?", "Deliveries, event replay and activity"),
+            ("What are the team membership permissions?", "Project administration and team access"),
+        )
+        for question, title in cases:
+            with self.subTest(topic=title):
+                matches = retrieve(question)
+                self.assertIn(title, {item["title"] for item in matches})
 
     @patch("apps.support.api.stream_answer")
     def test_create_destination_question_gives_guidance_not_mutation(self, model):
