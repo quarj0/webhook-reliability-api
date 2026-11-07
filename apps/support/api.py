@@ -56,11 +56,11 @@ SECRET_RE = re.compile(
     r"github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{15,}|"
     r"re_[a-z0-9]{20,}|AIza[a-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|"
     r"(?:authorization\s*:\s*)?bearer\s+[^\s]{12,}|"
-    r"(?<![a-z0-9_])['\\\"]?(?:otp|password|passphrase|"
+    r"(?<![a-z0-9_])[\x22\x27]?(?:otp|password|passphrase|"
     r"recovery[_ -]?codes?|secret|token|key|"
     r"(?:api|client|signing|webhook|access|refresh|control|session|"
     r"auth|private|origin)[_ -]?(?:secret|key|token))"
-    r"['\\\"]?\\s*[:=]\\s*['\\\"]?[^\\s\\\",;}\\]]{6,})"
+    r"[\x22\x27]?\s*[:=]\s*[\x22\x27]?[^\s\x22\x27,;}\]]{6,})"
 )
 
 
