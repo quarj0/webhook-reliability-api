@@ -20,7 +20,7 @@ REASONS = frozenset({STANDARD, *EXCEPTIONS})
 
 
 def check_refund_request(*, project, reference, reason):
-    """Validate a confirmed local charge and classify refund review, with zero I/O."""
+    """Validate a confirmed local charge using database records only; no provider calls."""
     if reason not in REASONS:
         raise ValidationError({"refund_reason": "Choose a supported refund reason."})
     record = BillingRecord.objects.filter(
