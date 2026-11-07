@@ -59,6 +59,8 @@ def check_refund_request(*, project, reference, reason):
         endpoint__project=project,
         created_at__gte=record.occurred_at,
     ).exists()
+    if reason == STANDARD and record.plan_code not in ("flex", "team"):
+        raise ValidationError({"refund_reason": "This is not a supported prepaid purchase."})
     if record.plan_code == "flex":
         later_purchase = BillingRecord.objects.filter(
             subscription=record.subscription,
@@ -66,7 +68,11 @@ def check_refund_request(*, project, reference, reason):
             status=BillingRecord.Status.SUCCEEDED,
             occurred_at__gt=record.occurred_at,
         ).exclude(pk=record.pk).exists()
-        credits = int((record.subscription.metadata or {}).get("flex_credits", 0))
+        credits_value = (record.subscription.metadata or {}).get("flex_credits", 0)
+        try:
+            credits = int(credits_value)
+        except (TypeError, ValueError, OverflowError):
+            credits = 0
         used = (
             used or later_purchase or record.credits_granted is None
             or credits < record.credits_granted
