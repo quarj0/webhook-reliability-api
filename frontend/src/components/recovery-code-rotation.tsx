@@ -3,6 +3,8 @@
 import toast from "react-hot-toast";
 
 import { FormEvent, useState } from "react";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+
 
 type RotationResponse = { recovery_codes?: string[]; detail?: string };
 
@@ -63,45 +65,19 @@ export function RecoveryCodeRotation() {
     window.setTimeout(() => URL.revokeObjectURL(url), 500);
   }
 
-  if (codes.length)
-    return (
-      <section className="workspace-card" aria-label="New recovery codes">
-        <h2>Save your new recovery codes</h2>
-        
-        <p>
-          These single-use codes are shown only once. Store them somewhere safe
-          before closing this page.
-        </p>
-        <ul
-          aria-label="New recovery codes"
-          className="mfa-recovery-codes grid grid-cols-1 gap-3 rounded-lg p-5 font-mono text-sm font-semibold leading-6 tracking-wide sm:grid-cols-2"
-        >
-          {codes.map((value) => (
-            <li key={value} className="break-all select-all">
-              {value}
-            </li>
-          ))}
-        </ul>
-        <div className="mt-5 flex flex-wrap gap-3">
-          <button type="button" className="workspace-button" onClick={download}>
-            Download new recovery codes
-          </button>
-          <button
-            type="button"
-            className="workspace-button workspace-button-alt"
-            onClick={() => {
-              setCodes([]);
-              
-            }}
-          >
-            I have saved these
-          </button>
-        </div>
-      </section>
-    );
-
   return (
-    <section className="workspace-card">
+    <>
+      {codes.length > 0 && (
+        <OneTimeSecretModal
+          secret={codes.join("\n")}
+          title="Save your new recovery codes"
+          description="Previous recovery codes have been revoked. These single-use codes are shown only once."
+          copyLabel="Copy codes"
+          extraAction={{ label: "Download codes", onClick: download }}
+          onDone={() => setCodes([])}
+        />
+      )}
+      <section className="workspace-card">
       <h2>Replace recovery codes</h2>
       <p>
         If a code has been exposed, lost or copied, generate a fresh set.
@@ -136,6 +112,7 @@ export function RecoveryCodeRotation() {
         A fresh MFA code is required. Email verification alone cannot replace
         recovery codes.
       </p>
-    </section>
+      </section>
+    </>
   );
 }
