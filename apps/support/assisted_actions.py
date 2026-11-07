@@ -76,7 +76,6 @@ def _validated(project, action, payload):
                 "reference_path": ser.validated_data.get("reference_path", ""),
                 "credential_included": bool(ser.validated_data.get("signing_secret"))}
     if action == "source.update":
-        ser = serializers.Serializer()
         if set(payload) != {"source_id", "name", "is_active"}:
             raise ValidationError("Only the name and active state can be edited here.")
         try:
