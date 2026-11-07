@@ -6,12 +6,15 @@ Commands use Control API tokens. This module never persists a token.
 from __future__ import annotations
 
 import contextlib
+import getpass
 import json
 import os
 import sys
 import tempfile
+import time
 import unicodedata
 import uuid
+import warnings
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -40,7 +43,7 @@ app = typer.Typer(
 auth_app = typer.Typer(help="Check Control API authentication.")
 projects_app = typer.Typer(help="List, create, update and select workspace projects.")
 destinations_app = typer.Typer(help="List, create and update webhook destinations.")
-events_app = typer.Typer(help="Inspect delivery history and attempts.")
+events_app = typer.Typer(help="Send test events and inspect delivery history.")
 billing_app = typer.Typer(help="Inspect project-isolated billing.")
 incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
 keys_app = typer.Typer(help="Inspect masked project API keys.")
@@ -196,12 +199,13 @@ def _request(
     params: dict[str, Any] | None = None,
     method: str = "GET",
     json_body: dict[str, Any] | None = None,
+    auth_token: str | None = None,
 ) -> Any:
     if method not in {"GET", "POST", "PATCH"}:
         raise CLIError("Unsupported API request method.")
     headers = {"Accept": "application/json"}
     if authenticate:
-        headers["Authorization"] = "Bearer " + _token()
+        headers["Authorization"] = "Bearer " + (auth_token if auth_token is not None else _token())
     try:
         with httpx.Client(
             base_url=session.origin,
@@ -219,6 +223,8 @@ def _request(
             "Unable to reach the Hookstride API. Check the URL and connection."
         ) from None
     if response.status_code == 401:
+        if auth_token is not None:
+            raise CLIError("Delivery API key rejected. Check that the project's delivery key is valid.")
         raise CLIError(
             "Authentication rejected. Check that your control token is valid."
         )
@@ -814,6 +820,105 @@ def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None
             for x in data.get("attempts", [])
         ],
     )
+
+
+def _delivery_key(session: Session) -> str:
+    """Read a project-scoped delivery key without saving or echoing it."""
+    env_name = f"HOOKSTRIDE_{session.environment.upper()}_API_KEY"
+    token = os.environ.get(env_name, "").strip()
+    if not token:
+        try:
+            # Never fall back to visibly echoed input on a noninteractive terminal.
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                token = getpass.getpass("Project delivery API key (hidden): ").strip()
+        except (getpass.GetPassWarning, KeyboardInterrupt, EOFError):
+            raise CLIError(
+                f"Cannot read a hidden delivery key. Set {env_name} in your shell instead."
+            ) from None
+    if (
+        not token.startswith("whrk_")
+        or not 16 <= len(token) <= 512
+        or any(ch.isspace() for ch in token)
+    ):
+        raise CLIError("Expected a valid project delivery API key (whrk_...).")
+    return token
+
+
+@events_app.command("send")
+def events_send(
+    ctx: typer.Context,
+    destination_id: str = typer.Argument(..., help="Existing destination UUID."),
+    event_type: str = typer.Option("webhook.test", "--type", help="Event type."),
+    payload_file: Path | None = typer.Option(
+        None, "--payload-file", help="Optional JSON object file, never passed on the command line."
+    ),
+    wait: bool = typer.Option(False, "--wait", help="Wait for delivered or failed status."),
+    timeout: int = typer.Option(120, "--timeout", min=5, max=600, help="Maximum wait in seconds."),
+) -> None:
+    """Send one real event through Hookstride using a project delivery API key."""
+    _project(ctx)  # Explicit project selection prevents accidental context-free writes.
+    destination_id = _uuid(destination_id)
+    event_type = event_type.strip()
+    if not event_type or len(event_type) > 160 or any(ord(ch) < 33 or ord(ch) > 126 for ch in event_type):
+        raise CLIError("Event type must contain 1–160 visible ASCII characters without spaces.")
+    payload: dict[str, Any] = {"message": "Hookstride CLI delivery test", "source": "cli"}
+    if payload_file is not None:
+        try:
+            if payload_file.stat().st_size > 65536:
+                raise CLIError("Payload file exceeds the 64 KB CLI limit.")
+            value = json.loads(payload_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            raise CLIError("Cannot read payload file as JSON.") from None
+        if not isinstance(value, dict):
+            raise CLIError("Payload file must contain a JSON object.")
+        payload = value
+    session = _session(ctx)
+    token = _delivery_key(session)
+    data = _request(
+        session,
+        "/api/v1/events/",
+        method="POST",
+        json_body={"endpoint": destination_id, "event_type": event_type, "payload": payload},
+        auth_token=token,
+    )
+    if not isinstance(data, dict) or not isinstance(data.get("id"), str):
+        raise CLIError("Unexpected event creation response.")
+    event_id = _uuid(data["id"])
+    if not session.json_output:
+        session.console.print(f"[green]✓[/green] Event accepted: {_escaped(event_id)}")
+    if wait:
+        deadline = time.monotonic() + timeout
+        previous = None
+        while True:
+            data = _request(session, f"/api/v1/events/{event_id}/", auth_token=token)
+            if not isinstance(data, dict):
+                raise CLIError("Unexpected event status response.")
+            status = data.get("status")
+            if not session.json_output and status != previous:
+                session.console.print("  Status:", _colored_status(status))
+                previous = status
+            if status in {"delivered", "failed"}:
+                break
+            if time.monotonic() >= deadline:
+                if session.json_output:
+                    _print(ctx, {"id": event_id, "status": status, "timed_out": True})
+                raise CLIError(f"Delivery is still {status or 'pending'} for event {event_id}; inspect it with 'events show'.")
+            time.sleep(min(2, max(0, deadline - time.monotonic())))
+    if session.json_output:
+        _print(ctx, {"id": event_id, "status": data.get("status"), "attempt_count": data.get("attempt_count")})
+    elif data.get("status") == "delivered":
+        session.console.print(f"[green]✓[/green] Delivered: {_escaped(event_id)}")
+    elif data.get("status") == "failed":
+        safe_error = _safe_terminal_text(data.get("last_error") or "Unknown delivery failure.")
+        session.console.print("  Error:", Text(safe_error))
+        for attempt in data.get("attempts", []):
+            session.console.print(
+                f"  Attempt {attempt.get('attempt_number', '?')}: "
+                f"HTTP {_escaped(attempt.get('status_code') or 'no response')}"
+            )
+    if data.get("status") == "failed":
+        raise CLIError(f"Event {event_id} failed. Inspect 'events show {event_id}'.")
 
 
 @billing_app.command("status")
