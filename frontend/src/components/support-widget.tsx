@@ -9,12 +9,19 @@ import { SupportDestinationSetup } from "@/components/support-destination-setup"
 import { SupportProjectActions } from "@/components/support-project-actions";
 
 type Reference = { title: string; url: string };
+type SupportAction = "destination" | "project_actions" | "ticket" | "select_project";
+
+function isSupportAction(value: unknown): value is SupportAction {
+  return value === "destination" || value === "project_actions" ||
+    value === "ticket" || value === "select_project";
+}
 type Message = {
   id: string;
   role: "user" | "assistant";
   content: string;
   references?: Reference[];
   feedback?: number | null;
+  action?: SupportAction;
 };
 
 const NUDGE_KEY = "hookstride:support:nudge-dismissed";
@@ -152,6 +159,26 @@ export function SupportWidget() {
     setOpen(true);
   }
 
+  function openHumanTicket() {
+    setTicketReference("");
+    setShowActions(false);
+    setShowDestination(false);
+    setShowTicket(true);
+  }
+
+  function openDestinationForm() {
+    if (!projectId || busy || ticketBusy) return;
+    setShowTicket(false);
+    setShowActions(false);
+    setShowDestination(true);
+  }
+
+  function openSuggestedAction(action: SupportAction) {
+    if (action === "ticket") openHumanTicket();
+    if (action === "destination") openDestinationForm();
+    if (action === "project_actions") void openProjectActions();
+  }
+
   function startNewChat() {
     if (busy || ticketBusy) return;
     // Invalidate any pending history response, so a previous conversation
@@ -228,6 +255,11 @@ export function SupportWidget() {
                 previous.map((item) => item.id === id ? { ...item, references: refs } : item),
               );
             }
+          } else if (name === "action" && isSupportAction(data.kind)) {
+            const action = data.kind;
+            setMessages((previous) =>
+              previous.map((item) => item.id === id ? { ...item, action } : item),
+            );
           } else if (name === "delta" && typeof data.text === "string") {
             setMessages((previous) =>
               previous.map((item) =>
@@ -365,6 +397,7 @@ export function SupportWidget() {
                 <form className="hs-support-ticket-form" onSubmit={createTicket}>
                   <h3>Contact a person</h3>
                   <p>Describe the issue without including credentials, recovery codes or event payloads.</p>
+                  {conversation && <p>Your existing support conversation will be linked to this ticket.</p>}
                   <label>Category
                     <select name="category" value={category} onChange={(e) => setCategory(e.target.value as typeof category)}>
                       {CATEGORIES.map(([value, label]) =>
@@ -372,14 +405,17 @@ export function SupportWidget() {
                     </select>
                   </label>
                   <label>Subject
-                    <input name="subject" minLength={5} maxLength={160} required placeholder="What can we help with?" />
+                    <input name="subject" minLength={5} maxLength={160} required
+                      defaultValue="Follow-up to my support conversation"
+                      placeholder="What can we help with?" />
                   </label>
                   <label>Reply email (required for visitors)
                     <input name="email" type="email" maxLength={254} placeholder="you@example.com" />
                   </label>
                   <label>Details
                     <textarea name="description" minLength={15} maxLength={4000} rows={5}
-                      required placeholder="Tell us what happened." />
+                      required defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
+                      placeholder="Tell us what happened." />
                   </label>
                   <button type="submit" className="hs-support-primary" disabled={ticketBusy}>
                     {ticketBusy ? "Submitting…" : "Create ticket"}
@@ -407,6 +443,21 @@ export function SupportWidget() {
                       </div>
                     ) : (
                       <p>{message.content}</p>
+                    )}
+                    {message.role === "assistant" && message.action && (
+                      <div className="hs-support-quick-actions">
+                        {message.action === "select_project" ? (
+                          <a href="/dashboard" className="hs-support-primary">Choose a project →</a>
+                        ) : (
+                          <button type="button" className="hs-support-primary"
+                            onClick={() => openSuggestedAction(message.action!)}
+                            disabled={busy || ticketBusy || actionOpening}>
+                            {message.action === "destination" ? "Review destination setup →"
+                              : message.action === "project_actions" ? "Open project assistance →"
+                              : "Contact a person →"}
+                          </button>
+                        )}
+                      </div>
                     )}
                     {message.role === "assistant" && Boolean(message.references?.length) && (
                       <div className="hs-support-references">
@@ -463,17 +514,12 @@ export function SupportWidget() {
                   </button>
                 )}
                 {projectId && (
-                  <button type="button" onClick={() => {
-                    if (busy || ticketBusy) return;
-                    setShowTicket(false);
-                    setShowActions(false);
-                    setShowDestination(true);
-                  }}>
+                  <button type="button" onClick={openDestinationForm}>
                     + Add destination
                   </button>
                 )}
                 <button type="button" className="hs-support-escalate"
-                  onClick={() => { setShowDestination(false); setShowTicket(true); }}>
+                  onClick={openHumanTicket}>
                   Need a person? Create a support ticket →
                 </button>
               </div>
