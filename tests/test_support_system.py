@@ -725,10 +725,15 @@ class SupportAPITests(TestCase):
         self.assertEqual(SupportEmailOutbox.objects.count(), 2)
 
     def refund_subscription(self):
-        return ProjectSubscription.objects.create(
-            project=self.project, provider=ProjectSubscription.Provider.DIRECT,
-            plan_code="team", status=ProjectSubscription.Status.ACTIVE,
+        subscription, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project,
+            defaults={
+                "provider": ProjectSubscription.Provider.DIRECT,
+                "plan_code": "team",
+                "status": ProjectSubscription.Status.ACTIVE,
+            },
         )
+        return subscription
 
     @patch("apps.billing.views._paystack")
     @patch("apps.support.api.enqueue_notifications")
