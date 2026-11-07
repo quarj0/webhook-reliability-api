@@ -76,7 +76,7 @@ def verified_reply(question, previous_user_question, project):
     text = _normalize_product_words(question).strip()
     earlier_topic = _topic(previous_user_question or "")
 
-    if re.search(r"\\brefund(?:s|ing)?\\b", text):
+    if re.search(r"\brefund(?:s|ing)?\b", text):
         missing = _project_required(project)
         if missing:
             return (
