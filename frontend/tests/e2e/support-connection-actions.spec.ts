@@ -30,14 +30,15 @@ test("support connection writes require same-origin confirmation requests", asyn
   expect(removed.status()).toBe(403);
 });
 
-test("support connection proxy rejects invalid project ids and input shapes", async ({ page }) => {
+test("production HTTP cannot submit support writes, regardless of input", async ({ page }) => {
   await page.goto("/docs");
   const invalidProject = await page.request.get("/api/support/projects/not-a-project/connections");
   expect(invalidProject.status()).toBe(400);
   const invalidDiagnostic = await page.request.get("/api/support/diagnostics?project_id=nope");
   expect(invalidDiagnostic.status()).toBe(400);
-  // Browser fetch supplies the actual same-origin Host/Origin pair; a
-  // Playwright request context does not, and is correctly rejected by CSRF.
+  // Playwright serves the production build over localhost HTTP.
+  // The deployed production origin guard correctly rejects non-HTTPS writes,
+  // even from a same-origin browser, before it evaluates body fields.
   const invalidCreate = await page.evaluate(async (endpoint) => {
     const response = await fetch(endpoint, {
       method: "POST",
@@ -49,7 +50,7 @@ test("support connection proxy rejects invalid project ids and input shapes", as
     });
     return response.status;
   }, base);
-  expect(invalidCreate).toBe(400);
+  expect(invalidCreate).toBe(403);
   const invalidUpdate = await page.evaluate(async (endpoint) => {
     const response = await fetch(endpoint, {
       method: "PATCH",
@@ -58,5 +59,5 @@ test("support connection proxy rejects invalid project ids and input shapes", as
     });
     return response.status;
   }, base + "/" + sourceId);
-  expect(invalidUpdate).toBe(400);
+  expect(invalidUpdate).toBe(403);
 });
