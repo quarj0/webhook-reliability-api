@@ -25,13 +25,13 @@ ACTION_HELP = (
 CLI_HELP = (
     "Yes! Hookstride has a command-line interface. Install the published "
     "package with `uv tool install hookstride-cli` (Python 3.11+), then run "
-    "`hookstride --version`, `hookstride --help`, or `hookstride console`.\n\n"
+    "`hookstride --version`, `hookstride --help`, or `hookstride --env production console`.\n\n"
     "From the terminal you can inspect projects, destinations, events, "
     "delivery statistics, incoming connections and billing. Your installed "
     "version determines which create or update commands are available. "
-    "Use a **Control API token** from your dashboard for authentication; "
-    "never paste it into this chat. You can also run `hookstride projects list` "
-    "or `hookstride events list --status failed` to get started."
+    "For production, pass `--env production` on account commands and use a **Control API token** from that same environment; "
+    "never paste it into this chat. You can also run `hookstride --env production projects list` "
+    "or `hookstride --env production events list --status failed` to get started. Choose `--env dev` only for a development account."
 )
 
 
