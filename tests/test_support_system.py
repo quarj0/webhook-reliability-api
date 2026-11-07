@@ -9,7 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import AccountMembership, BillingRecord, ControlToken
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
@@ -721,6 +721,112 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(SupportTicket.objects.count(), 1)
         self.assertEqual(SupportEmailOutbox.objects.count(), 2)
+
+    @patch("apps.billing.views._paystack")
+    @patch("apps.support.api.enqueue_notifications")
+    def test_refund_ticket_requires_successful_project_payment_without_provider_calls(
+        self, enqueue, paystack,
+    ):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.OWNER
+        member.save(update_fields=["role"])
+        payment = BillingRecord.objects.create(
+            subscription=self.project.subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id="whr_refund_policy_test", plan_code="team",
+            amount_minor=9900, currency="GHS",
+            status=BillingRecord.Status.PENDING, occurred_at=timezone.now(),
+        )
+        body = {
+            "subject": "Refund my unused purchase",
+            "description": "I do not intend to use this prepaid purchase.",
+            "category": "refund", "project_id": str(self.project.pk),
+            "payment_reference": payment.external_id, "refund_reason": "unused_purchase",
+        }
+        url = "/control/v1/support/tickets/"
+        for state in (
+            BillingRecord.Status.PENDING, BillingRecord.Status.FAILED,
+            BillingRecord.Status.ABANDONED, BillingRecord.Status.REFUNDED,
+        ):
+            with self.subTest(status=state):
+                payment.status = state
+                payment.save(update_fields=["status"])
+                rejected = self.client.post(
+                    url, body, content_type="application/json", **self.auth(),
+                )
+                self.assertEqual(rejected.status_code, 400)
+                self.assertEqual(SupportTicket.objects.count(), 0)
+        payment.status = BillingRecord.Status.SUCCEEDED
+        payment.save(update_fields=["status"])
+        accepted = self.client.post(
+            url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.content)
+        self.assertEqual(SupportTicket.objects.count(), 1)
+        self.assertIn(payment.external_id, SupportTicket.objects.get().description)
+        paystack.assert_not_called()
+
+    @patch("apps.billing.views._paystack")
+    def test_refund_policy_blocks_unknown_cross_project_and_standard_used_payment(
+        self, paystack,
+    ):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.OWNER
+        member.save(update_fields=["role"])
+        record = BillingRecord.objects.create(
+            subscription=self.project.subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id="whr_old_unused_purchase", plan_code="team",
+            amount_minor=9900, currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED,
+            occurred_at=timezone.now() - timedelta(days=15),
+        )
+        body = {
+            "subject": "Request refund review",
+            "description": "Please review my earlier payment for this project.",
+            "category": "refund", "project_id": str(self.project.pk),
+            "payment_reference": record.external_id, "refund_reason": "unused_purchase",
+        }
+        url = "/control/v1/support/tickets/"
+        old = self.client.post(url, body, content_type="application/json", **self.auth())
+        self.assertEqual(old.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+        body["refund_reason"] = "service_incident"
+        exceptional = self.client.post(
+            url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(exceptional.status_code, 201, exceptional.content)
+        body["payment_reference"] = "whr_unrecognized_purchase"
+        invalid = self.client.post(url, body, content_type="application/json", **self.auth())
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 1)
+        paystack.assert_not_called()
+
+    @patch("apps.billing.views._paystack")
+    def test_refund_ticket_requires_owner_and_selected_project(self, paystack):
+        record = BillingRecord.objects.create(
+            subscription=self.project.subscription,
+            provider=BillingRecord.Provider.DIRECT,
+            external_id="whr_owned_purchase", plan_code="team",
+            amount_minor=9900, currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED, occurred_at=timezone.now(),
+        )
+        body = {
+            "subject": "Unused purchase refund",
+            "description": "This unused prepaid purchase should be reviewed.",
+            "category": "refund", "project_id": str(self.project.pk),
+            "payment_reference": record.external_id, "refund_reason": "unused_purchase",
+        }
+        url = "/control/v1/support/tickets/"
+        viewer = self.client.post(url, body, content_type="application/json", **self.auth())
+        self.assertEqual(viewer.status_code, 403)
+        anonymous = self.client.post(url, body, content_type="application/json")
+        self.assertEqual(anonymous.status_code, 400)
+        body.pop("project_id")
+        missing = self.client.post(url, body, content_type="application/json", **self.auth())
+        self.assertEqual(missing.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+        paystack.assert_not_called()
 
     @patch("apps.support.api.enqueue_notifications")
     def test_authenticated_ticket_accepts_blank_reply_email(self, enqueue):
