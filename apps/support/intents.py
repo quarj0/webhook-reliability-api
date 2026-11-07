@@ -37,6 +37,11 @@ def canned_answer(question):
     ) and re.search(r"\b(?:for me|on my behalf|in my account|can you)\b", text):
         return ACTION_HELP
     if re.search(
+        r"\\b(?:what|how)\\b.{0,25}\\b(?:can|could) you help(?: me)?(?: do)?\\b",
+        text,
+    ):
+        return INTRO
+    if re.search(
         r"\b(?:you (?:can'?t|cannot|don't) help|"
         r"can'?t you help|can you help (?:at all|with anything)|"
         r"so (?:you )?(?:cannot|can't) help|"
