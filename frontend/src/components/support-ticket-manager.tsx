@@ -112,6 +112,7 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || busy || !detail || selected !== detailFor) return;
+    const listVersionAtSave = listVersion.current;
     setBusy(true);
     try {
       const response = await fetch("/api/support/admin/tickets/" + selected, {
@@ -123,10 +124,14 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
       if (!response.ok) throw new Error(data.detail || "Could not save ticket.");
       toast.success("Ticket updated");
       setNote("");
-      await inspect(selected);
-      // The list is server-filtered and paginated. Refresh its active query
-      // so a resolved ticket leaves the Open view immediately.
-      await loadTickets(filter, 1, true);
+      // Do not overwrite a newer filter selection or another ticket with the
+      // older save response. The selected filter starts its own list request.
+      if (listVersionAtSave === listVersion.current) {
+        await inspect(selected);
+        if (listVersionAtSave === listVersion.current) {
+          await loadTickets(filter, 1, true);
+        }
+      }
       router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save ticket.");
