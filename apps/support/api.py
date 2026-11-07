@@ -22,7 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.controlplane.access import get_project_membership
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, BillingRecord
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
@@ -419,11 +419,6 @@ class SupportTicketView(APIView):
                 raise serializers.ValidationError({
                     "payment_reference": "Select a confirmed payment and refund reason."
                 })
-            check_refund_request(
-                project=project,
-                reference=data["payment_reference"],
-                reason=data["refund_reason"],
-            )
         elif data.get("payment_reference") or data.get("refund_reason"):
             raise serializers.ValidationError(
                 "Refund-specific fields are only accepted for refund requests."
@@ -442,6 +437,16 @@ class SupportTicketView(APIView):
         )
         with transaction.atomic():
             if data["category"] == SupportTicket.Category.REFUND:
+                # Serialize competing ticket submissions on the owned payment.
+                BillingRecord.objects.select_for_update().filter(
+                    subscription__project=project,
+                    provider=BillingRecord.Provider.DIRECT,
+                    external_id=data["payment_reference"],
+                ).first()
+                check_refund_request(
+                    project=project, reference=data["payment_reference"],
+                    reason=data["refund_reason"],
+                )
                 # Prevent repeated notifications for an existing open request.
                 marker = "Payment reference: " + data["payment_reference"] + "\n"
                 if SupportTicket.objects.filter(
