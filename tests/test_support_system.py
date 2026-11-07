@@ -23,7 +23,7 @@ from apps.support.models import (
     SupportTicket,
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
-from apps.support.tasks import prune_support_conversations
+from apps.support.tasks import deliver_support_outbox, prune_support_conversations
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
@@ -671,6 +671,58 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(SupportTicket.objects.count(), 1)
         self.assertEqual(SupportEmailOutbox.objects.count(), 2)
+
+    @patch("apps.support.api.enqueue_notifications")
+    def test_authenticated_ticket_accepts_blank_reply_email(self, enqueue):
+        response = self.client.post(
+            "/control/v1/support/tickets/",
+            {"subject": "Need help with my project",
+             "description": "Please look at the event I mentioned earlier.",
+             "category": "technical", "email": ""},
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(SupportTicket.objects.count(), 1)
+
+    @override_settings(
+        SUPPORT_EMAIL_FROM="Support <support@hookstride.com>",
+        RESEND_API_KEY="ci-only-email-token",
+    )
+    @patch("apps.support.tasks.send_support_mail")
+    def test_failed_outbox_recipient_does_not_block_new_email(self, send):
+        ticket = SupportTicket.objects.create(
+            subject="Assistance", category="technical",
+            description="An event failed delivery.", email="customer@example.com",
+        )
+        stuck = SupportEmailOutbox.objects.create(
+            ticket=ticket, kind="confirmation", recipient="bad@example.com",
+            subject="Bad address", body="A test notice.",
+        )
+        good = SupportEmailOutbox.objects.create(
+            ticket=ticket, kind="confirmation", recipient="good@example.com",
+            subject="Good address", body="A test notice.",
+        )
+        send.side_effect = [RuntimeError("provider rejected recipient"), None]
+        self.assertEqual(deliver_support_outbox(), 1)
+        stuck.refresh_from_db()
+        good.refresh_from_db()
+        self.assertEqual(stuck.attempt_count, 1)
+        self.assertGreater(stuck.next_attempt_at, timezone.now())
+        self.assertIsNone(stuck.sent_at)
+        self.assertIsNotNone(good.sent_at)
+        stuck.attempt_count = 7
+        stuck.next_attempt_at = timezone.now() - timedelta(seconds=1)
+        stuck.save(update_fields=["attempt_count", "next_attempt_at"])
+        send.reset_mock()
+        send.side_effect = RuntimeError("recipient permanently invalid")
+        self.assertEqual(deliver_support_outbox(), 0)
+        stuck.refresh_from_db()
+        self.assertEqual(stuck.attempt_count, 8)
+        self.assertIsNotNone(stuck.failed_at)
+        send.reset_mock()
+        self.assertEqual(deliver_support_outbox(), 0)
+        send.assert_not_called()
 
     def test_normal_workspace_member_cannot_manage_staff_tickets(self):
         response = self.client.get(
