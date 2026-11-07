@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev]
+    branches: ['**']
     paths:
       - 'apps/**'
       - 'config/**'
@@ -14,8 +14,6 @@ on:
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/backend-dev-ci.yml'
-  pull_request:
-    branches: [backend-dev]
   workflow_dispatch:
 
 permissions:
@@ -24,10 +22,12 @@ permissions:
 jobs:
   api:
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/backend-dev') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'quarj0') ||
+      (github.event_name == 'push' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+        (github.actor == 'quarj0' ||
+         github.ref == 'refs/heads/main' ||
+         github.ref == 'refs/heads/backend-dev' ||
+         github.ref == 'refs/heads/frontend-dev')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/backend-dev')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 30
