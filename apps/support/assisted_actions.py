@@ -70,7 +70,7 @@ def _check_expected_destination(endpoint, payload):
     supplied = DESTINATION_EXPECTED_FIELDS & set(payload)
     if not supplied:
         return
-    if not DESTINATION_EXPECTED_FIELDS <= set(payload) or (
+    if not set(payload) >= DESTINATION_EXPECTED_FIELDS or (
         endpoint.name != payload["expected_name"]
         or endpoint.url != payload["expected_url"]
         or endpoint.is_active != payload["expected_is_active"]
@@ -122,13 +122,13 @@ def _validated(project, action, payload):
             raise ValidationError("Invalid connection.") from None
         source = get_object_or_404(IncomingSource, pk=source_id, project=project)
         expected = {"expected_name", "expected_is_active", "expected_reference_path"}
-        if expected & set(payload):
-            if not expected <= set(payload) or (
-                source.name != payload["expected_name"]
-                or source.is_active != payload["expected_is_active"]
-                or source.reference_path != payload["expected_reference_path"]
-            ):
-                raise ValidationError("Connection details changed. Review them again.")
+        if expected & set(payload) and (
+            not set(payload) >= expected
+            or source.name != payload["expected_name"]
+            or source.is_active != payload["expected_is_active"]
+            or source.reference_path != payload["expected_reference_path"]
+        ):
+            raise ValidationError("Connection details changed. Review them again.")
         if not isinstance(payload["name"], str) or not 1 <= len(payload["name"]) <= 120:
             raise ValidationError("Invalid connection name.")
         if not isinstance(payload["is_active"], bool):
@@ -199,15 +199,15 @@ def _validated(project, action, payload):
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
         if route.source.routing != "rules":
             raise ValidationError("This connection does not use event routes.")
-        if expected & set(payload):
-            if not expected <= set(payload) or (
-                str(route.endpoint_id) != str(payload["expected_endpoint"])
-                or route.event_pattern != payload["expected_event_pattern"]
-                or route.is_active != payload["expected_is_active"]
-                or route.match_path != payload["expected_match_path"]
-                or route.match_value != payload["expected_match_value"]
-            ):
-                raise ValidationError("Route details changed. Review them again.")
+        if expected & set(payload) and (
+            not set(payload) >= expected
+            or str(route.endpoint_id) != str(payload["expected_endpoint"])
+            or route.event_pattern != payload["expected_event_pattern"]
+            or route.is_active != payload["expected_is_active"]
+            or route.match_path != payload["expected_match_path"]
+            or route.match_value != payload["expected_match_value"]
+        ):
+            raise ValidationError("Route details changed. Review them again.")
         ser = RouteInput(data={
             "source": str(route.source_id),
             "endpoint": payload["endpoint"],
