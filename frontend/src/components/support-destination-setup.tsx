@@ -3,7 +3,9 @@
 import { FormEvent, useState } from "react";
 import Link from "next/link";
 import toast from "react-hot-toast";
-import { Check, Copy } from "lucide-react";
+import { Check } from "lucide-react";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+
 
 type Created = { name: string; url: string; id: string };
 
@@ -79,7 +81,17 @@ export function SupportDestinationSetup({
   const managementUrl = "/dashboard/projects/" + projectId + "/destinations";
 
   return (
-    <div className="hs-support-destination" aria-label="Destination setup">
+    <>
+      {secret && (
+        <OneTimeSecretModal
+          secret={secret}
+          title="Save your signing secret"
+          description="This secret is shown only once. Store it securely; never paste it into support chat."
+          copyLabel="Copy secret"
+          onDone={() => setSecret("")}
+        />
+      )}
+      <div className="hs-support-destination" aria-label="Destination setup">
       <button type="button" className="hs-support-back" onClick={onBack}>
         ← Back to conversation
       </button>
@@ -88,25 +100,7 @@ export function SupportDestinationSetup({
           <Check size={22} aria-hidden="true" />
           <h3>Destination created</h3>
           <p><strong>{created.name}</strong> is ready in this project.</p>
-          {secret && (
-            <div className="hs-support-once-secret">
-              <p><strong>Save the signing secret now.</strong> It is displayed
-                only in this secure setup form, never sent to the AI or saved
-                in the chat. Closing this form will hide it.</p>
-              <code>{secret}</code>
-              <button type="button" onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(secret);
-                  toast.success("Secret copied.");
-                } catch {
-                  toast.error("Could not copy the secret.");
-                }
-              }}>
-                <Copy size={14} aria-hidden="true" /> Copy secret
-              </button>
-            </div>
-          )}
-          <Link href={managementUrl}>Open Destinations →</Link>
+                    <Link href={managementUrl}>Open Destinations →</Link>
         </div>
       ) : reviewing ? (
         <div className="hs-support-destination-review">
@@ -143,6 +137,7 @@ export function SupportDestinationSetup({
           <button type="submit" className="hs-support-primary">Review destination</button>
         </form>
       )}
-    </div>
+      </div>
+    </>
   );
 }
