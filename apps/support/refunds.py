@@ -4,8 +4,6 @@ This module never calls the payment provider, changes billing or issues refunds.
 The billing team retains responsibility for the policy exceptions and final review.
 """
 
-from datetime import timedelta
-
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
