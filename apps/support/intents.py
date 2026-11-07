@@ -5,9 +5,9 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 
 INTRO = (
-    "Hi! I'm **Hookstride Support**. I can walk you through setting up "
-    "destinations, incoming connections and routing, sending events, reading "
-    "delivery logs, using the CLI, and understanding your dashboard.\n\n"
+    "Hi! I'm **Hookstride Support**. I can help you configure destinations, "
+    "set up incoming connections and routing, send events, read delivery logs, "
+    "use the CLI, and understand your dashboard.\n\n"
     "I also know how to use API keys, Control API tokens, MFA and recovery "
     "codes, team permissions, subscriptions, payments, usage allowances, "
     "and refund policies. I can explain those secure self-service steps "
