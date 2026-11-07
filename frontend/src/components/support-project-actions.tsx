@@ -13,7 +13,7 @@ type Route = {
 type Destination = { id: string; name: string; is_active: boolean };
 type EventSummary = {
   id: string; status: string; attempts: number;
-  http_status: number | null; duration_ms: number | null;
+  http_status: number | null; duration_ms: number | null; hint?: string;
 };
 type Snapshot = {
   sources: Source[]; routes: Route[]; destinations: Destination[];
@@ -189,6 +189,7 @@ export function SupportProjectActions({ projectId, onBack }: {
                 <span>HTTP {event.http_status ?? "—"}</span>
                 <span>{event.attempts} attempts</span>
                 <small>{event.id.slice(0, 8)}…</small>
+                {event.hint && <p className="hs-support-diagnostic-hint">{event.hint}</p>}
               </li>
             ))}
           </ul>
