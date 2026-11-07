@@ -24,15 +24,9 @@ concurrency:
 
 jobs:
   public-domain-check:
-    if: >-
-      (github.event_name == 'push' &&
-      github.repository == 'quarj0/webhook-reliability-api' &&
-        (github.actor == 'quarj0' ||
-         github.ref == 'refs/heads/main' ||
-         github.ref == 'refs/heads/backend-dev' ||
-         github.ref == 'refs/heads/frontend-dev')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # Run checks on the separate CI-only account for every repository push.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
