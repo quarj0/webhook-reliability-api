@@ -27,13 +27,13 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
+from .conversation_assistance import is_summary_request, project_context, verified_reply
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
     classify_delivery_attempt,
     diagnostic_summary,
     is_diagnostics_question,
 )
-from .conversation_assistance import is_summary_request, project_context, verified_reply
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
@@ -251,10 +251,16 @@ class SupportChatView(APIView):
         ))
         project_status = (
             status_for_project(project, data.get("event_id"))
-            if project and not summary_mode and (diagnostics or safe_diagnostics or data.get("event_id"))
+            if (
+                project and not summary_mode
+                and (diagnostics or safe_diagnostics or data.get("event_id"))
+            )
             else None
         )
-        previous = list(conv.messages.order_by("-created_at").values("role", "content")[:24 if summary_mode else 8])
+        previous = list(
+            conv.messages.order_by("-created_at")
+            .values("role", "content")[:24 if summary_mode else 8]
+        )
         previous.reverse()
         # Discard unsafe historical AI outputs and previous probing questions
         # instead of feeding them back into the model as apparent evidence.
