@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
+from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
@@ -53,17 +54,20 @@ def throttle(key, *, seconds):
     return cache.add(key, "1", timeout=seconds)
 
 
-def _mail(to, subject, body):
-    """Never send codes to a missing provider; never log code or response body."""
+def _mail(to, subject, body, *, html=None):
+    """Send HTML alongside a plain-text fallback; never log code or response body."""
     key = getattr(settings, "RESEND_API_KEY", "")
     sender = getattr(settings, "AUTH_EMAIL_FROM", "")
     if not key or not sender:
         raise ImproperlyConfigured("RESEND_API_KEY and AUTH_EMAIL_FROM are required.")
+    payload = {"from": sender, "to": [to], "subject": subject, "text": body}
+    if html is not None:
+        payload["html"] = html
     try:
         response = httpx.post(
             "https://api.resend.com/emails",
             headers={"Authorization": f"Bearer {key}"},
-            json={"from": sender, "to": [to], "subject": subject, "text": body},
+            json=payload,
             timeout=10.0,
         )
         response.raise_for_status()
@@ -155,6 +159,7 @@ def issue_code(*, email, workspace_name="", request=None):
             "Your Hookstride verification code",
             f"Your one-time sign-in code is {code}. It expires in 10 minutes. "
             "If you did not request this code, ignore this email.",
+            html=render_to_string("emails/verification.html", {"code": code}),
         )
     except Exception:
         challenge.delete()
@@ -294,13 +299,18 @@ def send_invitation(*, account, email, role, invited_by, base_url):
         invited_by=invited_by,
         expires_at=timezone.now() + INVITE_DURATION,
     )
+    invitation_url = f"{base_url.rstrip('/')}/app/invitations/accept/?token={token}"
     try:
         _mail(
             address,
             f"Invitation to {account.name} on Hookstride",
             f"You've been invited as {role}. Visit "
-            f"{base_url.rstrip('/')}/app/invitations/accept/?token={token} "
+            f"{invitation_url} "
             "within 7 days. Sign in with this email address to accept.",
+            html=render_to_string(
+                "emails/invitation.html",
+                {"workspace_name": account.name, "role": role, "invitation_url": invitation_url},
+            ),
         )
     except Exception:
         invitation.delete()
