@@ -149,6 +149,23 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_check_destination_delivery_remains_diagnostic_not_a_create_request(
+        self, model,
+    ):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you check my destination delivery?",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        output = b"".join(response.streaming_content).decode()
+        self.assertIn("No matching delivery event", output)
+        self.assertNotIn('"kind": "destination"', output)
+        self.assertEqual(Endpoint.objects.count(), 0)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_summary_uses_only_current_conversation_not_document_retrieval(self, model):
         first = self.client.post(
             "/control/v1/support/ai/",
