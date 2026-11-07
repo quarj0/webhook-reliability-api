@@ -35,6 +35,9 @@ export function DestinationManager({
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [editingUrl, setEditingUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
   const base = "/api/projects/" + projectId + "/destinations";
@@ -60,6 +63,61 @@ export function DestinationManager({
       setSecret(data.signing_secret ?? "");
       setName("");
       setUrl("");
+    } catch {
+      toast.error("Could not connect to the destination service.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function beginEdit(item: Destination) {
+    setEditingId(item.id);
+    setEditingName(item.name);
+    setEditingUrl(item.url);
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editingId || busy) return;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/" + editingId, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editingName.trim(), url: editingUrl.trim() }),
+      });
+      const data = (await response.json()) as Destination & Feedback;
+      if (!response.ok || !data.id) {
+        toast.error(errorMessage(data, "Could not update destination."));
+        return;
+      }
+      setItems((previous) =>
+        previous.map((current) => (current.id === editingId ? data : current)),
+      );
+      setEditingId(null);
+      toast.success("Destination updated.");
+    } catch {
+      toast.error("Could not connect to the destination service.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(item: Destination) {
+    if (busy || !window.confirm(
+      'Delete "' + item.name + '"? This cannot be undone. Destinations with delivery history or routing references cannot be deleted; pause those instead.',
+    )) return;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/" + item.id, { method: "DELETE" });
+      if (response.status !== 204) {
+        const data = (await response.json()) as Feedback;
+        toast.error(errorMessage(data, "Could not delete destination."));
+        return;
+      }
+      setItems((previous) => previous.filter((current) => current.id !== item.id));
+      if (editingId === item.id) setEditingId(null);
+      toast.success("Destination deleted.");
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -210,6 +268,54 @@ export function DestinationManager({
           </div>
           <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
         </div>
+        {canManage && editingId && (
+          <form
+            className="destination-edit-form"
+            onSubmit={(event) => void saveEdit(event)}
+            aria-label="Edit destination"
+          >
+            <h3>Edit destination</h3>
+            <div className="workspace-form-grid">
+              <label className="workspace-field">
+                <span>Destination name</span>
+                <input
+                  autoFocus
+                  required
+                  maxLength={120}
+                  value={editingName}
+                  onChange={(event) => setEditingName(event.target.value)}
+                />
+              </label>
+              <label className="workspace-field">
+                <span>HTTPS webhook URL</span>
+                <input
+                  type="url"
+                  required
+                  maxLength={500}
+                  pattern="https://.*"
+                  value={editingUrl}
+                  onChange={(event) => setEditingUrl(event.target.value)}
+                />
+              </label>
+            </div>
+            <p className="workspace-muted">
+              The signing secret stays unchanged. New deliveries will use the updated URL.
+            </p>
+            <div className="workspace-actions">
+              <button className="workspace-button" type="submit" disabled={busy}>
+                {busy ? "Saving…" : "Save changes"}
+              </button>
+              <button
+                className="workspace-button workspace-button-alt"
+                type="button"
+                disabled={busy}
+                onClick={() => setEditingId(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
         {items.length ? (
           <div className="workspace-scroll destination-list-scroll">
             <table className="workspace-table destination-table">
@@ -255,6 +361,14 @@ export function DestinationManager({
                               type="button"
                               className="destination-action"
                               disabled={busy}
+                              onClick={() => beginEdit(item)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="destination-action"
+                              disabled={busy}
                               onClick={() => void toggle(item)}
                             >
                               {item.is_active ? "Pause" : "Resume"}
@@ -266,6 +380,14 @@ export function DestinationManager({
                               onClick={() => void rotate(item)}
                             >
                               Rotate secret
+                            </button>
+                            <button
+                              type="button"
+                              className="destination-action destination-action-danger"
+                              disabled={busy}
+                              onClick={() => void remove(item)}
+                            >
+                              Delete
                             </button>
                           </>
                         )}
