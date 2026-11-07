@@ -12,7 +12,6 @@ from apps.webhooks.models import Event
 
 from .models import SupportTicket
 
-
 REFUND_REASONS = (
     ("unused_purchase", "Unused prepaid purchase"),
     ("duplicate_charge", "Duplicate charge"),
