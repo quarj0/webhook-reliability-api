@@ -39,8 +39,12 @@ def deliver_support_outbox():
         return 0
     sent = 0
     pending = list(
-        SupportEmailOutbox.objects.filter(sent_at__isnull=True)
-        .order_by("created_at")
+        SupportEmailOutbox.objects.filter(
+            sent_at__isnull=True,
+            failed_at__isnull=True,
+            next_attempt_at__lte=timezone.now(),
+        )
+        .order_by("next_attempt_at", "created_at")
         .values_list("pk", flat=True)[:25]
     )
     for notice_id in pending:
@@ -48,7 +52,7 @@ def deliver_support_outbox():
             # Prevent overlapping Beat/workers from sending duplicate notices.
             notice = (
                 SupportEmailOutbox.objects.select_for_update(skip_locked=True)
-                .filter(pk=notice_id, sent_at__isnull=True)
+                .filter(pk=notice_id, sent_at__isnull=True, failed_at__isnull=True)
                 .first()
             )
             if notice is None:
@@ -56,7 +60,19 @@ def deliver_support_outbox():
             try:
                 send_support_mail(notice)
             except Exception:
-                logger.warning("Support email sending failed; queued for retry")
+                notice.attempt_count += 1
+                now = timezone.now()
+                if notice.attempt_count >= 8:
+                    # Keep the record for staff inspection, but stop retrying
+                    # an invalid recipient indefinitely.
+                    notice.failed_at = now
+                    notice.save(update_fields=["attempt_count", "failed_at"])
+                    logger.warning("Support email exhausted retry attempts")
+                else:
+                    retry_minutes = min(2 ** notice.attempt_count, 360)
+                    notice.next_attempt_at = now + timedelta(minutes=retry_minutes)
+                    notice.save(update_fields=["attempt_count", "next_attempt_at"])
+                    logger.warning("Support email deferred for retry")
                 continue
             notice.sent_at = timezone.now()
             notice.save(update_fields=["sent_at"])
