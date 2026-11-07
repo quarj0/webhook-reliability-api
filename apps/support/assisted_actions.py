@@ -142,7 +142,7 @@ def _validated(project, action, payload):
         try:
             route_id = uuid.UUID(str(payload["route_id"]))
         except (ValueError, TypeError, AttributeError):
-            raise ValidationError("Invalid route.")
+            raise ValidationError("Invalid route.") from None
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
         if route.source.routing != "rules":
             raise ValidationError("This connection does not use event routes.")
@@ -190,7 +190,7 @@ def _validated(project, action, payload):
         try:
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
-            raise ValidationError("Invalid destination.")
+            raise ValidationError("Invalid destination.") from None
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         serializer = EndpointSerializer(
             endpoint, data={
@@ -211,7 +211,7 @@ def _validated(project, action, payload):
         try:
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
-            raise ValidationError("Invalid destination.")
+            raise ValidationError("Invalid destination.") from None
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
                 or endpoint.reference_bindings.exists()):
