@@ -7,7 +7,7 @@ import re
 INTRO = (
     "Hi! I'm **Hookstride Support**. I can help you configure destinations "
     "and incoming connections, understand delivery failures and retries, "
-    "and navigate workspaces, authentication, and billing.\n\n"
+    "and navigate workspaces, authentication, billing and the CLI.\n\n"
     "In a selected project, I can also check destination and connection counts, "
     "review safe delivery diagnostics, and prepare configuration changes for "
     "your confirmation. I can't read signing secrets or change account settings "
