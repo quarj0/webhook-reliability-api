@@ -324,3 +324,22 @@ test("support previews and confirms an incoming connection without putting secre
   expect(confirmCalls).toBe(1);
   await expect(page.locator(".hs-support-messages")).toHaveCount(0);
 });
+
+
+test("support does not expose account controls before backend actions are deployed", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000001";
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 404, contentType: "application/json",
+      body: JSON.stringify({ detail: "Not found." }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", {
+    name: "Manage connections and diagnose deliveries",
+  }).click();
+  await expect(page.getByText("Project assistance isn't available on this environment yet."))
+    .toBeVisible();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+});
