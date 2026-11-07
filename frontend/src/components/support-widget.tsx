@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import Link from "next/link";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
@@ -10,11 +11,12 @@ import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 
 type Reference = { title: string; url: string };
-type SupportAction = "destination" | "project_actions" | "ticket" | "select_project";
+type SupportAction = "destination" | "project_actions" | "ticket" |
+  "refund_ticket" | "select_project";
 
 function isSupportAction(value: unknown): value is SupportAction {
   return value === "destination" || value === "project_actions" ||
-    value === "ticket" || value === "select_project";
+    value === "ticket" || value === "refund_ticket" || value === "select_project";
 }
 type Message = {
   id: string;
@@ -82,6 +84,57 @@ export function SupportWidget() {
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
+  const [refundRecords, setRefundRecords] = useState<Array<{
+    reference: string; status: string; amount_minor: number; currency: string;
+  }>>([]);
+  const [refundLoading, setRefundLoading] = useState(false);
+  const [refundError, setRefundError] = useState("");
+  useEffect(() => {
+    // A single, project-scoped billing history read only when a refund form
+    // is opened. The backend uses saved billing records, not Paystack polling.
+    if (!showTicket || category !== "refund" || !projectId) {
+      setRefundRecords([]);
+      setRefundError("");
+      setRefundLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setRefundLoading(true);
+    setRefundRecords([]);
+    setRefundError("");
+    fetch("/api/control/projects/" + encodeURIComponent(projectId) + "/billing", {
+      cache: "no-store", signal: controller.signal,
+    }).then(async response => {
+      if (!response.ok) throw new Error(
+        response.status === 403 || response.status === 404
+          ? "Only the workspace owner can review refund payments."
+          : "Could not load the project's payment history.",
+      );
+      return response.json() as Promise<{
+        records?: Array<{ reference: string; status: string;
+          amount_minor: number; currency: string }>;
+        refunds?: Array<{ payment_reference: string; status: string }>;
+      }>;
+    }).then(result => {
+      const inRefund = new Set(
+        (result.refunds ?? [])
+          .filter(item => ["pending", "processing", "needs-attention", "processed"]
+            .includes(item.status))
+          .map(item => item.payment_reference),
+      );
+      setRefundRecords((result.records ?? []).filter(
+        item => item.status === "succeeded" && !inRefund.has(item.reference),
+      ));
+    }).catch(error => {
+      if (!controller.signal.aborted) setRefundError(
+        error instanceof Error ? error.message : "Could not load payments.",
+      );
+    }).finally(() => {
+      if (!controller.signal.aborted) setRefundLoading(false);
+    });
+    return () => controller.abort();
+  }, [showTicket, category, projectId]);
+
   const bottom = useRef<HTMLDivElement | null>(null);
   const historyRequestVersion = useRef(0);
 
@@ -163,7 +216,8 @@ export function SupportWidget() {
     setOpen(true);
   }
 
-  function openHumanTicket() {
+  function openHumanTicket(requestCategory?: "refund") {
+    if (requestCategory) setCategory(requestCategory);
     setTicketReference("");
     setShowProjectPicker(false);
     setShowActions(false);
@@ -182,6 +236,7 @@ export function SupportWidget() {
   function openSuggestedAction(action: SupportAction) {
     if (action === "select_project") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
+    if (action === "refund_ticket") openHumanTicket("refund");
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
   }
@@ -321,6 +376,11 @@ export function SupportWidget() {
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (ticketBusy) return;
+    if (category === "refund" && (!projectId || refundLoading || refundError
+      || refundRecords.length === 0)) {
+      toast.error("Select a project and confirmed successful payment first.");
+      return;
+    }
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
@@ -427,6 +487,63 @@ export function SupportWidget() {
                         <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {category === "refund" && (
+                    <div className="hs-support-refund-intake">
+                      <p>
+                        Refund requests follow the{" "}
+                        <Link href="/billing-policy" target="_blank" rel="noopener noreferrer">
+                          Billing and Refund Policy
+                        </Link>. Unused purchases are normally reviewed within
+                        14 calendar days of confirmed payment. Partial use,
+                        older purchases, disputed charges and legal rights
+                        require individual review; submitting does not issue a refund.
+                      </p>
+                      {!projectId ? (
+                        <p>Open the project that made the payment in your
+                          dashboard before requesting a refund.</p>
+                      ) : (
+                        <>
+                          <p>Payment history is checked in this project only.
+                            Failed, abandoned, and pending payments are not
+                            eligible refund payments. If money was debited,
+                            choose Billing discrepancy instead.</p>
+                          {refundError && <p role="alert">{refundError}</p>}
+                          {refundLoading ? <p>Checking recorded payments…</p> :
+                            !refundError && !refundRecords.length
+                              ? <p>No confirmed successful payments are available
+                                for a new refund request in this project.</p> : null}
+                          <label>Confirmed payment
+                            <select name="payment_reference" required
+                              disabled={refundLoading || !!refundError || !refundRecords.length}
+                              defaultValue="">
+                              <option value="">Choose successful payment</option>
+                              {refundRecords.map(record => (
+                                <option key={record.reference} value={record.reference}>
+                                  {record.reference} — {record.currency}{" "}
+                                  {(record.amount_minor / 100).toFixed(2)}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label>Refund reason
+                            <select name="refund_reason" required defaultValue="unused">
+                              <option value="unused">Unused prepaid purchase</option>
+                              <option value="duplicate">Duplicate charge</option>
+                              <option value="incorrect">Incorrect charge</option>
+                              <option value="service">Service-related issue</option>
+                              <option value="legal">Legal entitlement</option>
+                              <option value="other">Other reason</option>
+                            </select>
+                          </label>
+                          <p>
+                            <Link href={`/dashboard/projects/${projectId}/billing`}>
+                              View project payment history
+                            </Link>
+                          </p>
+                        </>
+                      )}
+                    </div>
+                  )}
                   <label>Subject
                     <input name="subject" minLength={5} maxLength={160} required
                       defaultValue="Follow-up to my support conversation"
@@ -440,7 +557,9 @@ export function SupportWidget() {
                       required defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
                       placeholder="Tell us what happened." />
                   </label>
-                  <button type="submit" className="hs-support-primary" disabled={ticketBusy}>
+                  <button type="submit" className="hs-support-primary" disabled={ticketBusy || (category === "refund" && (
+                      !projectId || refundLoading || !!refundError || !refundRecords.length
+                    ))}>
                     {ticketBusy ? "Submitting…" : "Create ticket"}
                   </button>
                 </form>
@@ -475,6 +594,7 @@ export function SupportWidget() {
                           {message.action === "destination" ? "Review destination setup →"
                             : message.action === "project_actions" ? "Open project assistance →"
                             : message.action === "select_project" ? "Choose a project →"
+                            : message.action === "refund_ticket" ? "Review refund request →"
                             : "Contact a person →"}
                         </button>
                       </div>
