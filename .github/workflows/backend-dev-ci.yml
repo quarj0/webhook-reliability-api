@@ -56,7 +56,7 @@ jobs:
         run: |
           docker compose -f docker-compose.api-dev.yml config --quiet
           # Coolify must not require a host bind mount for squid.conf.
-          docker compose -f docker-compose.api-dev.yml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
+          docker compose -f docker-compose.api-dev.yml config --format json | uv run python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
           docker compose -f docker-compose.api-dev.yml config --services | sort > /tmp/services.txt
           printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
           diff -u /tmp/expected.txt /tmp/services.txt
