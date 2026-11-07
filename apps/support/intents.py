@@ -5,15 +5,17 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 
 INTRO = (
-    "Hi! I'm **Hookstride Support**. I can help you configure destinations "
-    "and incoming connections, understand delivery failures and retries, "
-    "and navigate workspaces, authentication, billing, and the CLI.\n\n"
-    "In a selected project, I can also check destination and connection counts, "
-    "review safe delivery diagnostics, and prepare configuration changes for "
-    "your confirmation. I can't read signing secrets or change account settings "
-    "just because someone asks in chat.\n\n"
-    "If you'd rather speak to a person, I can open a support ticket and link "
-    "this conversation. What would you like to do?"
+    "Hi! I'm **Hookstride Support**. I can walk you through setting up "
+    "destinations, incoming connections and routing, sending events, reading "
+    "delivery logs, using the CLI, and understanding your dashboard.\n\n"
+    "I also know how to use API keys, Control API tokens, MFA and recovery "
+    "codes, team permissions, subscriptions, payments, usage allowances, "
+    "and refund policies. I can explain those secure self-service steps "
+    "but cannot perform sensitive changes or ask for your credentials.\n\n"
+    "For destinations and connections, I can inspect permitted project "
+    "details and prepare reviewed changes for your confirmation. "
+    "I can also help you create a support ticket for a human review. "
+    "What would you like help with?"
 )
 CLI_HELP = (
     "Yes! Hookstride has an official command-line interface. Install it with "
