@@ -29,12 +29,12 @@ from apps.webhooks.models import DeliveryAttempt, Event
 from .ai import stream_answer
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
-    connection_summary,
-    is_connection_diagnostics_question,
-    summarize_project,
     classify_delivery_attempt,
+    connection_summary,
     diagnostic_summary,
+    is_connection_diagnostics_question,
     is_diagnostics_question,
+    summarize_project,
 )
 from .intents import canned_answer
 from .knowledge import retrieve
