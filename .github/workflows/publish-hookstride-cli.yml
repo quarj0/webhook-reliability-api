@@ -6,6 +6,11 @@ on:
       - "cli/**"
       - ".github/workflows/publish-hookstride-cli.yml"
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Retry publishing an existing, verified stable CLI release (e.g. cli-v0.3.1); leave empty to validate only"
+        required: false
+        type: string
   release:
     types: [published]
 
@@ -16,8 +21,11 @@ jobs:
   build:
     name: Validate and package CLI
     if: >-
-      github.event_name != 'release' ||
-      (!github.event.release.prerelease &&
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' &&
+      (inputs.release_tag == '' || github.actor == 'quarj0')) ||
+      (github.event_name == 'release' &&
+      !github.event.release.prerelease &&
       startsWith(github.event.release.tag_name, 'cli-v') &&
       github.actor == 'quarj0')
     # Owner-initiated releases and manual validation use Contabo; PRs stay hosted.
@@ -26,30 +34,60 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag != '' && inputs.release_tag || github.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Require release commit on main
-        if: github.event_name == 'release'
+      - name: Require published, stable release tag on main
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.event.release.tag_name }}
         run: |
+          set -euo pipefail
           git show-ref --verify --quiet refs/remotes/origin/main || {
             echo "::error::Main branch ref is unavailable in checkout."
             exit 1
           }
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+          git merge-base --is-ancestor HEAD origin/main || {
             echo "::error::Release tag must point to a commit on main."
             exit 1
           }
-          python - <<'PY'
+          # Host Python 3 is available before actions/setup-python runs.
+          python3 - <<'PY'
+          import json
           import os
+          import re
+          import subprocess
           import tomllib
           from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
 
           project = tomllib.loads(Path("cli/pyproject.toml").read_text())["project"]
           expected = f"cli-v{project['version']}"
-          actual = os.environ["GITHUB_REF_NAME"]
-          if actual != expected or project["name"] != "hookstride-cli":
-              raise SystemExit(f"Release tag must match package name/version: {expected}")
+          tag = os.environ["RELEASE_TAG"]
+          if (tag != expected or project["name"] != "hookstride-cli"
+                  or not re.fullmatch(r"cli-v[0-9]+(?:\.[0-9]+){2,}", tag)):
+              raise SystemExit(f"Expected a stable CLI release tag matching package version: {expected}")
+          tag_commit = subprocess.check_output(
+              ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], text=True
+          ).strip()
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          if tag_commit != head:
+              raise SystemExit("Checkout must match the exact published release tag commit.")
+          url = (f"{os.environ['GITHUB_API_URL']}/repos/"
+                 f"{os.environ['GITHUB_REPOSITORY']}/releases/tags/{quote(tag)}")
+          request = Request(url, headers={
+              "Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+              "Accept": "application/vnd.github+json",
+          })
+          with urlopen(request, timeout=20) as response:
+              release = json.load(response)
+          if (release["tag_name"] != tag or release["draft"]
+                  or release["prerelease"] or not release["published_at"]):
+              raise SystemExit("Tag must reference an existing published stable GitHub release.")
+          print("Verified stable release", tag, "at", head)
           PY
       - uses: actions/setup-python@v6
         with:
@@ -100,9 +138,10 @@ jobs:
   publish:
     name: Publish to PyPI
     if: >-
-      github.event_name == 'release' &&
+      ((github.event_name == 'release' &&
       !github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v') &&
+      startsWith(github.event.release.tag_name, 'cli-v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) &&
       github.actor == 'quarj0'
     needs: build
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
