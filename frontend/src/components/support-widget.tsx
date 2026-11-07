@@ -358,9 +358,12 @@ export function SupportWidget() {
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
-      const data = await response.json() as { detail?: string; reference?: string };
-      if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not create the ticket.");
+      const data = await response.json() as Record<string, unknown>;
+      if (!response.ok || typeof data.reference !== "string") {
+        const problem = typeof data.detail === "string"
+          ? data.detail
+          : Object.values(data).flat().find(value => typeof value === "string");
+        throw new Error(typeof problem === "string" ? problem : "Could not create the ticket.");
       }
       setTicketReference(data.reference);
       toast.success("Support ticket created");
