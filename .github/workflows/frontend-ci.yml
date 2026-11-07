@@ -1,11 +1,7 @@
 name: Next.js frontend CI
 on:
   push:
-    branches: [frontend-dev]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-ci.yml'
-  pull_request:
+    branches: ['**']
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
@@ -15,13 +11,16 @@ permissions:
 
 jobs:
   frontend:
-    # External PRs are excluded from the persistent self-hosted runner.
+    # Owner pushes and manual runs on trusted environment branches only.
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/frontend-dev') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'quarj0') ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      (github.event_name == 'push' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+        (github.actor == 'quarj0' ||
+         github.ref == 'refs/heads/main' ||
+         github.ref == 'refs/heads/backend-dev' ||
+         github.ref == 'refs/heads/frontend-dev')) ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev'))
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     defaults:
       run:
