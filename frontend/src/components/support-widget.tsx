@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
+import Link from "next/link";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
@@ -10,11 +11,11 @@ import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 
 type Reference = { title: string; url: string };
-type SupportAction = "destination" | "project_actions" | "ticket" | "select_project";
+type SupportAction = "destination" | "project_actions" | "ticket" | "refund_ticket" | "select_project";
 
 function isSupportAction(value: unknown): value is SupportAction {
   return value === "destination" || value === "project_actions" ||
-    value === "ticket" || value === "select_project";
+    value === "ticket" || value === "refund_ticket" || value === "select_project";
 }
 type Message = {
   id: string;
@@ -81,6 +82,7 @@ export function SupportWidget() {
   const [busy, setBusy] = useState(false);
   const [ticketBusy, setTicketBusy] = useState(false);
   const [ticketReference, setTicketReference] = useState("");
+  const [refundNeedsReview, setRefundNeedsReview] = useState(false);
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const historyRequestVersion = useRef(0);
@@ -165,6 +167,7 @@ export function SupportWidget() {
 
   function openHumanTicket() {
     setTicketReference("");
+    setRefundNeedsReview(false);
     setShowProjectPicker(false);
     setShowActions(false);
     setShowDestination(false);
@@ -182,6 +185,10 @@ export function SupportWidget() {
   function openSuggestedAction(action: SupportAction) {
     if (action === "select_project") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
+    if (action === "refund_ticket") {
+      setCategory("refund");
+      openHumanTicket();
+    }
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
   }
@@ -321,6 +328,10 @@ export function SupportWidget() {
   async function createTicket(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (ticketBusy) return;
+    if (category === "refund" && !projectId) {
+      toast.error("Select the project that was billed before requesting a refund.");
+      return;
+    }
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
@@ -339,12 +350,22 @@ export function SupportWidget() {
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
-      const data = await response.json() as { detail?: string; reference?: string };
+      const data = await response.json() as {
+        detail?: string; reference?: string; requires_review?: boolean;
+        payment_reference?: string[] | string;
+        refund_reason?: string[] | string;
+        project_id?: string[] | string;
+        non_field_errors?: string[] | string;
+      };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not create the ticket.");
+        const firstIssue = data.payment_reference || data.refund_reason ||
+          data.project_id || data.non_field_errors;
+        const issue = Array.isArray(firstIssue) ? firstIssue[0] : firstIssue;
+        throw new Error(issue || data.detail || "Could not create the ticket.");
       }
       setTicketReference(data.reference);
-      toast.success("Support ticket created");
+      setRefundNeedsReview(Boolean(data.requires_review));
+      toast.success(category === "refund" ? "Refund request submitted" : "Support ticket created");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not create the ticket.");
     } finally {
@@ -415,6 +436,11 @@ export function SupportWidget() {
                   <h3>Request received</h3>
                   <p>Reference: <strong>{ticketReference}</strong></p>
                   <p>We&apos;ll review it and respond by email.</p>
+                  {category === "refund" && (
+                    <p>{refundNeedsReview
+                      ? "Your request needs an individual policy review. A refund is not guaranteed."
+                      : "The verified payment will be reviewed under our refund policy."}</p>
+                  )}
                 </div>
               ) : (
                 <form className="hs-support-ticket-form" onSubmit={createTicket}>
@@ -427,17 +453,59 @@ export function SupportWidget() {
                         <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {category === "refund" && (
+                    <div className="hs-support-refund-guidance">
+                      <p>Refund tickets require a confirmed successful payment in your
+                        own project. Unused prepaid purchases can be requested within
+                        14 calendar days; other circumstances receive individual review.</p>
+                      <p><Link href="/billing-policy" target="_blank" rel="noopener noreferrer">
+                        Read the Billing and Refund Policy ↗
+                      </Link></p>
+                      {!projectId && (
+                        <button type="button" className="hs-support-back"
+                          onClick={() => setShowProjectPicker(true)}>
+                          Select billed project
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <label>Subject
                     <input name="subject" minLength={5} maxLength={160} required
-                      defaultValue="Follow-up to my support conversation"
+                      key={category}
+                      defaultValue={category === "refund"
+                        ? "Refund request for confirmed payment"
+                        : "Follow-up to my support conversation"}
                       placeholder="What can we help with?" />
                   </label>
+                  {category === "refund" && (
+                    <>
+                      <label>Payment reference from billing history
+                        <input name="payment_reference" minLength={5} maxLength={255}
+                          autoComplete="off" required
+                          placeholder="Payment reference" />
+                      </label>
+                      <label>Refund reason
+                        <select name="refund_reason" required defaultValue="">
+                          <option value="" disabled>Select a reason</option>
+                          <option value="unused_purchase">Unused prepaid purchase</option>
+                          <option value="duplicate_charge">Duplicate charge</option>
+                          <option value="incorrect_charge">Incorrect charge</option>
+                          <option value="service_incident">Technical service incident</option>
+                          <option value="legal_rights">Legal refund rights</option>
+                          <option value="other">Other circumstances for review</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                   <label>Reply email (required for visitors)
                     <input name="email" type="email" maxLength={254} placeholder="you@example.com" />
                   </label>
                   <label>Details
                     <textarea name="description" minLength={15} maxLength={4000} rows={5}
-                      required defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
+                      required key={category}
+                      defaultValue={category === "refund"
+                        ? "Please review this confirmed payment under Hookstride's refund policy."
+                        : "Please review the linked support conversation. I would like help resolving the issue discussed there."}
                       placeholder="Tell us what happened." />
                   </label>
                   <button type="submit" className="hs-support-primary" disabled={ticketBusy}>
