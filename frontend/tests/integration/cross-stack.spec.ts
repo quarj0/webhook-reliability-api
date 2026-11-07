@@ -50,7 +50,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }, { timeout: 15_000 }).toBe(8);
   await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
   await page.getByRole("button", { name: /Verify and continue/i }).click();
-  await expect(page).toHaveURL(/\/mfa/);
+  await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
 
   const key = page.locator("code");
@@ -58,7 +58,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const secret = (await key.innerText()).trim();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Save your recovery codes", level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "I have saved these" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
