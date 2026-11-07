@@ -25,13 +25,13 @@ from apps.controlplane.models import AccountMembership
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
 from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event
-from apps.webhooks.serializers import EndpointCreateSerializer
+from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
 from .models import SupportActionApproval
 
 ACTIONS = frozenset({
     "source.create", "source.update", "source.delete",
-    "route.create", "route.delete", "destination.create",
+    "route.create", "route.delete", "destination.create", "destination.update",
 })
 
 
@@ -144,6 +144,30 @@ def _validated(project, action, payload):
             raise ValidationError("Invalid route.") from None
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
         return {"route_id": str(route.pk)}
+    if action == "destination.update":
+        if set(payload) != {"destination_id", "url", "expected_url"}:
+            raise ValidationError("Only the receiving URL can be edited here.")
+        try:
+            destination_id = uuid.UUID(str(payload["destination_id"]))
+        except (ValueError, TypeError, AttributeError):
+            raise ValidationError("Invalid destination.") from None
+        endpoint = get_object_or_404(
+            Endpoint, pk=destination_id, project=project,
+        )
+        url = payload["url"]
+        expected = payload["expected_url"]
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise ValidationError("An HTTPS receiver URL is required.")
+        if not isinstance(expected, str) or endpoint.url != expected:
+            raise ValidationError("The destination URL has changed. Review it again.")
+        ser = EndpointSerializer(endpoint, data={"url": url}, partial=True)
+        ser.is_valid(raise_exception=True)
+        if ser.validated_data["url"] == endpoint.url:
+            raise ValidationError("The new URL must differ from the current URL.")
+        return {
+            "destination_id": str(endpoint.pk), "name": endpoint.name,
+            "current_url": endpoint.url, "new_url": ser.validated_data["url"],
+        }
     if action == "destination.create":
         if set(payload) != {"name", "url"}:
             raise ValidationError("A destination name and URL are required.")
@@ -236,6 +260,20 @@ def _perform(project, action, payload):
         )
         route.delete()
         return {"deleted": True}
+    if action == "destination.update":
+        endpoint = get_object_or_404(
+            Endpoint.objects.select_for_update(),
+            pk=payload["destination_id"], project=project,
+        )
+        if endpoint.url != payload["expected_url"]:
+            raise ValidationError("The destination URL has changed. Review it again.")
+        ser = EndpointSerializer(endpoint, data={"url": payload["url"]}, partial=True)
+        ser.is_valid(raise_exception=True)
+        if ser.validated_data["url"] == endpoint.url:
+            raise ValidationError("The new URL must differ from the current URL.")
+        endpoint.url = ser.validated_data["url"]
+        endpoint.save(update_fields=["url", "updated_at"])
+        return {"id": str(endpoint.pk), "name": endpoint.name, "url": endpoint.url}
     if action == "destination.create":
         ser = EndpointCreateSerializer(data=payload)
         ser.is_valid(raise_exception=True)
@@ -306,7 +344,7 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 for r in EventRoute.objects.filter(source__project=project)[:100]
             ],
             "destinations": [
-                {"id": str(d.pk), "name": d.name, "is_active": d.is_active}
+                {"id": str(d.pk), "name": d.name, "url": d.url, "is_active": d.is_active}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],
             "activity": activity,
