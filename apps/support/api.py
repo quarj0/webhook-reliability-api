@@ -33,6 +33,7 @@ from .diagnostics import (
     diagnostic_summary,
     is_diagnostics_question,
 )
+from .conversation_assistance import is_summary_request, project_context, verified_reply
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
@@ -226,10 +227,23 @@ class SupportChatView(APIView):
             token = conversation_token(conv)
         question = data["message"]
         blocked = is_private_question(question)
-        friendly = None if blocked else canned_answer(question)
-        safe_diagnostics = not blocked and is_diagnostics_question(question)
+        summary_mode = not blocked and is_summary_request(question)
+        earlier_user = (
+            conv.messages.filter(role=SupportMessage.Role.USER)
+            .order_by("-created_at").values_list("content", flat=True).first() or ""
+        )
+        intent = (
+            verified_reply(question, earlier_user, project)
+            if not blocked and not summary_mode else None
+        )
+        friendly = None if blocked or intent or summary_mode else canned_answer(question)
+        safe_diagnostics = (
+            not blocked and not intent and not summary_mode
+            and is_diagnostics_question(question)
+        )
         source_list = (
-            [] if blocked or friendly or safe_diagnostics else retrieve(question)
+            [] if blocked or friendly or safe_diagnostics or intent or summary_mode
+            else retrieve(question)
         )
         diagnostics = bool(re.search(
             r"\b(?:event|delivery|webhook|attempt|fail|retry|status)\b",
@@ -237,10 +251,10 @@ class SupportChatView(APIView):
         ))
         project_status = (
             status_for_project(project, data.get("event_id"))
-            if project and (diagnostics or safe_diagnostics or data.get("event_id"))
+            if project and not summary_mode and (diagnostics or safe_diagnostics or data.get("event_id"))
             else None
         )
-        previous = list(conv.messages.order_by("-created_at").values("role", "content")[:8])
+        previous = list(conv.messages.order_by("-created_at").values("role", "content")[:24 if summary_mode else 8])
         previous.reverse()
         # Discard unsafe historical AI outputs and previous probing questions
         # instead of feeding them back into the model as apparent evidence.
@@ -262,18 +276,24 @@ class SupportChatView(APIView):
         def generate():
             answer = []
             usage = {"prompt": 0, "completion": 0}
+            ui_action = None
             try:
                 yield sse("start", {"conversation": token, "references": refs})
                 if blocked:
                     result = PRIVATE_REPLY
+                elif intent:
+                    result, ui_action = intent
                 elif friendly:
                     result = friendly
                 elif safe_diagnostics:
                     result = (
-                        diagnostic_summary(project_status)
+                        f"I checked {project_context(project)}. "
+                        + diagnostic_summary(project_status)
                         if project else DIAGNOSTICS_SIGN_IN_REPLY
                     )
-                elif not source_list:
+                elif summary_mode and not previous:
+                    result = "We've only just started this conversation."
+                elif not source_list and not summary_mode:
                     result = UNVERIFIED_REPLY
                 else:
                     # Never forward model deltas as they arrive. A bad answer
@@ -282,6 +302,7 @@ class SupportChatView(APIView):
                         messages=message_list,
                         references=source_list,
                         project_status=project_status,
+                        mode="summary" if summary_mode else "support",
                     ):
                         if kind == "usage":
                             usage = value
@@ -289,6 +310,8 @@ class SupportChatView(APIView):
                             answer.append(value)
                     generated = "".join(answer).strip()
                     result = generated if is_safe_answer(generated) else PRIVATE_REPLY
+                if not is_safe_answer(result):
+                    result, ui_action = PRIVATE_REPLY, None
                 message = SupportMessage.objects.create(
                     conversation=conv, role=SupportMessage.Role.ASSISTANT,
                     content=result, references=refs if result != PRIVATE_REPLY else [],
@@ -298,6 +321,8 @@ class SupportChatView(APIView):
                     completion_tokens=F("completion_tokens") + usage["completion"],
                     updated_at=timezone.now(),
                 )
+                if ui_action:
+                    yield sse("action", {"kind": ui_action})
                 for offset in range(0, len(result), 400):
                     yield sse("delta", {"text": result[offset:offset + 400]})
                 yield sse("done", {"id": str(message.pk)})
