@@ -18,8 +18,11 @@ jobs:
     if: >-
       github.event_name != 'release' ||
       (!github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v'))
-    runs-on: ubuntu-latest
+      startsWith(github.event.release.tag_name, 'cli-v') &&
+      github.actor == 'quarj0')
+    # Only owner-created releases run on isolated Contabo. PR/manual checks stay hosted.
+    runs-on: ${{ github.event_name == 'release' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +32,10 @@ jobs:
         if: github.event_name == 'release'
         shell: bash
         run: |
-          git fetch origin main
+          git show-ref --verify --quiet refs/remotes/origin/main || {
+            echo "::error::Main branch ref is unavailable in checkout."
+            exit 1
+          }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
             echo "::error::Release tag must point to a commit on main."
             exit 1
@@ -94,18 +100,23 @@ jobs:
     if: >-
       github.event_name == 'release' &&
       !github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v')
+      startsWith(github.event.release.tag_name, 'cli-v') &&
+      github.actor == 'quarj0'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/project/hookstride-cli/
     permissions:
       id-token: write
     steps:
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
       - uses: actions/download-artifact@v6
         with:
           name: hookstride-cli-dist
           path: dist/
-      - name: Publish via PyPI Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
+        run: uv publish --trusted-publishing always dist/*
