@@ -24,6 +24,9 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
   );
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("viewer");
+  const [transferTo, setTransferTo] = useState("");
+  const [confirmEmail, setConfirmEmail] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<Record<string, string>>(
     {},
   );
@@ -44,6 +47,8 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
       detail?: string;
       id?: string;
       sent?: boolean;
+      expires_at?: string;
+      transferred?: boolean;
     };
     if (!response.ok) throw new Error(reply.detail || "Operation failed.");
     return reply;
@@ -107,6 +112,55 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resend(invite: TeamInvitation) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const reply = await act(root + "/invitations/" + invite.id + "/resend", {});
+      if (!reply.id || !reply.expires_at) {
+        throw new Error("Invitation response was incomplete.");
+      }
+      setInvitations((old) =>
+        old.map((item) =>
+          item.id === invite.id
+            ? { ...item, id: reply.id!, expires_at: reply.expires_at! }
+            : item,
+        ),
+      );
+      toast.success("Invitation resent. The previous link no longer works.");
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function transferOwnership(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const target = members.find((item) => item.id === transferTo);
+    if (busy || !target || target.role === "owner") return;
+    if (target.email.toLowerCase() !== confirmEmail.trim().toLowerCase()) {
+      toast.error("Enter the new owner's exact email address.");
+      return;
+    }
+    if (!window.confirm(
+      "Transfer ownership to " + target.email +
+      "? Your session will end and you will become an administrator.",
+    )) return;
+    setBusy(true);
+    try {
+      await act(root + "/owner/transfer", {
+        member_id: target.id,
+        confirm_email: confirmEmail.trim(),
+        code: mfaCode.trim(),
+      });
+      window.location.assign("/login");
+    } catch (e) {
+      toast.error((e as Error).message);
       setBusy(false);
     }
   }
@@ -257,6 +311,69 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           </table>
         </div>
       </section>
+      {initial.role === "owner" && members.some((member) => member.role !== "owner") && (
+        <section className="workspace-card" aria-labelledby="ownership-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="ownership-heading">Transfer workspace ownership</h2>
+              <p>
+                Choose an existing member who has an authenticator. You will
+                become an administrator, and both parties must sign in again.
+              </p>
+            </div>
+          </div>
+          <form onSubmit={(event) => void transferOwnership(event)}>
+            <div className="workspace-form-grid">
+              <label className="workspace-field">
+                <span>New owner</span>
+                <select
+                  required
+                  disabled={busy}
+                  value={transferTo}
+                  onChange={(event) => setTransferTo(event.target.value)}
+                >
+                  <option value="">Choose a member</option>
+                  {members.filter((member) => member.role !== "owner").map((member) => (
+                    <option key={member.id} value={member.id}>{member.email}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="workspace-field">
+                <span>Confirm their email</span>
+                <input
+                  type="email"
+                  required
+                  autoComplete="off"
+                  value={confirmEmail}
+                  onChange={(event) => setConfirmEmail(event.target.value)}
+                  placeholder="newowner@example.com"
+                />
+              </label>
+              <label className="workspace-field">
+                <span>Fresh authenticator or recovery code</span>
+                <input
+                  type="password"
+                  required
+                  maxLength={32}
+                  autoComplete="one-time-code"
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
+                  placeholder="Enter a fresh code"
+                />
+              </label>
+            </div>
+            <div className="workspace-actions">
+              <button
+                type="submit"
+                className="workspace-button workspace-button-danger"
+                disabled={busy || !transferTo || !confirmEmail || !mfaCode}
+              >
+                Transfer ownership
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="invitations-heading">
         <div className="workspace-card-head">
           <div>
@@ -295,6 +412,14 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
                         onClick={() => void revoke(invite.id)}
                       >
                         Revoke invite
+                      </button>
+                      <button
+                        className="workspace-button workspace-button-alt"
+                        disabled={busy}
+                        type="button"
+                        onClick={() => void resend(invite)}
+                      >
+                        Resend
                       </button>
                     </td>
                   </tr>

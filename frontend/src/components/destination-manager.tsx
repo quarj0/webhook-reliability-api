@@ -198,7 +198,7 @@ export function DestinationManager({
         </section>
       )}
       <section
-        className="workspace-card"
+        className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
       >
         <div className="workspace-card-head">
@@ -208,11 +208,11 @@ export function DestinationManager({
               Signature verification ↗
             </Link>
           </div>
-          <span className="workspace-badge">{items.length} destinations</span>
+          <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
         </div>
         {items.length ? (
-          <div className="workspace-scroll">
-            <table className="workspace-table">
+          <div className="workspace-scroll destination-list-scroll">
+            <table className="workspace-table destination-table">
               <thead>
                 <tr>
                   <th>Destination</th>
@@ -223,22 +223,22 @@ export function DestinationManager({
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.id}>
-                    <td>
+                  <tr className="destination-row" key={item.id}>
+                    <td data-label="Destination">
                       <strong>{item.name}</strong>
                       <br />
                       <code className="workspace-muted">{item.id}</code>
                     </td>
-                    <td className="workspace-url">{item.url}</td>
-                    <td>
-                      <span className="workspace-badge">
+                    <td className="workspace-url" data-label="Receiving URL">{item.url}</td>
+                    <td data-label="Status">
+                      <span className="workspace-badge destination-status-badge">
                         {item.is_active ? "Active" : "Paused"}
                       </span>
                     </td>
-                    <td>
-                      <div className="workspace-actions workspace-row-actions">
+                    <td data-label="Actions">
+                      <div className="workspace-actions workspace-row-actions destination-actions">
                         <Link
-                          className="workspace-button workspace-button-alt"
+                          className="destination-action"
                           href={
                             "/dashboard/projects/" +
                             projectId +
@@ -247,13 +247,13 @@ export function DestinationManager({
                             "/delivery"
                           }
                         >
-                          Delivery settings
+                          Delivery settings ↗
                         </Link>
                         {canManage && (
                           <>
                             <button
                               type="button"
-                              className="workspace-button workspace-button-alt"
+                              className="destination-action"
                               disabled={busy}
                               onClick={() => void toggle(item)}
                             >
@@ -261,7 +261,7 @@ export function DestinationManager({
                             </button>
                             <button
                               type="button"
-                              className="workspace-button workspace-button-danger"
+                              className="destination-action destination-action-danger"
                               disabled={busy}
                               onClick={() => void rotate(item)}
                             >
