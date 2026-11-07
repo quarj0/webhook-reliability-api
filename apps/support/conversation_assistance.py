@@ -88,16 +88,28 @@ def verified_reply(question, previous_user_question, project):
             "ticket",
         )
 
+    if re.search(r"\brefund(?:s|ing|able)?\b", text, re.I):
+        reply = (
+            "Hookstride's Billing and Refund Policy allows unused prepaid "
+            "purchase refund requests within 14 calendar days of confirmed payment. "
+            "Partial use, older purchases, incorrect or duplicate charges, "
+            "service issues and legal rights require individual review. "
+            "Before a refund ticket is created, Support checks that the payment "
+            "was successfully recorded for your selected project. Pending, "
+            "failed and abandoned checkouts aren't confirmed refund payments. "
+            "If you were debited, choose Billing discrepancy instead. "
+            "A ticket does not issue or approve a refund."
+        )
+        if project is None:
+            return (reply + " Select the relevant project first.", "select_project")
+        return (reply + " Review the policy and choose the payment to continue.", "refund_ticket")
+
     if re.search(
-        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
-    ) and re.search(
-        r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
-        r"get|start|how)\b", text,
+        r"\b(?:chargeback|payment\s+dispute|disputed\s+charge)\b", text, re.I,
     ):
         return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
+            "I can help you open a payment dispute ticket for human review. "
+            "It does not issue refunds or change billing.",
             "ticket",
         )
 
