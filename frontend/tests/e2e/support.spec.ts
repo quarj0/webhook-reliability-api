@@ -264,3 +264,82 @@ test("support cannot create a destination when the server refuses the user's rol
   await expect(page.getByText("Your project role cannot create destinations.")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Destination created" })).toHaveCount(0);
 });
+
+
+test("support previews and confirms an incoming connection without putting secrets into chat", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000001";
+  let previewCalls = 0;
+  let confirmCalls = 0;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ sources: [], routes: [], destinations: [], activity: [] }),
+    });
+  });
+  await page.route("**/api/support/project-actions/preview", async route => {
+    const payload = route.request().postDataJSON() as {
+      project_id: string; action: string; payload: Record<string, unknown>
+    };
+    expect(payload.project_id).toBe(projectId);
+    expect(payload.action).toBe("source.create");
+    expect(payload.payload.name).toBe("My incoming app");
+    previewCalls++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        approval_id: "00000000-0000-4000-8000-000000000004",
+        preview: { name: "My incoming app", provider: "custom", credential_included: false },
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/confirm", async route => {
+    const payload = route.request().postDataJSON() as {
+      project_id: string; approval_id: string; action: string;
+    };
+    expect(payload.project_id).toBe(projectId);
+    expect(payload.approval_id).toBe("00000000-0000-4000-8000-000000000004");
+    expect(payload.action).toBe("source.create");
+    confirmCalls++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        success: true,
+        result: { id: "new-source", one_time_secret: "one-time-credential" },
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", {
+    name: "Manage connections and diagnose deliveries",
+  }).click();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Connection name" }).fill("My incoming app");
+  await page.getByRole("button", { name: "Review action" }).click();
+  await expect(page.getByRole("region", { name: "Review project change" })).toBeVisible();
+  expect(previewCalls).toBe(1);
+  expect(confirmCalls).toBe(0);
+  await page.getByRole("button", { name: "Confirm and apply" }).click();
+  await expect(page.getByText("Save this one-time signing secret")).toBeVisible();
+  expect(confirmCalls).toBe(1);
+  await expect(page.locator(".hs-support-messages")).toHaveCount(0);
+});
+
+
+test("support does not expose account controls before backend actions are deployed", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000001";
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 404, contentType: "application/json",
+      body: JSON.stringify({ detail: "Not found." }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", {
+    name: "Manage connections and diagnose deliveries",
+  }).click();
+  await expect(page.getByText("Project assistance isn't available on this environment yet."))
+    .toBeVisible();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+});

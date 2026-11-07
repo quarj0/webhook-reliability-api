@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
+import { SupportProjectActions } from "@/components/support-project-actions";
 
 type Reference = { title: string; url: string };
 type Message = {
@@ -62,6 +63,8 @@ export function SupportWidget() {
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [showDestination, setShowDestination] = useState(false);
+  const [showActions, setShowActions] = useState(false);
+  const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -81,6 +84,7 @@ export function SupportWidget() {
     setMessages([]);
     setShowTicket(false);
     setShowDestination(false);
+    setShowActions(false);
     setTicketReference("");
     if (saved) {
       fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
@@ -117,6 +121,32 @@ export function SupportWidget() {
     setShowNudge(false);
   }
 
+  async function openProjectActions() {
+    if (!projectId || busy || ticketBusy || actionOpening) return;
+    setActionOpening(true);
+    try {
+      const response = await fetch(
+        "/api/support/project-actions?project_id=" + encodeURIComponent(projectId),
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { detail?: string };
+        throw new Error(
+          response.status === 404
+            ? "Project assistance isn't available on this environment yet."
+            : body.detail || "Project assistance is unavailable.",
+        );
+      }
+      setShowTicket(false);
+      setShowDestination(false);
+      setShowActions(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
+    } finally {
+      setActionOpening(false);
+    }
+  }
+
   function openSupport() {
     dismissNudge();
     setOpen(true);
@@ -133,6 +163,7 @@ export function SupportWidget() {
     setQuestion("");
     setShowTicket(false);
     setShowDestination(false);
+    setShowActions(false);
     setTicketReference("");
     setCategory("technical");
   }
@@ -299,7 +330,7 @@ export function SupportWidget() {
               <span>Answers and human support</span>
             </div>
             <div className="hs-support-header-actions">
-              {!showTicket && !showDestination && (conversation || messages.length > 0) && (
+              {!showTicket && !showDestination && !showActions && (conversation || messages.length > 0) && (
                 <button type="button" className="hs-support-new-chat"
                   onClick={startNewChat} disabled={busy || ticketBusy}
                   aria-label="New chat" title="Start a new conversation">
@@ -312,7 +343,10 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showDestination && projectId ? (
+          {showActions && projectId ? (
+            <SupportProjectActions projectId={projectId}
+              onBack={() => setShowActions(false)} />
+          ) : showDestination && projectId ? (
             <SupportDestinationSetup projectId={projectId}
               onBack={() => setShowDestination(false)} />
           ) : showTicket ? (
@@ -422,9 +456,17 @@ export function SupportWidget() {
               </form>
               <div className="hs-support-quick-actions">
                 {projectId && (
+                  <button type="button" disabled={actionOpening}
+                    onClick={() => void openProjectActions()}>
+                    {actionOpening ? "Checking project assistance…" :
+                      "Manage connections and diagnose deliveries"}
+                  </button>
+                )}
+                {projectId && (
                   <button type="button" onClick={() => {
                     if (busy || ticketBusy) return;
                     setShowTicket(false);
+                    setShowActions(false);
                     setShowDestination(true);
                   }}>
                     + Add destination

@@ -113,3 +113,38 @@
   .hs-support-toggle { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .hs-support * { scroll-behavior: auto; } }
+
+
+/* Confirmed support actions stay inside the support panel and do not use chat messages. */
+.hs-support-project-view { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 15px; }
+.hs-support-project-view h3 { margin: 6px 0; font-size: 16px; }
+.hs-support-project-view h4 { margin: 12px 0; font-size: 14px; }
+.hs-support-project-view p { font-size: 12px; line-height: 1.5; color: #6c7b72; }
+.hs-support-project-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.hs-support-project-head button { background: transparent; border: 0; cursor: pointer; color: #247056; }
+.hs-support-project-health ul { padding: 0; margin: 8px 0; list-style: none; }
+.hs-support-project-health li { display: flex; flex-wrap: wrap; gap: 6px; padding: 5px 0; font-size: 11px; border-bottom: 1px solid #e3e8e4; }
+.hs-support-project-health li span { background: #e8f0ec; border-radius: 4px; padding: 2px 4px; }
+.hs-support-project-health li small { color: #687b72; }
+.hs-support-action-area form, .hs-support-action-area { display: flex; flex-direction: column; gap: 10px; }
+.hs-support-action-area label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
+.hs-support-action-area :is(input, select) { min-height: 36px; max-width: 100%; border: 1px solid #cbd7d0; border-radius: 6px; padding: 7px; background: #fff; color: #172c23; }
+.hs-support-action-area small { font-size: 11px; font-weight: 400; color: #647a70; }
+.hs-support-action-review { border: 1px solid #b6d6c4; border-radius: 8px; padding: 10px; }
+.hs-support-action-review dl { margin: 7px 0; }
+.hs-support-action-review dl > div { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; padding: 3px 0; }
+.hs-support-action-review dt { color: #687b72; text-transform: capitalize; }
+.hs-support-action-review dd { max-width: 65%; margin: 0; overflow-wrap: anywhere; text-align: right; }
+.hs-support-action-buttons { display: flex; gap: 8px; align-items: center; }
+.hs-support-action-buttons > button { flex: 1; min-height: 36px; border-radius: 6px; cursor: pointer; }
+.hs-support-action-buttons > button:first-child { border: 1px solid #ccd8d0; background: transparent; color: inherit; }
+.hs-support-action-secret { display: flex; flex-direction: column; gap: 6px; border: 1px solid #e0be82; border-radius: 8px; padding: 10px; }
+.hs-support-action-secret code { display: block; padding: 6px; background: #f2f4f0; overflow-wrap: anywhere; user-select: all; font-size: 11px; }
+.hs-support-action-secret button { padding: 7px; cursor: pointer; border: 1px solid #bbcbbd; border-radius: 5px; background: transparent; color: inherit; }
+[data-theme="dark"] .hs-support-project-view p, .dark .hs-support-project-view p { color: #a7bdb0; }
+[data-theme="dark"] .hs-support-project-health li, .dark .hs-support-project-health li { border-color: #37483e; }
+[data-theme="dark"] .hs-support-project-health li span, .dark .hs-support-project-health li span { background: #2b483b; }
+[data-theme="dark"] .hs-support-action-area :is(input, select), .dark .hs-support-action-area :is(input, select) { background: #20332a; color: #f0f6f0; border-color: #486354; }
+[data-theme="dark"] .hs-support-action-secret code, .dark .hs-support-action-secret code { background: #2c3e35; }
+
+.hs-support-project-health li .hs-support-diagnostic-hint { flex-basis: 100%; margin: 2px 0 4px; font-size: 11px; }
