@@ -5,7 +5,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("support", "0002_supportactionapproval"),
-        ("controlplane", "0001_initial"),
+        ("controlplane", "0004_billing_refunds"),
     ]
 
     operations = [
