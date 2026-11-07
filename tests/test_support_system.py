@@ -777,6 +777,11 @@ class SupportAPITests(TestCase):
         self.assertEqual(accepted.status_code, 201, accepted.content)
         self.assertEqual(SupportTicket.objects.count(), 1)
         self.assertIn(payment.external_id, SupportTicket.objects.get().description)
+        repeated = self.client.post(
+            url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(repeated.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 1)
         paystack.assert_not_called()
 
     @patch("apps.billing.views._paystack")
@@ -812,6 +817,47 @@ class SupportAPITests(TestCase):
         body["payment_reference"] = "whr_unrecognized_purchase"
         invalid = self.client.post(url, body, content_type="application/json", **self.auth())
         self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 1)
+        paystack.assert_not_called()
+
+    @patch("apps.billing.views._paystack")
+    def test_standard_refund_used_purchase_requires_exceptional_review(self, paystack):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.OWNER
+        member.save(update_fields=["role"])
+        record = BillingRecord.objects.create(
+            subscription=self.refund_subscription(),
+            provider=BillingRecord.Provider.DIRECT,
+            external_id="whr_used_purchase", plan_code="team",
+            amount_minor=9900, currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED,
+            occurred_at=timezone.now() - timedelta(days=1),
+        )
+        destination = Endpoint.objects.create(
+            project=self.project, name="Receiver",
+            url="https://example.org/receive",
+        )
+        Event.objects.create(
+            endpoint=destination, event_type="task.created", payload={"ok": True},
+        )
+        body = {
+            "subject": "Refund for used purchase",
+            "description": "Please review this purchase and its usage.",
+            "category": "refund", "project_id": str(self.project.pk),
+            "payment_reference": record.external_id,
+            "refund_reason": "unused_purchase",
+        }
+        url = "/control/v1/support/tickets/"
+        refused = self.client.post(
+            url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+        body["refund_reason"] = "partial_use"
+        reviewed = self.client.post(
+            url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(reviewed.status_code, 201, reviewed.content)
         self.assertEqual(SupportTicket.objects.count(), 1)
         paystack.assert_not_called()
 
