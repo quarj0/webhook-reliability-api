@@ -20,8 +20,8 @@ jobs:
       (!github.event.release.prerelease &&
       startsWith(github.event.release.tag_name, 'cli-v') &&
       github.actor == 'quarj0')
-    # Only owner-created releases run on isolated Contabo. PR/manual checks stay hosted.
-    runs-on: ${{ github.event_name == 'release' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    # Owner-initiated releases and manual validation use Contabo; PRs stay hosted.
+    runs-on: ${{ github.event_name != 'pull_request' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
