@@ -38,7 +38,29 @@ for tool in docker dockerd-rootless.sh rootlesskit newuidmap newgidmap slirp4net
 done
 
 # newuidmap/newgidmap require setuid; NoNewPrivileges=true blocks rootless UID mapping.
-if grep -Eq '^NoNewPrivs:[[:space:]]+1mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
+if grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status; then
+  echo "Hookstride runner has NoNewPrivileges=true; rootless UID mapping cannot start." >&2
+  exit 1
+fi
+
+# The Dockerfile image build can run without a user manager; dev Squid tests
+# require a running systemd user manager to start rootless containers.
+if [[ "$mode" == backend-dev ]]; then
+  hookstride_uid="$(id -u)"
+  cgroup_path="/sys/fs/cgroup/user.slice/user-${hookstride_uid}.slice/cgroup.controllers"
+  bus_path="/run/user/${hookstride_uid}/bus"
+  if [[ ! -e "$cgroup_path" || ! -S "$bus_path" ]]; then
+    echo "Rootless container cgroup or user bus is missing." >&2
+    echo "On Contabo run: sudo loginctl enable-linger gha-hookstride" >&2
+    echo "Then run: sudo systemctl start user@${hookstride_uid}.service" >&2
+    exit 1
+  fi
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
+fi
+
+umask 077
+base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
+mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
 export XDG_RUNTIME_DIR="$base/run"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKER_CONFIG="$base/config"
@@ -92,102 +114,6 @@ cleanup() {
   fi
   if [[ -n "${slirp_helper_dir:-}" ]]; then
     rm -rf -- "$slirp_helper_dir" || status=1
-  fi
-  exit "$status"
-}
-trap cleanup EXIT
-
-echo "Starting disposable rootless Docker daemon."
-dockerd-rootless.sh \
-  --host="$DOCKER_HOST" \
-  --data-root="$base/data" \
-  --exec-root="$base/exec" \
-  --storage-driver=overlay2 \
-  --pidfile="$base/dockerd.pid" \
-  >"$base/dockerd.log" 2>&1 &
-daemon_pid=$!
-
-ready=0
-for _ in {1..90}; do
-  if docker -H "$DOCKER_HOST" info >/dev/null 2>&1; then
-    ready=1
-    break
-  fi
-  kill -0 "$daemon_pid" 2>/dev/null || break
-  sleep 1
-done
-if (( ready != 1 )); then
-  echo "Rootless daemon did not start." >&2
-  exit 1
-fi
-security_options="$(docker -H "$DOCKER_HOST" info --format '{{json .SecurityOptions}}')"
-data_root="$(docker -H "$DOCKER_HOST" info --format '{{.DockerRootDir}}')"
-if [[ "$security_options" != *rootless* || "$data_root" != "$base/data" ]]; then
-  echo "Docker engine identity check failed. No image build was attempted." >&2
-  exit 1
-fi
-
-echo "Verified rootless Docker with private socket and image storage."
-case "$mode" in
-  main)
-    docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
-    ;;
-  backend-dev)
-    export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
-    export DJANGO_SECRET_KEY='ci-only-not-a-real-password-and-please-change-for-deploy-1234567890'
-    export DJANGO_ALLOWED_HOSTS='api-dev.example.com'
-    export POSTGRES_PASSWORD='ci-only-docker-postgres-password'
-    docker -H "$DOCKER_HOST" build -t hookstride-api-dev:ci .
-    compose_started=1
-    docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
-    docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
-    docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.2 \
-      hookstride-api-dev:ci python deploy/egress/smoke_check.py
-    docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
-      hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
-    ;;
-esac
-echo "Hookstride $mode image and runtime checks passed on rootless Docker."
- /proc/self/status; then
-  echo "Hookstride runner has NoNewPrivileges=true; rootless UID mapping cannot start." >&2
-  echo "Set NoNewPrivileges=false ONLY for the dedicated gha-hookstride systemd service." >&2
-  exit 1
-fi
-
-umask 077
-base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
-export XDG_RUNTIME_DIR="$base/run"
-export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
-export DOCKER_CONFIG="$base/config"
-export DOCKER_BUILDKIT=1
-export BUILDKIT_PROGRESS=plain
-unset DOCKER_CONTEXT
-
-daemon_pid=""
-compose_started=0
-cleanup() {
-  local status=$?
-  trap - EXIT
-  set +e
-  if [[ "$mode" == backend-dev && "$compose_started" == 1 ]]; then
-    docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml down --remove-orphans --volumes >/dev/null 2>&1 || true
-  fi
-  if (( status != 0 )); then
-    echo "Rootless builder diagnostics:" >&2
-    tail -n 70 "$base/dockerd.log" >&2 2>/dev/null || true
-  fi
-  if [[ -n "$daemon_pid" ]]; then
-    kill "$daemon_pid" 2>/dev/null || true
-    for _ in {1..20}; do
-      kill -0 "$daemon_pid" 2>/dev/null || break
-      sleep 0.25
-    done
-    kill -9 "$daemon_pid" 2>/dev/null || true
-    wait "$daemon_pid" 2>/dev/null || true
-  fi
-  if [[ -d "$base" && "$base" == "$RUNNER_TEMP"/hsd.* ]]; then
-    rm -rf -- "$base"
   fi
   exit "$status"
 }
