@@ -7,6 +7,7 @@ import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
 import { SupportProjectActions } from "@/components/support-project-actions";
+import { SupportProjectPicker } from "@/components/support-project-picker";
 
 type Reference = { title: string; url: string };
 type SupportAction = "destination" | "project_actions" | "ticket" | "select_project";
@@ -64,13 +65,15 @@ export function SupportWidget() {
       candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
     );
   }, [pathname]);
-  const projectId = projectOnPage || linkedProject;
+  const [selectedProject, setSelectedProject] = useState<string | undefined>();
+  const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
+  const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
@@ -92,6 +95,7 @@ export function SupportWidget() {
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
+    setShowProjectPicker(false);
     setTicketReference("");
     if (saved) {
       fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
@@ -161,6 +165,7 @@ export function SupportWidget() {
 
   function openHumanTicket() {
     setTicketReference("");
+    setShowProjectPicker(false);
     setShowActions(false);
     setShowDestination(false);
     setShowTicket(true);
@@ -169,11 +174,13 @@ export function SupportWidget() {
   function openDestinationForm() {
     if (!projectId || busy || ticketBusy) return;
     setShowTicket(false);
+    setShowProjectPicker(false);
     setShowActions(false);
     setShowDestination(true);
   }
 
   function openSuggestedAction(action: SupportAction) {
+    if (action === "select_project") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
@@ -191,6 +198,7 @@ export function SupportWidget() {
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
+    setShowProjectPicker(false);
     setTicketReference("");
     setCategory("technical");
   }
@@ -375,7 +383,18 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showActions && projectId ? (
+          {showProjectPicker ? (
+            <SupportProjectPicker
+              onBack={() => setShowProjectPicker(false)}
+              onSelect={(id) => {
+                setSelectedProject(id);
+                setShowProjectPicker(false);
+                setConversation("");
+                setMessages([]);
+                setQuestion("");
+              }}
+            />
+          ) : showActions && projectId ? (
             <SupportProjectActions projectId={projectId}
               onBack={() => setShowActions(false)} />
           ) : showDestination && projectId ? (
@@ -446,17 +465,14 @@ export function SupportWidget() {
                     )}
                     {message.role === "assistant" && message.action && (
                       <div className="hs-support-quick-actions">
-                        {message.action === "select_project" ? (
-                          <a href="/dashboard" className="hs-support-primary">Choose a project →</a>
-                        ) : (
-                          <button type="button" className="hs-support-primary"
-                            onClick={() => openSuggestedAction(message.action!)}
-                            disabled={busy || ticketBusy || actionOpening}>
-                            {message.action === "destination" ? "Review destination setup →"
-                              : message.action === "project_actions" ? "Open project assistance →"
-                              : "Contact a person →"}
-                          </button>
-                        )}
+                        <button type="button" className="hs-support-primary"
+                          onClick={() => openSuggestedAction(message.action!)}
+                          disabled={busy || ticketBusy || actionOpening}>
+                          {message.action === "destination" ? "Review destination setup →"
+                            : message.action === "project_actions" ? "Open project assistance →"
+                            : message.action === "select_project" ? "Choose a project →"
+                            : "Contact a person →"}
+                        </button>
                       </div>
                     )}
                     {message.role === "assistant" && Boolean(message.references?.length) && (
@@ -506,6 +522,11 @@ export function SupportWidget() {
                 </button>
               </form>
               <div className="hs-support-quick-actions">
+                {!projectId && (
+                  <button type="button" onClick={() => setShowProjectPicker(true)}>
+                    Choose a project
+                  </button>
+                )}
                 {projectId && (
                   <button type="button" disabled={actionOpening}
                     onClick={() => void openProjectActions()}>
