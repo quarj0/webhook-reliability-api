@@ -441,6 +441,20 @@ class SupportTicketView(APIView):
             else None
         )
         with transaction.atomic():
+            if data["category"] == SupportTicket.Category.REFUND:
+                # Prevent repeated notifications for an existing open request.
+                marker = "Payment reference: " + data["payment_reference"] + "\n"
+                if SupportTicket.objects.filter(
+                    project=project, user=request.user,
+                    category=SupportTicket.Category.REFUND,
+                    status__in=[
+                        SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS,
+                    ],
+                    description__startswith=marker,
+                ).exists():
+                    raise serializers.ValidationError({
+                        "payment_reference": "There is already an open refund request for this payment."
+                    })
             ticket = SupportTicket.objects.create(
                 user=request.user if request.user.is_authenticated else None,
                 account=project.account if project else None,
