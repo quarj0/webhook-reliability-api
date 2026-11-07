@@ -1,0 +1,52 @@
+name: Validate artifact-free CLI publishing workflow
+
+on:
+  push:
+    branches: [fix/cli-pypi-artifact-quota]
+    paths:
+      - ".github/workflows/publish-hookstride-cli.yml"
+      - ".github/workflows/validate-cli-artifact-free.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.actor == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Verify split-job design, source binding, and package build
+        run: |
+          uv run --with pyyaml python - <<'PY'
+          from pathlib import Path
+          import yaml
+          text = Path(".github/workflows/publish-hookstride-cli.yml").read_text()
+          workflow = yaml.safe_load(text)
+          build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
+          assert "actions/upload-artifact" not in text
+          assert "actions/download-artifact" not in text
+          assert build["outputs"]["release_sha"] == "${{ steps.verify_release.outputs.release_sha }}"
+          verify = next(s for s in build["steps"] if s.get("id") == "verify_release")
+          assert 'echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"' in verify["run"]
+          checkout = next(s for s in publish["steps"] if "actions/checkout@" in s.get("uses", ""))
+          assert checkout["with"]["ref"] == "${{ needs.build.outputs.release_sha }}"
+          assert checkout["with"]["persist-credentials"] is False
+          assert "github.actor == 'quarj0'" in publish["if"]
+          assert publish["permissions"]["contents"] == "read"
+          assert publish["permissions"]["id-token"] == "write"
+          assert publish["environment"]["name"] == "pypi"
+          assert "uv build cli --out-dir dist" in text
+          print("Validated release SHA pinning and artifact-free publishing design.")
+          PY
+          uv build cli --out-dir "$RUNNER_TEMP/cli-dist"
+          uvx --from twine twine check "$RUNNER_TEMP"/cli-dist/*
+          test -f "$RUNNER_TEMP/cli-dist/hookstride_cli-0.3.1.tar.gz"
+          test "$(find "$RUNNER_TEMP/cli-dist" -maxdepth 1 -name 'hookstride_cli-0.3.1-*.whl' | wc -l)" -eq 1
+          echo "CLI package build passed; no artifact upload or PyPI publication attempted."
