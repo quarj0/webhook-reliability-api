@@ -18,8 +18,11 @@ jobs:
     if: >-
       github.event_name != 'release' ||
       (!github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v'))
-    runs-on: ubuntu-latest
+      startsWith(github.event.release.tag_name, 'cli-v') &&
+      github.actor == 'quarj0')
+    # Owner-initiated releases and manual validation use Contabo; PRs stay hosted.
+    runs-on: ${{ github.event_name != 'pull_request' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,7 +32,10 @@ jobs:
         if: github.event_name == 'release'
         shell: bash
         run: |
-          git fetch origin main
+          git show-ref --verify --quiet refs/remotes/origin/main || {
+            echo "::error::Main branch ref is unavailable in checkout."
+            exit 1
+          }
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
             echo "::error::Release tag must point to a commit on main."
             exit 1
@@ -76,11 +82,13 @@ jobs:
       - name: Install built wheel and smoke test
         shell: bash
         run: |
-          uv venv /tmp/hookstride-cli-smoke --python 3.12
-          uv pip install --python /tmp/hookstride-cli-smoke/bin/python dist/*.whl
-          /tmp/hookstride-cli-smoke/bin/hookstride --version
-          /tmp/hookstride-cli-smoke/bin/hookstride --help > /dev/null
-          /tmp/hookstride-cli-smoke/bin/hookstride console --help > /dev/null
+          smoke_dir="$RUNNER_TEMP/hookstride-cli-smoke-$GITHUB_RUN_ID"
+          uv venv "$smoke_dir" --python 3.12
+          uv pip install --python "$smoke_dir/bin/python" dist/*.whl
+          "$smoke_dir/bin/hookstride" --version
+          "$smoke_dir/bin/hookstride" --help > /dev/null
+          "$smoke_dir/bin/hookstride" console --help > /dev/null
+          rm -rf -- "$smoke_dir"
       - name: Upload release distribution artifacts
         uses: actions/upload-artifact@v5
         with:
@@ -94,18 +102,27 @@ jobs:
     if: >-
       github.event_name == 'release' &&
       !github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v')
+      startsWith(github.event.release.tag_name, 'cli-v') &&
+      github.actor == 'quarj0'
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 15
     environment:
       name: pypi
       url: https://pypi.org/project/hookstride-cli/
     permissions:
       id-token: write
     steps:
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
       - uses: actions/download-artifact@v6
         with:
           name: hookstride-cli-dist
           path: dist/
-      - name: Publish via PyPI Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Generate PyPI provenance attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        with:
+          paths: dist/*
+      - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
+        run: uv publish --trusted-publishing always dist/*
