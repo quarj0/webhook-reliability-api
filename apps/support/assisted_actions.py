@@ -237,7 +237,10 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 "duration_ms": attempt["duration_ms"] if attempt else None,
             })
         response = Response({
-            "sources": [_source_dict(s) for s in IncomingSource.objects.filter(project=project)[:100]],
+            "sources": [
+                _source_dict(s)
+                for s in IncomingSource.objects.filter(project=project)[:100]
+            ],
             "routes": [
                 {"id": str(r.pk), "source": str(r.source_id), "endpoint": str(r.endpoint_id),
                  "event_pattern": r.event_pattern, "is_active": r.is_active}
