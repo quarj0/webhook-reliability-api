@@ -15,6 +15,7 @@ from apps.webhooks.models import Event
 STANDARD = "unused_purchase"
 EXCEPTIONS = frozenset({
     "duplicate_charge", "incorrect_charge", "service_incident", "legal_right",
+    "partial_use", "outside_window",
 })
 REASONS = frozenset({STANDARD, *EXCEPTIONS})
 
@@ -81,7 +82,8 @@ def check_refund_request(*, project, reference, reason):
         raise ValidationError({
             "refund_reason": (
                 "The standard unused-purchase conditions could not be confirmed. "
-                "For a duplicate or incorrect charge, service incident, or legal "
+                 "For a duplicate or incorrect charge, partially used purchase, "
+                "older payment, service incident, or legal "
                 "exception, choose that reason for human review. See the refund policy."
             )
         })
