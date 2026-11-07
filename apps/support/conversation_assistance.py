@@ -156,10 +156,18 @@ def verified_reply(question, previous_user_question, project):
     ))
     if not topic and deictic:
         topic = earlier_topic
-    if topic and (_is_action_request(question) or deictic):
+    asks_for_instructions = bool(re.match(
+        r"^how\\s+(?:do|can|should|would)\\s+i\\b", text,
+    ))
+    if topic and (_is_action_request(question) or deictic) and not asks_for_instructions:
         missing = _project_required(project)
         if missing:
-            return missing
+            return (
+                "I can help prepare that, but first open the relevant project in "
+                "your dashboard. I cannot make account changes from a chat "
+                "instruction alone.",
+                "select_project",
+            )
         if (topic == "destination" and re.search(
             r"\b(?:add|create|set\s*up|configure)\b", text,
         )) or (topic == "destination" and deictic and not _is_action_request(question)):
