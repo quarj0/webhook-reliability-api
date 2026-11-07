@@ -214,7 +214,7 @@ export function DestinationManager({
           onDone={() => setSecret("")}
         />
       )}
-            {canManage && (
+      {canManage && (
         <section
           className="workspace-card"
           aria-labelledby="destination-create-heading"
