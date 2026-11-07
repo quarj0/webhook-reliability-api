@@ -167,7 +167,13 @@ def _validated(project, action, payload):
                 "match_path": data.get("match_path", ""),
                 "match_value": data.get("match_value", "")}
     if action == "route.update":
-        if set(payload) != {"route_id", "endpoint", "event_pattern", "is_active"}:
+        required = {"route_id", "endpoint", "event_pattern", "is_active"}
+        expected = {
+            "expected_endpoint", "expected_event_pattern", "expected_is_active",
+            "expected_match_path", "expected_match_value",
+        }
+        optional = {"match_path", "match_value"} | expected
+        if not required <= set(payload) or set(payload) - (required | optional):
             raise ValidationError("Invalid route update fields.")
         try:
             route_id = uuid.UUID(str(payload["route_id"]))
@@ -176,12 +182,21 @@ def _validated(project, action, payload):
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
         if route.source.routing != "rules":
             raise ValidationError("This connection does not use event routes.")
+        if expected & set(payload):
+            if not expected <= set(payload) or (
+                str(route.endpoint_id) != str(payload["expected_endpoint"])
+                or route.event_pattern != payload["expected_event_pattern"]
+                or route.is_active != payload["expected_is_active"]
+                or route.match_path != payload["expected_match_path"]
+                or route.match_value != payload["expected_match_value"]
+            ):
+                raise ValidationError("Route details changed. Review them again.")
         ser = RouteInput(data={
             "source": str(route.source_id),
             "endpoint": payload["endpoint"],
             "event_pattern": payload["event_pattern"],
-            "match_path": route.match_path,
-            "match_value": route.match_value,
+            "match_path": payload.get("match_path", route.match_path),
+            "match_value": payload.get("match_value", route.match_value),
         })
         ser.is_valid(raise_exception=True)
         endpoint = get_object_or_404(
@@ -191,12 +206,25 @@ def _validated(project, action, payload):
             raise ValidationError("Invalid route status.")
         if payload["is_active"] and not endpoint.is_active:
             raise ValidationError("Activate the destination before enabling this route.")
+        values = ser.validated_data
+        if (
+            str(route.endpoint_id) == str(endpoint.pk)
+            and route.event_pattern == values["event_pattern"]
+            and route.match_path == values.get("match_path", "")
+            and route.match_value == values.get("match_value", "")
+            and route.is_active == payload["is_active"]
+        ):
+            raise ValidationError("No route changes to apply.")
         return {
             "route_id": str(route.pk),
-            "current_destination": str(route.endpoint_id),
-            "destination": str(endpoint.pk),
-            "event_pattern": ser.validated_data["event_pattern"],
-            "is_active": payload["is_active"],
+            "current_destination": str(route.endpoint_id), "new_destination": str(endpoint.pk),
+            "current_event_pattern": route.event_pattern,
+            "new_event_pattern": values["event_pattern"],
+            "current_match_path": route.match_path,
+            "new_match_path": values.get("match_path", ""),
+            "current_match_value": route.match_value,
+            "new_match_value": values.get("match_value", ""),
+            "current_active": route.is_active, "new_active": payload["is_active"],
         }
     if action == "route.delete":
         if set(payload) != {"route_id"}:
@@ -345,25 +373,39 @@ def _perform(project, action, payload):
             EventRoute.objects.select_for_update(),
             pk=payload["route_id"], source__project=project,
         )
-        route.endpoint = get_object_or_404(
-            Endpoint, pk=payload["endpoint"], project=project,
-        )
+        if "expected_endpoint" in payload and (
+            str(route.endpoint_id) != str(payload["expected_endpoint"])
+            or route.event_pattern != payload["expected_event_pattern"]
+            or route.is_active != payload["expected_is_active"]
+            or route.match_path != payload["expected_match_path"]
+            or route.match_value != payload["expected_match_value"]
+        ):
+            raise ValidationError("Route details changed. Review them again.")
         validated = RouteInput(data={
             "source": str(route.source_id),
             "endpoint": payload["endpoint"],
             "event_pattern": payload["event_pattern"],
-            "match_path": route.match_path,
-            "match_value": route.match_value,
+            "match_path": payload.get("match_path", route.match_path),
+            "match_value": payload.get("match_value", route.match_value),
         })
         validated.is_valid(raise_exception=True)
+        endpoint = get_object_or_404(
+            Endpoint, pk=validated.validated_data["endpoint"], project=project,
+        )
+        if payload["is_active"] and not endpoint.is_active:
+            raise ValidationError("Activate the destination before enabling this route.")
+        route.endpoint = endpoint
         route.event_pattern = validated.validated_data["event_pattern"]
+        route.match_path = validated.validated_data.get("match_path", "")
+        route.match_value = validated.validated_data.get("match_value", "")
         route.is_active = payload["is_active"]
         try:
-            route.save(update_fields=["endpoint", "event_pattern", "is_active"])
+            route.save(update_fields=[
+                "endpoint", "event_pattern", "match_path", "match_value", "is_active",
+            ])
         except IntegrityError:
-            raise ValidationError("This route already exists.") from None
-        return {"id": str(route.pk), "endpoint": str(route.endpoint_id),
-                "event_pattern": route.event_pattern, "is_active": route.is_active}
+            raise ValidationError("A matching route already exists.") from None
+        return {"id": str(route.pk), "is_active": route.is_active}
     if action == "route.delete":
         route = get_object_or_404(
             EventRoute.objects.select_for_update(),
@@ -467,7 +509,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             ],
             "routes": [
                 {"id": str(r.pk), "source": str(r.source_id), "endpoint": str(r.endpoint_id),
-                 "event_pattern": r.event_pattern, "is_active": r.is_active}
+                 "event_pattern": r.event_pattern, "is_active": r.is_active,
+                 "match_path": r.match_path, "match_value": r.match_value}
                 for r in EventRoute.objects.filter(source__project=project)[:100]
             ],
             "destinations": [
