@@ -5,22 +5,20 @@ Answers here cannot inspect systems, mutate accounts or reveal operational detai
 import re
 
 INTRO = (
-    "Hi! I'm **Hookstride Support**. I can help you with:\n\n"
-    "- **Getting started:** workspaces, projects and supported integrations.\n"
-    "- **Webhooks:** destinations, incoming connections, signing and routing.\n"
-    "- **Troubleshooting:** delivery statuses, retry behavior and receiver errors.\n"
-    "- **Account guidance:** sign-in, MFA and where to find billing information.\n"
-    "- **Human assistance:** create a ticket for unresolved, billing or security issues.\n\n"
-    "If you're signed in and choose a project, I can also review a **limited, "
-    "read-only delivery summary** without viewing payloads or secrets. "
-    "What would you like help with?"
+    "Hi! I'm **Hookstride Support**. I can help you configure destinations "
+    "and incoming connections, understand delivery failures and retries, "
+    "and navigate workspaces, authentication, and billing.\\n\\n"
+    "In a selected project, I can also check destination and connection counts, "
+    "review safe delivery diagnostics, and prepare configuration changes for "
+    "your confirmation. I can't read signing secrets or change account settings "
+    "just because someone asks in chat.\\n\\n"
+    "If you'd rather speak to a person, I can open a support ticket and link "
+    "this conversation. What would you like to do?"
 )
 ACTION_HELP = (
-    "I can help you create a webhook destination. Open the relevant project "
-    "and choose **Add destination** in Support, or use the Destinations page. "
-    "You'll review the name and HTTPS receiver URL before explicitly confirming. "
-    "Only signed-in members with the required permissions can create one. "
-    "I cannot make account changes from a chat instruction alone."
+    "Yes. I can help prepare a destination or connection change in the selected "
+    "project. Open a project dashboard, then ask me what you want to configure. "
+    "I'll open a reviewable form, and you'll confirm before anything changes."
 )
 
 
@@ -38,4 +36,13 @@ def canned_answer(question):
         r"\b(?:destination|webhook endpoint|receiver)\b", text
     ) and re.search(r"\b(?:for me|on my behalf|in my account|can you)\b", text):
         return ACTION_HELP
+    if re.search(
+        r"\\b(?:you (?:can'?t|cannot|don't) help|"
+        r"can'?t you help|can you help (?:at all|with anything)|"
+        r"so (?:you )?(?:cannot|can't) help|"
+        r"what (?:else|more) can you do|"
+        r"how are you able to help)\\b",
+        text,
+    ):
+        return INTRO
     return None
