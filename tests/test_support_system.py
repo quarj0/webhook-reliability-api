@@ -901,7 +901,10 @@ class SupportAPITests(TestCase):
         endpoint.refresh_from_db()
         self.assertEqual(endpoint.url, "https://example.com/hook")
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_delete_destination_blocks_routes_and_requires_confirmation(self):
         member = AccountMembership.objects.get(user=self.user, account=self.account)
         member.role = AccountMembership.Role.DEVELOPER
@@ -942,7 +945,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(blocked.status_code, 400)
         self.assertTrue(Endpoint.objects.filter(pk=linked.pk).exists())
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_update_route_requires_confirmation_and_same_project(self):
         member = AccountMembership.objects.get(user=self.user, account=self.account)
         member.role = AccountMembership.Role.DEVELOPER
