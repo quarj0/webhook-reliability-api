@@ -36,17 +36,27 @@ test("support connection proxy rejects invalid project ids and input shapes", as
   expect(invalidProject.status()).toBe(400);
   const invalidDiagnostic = await page.request.get("/api/support/diagnostics?project_id=nope");
   expect(invalidDiagnostic.status()).toBe(400);
-  const invalidCreate = await page.request.post(base, {
-    headers: { Origin: new URL(page.url()).origin },
-    data: {
-      name: "Receiver", provider: "custom", routing: "rules",
-      signing_secret: "must-not-be-passed",
-    },
-  });
-  expect(invalidCreate.status()).toBe(400);
-  const invalidUpdate = await page.request.patch(base + "/" + sourceId, {
-    headers: { Origin: new URL(page.url()).origin },
-    data: { signing_secret: "must-not-be-passed" },
-  });
-  expect(invalidUpdate.status()).toBe(400);
+  // Browser fetch supplies the actual same-origin Host/Origin pair; a
+  // Playwright request context does not, and is correctly rejected by CSRF.
+  const invalidCreate = await page.evaluate(async (endpoint) => {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "Receiver", provider: "custom", routing: "rules",
+        signing_secret: "must-not-be-passed",
+      }),
+    });
+    return response.status;
+  }, base);
+  expect(invalidCreate).toBe(400);
+  const invalidUpdate = await page.evaluate(async (endpoint) => {
+    const response = await fetch(endpoint, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signing_secret: "must-not-be-passed" }),
+    });
+    return response.status;
+  }, base + "/" + sourceId);
+  expect(invalidUpdate).toBe(400);
 });
