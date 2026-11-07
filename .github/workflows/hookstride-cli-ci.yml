@@ -15,8 +15,18 @@ permissions:
 
 jobs:
   cli:
-    # Trusted main pushes use Contabo; PRs and other branches remain GitHub-hosted.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    # Same-repository owner PRs, protected branches and owner pushes only.
+    if: >-
+      (github.event_name == 'push' &&
+       github.repository == 'quarj0/webhook-reliability-api' &&
+       (github.ref == 'refs/heads/main' ||
+        github.ref == 'refs/heads/backend-dev' ||
+        github.ref == 'refs/heads/frontend-dev' ||
+        github.actor == 'quarj0')) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
