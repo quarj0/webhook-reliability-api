@@ -88,16 +88,35 @@ def verified_reply(question, previous_user_question, project):
             "ticket",
         )
 
+    if re.search(r"\brefund(?:s|ing)?\b", text):
+        if project is None:
+            return (
+                "Refund tickets need a confirmed payment in the billed project. "
+                "Choose the project before submitting a reference. Pending, "
+                "failed and abandoned checkouts are not refundable; report a "
+                "billing discrepancy if funds were deducted.",
+                "select_project",
+            )
+        return (
+            f"For {project_context(project)}, I can help request a refund "
+            "for a confirmed payment. The standard unused-purchase period is "
+            "14 calendar days after successful payment. Older or partially "
+            "used purchases, duplicate or incorrect charges, service incidents "
+            "and legal exceptions are assessed individually. Enter the payment "
+            "reference and reason in the refund form. The server checks the "
+            "project payment before creating a ticket; no refund is issued automatically.",
+            "refund_ticket",
+        )
+
     if re.search(
-        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
+        r"\b(?:chargeback|payment\s+dispute|disputed\s+charge)\b", text,
     ) and re.search(
         r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
         r"get|start|how)\b", text,
     ):
         return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
+            "I can help submit a payment dispute ticket for human review. "
+            "Review the details before sending; I cannot change billing from chat.",
             "ticket",
         )
 
