@@ -65,6 +65,42 @@ test("visitors can create a human escalation without sharing a bearer token", as
   expect(overflow).toBeLessThanOrEqual(3);
 });
 
+test("refund form requires a selected project and payment reference before submitting", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/support/tickets", async (route) => {
+    requests += 1;
+    const input = route.request().postDataJSON() as Record<string, unknown>;
+    expect(input.category).toBe("refund");
+    expect(input.payment_reference).toBe("whr_refund_test_reference");
+    expect(input.refund_reason).toBe("unused_purchase");
+    expect(input.project_id).toBe("11111111-1111-4111-8111-111111111111");
+    await route.fulfill({
+      status: 400, contentType: "application/json",
+      body: JSON.stringify({
+        payment_reference: ["This payment is not recorded as successful."],
+      }),
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Need a person.*Create a support ticket/ }).click();
+  await page.getByRole("combobox", { name: "Category" }).selectOption("refund");
+  await expect(page.getByRole("textbox", { name: "Payment reference" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create ticket" })).toBeDisabled();
+  expect(requests).toBe(0);
+
+  await page.goto("/docs?support_project_id=11111111-1111-4111-8111-111111111111");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Need a person.*Create a support ticket/ }).click();
+  await page.getByRole("combobox", { name: "Category" }).selectOption("refund");
+  await page.getByRole("textbox", { name: "Payment reference" }).fill("whr_refund_test_reference");
+  await page.getByRole("textbox", { name: "Subject" }).fill("Refund for unused purchase");
+  await page.getByRole("textbox", { name: "Details" }).fill("I would like an unused purchase refund.");
+  await page.getByRole("button", { name: "Create ticket" }).click();
+  await expect(page.getByText("This payment is not recorded as successful.")).toBeVisible();
+  expect(requests).toBe(1);
+});
+
 test("support chat handles a failed model response without exposing credentials", async ({ page }) => {
   await page.route("**/api/support/ai", async (route) => {
     await route.fulfill({
