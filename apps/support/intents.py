@@ -24,20 +24,20 @@ ACTION_HELP = (
 
 CLI_HELP = (
     "Yes! Hookstride has a command-line interface. Install the published "
-    "package with \`uv tool install hookstride-cli\` (Python 3.11+). "
-    "Check the installed version with \`hookstride --version\` and available "
-    "commands with \`hookstride --help\`.\n\n"
+    "package with `uv tool install hookstride-cli` (Python 3.11+). "
+    "Check the installed version with `hookstride --version` and available "
+    "commands with `hookstride --help`.\n\n"
     "For a production account, start the interactive console with "
-    "\`hookstride --env production console\`. You can inspect projects, "
+    "`hookstride --env production console`. You can inspect projects, "
     "destinations, events, delivery statistics, incoming connections, and "
     "billing. The installed release determines which create and update "
     "commands are available.\n\n"
     "Authenticate with a **Control API token** issued for the same "
     "environment, entered at the terminal's hidden prompt after "
-    "\`auth login\`. Never paste a token into support chat. "
-    "You can also run \`hookstride --env production projects list\` or "
-    "\`hookstride --env production events list --status failed\`. "
-    "Use \`--env dev\` only with a development account."
+    "`auth login`. Never paste a token into support chat. "
+    "You can also run `hookstride --env production projects list` or "
+    "`hookstride --env production events list --status failed`. "
+    "Use `--env dev` only with a development account."
 )
 
 
