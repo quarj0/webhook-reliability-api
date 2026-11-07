@@ -43,6 +43,7 @@ from .policy import (
     approved_references,
     is_private_question,
     is_safe_answer,
+    normalize,
 )
 from .tasks import enqueue_notifications, new_notification
 
@@ -55,12 +56,16 @@ SECRET_RE = re.compile(
     r"github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{15,}|"
     r"re_[a-z0-9]{20,}|AIza[a-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|"
     r"(?:authorization\s*:\s*)?bearer\s+[^\s]{12,}|"
-    r"\b(?:otp|password|recovery[_ -]?code|secret|api[_ -]?key)\s*[:=]\s*[^\s]{6,})"
+    r"(?<![a-z0-9_])['\\\"]?(?:otp|password|passphrase|"
+    r"recovery[_ -]?codes?|secret|token|key|"
+    r"(?:api|client|signing|webhook|access|refresh|control|session|"
+    r"auth|private|origin)[_ -]?(?:secret|key|token))"
+    r"['\\\"]?\\s*[:=]\\s*['\\\"]?[^\\s\\\",;}\\]]{6,})"
 )
 
 
 def safe_text(value):
-    if not isinstance(value, str) or SECRET_RE.search(value):
+    if not isinstance(value, str) or SECRET_RE.search(normalize(value)):
         raise serializers.ValidationError(
             "Please remove credentials, verification codes and other secrets."
         )
