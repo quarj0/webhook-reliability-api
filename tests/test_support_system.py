@@ -10,11 +10,13 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
+from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
 from apps.support.models import (
+    SupportActionApproval,
     SupportConversation,
     SupportEmailOutbox,
     SupportTicket,
@@ -464,6 +466,126 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(response.status_code, 404)
         self.assertEqual(SupportConversation.objects.count(), 0)
+
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_action_requires_explicit_confirmation(self):
+        payload = {"name": "Lodvex", "provider": "custom", "routing": "rules"}
+        body = {"project_id": str(self.project.pk),
+                "action": "source.create", "payload": payload}
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 403)  # viewer has no write access
+        self.assertEqual(SupportActionApproval.objects.count(), 0)
+
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertNotIn("signing_secret", preview.json())
+        self.assertEqual(IncomingSource.objects.count(), 0)
+        approved = dict(body, approval_id=preview.json()["approval_id"])
+        done = self.client.post(
+            "/control/v1/support/project-actions/confirm/", approved,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(IncomingSource.objects.count(), 1)
+        self.assertIn("one_time_secret", done.json()["result"])
+        repeated = self.client.post(
+            "/control/v1/support/project-actions/confirm/", approved,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(repeated.status_code, 400)
+        self.assertEqual(IncomingSource.objects.count(), 1)
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_action_changes_are_tamper_protected(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        data = {
+            "project_id": str(self.project.pk), "action": "source.create",
+            "payload": {"name": "Safe", "provider": "custom", "routing": "rules"},
+        }
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", data,
+            content_type="application/json", **self.auth(),
+        ).json()
+        data["approval_id"] = preview["approval_id"]
+        data["payload"]["name"] = "Changed"
+        response = self.client.post(
+            "/control/v1/support/project-actions/confirm/", data,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(IncomingSource.objects.count(), 0)
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_connection_delete_refuses_retained_history(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        source = IncomingSource.objects.create(
+            project=self.project, name="Retained", provider="custom",
+            routing="rules", signing_secret="test-secret",
+        )
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver", url="https://example.org/hook",
+        )
+        EventRoute.objects.create(source=source, endpoint=endpoint)
+        response = self.client.post(
+            "/control/v1/support/project-actions/preview/",
+            {"project_id": str(self.project.pk), "action": "source.delete",
+             "payload": {"source_id": str(source.pk)}},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertTrue(IncomingSource.objects.filter(pk=source.pk).exists())
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_snapshot_is_authorized_and_redacted(self):
+        response = self.client.get(
+            "/control/v1/support/project-actions/",
+            {"project_id": str(self.project.pk)},
+        )
+        self.assertIn(response.status_code, [401, 403])
+        source = IncomingSource.objects.create(
+            project=self.project, name="Connection", provider="custom",
+            routing="rules", signing_secret="my-private-secret",
+        )
+        response = self.client.get(
+            "/control/v1/support/project-actions/",
+            {"project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["sources"][0]["id"], str(source.pk))
+        self.assertNotIn("my-private-secret", response.content.decode())
+        outside = Account.objects.create(name="Second", slug="second-assist")
+        foreign = Project.objects.create(account=outside, name="Private", slug="private")
+        response = self.client.get(
+            "/control/v1/support/project-actions/",
+            {"project_id": str(foreign.pk)}, **self.auth(),
+        )
+        self.assertEqual(response.status_code, 404)
 
     @override_settings(SUPPORT_CONVERSATION_RETENTION_DAYS=30)
     def test_chat_retention_preserves_ticket_context(self):
