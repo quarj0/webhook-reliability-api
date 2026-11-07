@@ -471,6 +471,8 @@ export function SupportWidget() {
                           <option value="duplicate_charge">Duplicate charge</option>
                           <option value="incorrect_charge">Incorrect charge</option>
                           <option value="service_incident">Service incident</option>
+                          <option value="partial_use">Partially used purchase</option>
+                          <option value="outside_window">Purchase older than 14 days</option>
                           <option value="legal_right">Other legally required refund</option>
                         </select>
                       </label>
