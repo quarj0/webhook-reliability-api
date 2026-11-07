@@ -123,7 +123,7 @@ class RefundTicketTests(TestCase):
             {"refund_reason": ""},
         ):
             with self.subTest(changes=changes):
-                reply = self.send(**{k: v for k, v in changes.items() if v is not None})
+                reply = self.send(**changes)
                 self.assertEqual(reply.status_code, 400)
                 self.assertEqual(SupportTicket.objects.count(), 0)
 
