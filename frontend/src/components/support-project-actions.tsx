@@ -22,6 +22,7 @@ type Snapshot = {
 type FormValues = {
   name: string; url: string; source_id: string; route_id: string;
   provider: string; routing: string; reference_path: string; signing_secret: string;
+  default_destination: string;
   is_active: string; source: string; endpoint: string; event_pattern: string;
 };
 type Action =
@@ -38,7 +39,8 @@ const ACTIONS: { value: Action; title: string }[] = [
 ];
 const initial: FormValues = {
   name: "", url: "", source_id: "", route_id: "", provider: "custom",
-  routing: "rules", reference_path: "", signing_secret: "", is_active: "true",
+  routing: "rules", reference_path: "", signing_secret: "", default_destination: "",
+  is_active: "true",
   source: "", endpoint: "", event_pattern: "*",
 };
 
@@ -46,6 +48,8 @@ function payloadFor(action: Action, form: FormValues): Record<string, unknown> {
   if (action === "source.create") return {
     name: form.name, provider: form.provider, routing: form.routing,
     reference_path: form.reference_path, signing_secret: form.signing_secret,
+    ...(form.routing === "rules" && form.default_destination
+      ? { default_destination: form.default_destination } : {}),
   };
   if (action === "source.update") return {
     source_id: form.source_id, name: form.name, is_active: form.is_active === "true",
@@ -85,7 +89,11 @@ export function SupportProjectActions({ projectId, onBack }: {
       );
       const body = await readJSON(response);
       if (!response.ok) throw new Error(String(body.detail || "Could not read project data."));
-      setSnapshot(body as unknown as Snapshot);
+      const next = body as unknown as Snapshot;
+      setSnapshot(next);
+      const active = next.destinations.filter(item => item.is_active);
+      setForm(current => current.default_destination || active.length !== 1
+        ? current : { ...current, default_destination: active[0].id });
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to load project.");
     } finally {
@@ -106,7 +114,9 @@ export function SupportProjectActions({ projectId, onBack }: {
 
   function choose(value: Action) {
     setAction(value);
-    setForm(initial);
+    const active = snapshot?.destinations.filter(item => item.is_active) ?? [];
+    setForm(value === "source.create" && active.length === 1
+      ? { ...initial, default_destination: active[0].id } : initial);
     setApproval(null);
     setApprovedPayload(null);
     setPreview(null);
@@ -241,6 +251,18 @@ export function SupportProjectActions({ projectId, onBack }: {
                   <option value="reference">Reference bindings</option>
                 </select>
               </label>
+              {form.routing === "rules" && (
+                <label>Default destination
+                  <select value={form.default_destination}
+                    onChange={e => field("default_destination", e.target.value)}>
+                    <option value="">Configure routes later (no events delivered yet)</option>
+                    {snapshot?.destinations.filter(d => d.is_active).map(d =>
+                      <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                  <small>Creating this connection will also route its incoming events
+                    to the selected destination. Confirm the route in the preview.</small>
+                </label>
+              )}
               {form.routing === "reference" && (
                 <label>Reference field path
                   <input value={form.reference_path} maxLength={160}
