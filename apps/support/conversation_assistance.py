@@ -45,7 +45,14 @@ def _project_required(project):
     return None
 
 
+def _normalize_product_words(value):
+    return (value.casefold()
+            .replace("deestination", "destination")
+            .replace("destionation", "destination"))
+
+
 def _topic(question):
+    question = _normalize_product_words(question)
     if re.search(r"\b(?:destinations?|receivers?|webhook endpoints?)\b", question, re.I):
         return "destination"
     if re.search(r"\b(?:incoming|connection|source|routing|route)\b", question, re.I):
@@ -62,7 +69,7 @@ def _is_action_request(question):
 
 def verified_reply(question, previous_user_question, project):
     """Return (answer, safe UI action), or None to use documentation/model."""
-    text = question.casefold().strip()
+    text = _normalize_product_words(question).strip()
     earlier_topic = _topic(previous_user_question or "")
 
     if re.search(
