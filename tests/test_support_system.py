@@ -106,7 +106,7 @@ class SupportAPITests(TestCase):
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,
-        WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
     )
     @patch("apps.support.api.stream_answer")
     def test_connection_health_is_scoped_and_not_model_generated(self, model):
