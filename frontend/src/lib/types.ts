@@ -41,6 +41,13 @@ export type Usage = {
   current: {
     accepted_events?: number;
     event_count?: number;
+    events_ingested?: number;
+    events_delivered?: number;
+    events_failed?: number;
+    delivery_attempts?: number;
+    event_quota?: number | null;
+    events_remaining?: number | null;
+    period_start?: string;
     [key: string]: unknown;
   };
   history: unknown[];

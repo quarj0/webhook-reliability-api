@@ -606,3 +606,16 @@ test("mobile workspace shell fits viewport and the navigation can expand", async
     }
   }
 });
+
+
+test("live delivery overview rejects unauthenticated and invalid projects", async ({ request }) => {
+  const invalid = await request.get("/api/projects/not-a-uuid/overview");
+  expect(invalid.status()).toBe(400);
+  expect(invalid.headers()["cache-control"]).toContain("no-store");
+
+  const unauthenticated = await request.get(
+    "/api/projects/11111111-1111-4111-8111-111111111111/overview",
+  );
+  expect(unauthenticated.status()).toBe(401);
+  expect(unauthenticated.headers()["cache-control"]).toContain("no-store");
+});
