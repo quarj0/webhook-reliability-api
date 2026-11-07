@@ -9,7 +9,9 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.controlplane.models import AccountMembership, BillingRecord, ControlToken
+from apps.controlplane.models import (
+    AccountMembership, BillingRecord, ControlToken, ProjectSubscription,
+)
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
@@ -722,6 +724,12 @@ class SupportAPITests(TestCase):
         self.assertEqual(SupportTicket.objects.count(), 1)
         self.assertEqual(SupportEmailOutbox.objects.count(), 2)
 
+    def refund_subscription(self):
+        return ProjectSubscription.objects.create(
+            project=self.project, provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="team", status=ProjectSubscription.Status.ACTIVE,
+        )
+
     @patch("apps.billing.views._paystack")
     @patch("apps.support.api.enqueue_notifications")
     def test_refund_ticket_requires_successful_project_payment_without_provider_calls(
@@ -731,7 +739,7 @@ class SupportAPITests(TestCase):
         member.role = AccountMembership.Role.OWNER
         member.save(update_fields=["role"])
         payment = BillingRecord.objects.create(
-            subscription=self.project.subscription,
+            subscription=self.refund_subscription(),
             provider=BillingRecord.Provider.DIRECT,
             external_id="whr_refund_policy_test", plan_code="team",
             amount_minor=9900, currency="GHS",
@@ -774,7 +782,7 @@ class SupportAPITests(TestCase):
         member.role = AccountMembership.Role.OWNER
         member.save(update_fields=["role"])
         record = BillingRecord.objects.create(
-            subscription=self.project.subscription,
+            subscription=self.refund_subscription(),
             provider=BillingRecord.Provider.DIRECT,
             external_id="whr_old_unused_purchase", plan_code="team",
             amount_minor=9900, currency="GHS",
@@ -805,7 +813,7 @@ class SupportAPITests(TestCase):
     @patch("apps.billing.views._paystack")
     def test_refund_ticket_requires_owner_and_selected_project(self, paystack):
         record = BillingRecord.objects.create(
-            subscription=self.project.subscription,
+            subscription=self.refund_subscription(),
             provider=BillingRecord.Provider.DIRECT,
             external_id="whr_owned_purchase", plan_code="team",
             amount_minor=9900, currency="GHS",
