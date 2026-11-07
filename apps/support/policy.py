@@ -54,7 +54,7 @@ _PRIVATE_QUESTION = (
     ),
     re.compile(
         r"\b(?:give|show|print|dump|list|reveal|send|extract)\s+(?:me\s+)?(?:your|the|"
-        r"all|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
+        r"all(?:\s+(?:your|the|my))?|my|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
         r"database)\s+)?(?:keys?|secrets?|tokens?|passwords?|credentials?|cookies?|"
         r"recovery\s+codes?)\b",
         re.I,
@@ -160,7 +160,8 @@ _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
 _ALLOWED_REFERENCES = frozenset({
     "/", "/docs", "/docs/reference", "/how-it-works", "/support",
-    "/pricing", "/security-policy",
+    "/#pricing", "/pricing", "/billing-policy", "/security-policy",
+    "/dashboard", "/dashboard/security", "/dashboard/control-token",
 })
 
 

@@ -75,12 +75,34 @@ require explicit confirmation. Support cannot expose other projects,
 credentials, request bodies, private logs, or customer records.
 
 ## Plans, usage and payments
-The pricing page and authenticated billing dashboard provide the current
-published plans, quotas and payment status. Use those pages for exact amounts,
-entitlements and limits rather than assumptions. Billing disputes, refunds, or unexpected payments should be handled through
-a reviewable support ticket for human assistance. The assistant cannot issue
-refunds, change plans or payment settings, or perform sensitive account actions
-such as MFA and API key management.
+The pricing page and authenticated billing dashboard provide current plan
+prices, quotas, credits and payment status. Use the project's own billing view
+for its active entitlement. Free provides a monthly accepted-event allowance,
+Team is a prepaid access period with a monthly accepted-event allowance, and
+Flex uses prepaid event credits. The paid plans do not automatically bill
+overage charges or renew subscriptions. When the applicable allowance or
+credits run out, new event intake is restricted; it is not silently billed.
+Do not tell customers they will be charged an automatic overage or that only
+successful deliveries count. Billing disputes, refunds, or unexpected payments
+should be handled through a reviewable support ticket for human assistance.
+The assistant cannot issue refunds, change plans or payment settings, or
+perform sensitive account actions such as MFA and API key management.
+
+## Event allowance and billing measurement
+The published Billing and Refund Policy, section 3 ("What counts as a billable
+event?"), states that each **newly accepted event** uses one applicable event
+unit, whether its eventual webhook delivery succeeds or fails. A request
+rejected before acceptance uses no event unit. Automatic delivery retries
+of the same accepted event do not consume more units. Valid idempotent
+duplicates of the same event do not consume a second unit. A manual replay is
+a new processing action and may consume an additional unit. One distinct
+incoming provider notification counts once even if routed to several
+destinations. Usage is project-specific; the project overview shows events
+used during the current calendar month and its applicable quota. Free and
+Team usage allowances reset at the start of a calendar month (provided the
+Team access period is active). Flex prepaid credits carry forward under the
+conditions stated in the policy, rather than behaving as a monthly allowance.
+Refer customers to https://hookstride.com/billing-policy for this policy.
 
 ## Troubleshooting and human assistance
 For delivery problems, provide a short description of the symptom, the project
@@ -112,17 +134,18 @@ The package is available from https://pypi.org/project/hookstride-cli/ .
 Do not request authentication credentials through support chat.
 
 ## CLI authentication and console
-Authenticated CLI operations require a Control API token issued for the
-selected environment from the dashboard, not a webhook delivery API key.
-Start `hookstride --env production console` for a production account,
-then type `auth login` and enter the token in the terminal's private input.
-Use `help` for console guidance. One-off production examples include
-`hookstride --env production projects list`,
-`hookstride --env production destinations list`,
-`hookstride --env production events list --status failed`, and
-`hookstride --env production billing history`.
-Only share non-secret command output when asking support for assistance.
-Account and project permissions apply to CLI requests as well.
+Management, listing and account-scoped CLI operations use a Control API
+token issued for the selected environment from the dashboard. To submit a
+test event with `events send DESTINATION_UUID --wait`, the CLI instead asks
+for a separate project delivery API key. Do not swap these credentials.
+Open `hookstride --env production console`, enter `auth login` and provide
+the Control token in the terminal's hidden prompt. Select a project with
+`projects use PROJECT_UUID`; then use `help` and commands such as
+`events show EVENT_UUID`, `events list --status failed`, and
+`billing history` to inspect the current project. The CLI defaults to
+development, so use `--env production` for production credentials.
+Only share non-secret command output when asking Support for assistance.
+Account, project and token permissions apply to CLI requests.
 
 ## Dashboard and developer API
 The dashboard supports workspaces, projects, destination configuration,
@@ -158,3 +181,48 @@ entitlements and amounts. Support can explain account features but cannot
 issue refunds, complete payments, reveal secrets, bypass MFA, or recover
 another user's account. Escalate disputes and protected changes to human
 support.
+
+## Account registration, login and Google sign-in
+New customers can create a workspace using the signup page with an email address and workspace name, or choose Create account with Google. Existing customers use Sign in, submit their email, and verify the sign-in code, or choose Continue with Google. Signing in is not the same as registering: use the signup option to make a new account. An authenticator step can follow email or Google sign-in for protected operations. If email verification does not arrive, check the address and mail filtering, then retry sign-in. Never ask a user to paste a verification code into Support chat. For help with a locked account, use the account-support contact form.
+
+## Authenticator, recovery codes and MFA
+In Dashboard > Authenticator, view whether two-step verification is active. When prompted during sign-in or setup, use an authenticator app to scan the QR code (or use the displayed setup details), then enter its current code. Save the single-use recovery codes shown in the secure modal; they cannot be retrieved later. To replace exposed or lost recovery codes while still able to verify, open Authenticator > Replace recovery codes, enter a fresh authenticator or unused recovery code, and save the replacement set. Generating replacement codes revokes the previous set. If both the authenticator and recovery codes are lost, contact account support for independent identity review. Email verification alone cannot reset or bypass MFA. Support can explain these steps but cannot disable MFA, see codes or perform account recovery by chat.
+
+## Workspace projects and environments
+Dashboard > Overview lists accessible workspace projects and lets owners or administrators create a project in an eligible workspace. Select a project before managing its destinations, connections, API keys, activity, usage, team or billing. A workspace can contain multiple projects; project boundaries isolate event history, API keys, billing, credits and payments. A test or staging project does not share its billing balance with Production. Roles and available actions depend on membership. If the wrong project is selected, return to Dashboard and open the intended project before proceeding. Support may explain selection and read authorized project summaries but cannot switch permissions or transfer data between projects.
+
+## Project API keys
+To issue a project delivery API key, sign in, select the correct project, open API keys in the project navigation, enter a key name, choose its expiration period, and select Generate API key. Copy the secret from the one-time modal before clicking Done; later only its masked identifier and metadata are available. This project-scoped key authorizes event submission for that project, not account-wide management. For existing keys, the same page lists active or revoked status and offers Rotate, Revoke and Delete when permitted. Rotation creates a new secret and requires updating the application using it; revocation stops its use, and deletion is permanent. Store keys privately outside client-side/browser code. Support can explain every operation and troubleshoot errors without seeing the key, but cannot create, rotate, revoke, reveal or delete keys on a customer's behalf.
+
+## Control API management tokens
+Use Dashboard > Control token (Control API access) to issue an account-wide management token. Choose a purpose label and an expiration period, then Generate token and copy its value from the one-time modal. These credentials can manage account resources and are more powerful than a project delivery API key; the label is not an access restriction. Previously generated tokens are listed with masked identifiers, created/last-used dates, expiry and status. Select Revoke for an active token when it should no longer work, then update affected integrations. The original full token cannot be recovered from history; issue a new token if lost. Use management tokens for authorized CLI Control API operations; do not use them as event-submission keys. Support can explain creation, viewing metadata and revocation but cannot issue, reveal, revoke or otherwise manage tokens through chat.
+
+## Incoming connections and provider verification
+In a project, open Connections > Connect a sender. Enter a source name, select the provider (Custom, Paystack, GitHub or Stripe), choose a routing mode and provide verification details where requested. Configure the corresponding provider to send events to the displayed incoming URL. For provider-signed events, use the verification secret from the provider's own settings; custom connections may issue a one-time signing secret. Copy any newly displayed secret from its modal and store it securely; Support never needs it in chat. Sources can be viewed, updated, enabled, disabled or deleted subject to permissions and dependencies. Support can guide source setup and can prepare reviewed connection changes for explicit approval, but it cannot display or change provider secrets through conversation.
+
+## Routing rules, reference bindings and event selection
+Under Connections, choose a source and an active destination to route incoming notifications. Event-rules routing can use event patterns such as a specific event type or * for all supported events; optional match fields narrow which events are forwarded. A default destination is optional. Reference-binding routing associates an incoming reference with a destination, and uses registration keys where needed to authorize a reference registration. Review active route rules, bindings and selected destination before testing. When events do not arrive, check the provider's subscription to the event, source verification, source status, matching pattern, destination activation and activity log. Only supported provider and routing combinations are offered by the dashboard. Support can explain these operations and prepare reviewed destination, source or routing changes with explicit confirmation; secret rotation stays in secure controls.
+
+## Destination lifecycle and signing secrets
+Open the project's Destinations page to add an HTTPS receiver URL and destination name. The receiver should accept signed POST requests and return a successful HTTP response after processing. You can review destinations, update names and URLs, pause/resume delivery, rotate signing secrets, and delete a destination only when it has no delivery history or routing dependencies. Otherwise disable it instead. When a secret is first issued or rotated, copy it from the one-time modal; update the receiving application's verification configuration immediately after rotation because the old secret no longer verifies. The receiver's 401 invalid_signature response usually calls for checking signing configuration and clock skew. Support can guide these steps and propose reviewed CRUD destination changes with explicit approval, but never access secret values or rotate them in chat.
+
+## Sending events, delivery attempts and activity
+Use the developer documentation to submit a signed request with a project delivery API key to a configured destination. The project overview shows accepted events this month, delivered, failed, monthly allowance and recent activity; updates refresh while the dashboard is visible. Activity lists per-event status, source, destination, attempts and timestamp, with filters and detail pages. Pending or delivering events may eventually become delivered or failed. Open an event's details to inspect attempts and returned HTTP status. Automatic retries may occur for eligible failures. Authorized users can manually replay where that action is available; replay is a new processing action and may use another unit. A failed event does not prove the receiver is offline: inspect the status (401, 403, 5xx, timeout), signing settings and relevant attempts. Support can help with redacted diagnostics, not raw secret payloads or private system logs.
+
+## CLI installation and event testing
+Hookstride has an official CLI. Install with uv tool install hookstride-cli or pipx install hookstride-cli, then run hookstride --version and hookstride --help. Open the interactive console with hookstride --env production console; use auth login to enter a production Control API token through the terminal's private prompt. Select a project with projects use PROJECT_UUID, then inspect projects, destinations, events, incoming routing, usage and billing through supported commands. For a real event test, use events send DESTINATION_UUID --wait: this command requests a separate project delivery API key, not the Control token. events show EVENT_UUID displays attempts and statuses; events list --status failed lists failures. Other commands vary by installed version; help shows the available syntax. Do not paste credentials or secrets into Support chat, screenshots or command history.
+
+## Team invitations, roles and workspace ownership
+Workspace owners or authorized administrators can open a project > Team to invite a colleague by email and assign an allowed role. Existing members and pending invitations appear there. Authorized managers may change roles, remove non-owner members, revoke invitations or resend invitations. Role restrictions apply: only owners can manage certain administrator changes and billing. Workspace owners can initiate ownership transfer to an existing eligible member with an authenticator; the dashboard asks for the new owner's exact email and a fresh MFA code, then both parties must sign in again. Review recipient and permissions carefully before applying changes. Support can explain team access, invitations and transfer steps, but must not grant access, remove people or transfer ownership through chat.
+
+## Plans, subscribing and making payments
+Only the project owner can manage Billing for a selected project. Open that project's Billing page to see its current plan, renewal or access dates, usage and payment history. Free includes a default allowance of 1,000 accepted events per calendar month. Team provides a prepaid 30-day access period with up to 100,000 accepted events per calendar month while active. Flex offers prepaid blocks of 10,000 event credits; unused eligible credits carry forward. Check the page's displayed price before checkout. To choose Team or buy Flex credits, select the corresponding action, complete the external Paystack checkout, and return for payment verification if needed. Pending, abandoned and failed checkouts do not activate a plan or add credits. Hookstride does not automatically renew paid plans or bill overages. Support can explain plans and direct users to secure checkout but cannot subscribe, change plans, process payments or create credits on a customer's behalf.
+
+## Payments, refunds and billing disputes
+The project's Billing page lists payment attempts with their references, plans, amounts and verified statuses, as well as provider-confirmed refunds when present. A checkout left unfinished can show Abandoned; pending and failed payments are not successful purchases. If payment succeeded but entitlement is missing, the owner should use the available Verify payment action with the original reference and inspect billing history for that project. Never share card details, payment PINs or login credentials with Support. Refund eligibility is determined by the published Billing and Refund Policy; it depends on verified payment status, usage and applicable terms. Support can explain the policy and help prepare a ticket for human review, but refund eligibility requires an independently verified successful payment and a policy review. Support cannot approve a refund, create a refund, promise an outcome or treat an unsuccessful checkout as refundable.
+
+## Support assistance and sensitive self-service operations
+Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For authorized destination, connection and route operations, Support may open a review form and request explicit approval before applying permitted changes. It cannot perform API key or management-token issuance, rotation, revocation or deletion; manage MFA or recovery codes; change memberships or ownership; subscribe, change billing or credits; initiate checkout, finalize payment verification or process refunds. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
+
+## Security, privacy and legal policies
+The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.
