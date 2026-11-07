@@ -439,3 +439,64 @@ def test_console_status_offline_returns_to_prompt_without_duplicate_error(
     assert "Invalid command arguments" not in shell.test_output.getvalue()
     assert "Unable to connect" not in shell.test_output.getvalue()
     assert shell.execute_line("help")
+
+
+def test_events_show_missing_id_keeps_console_authenticated(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+
+    def unexpected_call(*_args, **_kwargs):
+        raise AssertionError("Missing event ID must not call the API")
+
+    monkeypatch.setattr(cli, "_request", unexpected_call)
+    assert shell.execute_line("events show") is True
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.project == PROJECT
+    assert "Usage: events show EVENT_UUID." in shell.test_output.getvalue()
+    assert "Console closed" not in shell.test_output.getvalue()
+
+
+def test_nested_command_systemexit_does_not_destroy_console_session(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+
+    def bad_command(*_args, **_kwargs):
+        raise SystemExit(2)
+
+    monkeypatch.setattr(shell.click_command, "main", bad_command)
+    assert shell.execute_line("events list") is True
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.project == PROJECT
+    assert "Invalid command arguments" in shell.test_output.getvalue()
+    assert "Console closed" not in shell.test_output.getvalue()
+
+
+def test_interactive_console_continues_after_missing_event_id(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+    commands = iter(["events show", "auth status", "exit"])
+    seen = []
+
+    class FakePromptSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        def prompt(self, _prompt):
+            return next(commands)
+
+    def request(_session, path, **_kwargs):
+        seen.append((path, shell._current_token()))
+        return {"user": {"email": "developer@example.test"}}
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    monkeypatch.setattr(cli, "_request", request)
+    shell.run()
+    output = shell.test_output.getvalue()
+    assert "Usage: events show EVENT_UUID." in output
+    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert output.count("Console closed") == 1
+    # Credentials are erased only when the user explicitly exits the console.
+    assert shell.tokens == {}
