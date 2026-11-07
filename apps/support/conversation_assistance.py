@@ -76,6 +76,28 @@ def verified_reply(question, previous_user_question, project):
     text = _normalize_product_words(question).strip()
     earlier_topic = _topic(previous_user_question or "")
 
+    if re.search(r"\\brefund(?:s|ing)?\\b", text):
+        missing = _project_required(project)
+        if missing:
+            return (
+                "Refund requests require a verified payment in the billed "
+                "project. Select that project to request a policy review. "
+                "Pending, failed and abandoned checkouts are not refundable; "
+                "use billing support if money was deducted.",
+                "select_project",
+            )
+        return (
+            f"For {project_context(project)}, I can help you request a refund "
+            "of a confirmed payment. Under our billing policy, unused prepaid "
+            "purchases are normally eligible for review within 14 calendar days. "
+            "Older or partially used purchases, duplicate charges, incorrect "
+            "charges and service incidents are assessed individually. "
+            "Provide the payment reference and reason in the refund form; "
+            "the verified project payment will be checked before any ticket "
+            "is created. No refund is issued automatically.",
+            "refund_ticket",
+        )
+
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"
