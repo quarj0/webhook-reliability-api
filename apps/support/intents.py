@@ -33,7 +33,7 @@ CLI_HELP = (
     "billing. The installed release determines which create and update "
     "commands are available.\n\n"
     "Authenticate with a **Control API token** issued for the same "
-    "environment, entered at the terminal's hidden prompt after "
+    "environment, entered at the terminal's private input field after "
     "`auth login`. Never paste a token into support chat. "
     "You can also run `hookstride --env production projects list` or "
     "`hookstride --env production events list --status failed`. "
