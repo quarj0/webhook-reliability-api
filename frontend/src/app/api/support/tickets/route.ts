@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
       (typeof input.payment_reference !== "string" || input.payment_reference.length > 100)) ||
     (input.refund_reason !== undefined &&
       (typeof input.refund_reason !== "string" ||
-        !new Set(["unused_purchase", "duplicate_charge", "incorrect_charge", "service_incident", "legal_right"]).has(input.refund_reason))) ||
+        !new Set(["unused_purchase", "duplicate_charge", "incorrect_charge", "service_incident", "legal_right", "partial_use", "outside_window"]).has(input.refund_reason))) ||
     (input.conversation !== undefined && (typeof input.conversation !== "string" || input.conversation.length > 500))
   ) {
     return NextResponse.json({ detail: "Check the ticket details." }, { status: 400 });
