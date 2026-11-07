@@ -240,9 +240,13 @@ test("destination creation needs a separate form and explicit confirmation", asy
   await page.getByRole("button", { name: "Confirm & create" }).click();
   await expect(page.getByRole("heading", { name: "Destination created" })).toBeVisible();
   expect(posted).toEqual([{ name: "My app", url: "https://example.com/hooks" }]);
-  await expect(page.locator(".hs-support-once-secret"))
-    .toContainText("one-time-test-secret-value");
+  const credentialDialog = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(credentialDialog).toBeVisible();
+  await expect(credentialDialog.locator(".hs-secret-dialog-value"))
+    .toHaveText("one-time-test-secret-value");
   await expect(page.locator(".hs-support-messages")).toHaveCount(0);
+  await credentialDialog.getByRole("button", { name: "Done" }).click();
+  await expect(credentialDialog).toHaveCount(0);
   await page.getByRole("button", { name: /Back to conversation/ }).click();
   await expect(page.getByText("one-time-test-secret-value")).toHaveCount(0);
 });
@@ -320,9 +324,14 @@ test("support previews and confirms an incoming connection without putting secre
   expect(previewCalls).toBe(1);
   expect(confirmCalls).toBe(0);
   await page.getByRole("button", { name: "Confirm and apply" }).click();
-  await expect(page.getByText("Save this one-time signing secret")).toBeVisible();
+  const credentialDialog = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(credentialDialog).toBeVisible();
+  await expect(credentialDialog.locator(".hs-secret-dialog-value"))
+    .toHaveText("one-time-credential");
   expect(confirmCalls).toBe(1);
   await expect(page.locator(".hs-support-messages")).toHaveCount(0);
+  await credentialDialog.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("one-time-credential")).toHaveCount(0);
 });
 
 
