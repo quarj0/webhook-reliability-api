@@ -7,6 +7,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+
 
 type MFAStatus = { pending: boolean; enrollment_required?: boolean };
 type Enrollment = { uri?: string; secret?: string; detail?: string };
@@ -131,6 +133,20 @@ export default function MFAPage() {
 
   return (
     <main className="wrap flex min-h-screen items-center justify-center py-14">
+      {recovery.length > 0 && (
+        <OneTimeSecretModal
+          secret={recovery.join("\n")}
+          title="Save your recovery codes"
+          description="These single-use codes are shown only once. Save them before continuing."
+          copyLabel="Copy codes"
+          extraAction={{ label: "Download codes", onClick: download }}
+          onDone={() => {
+            setRecovery([]);
+            router.replace(redirectAfterMfa());
+            router.refresh();
+          }}
+        />
+      )}
       <div className="mfa-theme-control">
         <ThemeToggle className="mfa-theme-toggle" />
       </div>
@@ -189,34 +205,6 @@ export default function MFAPage() {
               {busy ? "Verifying…" : "Verify and continue"}
             </button>
           </form>
-        )}
-        {recovery.length > 0 && (
-          <div className="mt-7">
-            <ul
-              aria-label="Recovery codes"
-              className="mfa-recovery-codes grid grid-cols-1 gap-3 rounded-lg p-5 font-mono text-sm font-semibold leading-6 tracking-wide sm:grid-cols-2"
-            >
-              {recovery.map((key) => (
-                <li className="min-w-0 break-all select-all" key={key}>
-                  {key}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <button className="btn" onClick={download}>
-                Download recovery codes
-              </button>
-              <button
-                className="btn secondary"
-                onClick={() => {
-                  router.replace("/dashboard");
-                  router.refresh();
-                }}
-              >
-                I have saved these
-              </button>
-            </div>
-          </div>
         )}
         <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
           <Link className="muted underline" href="/login">
