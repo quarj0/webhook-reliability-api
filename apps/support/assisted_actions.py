@@ -67,14 +67,28 @@ def _validated(project, action, payload):
         ser = SourceInput(data=payload)
         ser.is_valid(raise_exception=True)
         if set(payload) - {
-            "name", "provider", "routing", "reference_path", "signing_secret"
+            "name", "provider", "routing", "reference_path", "signing_secret",
+            "default_destination",
         }:
             raise ValidationError("Unexpected connection fields.")
-        return {"name": ser.validated_data["name"],
-                "provider": ser.validated_data["provider"],
-                "routing": ser.validated_data["routing"],
-                "reference_path": ser.validated_data.get("reference_path", ""),
-                "credential_included": bool(ser.validated_data.get("signing_secret"))}
+        destination_id = ser.validated_data.get("default_destination")
+        if destination_id and ser.validated_data["routing"] != "rules":
+            raise ValidationError("A default destination requires event-rule routing.")
+        destination = (
+            get_object_or_404(
+                Endpoint, pk=destination_id, project=project, is_active=True,
+            )
+            if destination_id else None
+        )
+        return {
+            "name": ser.validated_data["name"],
+            "provider": ser.validated_data["provider"],
+            "routing": ser.validated_data["routing"],
+            "reference_path": ser.validated_data.get("reference_path", ""),
+            "credential_included": bool(ser.validated_data.get("signing_secret")),
+            "default_destination": str(destination.pk) if destination else None,
+            "default_destination_name": destination.name if destination else None,
+        }
     if action == "source.update":
         if set(payload) != {"source_id", "name", "is_active"}:
             raise ValidationError("Only the name and active state can be edited here.")
@@ -145,12 +159,30 @@ def _perform(project, action, payload):
         ser = SourceInput(data=payload)
         ser.is_valid(raise_exception=True)
         data = ser.validated_data.copy()
+        destination_id = data.pop("default_destination", None)
+        if destination_id and data["routing"] != "rules":
+            raise ValidationError("A default destination requires event-rule routing.")
+        destination = (
+            get_object_or_404(
+                Endpoint, pk=destination_id, project=project, is_active=True,
+            )
+            if destination_id else None
+        )
         credential = data.pop("signing_secret", "") or new_source_secret()
         active = not (data["provider"] == "stripe" and not payload.get("signing_secret"))
         source = IncomingSource.objects.create(
             project=project, signing_secret=credential, is_active=active, **data
         )
         result = _source_dict(source)
+        if destination:
+            route = EventRoute.objects.create(
+                source=source, endpoint=destination, event_pattern="*",
+            )
+            result["default_route"] = {
+                "id": str(route.pk),
+                "endpoint": str(destination.pk),
+                "event_pattern": "*",
+            }
         if source.provider == "custom":
             result["one_time_secret"] = source.get_signing_secret()
         return result
