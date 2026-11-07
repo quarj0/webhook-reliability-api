@@ -1,0 +1,175 @@
+"""Offline tests for sending real delivery events from the CLI."""
+from __future__ import annotations
+
+import json
+import os
+import uuid
+
+import httpx
+from typer.testing import CliRunner
+
+from hookstride_cli import main as cli
+
+runner = CliRunner()
+PROJECT = str(uuid.UUID("11111111-1111-4111-8111-111111111111"))
+DESTINATION = str(uuid.UUID("22222222-2222-4222-8222-222222222222"))
+EVENT = str(uuid.UUID("33333333-3333-4333-8333-333333333333"))
+KEY = "whrk_test_project_api_key_not_real"
+
+
+def setup(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOOKSTRIDE_PRODUCTION_API_KEY", KEY)
+    monkeypatch.setenv("HOOKSTRIDE_CONFIG_FILE", str(tmp_path / "config.json"))
+    monkeypatch.delenv("HOOKSTRIDE_CONTROL_TOKEN", raising=False)
+
+
+def test_send_uses_delivery_key_not_control_token(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    requests = []
+
+    def fake_request(session, path, **kwargs):
+        requests.append((session.environment, path, kwargs))
+        return {"id": EVENT, "status": "pending"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send", DESTINATION])
+    assert result.exit_code == 0, result.output
+    assert requests == [("production", "/api/v1/events/", {
+        "method": "POST",
+        "json_body": {
+            "endpoint": DESTINATION,
+            "event_type": "webhook.test",
+            "payload": {"message": "Hookstride CLI delivery test", "source": "cli"},
+        },
+        "auth_token": KEY,
+    })]
+    assert EVENT in result.output
+    assert KEY not in result.output
+    assert not (tmp_path / "config.json").exists()
+
+
+def test_wait_polls_until_delivered_and_json_output(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    calls = []
+
+    def fake_request(_session, path, **kwargs):
+        calls.append(path)
+        if path == "/api/v1/events/":
+            return {"id": EVENT, "status": "pending"}
+        if len(calls) == 2:
+            return {"id": EVENT, "status": "delivering"}
+        return {"id": EVENT, "status": "delivered", "attempt_count": 1}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    monkeypatch.setattr(cli.time, "sleep", lambda _seconds: None)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "--json", "events", "send",
+                                    DESTINATION, "--wait"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {"id": EVENT, "status": "delivered", "attempt_count": 1}
+    assert calls == ["/api/v1/events/", f"/api/v1/events/{EVENT}/", f"/api/v1/events/{EVENT}/"]
+
+
+def test_failed_delivery_returns_failure_and_http_status(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+
+    def fake_request(_session, path, **_kw):
+        return ({"id": EVENT, "status": "pending"} if path.endswith("/events/")
+                else {"id": EVENT, "status": "failed", "last_error": "Destination returned HTTP 401.",
+                      "attempts": [{"attempt_number": 1, "status_code": 401}]})
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send",
+                                    DESTINATION, "--wait"])
+    assert result.exit_code != 0
+    assert "HTTP 401" in result.output
+    assert "failed" in result.output.lower()
+
+
+def test_invalid_payload_and_destination_refuse_network(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    called = []
+    monkeypatch.setattr(cli, "_request", lambda *a, **kw: called.append((a, kw)))
+    filename = tmp_path / "payload.json"
+    for value in ("not json", "[1, 2]"):
+        filename.write_text(value)
+        result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send",
+                                        DESTINATION, "--payload-file", str(filename)])
+        assert result.exit_code != 0
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send",
+                                    "bad-id", "--wait"])
+    assert result.exit_code != 0
+    assert called == []
+
+
+def test_payload_file_and_custom_type(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    payload = tmp_path / "data.json"
+    payload.write_text('{"source":"product-hunt","message":"test"}')
+    seen = []
+
+    def fake_request(_session, _path, **kw):
+        seen.append(kw)
+        return {"id": EVENT, "status": "pending"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    result = runner.invoke(cli.app, ["--project", PROJECT, "events", "send",
+                                    DESTINATION, "--type", "demo.delivery",
+                                    "--payload-file", str(payload)])
+    assert result.exit_code == 0, result.output
+    assert seen[0]["json_body"]["payload"] == {"source": "product-hunt", "message": "test"}
+    assert seen[0]["json_body"]["event_type"] == "demo.delivery"
+
+
+def test_delivery_key_is_sent_only_as_bearer_header(monkeypatch):
+    original = httpx.Client
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(201, json={"id": EVENT, "status": "pending"})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    session = cli.Session("production", None, PROJECT, True, True)
+    response = cli._request(session, "/api/v1/events/", method="POST",
+                            json_body={"endpoint": DESTINATION, "event_type": "webhook.test",
+                                       "payload": {}}, auth_token=KEY)
+    assert response["id"] == EVENT
+    request = requests[0]
+    assert request.method == "POST"
+    assert request.headers["Authorization"] == f"Bearer {KEY}"
+    assert KEY not in str(request.url)
+    assert KEY not in request.content.decode("utf8")
+
+
+def test_dev_api_key_is_not_sent_to_production(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    monkeypatch.delenv("HOOKSTRIDE_PRODUCTION_API_KEY")
+    monkeypatch.setenv("HOOKSTRIDE_DEV_API_KEY", "whrk_dev_key_should_not_leak")
+    monkeypatch.setattr(cli.getpass, "getpass", lambda _prompt: (_ for _ in ()).throw(EOFError()))
+    called = []
+    monkeypatch.setattr(cli, "_request", lambda *a, **kw: called.append(a))
+    result = runner.invoke(cli.app, ["--env", "production", "--project", PROJECT,
+                                    "events", "send", DESTINATION])
+    assert result.exit_code != 0
+    assert not called
+    assert "whrk_dev_key_should_not_leak" not in result.output
+
+
+def test_401_delivery_auth_error_does_not_reveal_key(monkeypatch):
+    original = httpx.Client
+
+    def handler(_request):
+        return httpx.Response(401, json={"detail": KEY})
+
+    monkeypatch.setattr(cli.httpx, "Client",
+                        lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
+    session = cli.Session("production", None, PROJECT, False, True)
+    try:
+        cli._request(session, "/api/v1/events/", method="POST",
+                     json_body={"endpoint": DESTINATION}, auth_token=KEY)
+    except cli.CLIError as exc:
+        assert "Delivery API key rejected" in str(exc)
+        assert KEY not in str(exc)
+    else:
+        raise AssertionError("Expected authentication failure")
