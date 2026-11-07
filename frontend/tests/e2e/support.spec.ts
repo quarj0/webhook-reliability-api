@@ -489,3 +489,135 @@ test("support connection preview includes an authorized default destination", as
   expect(previewCalls).toBe(1);
   expect(confirmCalls).toBe(0);
 });
+
+test("receiving endpoint edit proposes .net with review and explicit confirmation", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000041";
+  const destinationId = "00000000-0000-4000-8000-000000000042";
+  let previewCalls = 0;
+  let confirmed = 0;
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\\ndata: {"conversation":"edit-endpoint","references":[]}\\n\\n' +
+        'event: action\\ndata: {"kind":"destination_edit"}\\n\\n' +
+        'event: delta\\ndata: {"text":"I can help edit the receiving endpoint after approval."}\\n\\n' +
+        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000043"}\\n\\n',
+    });
+  });
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        sources: [], routes: [], activity: [],
+        destinations: [{
+          id: destinationId, name: "App receiver", is_active: true,
+          url: "https://api.example.com/hookstride/receive?source=app",
+        }],
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/preview", async route => {
+    const body = route.request().postDataJSON() as {
+      action: string; payload: { destination_id: string; url: string;
+        expected_url: string; };
+    };
+    expect(body.action).toBe("destination.update");
+    expect(body.payload.destination_id).toBe(destinationId);
+    expect(body.payload.expected_url)
+      .toBe("https://api.example.com/hookstride/receive?source=app");
+    expect(body.payload.url)
+      .toBe("https://api.example.net/hookstride/receive?source=app");
+    previewCalls++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        approval_id: "00000000-0000-4000-8000-000000000044",
+        preview: {
+          current_url: body.payload.expected_url, new_url: body.payload.url,
+        },
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/confirm", async route => {
+    confirmed++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ success: true, result: { id: destinationId } }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" })
+    .fill("edit my receiving endpoint tp use .net insted of .com");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await page.getByRole("button", { name: "Edit receiving endpoint" }).click();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toBeVisible();
+  await page.getByRole("combobox", { name: "Receiving endpoint" })
+    .selectOption(destinationId);
+  await expect(page.getByRole("textbox", { name: "HTTPS receiving endpoint" }))
+    .toHaveValue("https://api.example.net/hookstride/receive?source=app");
+  expect(confirmed).toBe(0);
+  await page.getByRole("button", { name: "Review action" }).click();
+  await expect(page.getByRole("region", { name: "Review project change" }))
+    .toContainText("api.example.net");
+  expect(previewCalls).toBe(1);
+  expect(confirmed).toBe(0);
+  await page.getByRole("button", { name: "Confirm and apply" }).click();
+  await expect(page.getByText("Action completed.")).toBeVisible();
+  expect(confirmed).toBe(1);
+});
+
+test("connection and route edit offer review-only controls and no secret rotation", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000051";
+  const sourceId = "00000000-0000-4000-8000-000000000052";
+  const destinationId = "00000000-0000-4000-8000-000000000053";
+  const routeId = "00000000-0000-4000-8000-000000000054";
+  let confirmationCalls = 0;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        sources: [{ id: sourceId, name: "My incoming", routing: "rules",
+          reference_path: "", provider: "custom", is_active: true }],
+        destinations: [{ id: destinationId, name: "App", url: "https://app.example.org/hook",
+          is_active: true }],
+        routes: [{ id: routeId, source: sourceId, endpoint: destinationId,
+          event_pattern: "*", match_path: "", match_value: "", is_active: true }],
+        activity: [],
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/preview", async route => {
+    const data = route.request().postDataJSON() as {
+      action: string; payload: Record<string, unknown>;
+    };
+    expect(data.action).toBe("route.update");
+    expect(data.payload.route_id).toBe(routeId);
+    expect(data.payload.event_pattern).toBe("billing.*");
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        approval_id: "00000000-0000-4000-8000-000000000055",
+        preview: { route_id: routeId, new_event_pattern: "billing.*" },
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/confirm", async route => {
+    confirmationCalls++;
+    await route.fulfill({ status: 500, body: "Must not confirm automatically" });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  const actions = page.getByRole("combobox", { name: "Choose an action" });
+  await expect(actions).not.toContainText("MFA");
+  await expect(actions).not.toContainText("API key");
+  await expect(actions).not.toContainText("Billing");
+  await actions.selectOption("route.update");
+  await page.getByRole("combobox", { name: "Event route" }).selectOption(routeId);
+  await page.getByRole("textbox", { name: "Event pattern" }).fill("billing.*");
+  await page.getByRole("button", { name: "Review action" }).click();
+  await expect(page.getByRole("region", { name: "Review project change" }))
+    .toContainText("billing.*");
+  expect(confirmationCalls).toBe(0);
+});
