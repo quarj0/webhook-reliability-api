@@ -85,8 +85,8 @@ during this check. Pending, failed, abandoned or already-refunded payments are
 not treated as eligible for a refund ticket; users who believe a charge actually
 settled should open a billing-dispute ticket instead. Standard refunds require
 an unused prepaid purchase within 14 calendar days of the confirmed payment.
-Exceptional requests for duplicate or incorrect charges, service incidents,
-older purchases or non-waivable legal rights may still be sent for human review
+Exceptional requests for duplicate or incorrect charges, partial use,
+service incidents, older purchases or non-waivable legal rights may still be sent for human review
 when a successful project payment exists. The ticket does not approve a refund.
 Billing disputes and other payment issues can be escalated separately.
 The assistant cannot issue
