@@ -324,6 +324,10 @@ export function SupportWidget() {
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
+    // Authenticated members use their verified email when this field is blank.
+    const replyEmail = String(fields.email || "").trim();
+    if (replyEmail) fields.email = replyEmail;
+    else delete fields.email;
     try {
       const response = await fetch("/api/support/tickets", {
         method: "POST",
