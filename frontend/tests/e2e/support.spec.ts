@@ -308,7 +308,7 @@ test("support previews and confirms an incoming connection without putting secre
       }),
     });
   });
-  await page.goto("/dashboard/projects/" + projectId + "/destinations");
+  await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
     name: "Manage connections and diagnose deliveries",
