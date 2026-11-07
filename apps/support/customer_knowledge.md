@@ -75,12 +75,34 @@ require explicit confirmation. Support cannot expose other projects,
 credentials, request bodies, private logs, or customer records.
 
 ## Plans, usage and payments
-The pricing page and authenticated billing dashboard provide the current
-published plans, quotas and payment status. Use those pages for exact amounts,
-entitlements and limits rather than assumptions. Billing disputes, refunds, or unexpected payments should be handled through
-a reviewable support ticket for human assistance. The assistant cannot issue
-refunds, change plans or payment settings, or perform sensitive account actions
-such as MFA and API key management.
+The pricing page and authenticated billing dashboard provide current plan
+prices, quotas, credits and payment status. Use the project's own billing view
+for its active entitlement. Free provides a monthly accepted-event allowance,
+Team is a prepaid access period with a monthly accepted-event allowance, and
+Flex uses prepaid event credits. The paid plans do not automatically bill
+overage charges or renew subscriptions. When the applicable allowance or
+credits run out, new event intake is restricted; it is not silently billed.
+Do not tell customers they will be charged an automatic overage or that only
+successful deliveries count. Billing disputes, refunds, or unexpected payments
+should be handled through a reviewable support ticket for human assistance.
+The assistant cannot issue refunds, change plans or payment settings, or
+perform sensitive account actions such as MFA and API key management.
+
+## Event allowance and billing measurement
+The published Billing and Refund Policy, section 3 ("What counts as a billable
+event?"), states that each **newly accepted event** uses one applicable event
+unit, whether its eventual webhook delivery succeeds or fails. A request
+rejected before acceptance uses no event unit. Automatic delivery retries
+of the same accepted event do not consume more units. Valid idempotent
+duplicates of the same event do not consume a second unit. A manual replay is
+a new processing action and may consume an additional unit. One distinct
+incoming provider notification counts once even if routed to several
+destinations. Usage is project-specific; the project overview shows events
+used during the current calendar month and its applicable quota. Free and
+Team usage allowances reset at the start of a calendar month (provided the
+Team access period is active). Flex prepaid credits carry forward under the
+conditions stated in the policy, rather than behaving as a monthly allowance.
+Refer customers to https://hookstride.com/billing-policy for this policy.
 
 ## Troubleshooting and human assistance
 For delivery problems, provide a short description of the symptom, the project
