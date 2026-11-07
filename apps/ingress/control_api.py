@@ -216,6 +216,7 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
             source.provider == IncomingSource.Provider.STRIPE
             and not source.is_active
             and data.get("is_active") is True
+            and not source.get_signing_secret().startswith("whsec_")
         ):
             raise ValidationError(
                 "Set the Stripe verification secret in the dashboard first."
