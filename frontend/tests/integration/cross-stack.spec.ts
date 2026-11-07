@@ -58,8 +58,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const secret = (await key.innerText()).trim();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes", level: 1 })).toBeVisible();
-  await page.getByRole("button", { name: "I have saved these" }).click();
+  const recoveryDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(recoveryDialog).toBeVisible();
+  await expect(recoveryDialog.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
