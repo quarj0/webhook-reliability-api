@@ -25,7 +25,7 @@ ACTION_HELP = (
 CLI_HELP = (
     "Yes! Hookstride has a command-line interface. Install the published "
     "package with `uv tool install hookstride-cli` (Python 3.11+), then run "
-    "`hookstride --version`, `hookstride --help`, or `hookstride console`.\\n\\n"
+    "`hookstride --version`, `hookstride --help`, or `hookstride console`.\n\n"
     "From the terminal you can inspect projects, destinations, events, "
     "delivery statistics, incoming connections and billing. Your installed "
     "version determines which create or update commands are available. "
