@@ -614,8 +614,16 @@ test("connection and route edit offer review-only controls and no secret rotatio
   await expect(actions).not.toContainText("API key");
   await expect(actions).not.toContainText("Billing");
   await actions.selectOption("route.update");
-  await page.getByRole("combobox", { name: "Event route" }).selectOption(routeId);
-  await page.getByRole("textbox", { name: "Event pattern" }).fill("billing.*");
+  const selectedRoute = page.getByRole("combobox", { name: "Event route" });
+  const eventPattern = page.getByRole("textbox", { name: "Event pattern" });
+  await selectedRoute.selectOption(routeId);
+  await eventPattern.fill("billing.*");
+  // Refresh invalidates an unfinished edit instead of pairing its stale
+  // values with a newer destination/route snapshot.
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(selectedRoute).toHaveValue("");
+  await selectedRoute.selectOption(routeId);
+  await eventPattern.fill("billing.*");
   await page.getByRole("button", { name: "Review action" }).click();
   await expect(page.getByRole("region", { name: "Review project change" }))
     .toContainText("billing.*");
