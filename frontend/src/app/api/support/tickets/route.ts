@@ -5,6 +5,10 @@ import { sessionToken, validRequestOrigin } from "@/lib/session";
 const categories = new Set([
   "technical", "billing", "refund", "dispute", "security", "account", "other",
 ]);
+const refundReasons = new Set([
+  "unused_purchase", "duplicate_charge", "incorrect_charge",
+  "service_incident", "legal_rights", "other",
+]);
 
 export async function POST(request: NextRequest) {
   if (!validRequestOrigin(request)) {
@@ -33,7 +37,14 @@ export async function POST(request: NextRequest) {
     typeof input.category !== "string" || !categories.has(input.category) ||
     (input.email !== undefined && (typeof input.email !== "string" || input.email.length > 254)) ||
     (input.project_id !== undefined && typeof input.project_id !== "string") ||
-    (input.conversation !== undefined && (typeof input.conversation !== "string" || input.conversation.length > 500))
+    (input.conversation !== undefined && (typeof input.conversation !== "string" || input.conversation.length > 500)) ||
+    (input.category === "refund" && (
+      typeof input.project_id !== "string" || !/^[a-f\d-]{36}$/i.test(input.project_id) ||
+      typeof input.payment_reference !== "string" || input.payment_reference.trim().length < 5 ||
+      input.payment_reference.length > 255 ||
+      typeof input.refund_reason !== "string" || !refundReasons.has(input.refund_reason)
+    )) ||
+    (input.category !== "refund" && (input.payment_reference !== undefined || input.refund_reason !== undefined))
   ) {
     return NextResponse.json({ detail: "Check the ticket details." }, { status: 400 });
   }
