@@ -10,7 +10,7 @@ type Route = {
   id: string; source: string; endpoint: string;
   event_pattern: string; is_active: boolean;
 };
-type Destination = { id: string; name: string; is_active: boolean };
+type Destination = { id: string; name: string; url: string; is_active: boolean };
 type EventSummary = {
   id: string; status: string; attempts: number;
   http_status: number | null; duration_ms: number | null; hint?: string;
@@ -20,25 +20,29 @@ type Snapshot = {
   activity: EventSummary[];
 };
 type FormValues = {
-  name: string; url: string; source_id: string; route_id: string;
+  name: string; url: string; destination_id: string; source_id: string; route_id: string;
   provider: string; routing: string; reference_path: string; signing_secret: string;
   default_destination: string;
   is_active: string; source: string; endpoint: string; event_pattern: string;
 };
 type Action =
   | "source.create" | "source.update" | "source.delete"
-  | "route.create" | "route.delete" | "destination.create";
+  | "route.create" | "route.update" | "route.delete"
+  | "destination.create" | "destination.update" | "destination.delete";
 
 const ACTIONS: { value: Action; title: string }[] = [
   { value: "source.create", title: "Create incoming connection" },
   { value: "source.update", title: "Update or disable connection" },
   { value: "source.delete", title: "Delete unused connection" },
   { value: "route.create", title: "Create incoming event route" },
+  { value: "route.update", title: "Update incoming event route" },
   { value: "route.delete", title: "Delete event route" },
   { value: "destination.create", title: "Create destination" },
+  { value: "destination.update", title: "Update destination URL, name or status" },
+  { value: "destination.delete", title: "Delete unused destination" },
 ];
 const initial: FormValues = {
-  name: "", url: "", source_id: "", route_id: "", provider: "custom",
+  name: "", url: "", destination_id: "", source_id: "", route_id: "", provider: "custom",
   routing: "rules", reference_path: "", signing_secret: "", default_destination: "",
   is_active: "true",
   source: "", endpoint: "", event_pattern: "*",
@@ -58,7 +62,16 @@ function payloadFor(action: Action, form: FormValues): Record<string, unknown> {
   if (action === "route.create") return {
     source: form.source, endpoint: form.endpoint, event_pattern: form.event_pattern,
   };
+  if (action === "route.update") return {
+    route_id: form.route_id, endpoint: form.endpoint,
+    event_pattern: form.event_pattern, is_active: form.is_active === "true",
+  };
   if (action === "route.delete") return { route_id: form.route_id };
+  if (action === "destination.update") return {
+    destination_id: form.destination_id, name: form.name, url: form.url,
+    is_active: form.is_active === "true",
+  };
+  if (action === "destination.delete") return { destination_id: form.destination_id };
   return { name: form.name, url: form.url };
 }
 
@@ -338,16 +351,85 @@ export function SupportProjectActions({ projectId, onBack }: {
               </label>
             </>
           )}
-          {action === "route.delete" && (
+          {(action === "route.delete" || action === "route.update") && (
             <label>Event route
               <select required value={form.route_id}
-                onChange={e => field("route_id", e.target.value)}>
+                onChange={e => {
+                  const selected = snapshot?.routes.find(route => route.id === e.target.value);
+                  setForm(current => ({
+                    ...current, route_id: e.target.value,
+                    endpoint: selected?.endpoint || "", event_pattern: selected?.event_pattern || "*",
+                    is_active: String(selected?.is_active ?? true),
+                  }));
+                  setApproval(null); setPreview(null); setApprovedPayload(null);
+                }}>
                 <option value="">Choose route</option>
                 {snapshot?.routes.map(route => <option key={route.id} value={route.id}>
                   {route.event_pattern} ({route.id.slice(0, 8)}…)
                 </option>)}
               </select>
             </label>
+          )}
+          {action === "route.update" && form.route_id && (
+            <>
+              <label>Forward to destination
+                <select required value={form.endpoint}
+                  onChange={e => field("endpoint", e.target.value)}>
+                  <option value="">Choose destination</option>
+                  {snapshot?.destinations.map(d => <option key={d.id} value={d.id}>
+                    {d.name}</option>)}
+                </select>
+              </label>
+              <label>Event pattern
+                <input required maxLength={160} value={form.event_pattern}
+                  onChange={e => field("event_pattern", e.target.value)} />
+              </label>
+              <label>Route status
+                <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
+                  <option value="true">Active</option>
+                  <option value="false">Disabled</option>
+                </select>
+              </label>
+            </>
+          )}
+          {(action === "destination.update" || action === "destination.delete") && (
+            <label>Receiving destination
+              <select required value={form.destination_id} onChange={e => {
+                const selected = snapshot?.destinations.find(d => d.id === e.target.value);
+                setForm(current => ({
+                  ...current, destination_id: e.target.value,
+                  name: selected?.name || "", url: selected?.url || "",
+                  is_active: String(selected?.is_active ?? true),
+                }));
+                setApproval(null); setPreview(null); setApprovedPayload(null);
+              }}>
+                <option value="">Choose destination</option>
+                {snapshot?.destinations.map(d => <option key={d.id} value={d.id}>
+                  {d.name}</option>)}
+              </select>
+            </label>
+          )}
+          {action === "destination.update" && form.destination_id && (
+            <>
+              <label>Destination name
+                <input required maxLength={120} value={form.name}
+                  onChange={e => field("name", e.target.value)} />
+              </label>
+              <label>HTTPS receiver URL
+                <input required type="url" maxLength={500} value={form.url}
+                  onChange={e => field("url", e.target.value)} />
+              </label>
+              <label>Destination status
+                <select value={form.is_active} onChange={e => field("is_active", e.target.value)}>
+                  <option value="true">Active</option>
+                  <option value="false">Disabled</option>
+                </select>
+              </label>
+            </>
+          )}
+          {action === "destination.delete" && (
+            <p>Only unused destinations without delivery history or active
+              routing dependencies can be deleted. Disable an existing receiver instead.</p>
           )}
           {action === "destination.create" && (
             <>
