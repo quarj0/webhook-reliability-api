@@ -901,6 +901,84 @@ class SupportAPITests(TestCase):
         endpoint.refresh_from_db()
         self.assertEqual(endpoint.url, "https://example.com/hook")
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_delete_destination_blocks_routes_and_requires_confirmation(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        unused = Endpoint.objects.create(
+            project=self.project, name="Unused", url="https://example.org/hook",
+        )
+        payload = {"destination_id": str(unused.pk)}
+        body = {"project_id": str(self.project.pk), "action": "destination.delete",
+                "payload": payload}
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertTrue(Endpoint.objects.filter(pk=unused.pk).exists())
+        confirmed = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        self.assertFalse(Endpoint.objects.filter(pk=unused.pk).exists())
+
+        linked = Endpoint.objects.create(
+            project=self.project, name="Linked", url="https://example.org/linked",
+        )
+        source = IncomingSource.objects.create(
+            project=self.project, name="Incoming", provider="custom",
+            routing="rules", signing_secret="test-secret",
+        )
+        EventRoute.objects.create(source=source, endpoint=linked)
+        payload["destination_id"] = str(linked.pk)
+        blocked = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(blocked.status_code, 400)
+        self.assertTrue(Endpoint.objects.filter(pk=linked.pk).exists())
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_update_route_requires_confirmation_and_same_project(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        source = IncomingSource.objects.create(
+            project=self.project, name="Incoming", provider="custom",
+            routing="rules", signing_secret="test-secret",
+        )
+        first = Endpoint.objects.create(
+            project=self.project, name="First", url="https://example.org/first",
+        )
+        second = Endpoint.objects.create(
+            project=self.project, name="Second", url="https://example.org/second",
+        )
+        route = EventRoute.objects.create(source=source, endpoint=first)
+        body = {"project_id": str(self.project.pk), "action": "route.update",
+                "payload": {"route_id": str(route.pk),
+                            "endpoint": str(second.pk),
+                            "event_pattern": "orders.*", "is_active": True}}
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        route.refresh_from_db()
+        self.assertEqual(route.endpoint_id, first.pk)
+        confirmed = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        route.refresh_from_db()
+        self.assertEqual(route.endpoint_id, second.pk)
+        self.assertEqual(route.event_pattern, "orders.*")
+
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,
         WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
