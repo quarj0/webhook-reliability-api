@@ -33,6 +33,9 @@ export async function POST(request: NextRequest) {
     typeof input.category !== "string" || !categories.has(input.category) ||
     (input.email !== undefined && (typeof input.email !== "string" || input.email.length > 254)) ||
     (input.project_id !== undefined && typeof input.project_id !== "string") ||
+    (input.payment_reference !== undefined && (typeof input.payment_reference !== "string" || input.payment_reference.length > 100)) ||
+    (input.refund_reason !== undefined && (typeof input.refund_reason !== "string" || !new Set(["unused", "duplicate", "incorrect", "service", "legal", "other"]).has(input.refund_reason))) ||
+    (input.category === "refund" && (typeof input.project_id !== "string" || typeof input.payment_reference !== "string" || !input.payment_reference.trim() || typeof input.refund_reason !== "string")) ||
     (input.conversation !== undefined && (typeof input.conversation !== "string" || input.conversation.length > 500))
   ) {
     return NextResponse.json({ detail: "Check the ticket details." }, { status: 400 });
