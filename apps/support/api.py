@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.controlplane.access import get_project_membership
+from apps.controlplane.models import AccountMembership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
@@ -37,6 +38,7 @@ from .diagnostics import (
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .refunds import REASON_LABELS, confirmed_refund_payment, refund_policy_review
 from .policy import (
     PRIVATE_REPLY,
     UNVERIFIED_REPLY,
@@ -376,6 +378,8 @@ class TicketInput(serializers.Serializer):
     email = serializers.EmailField(required=False, allow_blank=True)
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
+    payment_reference = serializers.CharField(required=False, max_length=100)
+    refund_reason = serializers.ChoiceField(choices=sorted(REASON_LABELS), required=False)
     website = serializers.CharField(required=False, allow_blank=True)
 
     def validate_subject(self, value):
@@ -399,6 +403,23 @@ class SupportTicketView(APIView):
         if data.get("website"):
             return Response({"detail": "Request received."}, status=202)
         project = resolve_project(request, data.get("project_id"))
+        refund_request = data["category"] == SupportTicket.Category.REFUND
+        if refund_request:
+            if project is None or not request.user.is_authenticated:
+                raise serializers.ValidationError({
+                    "project_id": "Sign in and select the project that made the payment."
+                })
+            _, membership = get_project_membership(request.user, project.pk)
+            if membership.role != AccountMembership.Role.OWNER:
+                raise PermissionDenied("Only the project workspace owner can request a refund.")
+            if not data.get("payment_reference") or not data.get("refund_reason"):
+                raise serializers.ValidationError({
+                    "payment_reference": "Select a successful payment and refund reason."
+                })
+        elif "payment_reference" in data or "refund_reason" in data:
+            raise serializers.ValidationError(
+                "Payment references are accepted only with refund requests."
+            )
         email = (
             request.user.email or request.user.username
             if request.user.is_authenticated
@@ -412,14 +433,40 @@ class SupportTicketView(APIView):
             else None
         )
         with transaction.atomic():
+            refund_record = None
+            refund_details = ""
+            if refund_request:
+                refund_record = confirmed_refund_payment(
+                    project, data["payment_reference"].strip()
+                )
+                existing = SupportTicket.objects.filter(
+                    refund_billing_record=refund_record,
+                    category=SupportTicket.Category.REFUND,
+                    status__in=(
+                        SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS,
+                    ),
+                ).first()
+                if existing:
+                    response = Response(
+                        {
+                            "detail": "There is already an open refund request for this payment.",
+                            "reference": existing.reference,
+                        },
+                        status=status.HTTP_409_CONFLICT,
+                    )
+                    response["Cache-Control"] = "private, no-store"
+                    return response
+                refund_details = "\n\n--- Payment and refund policy review ---\n"
+                refund_details += refund_policy_review(refund_record, data["refund_reason"])
             ticket = SupportTicket.objects.create(
+                refund_billing_record=refund_record,
                 user=request.user if request.user.is_authenticated else None,
                 account=project.account if project else None,
                 project=project,
                 conversation=conv,
                 email=email,
                 subject=data["subject"],
-                description=data["description"],
+                description=data["description"] + refund_details,
                 category=data["category"],
                 priority=(
                     SupportTicket.Priority.URGENT
