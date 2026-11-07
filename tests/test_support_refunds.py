@@ -30,6 +30,7 @@ class RefundTicketTests(TestCase):
         )
         _, token = ControlToken.issue(
             user=self.user, name="Test", expires_at=timezone.now() + timedelta(hours=2),
+            mfa_verified=True,
         )
         self.auth = {"HTTP_AUTHORIZATION": "Bearer " + token}
         self.subscription = ProjectSubscription.objects.create(
