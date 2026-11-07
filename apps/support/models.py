@@ -69,6 +69,10 @@ class SupportTicket(models.Model):
     conversation = models.ForeignKey(
         SupportConversation, null=True, blank=True, on_delete=models.SET_NULL
     )
+    refund_billing_record = models.ForeignKey(
+        "controlplane.BillingRecord", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="support_refund_tickets",
+    )
     email = models.EmailField()
     subject = models.CharField(max_length=160)
     description = models.TextField()
