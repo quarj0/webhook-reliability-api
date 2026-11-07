@@ -6,13 +6,14 @@ import { useState } from "react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
-type Props = { email?: string; workspaceName?: string; projects?: Project[] };
+type Props = { email?: string; workspaceName?: string; projects?: Project[]; supportStaff?: boolean };
 type NavItem = { label: string; icon: string; href: string; active?: boolean };
 
 export function DashboardSidebar({
   email,
   workspaceName,
   projects = [],
+  supportStaff = false,
 }: Props) {
   const pathname = usePathname();
   const [expanded, setExpanded] = useState(false);
@@ -58,6 +59,7 @@ export function DashboardSidebar({
           { label: "Activity", icon: "◴", href: projectBase + "/events" },
         ]
       : []),
+    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
     { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
     { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
     ...(projectBase && ["owner", "admin"].includes(role)

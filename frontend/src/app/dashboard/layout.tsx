@@ -41,6 +41,7 @@ export default async function DashboardLayout({
     );
   const me = (await response.json()) as {
     email?: string;
+    support_staff?: boolean;
     memberships?: { account_name?: string }[];
   };
   const projects: Project[] = projectResponse?.ok
@@ -55,6 +56,7 @@ export default async function DashboardLayout({
         email={me.email}
         workspaceName={me.memberships?.[0]?.account_name}
         projects={projects}
+        supportStaff={Boolean(me.support_staff)}
       />
       <div className="console-content">
         <header className="console-topbar">

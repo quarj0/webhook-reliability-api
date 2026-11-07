@@ -373,7 +373,7 @@ export default async function DocsPage() {
                 a webhook API key. The CLI defaults to development;{" "}
                 <code>--env production</code> selects production. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Install from PyPI after the first CLI package release.
+                <code>[production:project-id]</code>. Install from PyPI using the command above.
               </p>
             </div>
           </section>

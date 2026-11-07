@@ -1,0 +1,58 @@
+"""Retrieve only deliberately reviewed customer-facing support guidance.
+
+Do not index README, infrastructure docs, operator runbooks, support tickets,
+repository files or third-party web pages. Only the versioned customer knowledge
+file can be loaded into a public conversation.
+"""
+
+import re
+from pathlib import Path
+
+KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
+PUBLIC_DOC_LINKS = {
+    "What Hookstride does": "/how-it-works",
+    "Getting started": "/docs",
+    "Command-line interface (CLI)": "/docs",
+    "Webhook destinations": "/docs",
+    "Incoming webhooks and routing": "/docs",
+    "Delivery attempts, failures and retries": "/docs",
+    "Signing and receiver security": "/docs",
+    "Authentication and account access": "/support",
+    "Projects and account data": "/docs",
+    "Plans, usage and payments": "/pricing",
+    "Troubleshooting and human assistance": "/support",
+}
+STOP_WORDS = {
+    "a", "an", "and", "are", "can", "do", "for", "from", "how", "i", "in",
+    "is", "it", "me", "my", "of", "on", "or", "the", "to", "what",
+    "when", "where", "why", "with", "you", "your",
+}
+
+
+def _words(value):
+    return set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
+
+
+def retrieve(question, *, limit=4):
+    terms = _words(question)
+    if not terms:
+        return []
+    content = KNOWLEDGE_FILE.read_text(encoding="utf-8")
+    candidates = []
+    # The file preamble is editorial instructions, never model input.
+    for section in re.split(r"(?=^## )", content, flags=re.MULTILINE):
+        if not section.startswith("## "):
+            continue
+        heading, _, body = section.partition("\n")
+        title = heading.removeprefix("## ").strip()
+        url = PUBLIC_DOC_LINKS.get(title)
+        if not url:
+            continue  # Unreviewed headings are not public support knowledge.
+        score = len(terms & _words(title + " " + body))
+        if score:
+            candidates.append((score, title, url, body.strip()[:1400]))
+    candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
+    return [
+        {"title": title, "url": url, "excerpt": excerpt}
+        for _, title, url, excerpt in candidates[:max(0, min(limit, 4))]
+    ]
