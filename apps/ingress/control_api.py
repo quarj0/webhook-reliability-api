@@ -18,15 +18,14 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.ingress.models import (
     EventRoute,
-    IncomingSource,
     IncomingMessage,
+    IncomingSource,
     ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
-
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +229,10 @@ class IncomingSourceDetailView(ControlPlaneAuthenticatedView):
         )
         return Response(_source_dict(source))
 
-    @extend_schema(operation_id="control_incoming_source_detail_delete", responses={200: dict, 409: dict})
+    @extend_schema(
+        operation_id="control_incoming_source_detail_delete",
+        responses={200: dict, 409: dict},
+    )
     def delete(self, request, project_id, source_id):
         source = self._source(request, project_id, source_id, write=True)
         # Never erase evidence needed for delivery troubleshooting/auditing.
