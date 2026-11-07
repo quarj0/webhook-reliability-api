@@ -78,40 +78,40 @@ export function RecoveryCodeRotation() {
         />
       )}
       <section className="workspace-card">
-      <h2>Replace recovery codes</h2>
-      <p>
-        If a code has been exposed, lost or copied, generate a fresh set.
-        <strong>
-          {" "}
-          Every previous recovery code will be revoked immediately.
-        </strong>
-      </p>
-      <form onSubmit={rotate} className="workspace-field mt-5">
-        <label htmlFor="rotate-mfa-code">
-          Current authenticator or unused recovery code
-        </label>
-        <input
-          id="rotate-mfa-code"
-          type="text"
-          autoComplete="one-time-code"
-          minLength={6}
-          maxLength={32}
-          required
-          value={code}
-          onChange={(event) => setCode(event.target.value)}
-          placeholder="Enter a current MFA code"
-        />
-        <div className="mt-4">
-          <button className="workspace-button" type="submit" disabled={busy}>
-            {busy ? "Replacing codes…" : "Generate new recovery codes"}
-          </button>
-        </div>
-      </form>
+        <h2>Replace recovery codes</h2>
+        <p>
+          If a code has been exposed, lost or copied, generate a fresh set.
+          <strong>
+            {" "}
+            Every previous recovery code will be revoked immediately.
+          </strong>
+        </p>
+        <form onSubmit={rotate} className="workspace-field mt-5">
+          <label htmlFor="rotate-mfa-code">
+            Current authenticator or unused recovery code
+          </label>
+          <input
+            id="rotate-mfa-code"
+            type="text"
+            autoComplete="one-time-code"
+            minLength={6}
+            maxLength={32}
+            required
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            placeholder="Enter a current MFA code"
+          />
+          <div className="mt-4">
+            <button className="workspace-button" type="submit" disabled={busy}>
+              {busy ? "Replacing codes…" : "Generate new recovery codes"}
+            </button>
+          </div>
+        </form>
       
-      <p className="workspace-muted mt-3">
-        A fresh MFA code is required. Email verification alone cannot replace
-        recovery codes.
-      </p>
+        <p className="workspace-muted mt-3">
+          A fresh MFA code is required. Email verification alone cannot replace
+          recovery codes.
+        </p>
       </section>
     </>
   );
