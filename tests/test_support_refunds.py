@@ -14,6 +14,7 @@ from apps.controlplane.models import (
     BillingRefund,
     ControlToken,
     ProjectSubscription,
+    UserMFA,
 )
 from apps.support.models import SupportTicket
 from apps.webhooks.models import Account, Endpoint, Event, Project
@@ -27,6 +28,9 @@ class RefundTicketTests(TestCase):
         self.project = Project.objects.create(account=self.account, name="Billed", slug="billed")
         self.membership = AccountMembership.objects.create(
             account=self.account, user=self.user, role=AccountMembership.Role.OWNER,
+        )
+        UserMFA.objects.create(
+            user=self.user, encrypted_secret="test-only", confirmed_at=timezone.now(),
         )
         _, token = ControlToken.issue(
             user=self.user, name="Test", expires_at=timezone.now() + timedelta(hours=2),
