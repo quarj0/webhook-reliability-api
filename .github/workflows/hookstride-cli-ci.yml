@@ -15,9 +15,13 @@ permissions:
 
 jobs:
   cli:
-    runs-on: ubuntu-latest
+    # Trusted main pushes use Contabo; PRs and other branches remain GitHub-hosted.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
