@@ -7,11 +7,11 @@ import re
 INTRO = (
     "Hi! I'm **Hookstride Support**. I can help you configure destinations "
     "and incoming connections, understand delivery failures and retries, "
-    "and navigate workspaces, authentication, and billing.\\n\\n"
+    "and navigate workspaces, authentication, and billing.\n\n"
     "In a selected project, I can also check destination and connection counts, "
     "review safe delivery diagnostics, and prepare configuration changes for "
     "your confirmation. I can't read signing secrets or change account settings "
-    "just because someone asks in chat.\\n\\n"
+    "just because someone asks in chat.\n\n"
     "If you'd rather speak to a person, I can open a support ticket and link "
     "this conversation. What would you like to do?"
 )
@@ -37,11 +37,11 @@ def canned_answer(question):
     ) and re.search(r"\b(?:for me|on my behalf|in my account|can you)\b", text):
         return ACTION_HELP
     if re.search(
-        r"\\b(?:you (?:can'?t|cannot|don't) help|"
+        r"\b(?:you (?:can'?t|cannot|don't) help|"
         r"can'?t you help|can you help (?:at all|with anything)|"
         r"so (?:you )?(?:cannot|can't) help|"
         r"what (?:else|more) can you do|"
-        r"how are you able to help)\\b",
+        r"how are you able to help)\b",
         text,
     ):
         return INTRO
