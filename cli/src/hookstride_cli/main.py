@@ -13,8 +13,8 @@ import sys
 import tempfile
 import time
 import unicodedata
-import warnings
 import uuid
+import warnings
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
