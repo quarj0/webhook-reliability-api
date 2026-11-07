@@ -367,7 +367,8 @@ test("a chat suggestion opens destination review but never creates it by itself"
   await expect(page.getByText("I can prepare the destination for your review.")).toBeVisible();
   expect(writes).toBe(0);
   await page.getByRole("button", { name: "Review destination setup" }).click();
-  await expect(page.getByRole("heading", { name: "Add a destination" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })
+    .getByRole("heading", { name: "Add a destination" })).toBeVisible();
   expect(writes).toBe(0);
 });
 
