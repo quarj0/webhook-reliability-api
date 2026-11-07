@@ -434,6 +434,7 @@ export function SupportWidget() {
               </form>
               <div className="hs-support-quick-actions">
                 {projectId && (
+                  <>
                   <button type="button" onClick={() => {
                     if (busy || ticketBusy) return;
                     setShowTicket(false);
@@ -453,6 +454,7 @@ export function SupportWidget() {
                       setShowConnections(false); setShowDiagnostics(true); }}>
                     Run diagnostics
                   </button>
+                  </>
                 )}
                 <button type="button" className="hs-support-escalate"
                   onClick={() => { setShowDestination(false); setShowConnections(false);
