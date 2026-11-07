@@ -22,7 +22,11 @@ documentation rather than assumptions about API paths.
 A destination is the HTTPS endpoint in your application that receives webhook
 events. Add a destination from your project's dashboard, check that its URL
 is reachable, and return an appropriate HTTP success response after accepting
-a request. Review the destination's delivery history when debugging. Avoid
+a request. Creating a destination does not by itself generate or deliver test events.
+Send a test event through the explicit test action or route a verified incoming
+event to that destination. Review the destination's delivery history when
+debugging. A signed-in member with the required role can use the reviewed
+Support action form to prepare a destination and confirm creation. Avoid
 sharing credentials, signing secrets, or sensitive webhook payloads in support.
 
 ## Incoming webhooks and routing
@@ -54,8 +58,11 @@ assistant cannot bypass verification or disable account protections.
 ## Projects and account data
 Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with
-permission to access the selected project. Support can describe a limited
-summary of an authorized recent delivery; it cannot expose other projects,
+permission to access the selected project. Support can check the project's
+name, workspace, destination count, incoming connection count and selected
+safe delivery status summaries. Project actions such as creating destinations
+and managing incoming connections and routes use separate review forms and
+require explicit confirmation. Support cannot expose other projects,
 credentials, request bodies, private logs, or customer records.
 
 ## Plans, usage and payments
@@ -69,5 +76,8 @@ the assistant.
 For delivery problems, provide a short description of the symptom, the project
 context and an event reference where appropriate. Never include access tokens,
 signing keys, authentication codes, recovery codes or raw customer payloads.
+When a user requests human assistance, offer the ticket form immediately.
+Where supported, link the current conversation to the ticket with the user's
+approval. Never copy sensitive content into a ticket draft without review.
 If the problem requires a protected account action, is unresolved, or concerns
 security or billing, create a support ticket for human review.
