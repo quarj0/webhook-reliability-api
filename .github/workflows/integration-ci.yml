@@ -80,7 +80,8 @@ jobs:
         if: failure()
         run: tail -n 120 /tmp/hookstride-ci-backend.log || true
       - name: Upload integration traces on failure
-        if: failure()
+        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
+        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: cross-stack-playwright
