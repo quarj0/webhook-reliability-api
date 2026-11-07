@@ -1,11 +1,8 @@
 name: Hookstride CLI checks
 
 on:
-  pull_request:
-    paths:
-      - "cli/**"
-      - ".github/workflows/hookstride-cli-ci.yml"
   push:
+    branches: ['**']
     paths:
       - "cli/**"
       - ".github/workflows/hookstride-cli-ci.yml"
@@ -15,17 +12,13 @@ permissions:
 
 jobs:
   cli:
-    # Same-repository owner PRs, protected branches and owner pushes only.
+    # Triggered only by pushes in this repository, never fork PR events.
     if: >-
-      (github.event_name == 'push' &&
-       github.repository == 'quarj0/webhook-reliability-api' &&
-       (github.ref == 'refs/heads/main' ||
-        github.ref == 'refs/heads/backend-dev' ||
-        github.ref == 'refs/heads/frontend-dev' ||
-        github.actor == 'quarj0')) ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'quarj0')
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      (github.actor == 'quarj0' ||
+       github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/backend-dev' ||
+       github.ref == 'refs/heads/frontend-dev')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 20
     steps:
