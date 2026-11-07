@@ -563,7 +563,7 @@ test("receiving endpoint edit proposes .net with review and explicit confirmatio
   expect(previewCalls).toBe(1);
   expect(confirmed).toBe(0);
   await page.getByRole("button", { name: "Confirm and apply" }).click();
-  await expect(page.getByText("Action completed.")).toBeVisible();
+  await expect(page.getByText("Action completed.", { exact: true })).toBeVisible();
   expect(confirmed).toBe(1);
 });
 
