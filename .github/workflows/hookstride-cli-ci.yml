@@ -49,3 +49,13 @@ jobs:
           uv run --project cli hookstride --help
           uv run --project cli hookstride console --help
           uv run --project cli hookstride --json config show
+      - name: Build and validate distributable CLI package
+        run: |
+          uv build cli --out-dir dist
+          uvx --from twine twine check dist/*
+          smoke_dir="$RUNNER_TEMP/hookstride-cli-install-$GITHUB_RUN_ID"
+          uv venv "$smoke_dir" --python 3.12
+          uv pip install --python "$smoke_dir/bin/python" dist/*.whl
+          "$smoke_dir/bin/hookstride" --version
+          "$smoke_dir/bin/hookstride" console --help > /dev/null
+          rm -rf -- "$smoke_dir"
