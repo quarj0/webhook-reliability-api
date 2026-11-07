@@ -16,16 +16,9 @@ concurrency:
 jobs:
   frontend:
     # Owner pushes and manual runs on trusted environment branches only.
-    if: >-
-      (github.event_name == 'push' &&
-      github.repository == 'quarj0/webhook-reliability-api' &&
-        (github.actor == 'quarj0' ||
-         github.ref == 'refs/heads/main' ||
-         github.ref == 'refs/heads/backend-dev' ||
-         github.ref == 'refs/heads/frontend-dev')) ||
-      (github.event_name == 'workflow_dispatch' &&
-       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev'))
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     defaults:
       run:
         working-directory: frontend
