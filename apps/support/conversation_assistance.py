@@ -67,7 +67,8 @@ def _topic(question):
 def _is_action_request(question):
     return bool(re.search(
         r"\b(?:add|create|set\s*up|configure|change|edit|update|delete|"
-        r"remove|disable|enable|pause|resume|connect|manage|"\n        r"replace|switch|correct|fix|modify)\b", question, re.I,
+        r"remove|disable|enable|pause|resume|connect|manage|"
+        r"replace|switch|correct|fix|modify)\b", question, re.I,
     ))
 
 
