@@ -396,13 +396,29 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
   expect(writes).toBe(0);
 });
 
-test("project-specific chat cannot disclose project data when no scope is selected", async ({ page }) => {
+test("support selects an authorized project before answering account questions", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const requests: Array<{ project_id?: string }> = [];
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id: projectId, name: "Production", account_name: "Testing",
+          is_active: true }],
+      }),
+    });
+  });
   await page.route("**/api/support/ai", async route => {
+    const payload = route.request().postDataJSON() as { project_id?: string };
+    requests.push(payload);
+    const scoped = payload.project_id === projectId;
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\ndata: {"conversation":"choose-project","references":[]}\n\n' +
-        'event: action\ndata: {"kind":"select_project"}\n\n' +
-        'event: delta\ndata: {"text":"Open a project to check its destinations."}\n\n' +
+      body: 'event: start\ndata: {"conversation":"project-choice","references":[]}\n\n' +
+        (scoped ? "" : 'event: action\ndata: {"kind":"select_project"}\n\n') +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: scoped ? "I checked Production in Testing." : "Choose a project first.",
+        }) + '\n\n' +
         'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000033"}\n\n',
     });
   });
@@ -410,5 +426,13 @@ test("project-specific chat cannot disclose project data when no scope is select
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("textbox", { name: "Your support question" }).fill("How many destinations do I have?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(page.getByRole("link", { name: "Choose a project" })).toHaveAttribute("href", "/dashboard");
+  await page.getByRole("button", { name: "Choose a project →" }).click();
+  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
+  await page.getByRole("button", { name: /Production/ }).click();
+  const input = page.getByRole("textbox", { name: "Your support question" });
+  await input.fill("Which project did you check?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("I checked Production in Testing.")).toBeVisible();
+  expect(requests[0].project_id).toBeUndefined();
+  expect(requests[1].project_id).toBe(projectId);
 });
