@@ -20,6 +20,8 @@ permissions:
 jobs:
   build:
     name: Validate and package CLI
+    outputs:
+      release_sha: ${{ steps.verify_release.outputs.release_sha }}
     if: >-
       github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' &&
@@ -38,6 +40,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Require published, stable release tag on main
+        id: verify_release
         if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
         shell: bash
         env:
@@ -89,6 +92,7 @@ jobs:
               raise SystemExit("Tag must reference an existing published stable GitHub release.")
           print("Verified stable release", tag, "at", head)
           PY
+          echo "release_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
@@ -127,13 +131,6 @@ jobs:
           "$smoke_dir/bin/hookstride" --help > /dev/null
           "$smoke_dir/bin/hookstride" console --help > /dev/null
           rm -rf -- "$smoke_dir"
-      - name: Upload release distribution artifacts
-        uses: actions/upload-artifact@v5
-        with:
-          name: hookstride-cli-dist
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
 
   publish:
     name: Publish to PyPI
@@ -149,16 +146,36 @@ jobs:
     environment:
       name: pypi
       url: https://pypi.org/project/hookstride-cli/
+
     permissions:
+      contents: read
       id-token: write
     steps:
+      - name: Checkout exact verified release commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.release_sha }}
+          persist-credentials: false
+      - name: Require identical validated commit
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.build.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          test -n "$RELEASE_SHA"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: false
-      - uses: actions/download-artifact@v6
-        with:
-          name: hookstride-cli-dist
-          path: dist/
+      # GitHub Actions artifact storage is quota-exhausted. Rebuild from the
+      # immutable, validated release SHA instead of transferring an artifact.
+      - name: Rebuild and verify release package
+        run: |
+          uv build cli --out-dir dist
+          uvx --from twine twine check dist/*
       - name: Generate PyPI provenance attestations
         uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
         with:
