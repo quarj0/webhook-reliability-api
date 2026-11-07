@@ -83,17 +83,68 @@ If the problem requires a protected account action, is unresolved, or concerns
 security or billing, create a support ticket for human review.
 
 ## Command-line interface (CLI)
-Hookstride provides an official command-line tool called Hookstride CLI. Install
-it using `uv tool install hookstride-cli` (Python 3.11 or newer), or use
-`pipx install hookstride-cli`. Check your version with `hookstride --version`,
-test connectivity with `hookstride status`, and start the interactive terminal
-with `hookstride console`. Type `help` in the console to see available commands.
-To inspect authorized account data, sign in with a Control API token obtained
-from the dashboard; do not share tokens in support chat. The CLI can inspect
-projects, destinations, events, incoming connections, usage and billing
-information. For example, `hookstride projects list`,
-`hookstride destinations list`, `hookstride events list --status failed`,
-and `hookstride incoming sources` are available. This published CLI currently
-does not create or modify account resources. Select production explicitly with
-`hookstride --env production console`; otherwise its default API is development.
-Use `hookstride --help` for current command options.
+Hookstride provides an official command-line tool, published as `hookstride-cli`.
+Install it with `uv tool install hookstride-cli` or
+`pipx install hookstride-cli` (Python 3.11 or newer).
+Check the installed version with `hookstride --version`, view available
+commands with `hookstride --help`, and upgrade with
+`uv tool upgrade hookstride-cli`.
+
+The CLI defaults to the development environment. For a production account,
+use `hookstride --env production console`, `hookstride --env production status`,
+or `hookstride --env production projects list`. Use `--env dev` only with
+credentials issued for a development account. CLI capabilities depend on the
+installed release: inspecting projects, destinations, key metadata, webhook
+events, delivery statistics, incoming routing, usage, and billing is supported.
+Some releases can also create or update projects and destinations; check
+`hookstride --help` for commands your installed version supports.
+The package is available from https://pypi.org/project/hookstride-cli/ .
+Do not request authentication credentials through support chat.
+
+## CLI authentication and console
+Authenticated CLI operations require a Control API token issued for the
+selected environment from the dashboard, not a webhook delivery API key.
+Start `hookstride --env production console` for a production account,
+then type `auth login` and enter the token in the terminal's private input.
+Use `help` for console guidance. One-off production examples include
+`hookstride --env production projects list`,
+`hookstride --env production destinations list`,
+`hookstride --env production events list --status failed`, and
+`hookstride --env production billing history`.
+Only share non-secret command output when asking support for assistance.
+Account and project permissions apply to CLI requests as well.
+
+## Dashboard and developer API
+The dashboard supports workspaces, projects, destination configuration,
+incoming source and event routing, webhook delivery history, individual
+attempts, eligible retries, usage reporting, billing, and account security.
+Applications can integrate using the public developer API with project-scoped
+credentials. The Control API token and delivery API key are separate
+credential types with different permissions. Consult published documentation
+for supported request formats and integration examples.
+
+## Project administration and team access
+Workspaces contain projects and team memberships. The selected project
+determines the environment, destinations, delivery events, and billing data
+you are viewing. Owners, administrators, developers, and read-only members
+have different permissions depending on the resource. Each action is
+authorized by the server; support cannot assume the user's role or grant
+access to another project.
+
+## Deliveries, event replay and activity
+Webhook event history records the status and attempts of deliveries, including
+pending, delivering, delivered, or failed outcomes. Eligible failures can be
+retried. Authorized users may replay deliveries where the dashboard offers
+the replay action; replay changes account state and requires an explicit
+user action or confirmation. Receivers must handle possible duplicate
+deliveries safely. Support can explain safe diagnostic summaries but cannot
+disclose raw webhook payloads or private system logs.
+
+## Billing and account security
+The dashboard shows subscription status, project-scoped usage, payment
+records, and eligible security controls such as credential rotation and MFA
+management. The pricing and billing pages are the authority for current
+entitlements and amounts. Support can explain account features but cannot
+issue refunds, complete payments, reveal secrets, bypass MFA, or recover
+another user's account. Escalate disputes and protected changes to human
+support.
