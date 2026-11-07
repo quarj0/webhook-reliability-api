@@ -70,6 +70,39 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_cli_question_uses_publicly_verified_product_guidance(self, model):
+        for question in (
+            "do you have a cli I can use?",
+            "How do I install the Hookstride command-line tool?",
+            "Is there a terminal client for Hookstride?",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("uv tool install hookstride-cli", body)
+                self.assertIn("hookstride console", body)
+                self.assertIn("Control API token", body)
+                self.assertNotIn("I don\\'t have a verified answer", body)
+                self.assertIn("event: done", body)
+        model.assert_not_called()
+
+    def test_cli_and_other_public_capabilities_are_indexed(self):
+        for question, title in (
+            ("How do I install the Hookstride CLI?", "Hookstride CLI"),
+            ("Where can I access the interactive console?", "CLI authentication and console"),
+            ("Can I replay failed webhook deliveries?", "Deliveries, event replay and activity"),
+            ("How does project team access work?", "Project administration and team access"),
+        ):
+            with self.subTest(question=question):
+                matches = retrieve(question, limit=8)
+                self.assertIn(title, {entry["title"] for entry in matches})
+
+    @patch("apps.support.api.stream_answer")
     def test_create_destination_question_gives_guidance_not_mutation(self, model):
         response = self.client.post(
             "/control/v1/support/ai/",
