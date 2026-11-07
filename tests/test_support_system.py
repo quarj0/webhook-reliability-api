@@ -1018,7 +1018,7 @@ class SupportAPITests(TestCase):
                 "expected_url": original.url,
                 "expected_is_active": True,
                 "name": "Updated",
-                "url": "https://api.example.net/receive?tokenless=yes",
+                "url": "https://example.net/receive?tokenless=yes",
                 "is_active": True,
             },
         }
@@ -1046,7 +1046,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(preview.json()["preview"]["previous_url"], original.url)
         self.assertEqual(
             preview.json()["preview"]["url"],
-            "https://api.example.net/receive?tokenless=yes",
+            "https://example.net/receive?tokenless=yes",
         )
         original.refresh_from_db()
         self.assertEqual(original.url, body["payload"]["expected_url"])
@@ -1061,7 +1061,7 @@ class SupportAPITests(TestCase):
         self.assertEqual(done.status_code, 200, done.content)
         original.refresh_from_db()
         self.assertEqual(original.name, "Updated")
-        self.assertEqual(original.url, "https://api.example.net/receive?tokenless=yes")
+        self.assertEqual(original.url, "https://example.net/receive?tokenless=yes")
         self.assertEqual(original.signing_secret, secret)
         self.assertEqual(
             self.client.post(
