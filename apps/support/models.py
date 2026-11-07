@@ -66,6 +66,12 @@ class SupportTicket(models.Model):
     )
     account = models.ForeignKey(Account, null=True, blank=True, on_delete=models.SET_NULL)
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL)
+    payment_record = models.ForeignKey(
+        "controlplane.BillingRecord", null=True, blank=True,
+        on_delete=models.PROTECT, related_name="support_refund_tickets",
+    )
+    refund_reason = models.CharField(max_length=32, blank=True)
+    refund_requires_review = models.BooleanField(default=False)
     conversation = models.ForeignKey(
         SupportConversation, null=True, blank=True, on_delete=models.SET_NULL
     )
