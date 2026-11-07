@@ -1,0 +1,35 @@
+name: CLI feature validation on Contabo
+
+on:
+  push:
+    branches: [feat/cli-send-test-events]
+    paths:
+      - "cli/**"
+      - ".github/workflows/cli-feature-validation.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.actor == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Regenerate and test CLI lockfile
+        run: uv lock --project cli
+      - name: CLI syntax, lint and tests
+        run: bash cli/scripts/check.sh
+      - name: Print regenerated lockfile for repository sync
+        if: success()
+        run: |
+          echo "LOCK_CONTENT_START"
+          base64 -w0 cli/uv.lock
+          echo
+          echo "LOCK_CONTENT_END"
