@@ -453,7 +453,9 @@ class SupportTicketView(APIView):
                     description__startswith=marker,
                 ).exists():
                     raise serializers.ValidationError({
-                        "payment_reference": "There is already an open refund request for this payment."
+                        "payment_reference": (
+                            "There is already an open refund request for this payment."
+                        )
                     })
             ticket = SupportTicket.objects.create(
                 user=request.user if request.user.is_authenticated else None,
