@@ -137,7 +137,7 @@ class SupportAPITests(TestCase):
         for payload, phrase in (
             ({"message": "Which project did you check?",
               "project_id": str(self.project.pk)}, "Demo"),
-            ({"message": "How many destinations do I have?"}, "Choose"),
+            ({"message": "How many destinations do I have?"}, "dashboard"),
         ):
             response = self.client.post(
                 "/control/v1/support/ai/", payload,
