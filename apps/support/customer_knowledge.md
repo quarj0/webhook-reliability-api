@@ -134,17 +134,18 @@ The package is available from https://pypi.org/project/hookstride-cli/ .
 Do not request authentication credentials through support chat.
 
 ## CLI authentication and console
-Authenticated CLI operations require a Control API token issued for the
-selected environment from the dashboard, not a webhook delivery API key.
-Start `hookstride --env production console` for a production account,
-then type `auth login` and enter the token in the terminal's private input.
-Use `help` for console guidance. One-off production examples include
-`hookstride --env production projects list`,
-`hookstride --env production destinations list`,
-`hookstride --env production events list --status failed`, and
-`hookstride --env production billing history`.
-Only share non-secret command output when asking support for assistance.
-Account and project permissions apply to CLI requests as well.
+Management, listing and account-scoped CLI operations use a Control API
+token issued for the selected environment from the dashboard. To submit a
+test event with `events send DESTINATION_UUID --wait`, the CLI instead asks
+for a separate project delivery API key. Do not swap these credentials.
+Open `hookstride --env production console`, enter `auth login` and provide
+the Control token in the terminal's hidden prompt. Select a project with
+`projects use PROJECT_UUID`; then use `help` and commands such as
+`events show EVENT_UUID`, `events list --status failed`, and
+`billing history` to inspect the current project. The CLI defaults to
+development, so use `--env production` for production credentials.
+Only share non-secret command output when asking Support for assistance.
+Account, project and token permissions apply to CLI requests.
 
 ## Dashboard and developer API
 The dashboard supports workspaces, projects, destination configuration,
@@ -221,7 +222,7 @@ Only the project owner can manage Billing for a selected project. Open that proj
 The project's Billing page lists payment attempts with their references, plans, amounts and verified statuses, as well as provider-confirmed refunds when present. A checkout left unfinished can show Abandoned; pending and failed payments are not successful purchases. If payment succeeded but entitlement is missing, the owner should use the available Verify payment action with the original reference and inspect billing history for that project. Never share card details, payment PINs or login credentials with Support. Refund eligibility is determined by the published Billing and Refund Policy; it depends on verified payment status, usage and applicable terms. Support can explain the policy and help prepare a ticket for human review after verifying that a successful payment exists, but cannot approve a refund, create a refund, promise an outcome or treat an unsuccessful checkout as refundable.
 
 ## Support assistance and sensitive self-service operations
-Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For authorized destination, connection and route operations, Support may open a review form and request explicit approval before applying permitted changes. It cannot perform API key or management-token issuance, rotation, revocation or deletion; manage MFA or recovery codes; change memberships or ownership; subscribe, change billing or credits; initiate checkout, verify payments on a user's behalf or process refunds. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
+Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For authorized destination, connection and route operations, Support may open a review form and request explicit approval before applying permitted changes. It cannot perform API key or management-token issuance, rotation, revocation or deletion; manage MFA or recovery codes; change memberships or ownership; subscribe, change billing or credits; initiate checkout, finalize payment verification or process refunds. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
 
 ## Security, privacy and legal policies
 The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.
