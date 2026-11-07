@@ -213,6 +213,31 @@ def _perform(project, action, payload):
     raise ValidationError("Unsupported action.")
 
 
+def diagnostic_hint(status, http_status):
+    """Support guidance from typed status codes only, never receiver text."""
+    if status == Event.Status.DELIVERED:
+        return "Delivered successfully. Confirm the receiver processed the event."
+    if status == Event.Status.PENDING:
+        return "Queued for delivery. Check whether a retry is scheduled."
+    if status == Event.Status.DELIVERING:
+        return "A delivery attempt is in progress."
+    if http_status in (401, 403):
+        return "Receiver rejected authentication. Check its signing verification."
+    if http_status == 404:
+        return "Receiver path not found. Verify the destination URL."
+    if http_status == 429:
+        return "Receiver is rate limiting. Check its limits and retry settings."
+    if http_status in (408, 504):
+        return "Request timed out. Check receiver availability and response time."
+    if http_status is not None and 500 <= http_status <= 599:
+        return "Receiver returned a server error. Check the receiving application."
+    if http_status is not None and 400 <= http_status <= 499:
+        return "Receiver rejected the request. Check expected event format."
+    if status == Event.Status.FAILED:
+        return "Delivery failed without a recorded HTTP response. Check reachability."
+    return "Review the delivery attempts in your project dashboard."
+
+
 class SupportProjectActionView(ControlPlaneAuthenticatedView):
     """Read-only, redacted dashboard snapshot for an authenticated project."""
 
@@ -230,11 +255,13 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 .order_by("-attempt_number")
                 .values("status_code", "duration_ms").first()
             )
+            http_status = attempt["status_code"] if attempt else None
             activity.append({
                 "id": str(event.pk), "status": event.status,
                 "attempts": event.attempt_count,
-                "http_status": attempt["status_code"] if attempt else None,
+                "http_status": http_status,
                 "duration_ms": attempt["duration_ms"] if attempt else None,
+                "hint": diagnostic_hint(event.status, http_status),
             })
         response = Response({
             "sources": [
