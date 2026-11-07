@@ -4,8 +4,6 @@ The model cannot run these queries or execute account mutations. The server
 classifies narrow requests and attaches a UI action, never an authorization.
 """
 import re
-from datetime import timedelta
-
 from django.conf import settings
 from django.utils import timezone
 
@@ -47,7 +45,7 @@ def _project_required(project):
 
 
 def _topic(question):
-    if re.search(r"\b(?:destination|receiver|webhook endpoint)\b", question, re.I):
+    if re.search(r"\b(?:destinations?|receivers?|webhook endpoints?)\b", question, re.I):
         return "destination"
     if re.search(r"\b(?:incoming|connection|source|routing|route)\b", question, re.I):
         return "connection"
@@ -161,9 +159,9 @@ def verified_reply(question, previous_user_question, project):
         missing = _project_required(project)
         if missing:
             return missing
-        if topic == "destination" and re.search(
+        if (topic == "destination" and re.search(
             r"\b(?:add|create|set\s*up|configure)\b", text,
-        ) or (topic == "destination" and deictic and not _is_action_request(question)):
+        )) or (topic == "destination" and deictic and not _is_action_request(question)):
             return (
                 f"Yes. I can prepare a destination in {project_context(project)}. "
                 "Add its name and HTTPS receiver URL, review the details, and "
