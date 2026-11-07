@@ -20,6 +20,15 @@ if id -nG | tr ' ' '\n' | grep -qx docker; then
   echo "Runner must not belong to the production Docker group." >&2
   exit 1
 fi
+# Host package managers may remove slirp4netns as an unused dependency.
+# Retrieve the Ubuntu package into the job's private temp directory, no sudo.
+slirp_helper_dir=""
+if ! command -v slirp4netns >/dev/null 2>&1; then
+  slirp_helper_dir="$(mktemp -d "$RUNNER_TEMP/slirp.XXXXXXXX")"
+  (cd "$slirp_helper_dir" && apt-get download slirp4netns >/dev/null && \
+    dpkg-deb -x slirp4netns_*.deb "$slirp_helper_dir/unpacked")
+  export PATH="$slirp_helper_dir/unpacked/usr/bin:$PATH"
+fi
 for tool in docker dockerd-rootless.sh rootlesskit newuidmap newgidmap slirp4netns; do
   if ! command -v "$tool" >/dev/null 2>&1; then
     echo "Missing rootless Docker prerequisite: $tool" >&2
@@ -80,6 +89,9 @@ cleanup() {
       echo "Rootless temporary data directory could not be fully removed." >&2
       status=1
     fi
+  fi
+  if [[ -n "${slirp_helper_dir:-}" ]]; then
+    rm -rf -- "$slirp_helper_dir" || status=1
   fi
   exit "$status"
 }
