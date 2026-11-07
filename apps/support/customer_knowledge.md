@@ -26,14 +26,23 @@ a request. Creating a destination does not by itself generate or deliver test ev
 Send a test event through the explicit test action or route a verified incoming
 event to that destination. Review the destination's delivery history when
 debugging. A signed-in member with the required role can use the reviewed
-Support action form to prepare a destination and confirm creation. Avoid
-sharing credentials, signing secrets, or sensitive webhook payloads in support.
+Support action form to create, view, rename, update the HTTPS receiving URL,
+enable or disable, and delete unused destinations. Every change requires a
+preview and explicit confirmation. Destinations with delivery history or
+routing dependencies must be disabled instead of deleted. Changes to a URL do
+not rotate signing credentials or replay events. Never share credentials,
+signing secrets, or sensitive webhook payloads in support.
 
 ## Incoming webhooks and routing
 Incoming connections let a supported provider send events into Hookstride.
-Use the dashboard to configure an incoming connection and select where its
-events should be routed. Supported verification and routing options depend on
-the connection type; consult the public documentation for exact instructions.
+Use the dashboard or the approved Support form to create, view, rename,
+enable, disable, and delete unused incoming connections. Connection routing
+rules can be created, reviewed, edited, enabled, disabled, or deleted with
+explicit confirmation. Reference field paths can be updated for connections
+using reference routing. Existing provider signing verification and sensitive
+credentials must be managed through their dedicated secure controls, not chat.
+Supported verification and routing options depend on the connection type;
+consult the public documentation for exact instructions.
 
 ## Delivery attempts, failures and retries
 Hookstride records event-delivery attempts and attempts automatic retries when
@@ -68,9 +77,10 @@ credentials, request bodies, private logs, or customer records.
 ## Plans, usage and payments
 The pricing page and authenticated billing dashboard provide the current
 published plans, quotas and payment status. Use those pages for exact amounts,
-entitlements and limits rather than assumptions. Billing disputes, refunds or
-unexpected payments should be handled through a support ticket, not approved by
-the assistant.
+entitlements and limits rather than assumptions. Billing disputes, refunds, or unexpected payments should be handled through
+a reviewable support ticket for human assistance. The assistant cannot issue
+refunds, change plans or payment settings, or perform sensitive account actions
+such as MFA and API key management.
 
 ## Troubleshooting and human assistance
 For delivery problems, provide a short description of the symptom, the project
