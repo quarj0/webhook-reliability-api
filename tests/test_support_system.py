@@ -502,6 +502,34 @@ class SupportAPITests(TestCase):
                 )
                 self.assertEqual(response.status_code, 400)
 
+    def test_quoted_credential_assignments_never_persist_in_support(self):
+        samples = (
+            '{"signing_secret": "privateDestinationSecret12345"}',
+            '{"api_key": "privateApiCredential12345"}',
+            '{"token": "privateTokenCredential12345"}',
+            "signing_secret = privateDestinationSecret12345",
+        )
+        for value in samples:
+            with self.subTest(value=value.split(":")[0]):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": "Please debug " + value},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(is_safe_answer(value))
+                ticket = self.client.post(
+                    "/control/v1/support/tickets/",
+                    {"subject": "Technical support request",
+                     "description": "I am having trouble: " + value,
+                     "category": "technical",
+                     "email": "visitor@example.com"},
+                    content_type="application/json",
+                )
+                self.assertEqual(ticket.status_code, 400)
+        self.assertEqual(SupportConversation.objects.count(), 0)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+
     def test_only_approved_ai_endpoints_can_receive_conversations(self):
         self.assertEqual(
             support_chat_url("https://api.openai.com/v1"),
@@ -704,6 +732,66 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(repeated.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 1)
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_source_creation_creates_confirmed_default_route(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        destination = Endpoint.objects.create(
+            project=self.project, name="Receiver",
+            url="https://example.org/receive",
+        )
+        payload = {
+            "name": "Incoming", "provider": "custom", "routing": "rules",
+            "default_destination": str(destination.pk),
+        }
+        body = {
+            "project_id": str(self.project.pk),
+            "action": "source.create",
+            "payload": payload,
+        }
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(
+            preview.json()["preview"]["default_destination"], str(destination.pk)
+        )
+        self.assertEqual(EventRoute.objects.count(), 0)
+        confirmed = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        route = EventRoute.objects.get(source__project=self.project)
+        self.assertEqual(route.endpoint_id, destination.pk)
+        self.assertEqual(route.event_pattern, "*")
+        self.assertEqual(
+            confirmed.json()["result"]["default_route"]["endpoint"],
+            str(destination.pk),
+        )
+
+        outside = Account.objects.create(name="Other", slug="other-routing-account")
+        foreign_project = Project.objects.create(
+            account=outside, name="Other project", slug="other-project",
+        )
+        foreign_destination = Endpoint.objects.create(
+            project=foreign_project, name="Private",
+            url="https://example.org/private",
+        )
+        body["payload"]["default_destination"] = str(foreign_destination.pk)
+        denied = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(EventRoute.objects.count(), 1)
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,
