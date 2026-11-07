@@ -130,6 +130,27 @@ class SafeMemoryHistory(InMemoryHistory):
             super().append_string(string)
 
 
+
+def _missing_send_destination(args: list[str]) -> bool:
+    """Check the required send argument before Typer can exit the console."""
+    # We deliberately inspect only known options. Unknown options remain
+    # Click's responsibility, without interpreting their values as a key.
+    index = 2
+    valued = {"--type", "--payload-file", "--timeout"}
+    while index < len(args):
+        token = args[index]
+        if token in {"--help", "-h"}:
+            return False
+        if token in valued:
+            index += 2
+            continue
+        if token in {"--wait", "--no-wait"} or token.startswith("--"):
+            index += 1
+            continue
+        return False  # A positional destination argument was supplied.
+    return True
+
+
 class HookstrideConsole:
     def __init__(self, session: cli.Session) -> None:
         self.session = session
@@ -310,6 +331,8 @@ class HookstrideConsole:
             raise cli.CLIError("No management token for this environment. Run 'auth login'.")
         if args[:2] == ["events", "show"] and len(args) == 2:
             raise cli.CLIError("Usage: events show EVENT_UUID.")
+        if args[:2] == ["events", "send"] and _missing_send_destination(args):
+            raise cli.CLIError("Usage: events send DESTINATION_UUID [--wait].")
         options = ["--env", self.environment, "--api-url", self.session.origin]
         if self.project:
             options += ["--project", self.project]
