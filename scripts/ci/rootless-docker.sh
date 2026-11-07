@@ -19,8 +19,12 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
-if [[ "$(id -un)" != gha-hookstride ]]; then
-  echo "This CI job must run as gha-hookstride." >&2
+expected_user=gha-hookstride
+if [[ "$mode" == backend-dev ]]; then
+  expected_user=gha-hookstride-ci
+fi
+if [[ "$(id -un)" != "$expected_user" ]]; then
+  echo "CI mode $mode must run as $expected_user." >&2
   exit 1
 fi
 if id -nG | tr ' ' '\n' | grep -qx docker; then
