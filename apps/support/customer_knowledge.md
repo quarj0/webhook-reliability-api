@@ -72,6 +72,32 @@ entitlements and limits rather than assumptions. Billing disputes, refunds or
 unexpected payments should be handled through a support ticket, not approved by
 the assistant.
 
+## Refund requests and verified payments
+Hookstride's Billing and Refund Policy is published at /billing-policy.
+The standard unused-prepaid-purchase window is 14 calendar days after
+successful payment. The charge must belong to the signed-in owner's selected
+project and already have a locally reconciled successful status. Failed,
+abandoned, pending, unknown and previously refunded payments cannot be
+submitted as refund tickets. If the user believes an unsuccessful checkout
+actually deducted funds, recommend a billing discrepancy report rather than
+a refund ticket. Do not trigger or suggest repeated payment verification calls.
+
+For Team, the prepaid entitlement should be unused since activation; for
+Flex, the purchase's granted credits should remain unused. Purchases outside
+the standard window, with partial usage or missing historic usage details,
+service incidents, incorrectly charged or duplicated payments, and mandatory
+legal rights may need individual human review under the policy. Fraud,
+chargebacks, account ownership and final eligibility are assessed by staff.
+A request can be reviewed without promising a refund.
+
+Ask the authenticated workspace owner to open the billed project, provide
+the payment reference from project billing history, select a reason and
+submit a reviewable refund ticket. The server checks successful local payment
+status, prior refund records and open refund tickets before writing a new
+ticket; it never calls Paystack during this check or refunds automatically.
+No card information, PINs or authentication secrets are needed.
+For exact policy requirements, see /billing-policy.
+
 ## Troubleshooting and human assistance
 For delivery problems, provide a short description of the symptom, the project
 context and an event reference where appropriate. Never include access tokens,
