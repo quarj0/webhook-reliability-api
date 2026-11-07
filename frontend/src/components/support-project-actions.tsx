@@ -85,7 +85,7 @@ export function SupportProjectActions({ projectId, onBack }: {
       );
       const body = await readJSON(response);
       if (!response.ok) throw new Error(String(body.detail || "Could not read project data."));
-      setSnapshot(body as Snapshot);
+      setSnapshot(body as unknown as Snapshot);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to load project.");
     } finally {
