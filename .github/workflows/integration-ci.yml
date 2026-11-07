@@ -14,7 +14,12 @@ permissions:
 
 jobs:
   cross-stack:
-    runs-on: ubuntu-latest
+    # Only PRs from the repository owner may run integration code on Contabo.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     env:
       DJANGO_DEBUG: "1"
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
@@ -25,6 +30,8 @@ jobs:
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -44,7 +51,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
         working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
       - name: Start local Django integration server
         run: |
           set -euo pipefail
