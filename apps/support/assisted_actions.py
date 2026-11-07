@@ -306,7 +306,15 @@ def _perform(project, action, payload):
         route.endpoint = get_object_or_404(
             Endpoint, pk=payload["endpoint"], project=project,
         )
-        route.event_pattern = payload["event_pattern"]
+        validated = RouteInput(data={
+            "source": str(route.source_id),
+            "endpoint": payload["endpoint"],
+            "event_pattern": payload["event_pattern"],
+            "match_path": route.match_path,
+            "match_value": route.match_value,
+        })
+        validated.is_valid(raise_exception=True)
+        route.event_pattern = validated.validated_data["event_pattern"]
         route.is_active = payload["is_active"]
         try:
             route.save(update_fields=["endpoint", "event_pattern", "is_active"])
