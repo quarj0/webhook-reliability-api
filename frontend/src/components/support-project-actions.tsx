@@ -97,12 +97,27 @@ function payloadFor(action: Action, form: FormValues, snapshot: Snapshot | null)
     is_active: form.is_active === "true" };
 }
 
+function suggestNetHost(currentUrl: string, replaceComWithNet: boolean): string {
+  if (!replaceComWithNet) return currentUrl;
+  try {
+    const url = new URL(currentUrl);
+    if (!url.hostname.toLowerCase().endsWith(".com")) return currentUrl;
+    url.hostname = url.hostname.slice(0, -4) + ".net";
+    return url.toString();
+  } catch {
+    return currentUrl;
+  }
+}
+
 async function readJSON(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;
 }
 
-export function SupportProjectActions({ projectId, onBack, initialAction = "source.create" }: {
+export function SupportProjectActions({
+  projectId, onBack, initialAction = "source.create", suggestNetFromCom = false,
+}: {
   projectId: string; onBack: () => void; initialAction?: Action;
+  suggestNetFromCom?: boolean;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -440,7 +455,8 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
                   const selected = snapshot?.destinations.find(v => v.id === e.target.value);
                   setForm(current => ({
                     ...current, destination_id: e.target.value,
-                    name: selected?.name || "", url: selected?.url || "",
+                    name: selected?.name || "",
+                    url: suggestNetHost(selected?.url || "", suggestNetFromCom),
                     is_active: String(selected?.is_active ?? true),
                   }));
                   setApproval(null); setPreview(null); setApprovedPayload(null);
@@ -475,7 +491,8 @@ export function SupportProjectActions({ projectId, onBack, initialAction = "sour
                   <option value="false">Disabled</option>
                 </select>
               </label>
-              <p>Changing the URL does not rotate the signing secret or replay events.</p>
+              <p>Changing the URL does not rotate the signing secret or replay events.
+                Verify the suggested hostname and keep the existing URL path if required.</p>
             </>
           )}
           {action === "destination.create" && (
