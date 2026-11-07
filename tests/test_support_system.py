@@ -112,6 +112,63 @@ class SupportAPITests(TestCase):
                 self.assertNotIn("unverified", body.lower())
         model.assert_not_called()
 
+
+    @patch("apps.support.api.stream_answer")
+    def test_usage_allowance_policy_is_verified_and_not_generated(self, model):
+        for question in (
+            "what is the policy regarding usage of allowance",
+            "Does my allowance count failed events?",
+            "Are overage charges automatic when I use 100,000 events?",
+            "I thought billing only counts for seccessful delivery",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("newly accepted events", body)
+                self.assertIn("https://hookstride.com/billing-policy", body)
+                self.assertIn("no automatic overage", body)
+                self.assertIn("event: done", body)
+                self.assertNotIn("I don't have a verified answer", body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_policy_followup_keeps_context_and_explains_success_only_rule(self, model):
+        first = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "I thought billing only counts for successful delivery"},
+            content_type="application/json",
+        )
+        self.assertEqual(first.status_code, 200)
+        b"".join(first.streaming_content)
+        conv = SupportConversation.objects.latest("created_at")
+
+        followup = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "so there is no plociy like thta right?",
+             "conversation": conversation_token(conv)},
+            content_type="application/json",
+        )
+        self.assertEqual(followup.status_code, 200)
+        output = b"".join(followup.streaming_content).decode()
+        self.assertIn("no policy that counts only successful", output)
+        self.assertIn("newly accepted events", output)
+        self.assertIn("https://hookstride.com/billing-policy", output)
+        self.assertIn('"url": "/billing-policy"', output)
+        self.assertNotIn("unverified answer", output)
+        model.assert_not_called()
+
+    def test_event_metering_knowledge_resolves_to_billing_policy(self):
+        matches = retrieve("Do failed deliveries consume my event allowance?")
+        self.assertIn(
+            ("Event allowance and billing measurement", "/billing-policy"),
+            {(match["title"], match["url"]) for match in matches},
+        )
+
     def test_reviewed_public_capabilities_are_indexed(self):
         cases = (
             ("How can I use the CLI?", "Command-line interface (CLI)"),
