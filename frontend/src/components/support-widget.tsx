@@ -664,7 +664,7 @@ export function SupportWidget() {
                   </button>
                 )}
                 <button type="button" className="hs-support-escalate"
-                  onClick={openHumanTicket}>
+                  onClick={() => openHumanTicket()}>
                   Need a person? Create a support ticket →
                 </button>
               </div>
