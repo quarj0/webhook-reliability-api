@@ -88,36 +88,49 @@ export function DeliveryOverview({
   const isFlex = (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
   const quota = typeof current.event_quota === "number"
     ? current.event_quota : monthlyEventQuota;
-  const remaining = typeof current.events_remaining === "number"
-    ? current.events_remaining
-    : quota == null ? null : Math.max(quota - total, 0);
   const base = "/dashboard/projects/" + projectId;
+  const compactMetric = {
+    background: "transparent",
+    border: "none",
+    borderRadius: 0,
+    boxShadow: "none",
+    padding: "5px 0",
+    minWidth: 0,
+  } as const;
+  const compactValue = { fontSize: "clamp(22px, 2.8vw, 27px)", marginTop: 5 } as const;
 
   return (
     <>
-      <section className="stats-row" aria-label="Delivery usage">
-        <div>
+      <section
+        className="stats-row"
+        aria-label="Delivery usage"
+        style={{ margin: "12px 0 18px", gap: "12px 20px" }}
+      >
+        <div style={compactMetric}>
           <span>EVENTS THIS MONTH</span>
-          <strong>{total.toLocaleString()}</strong>
+          <strong style={compactValue}>{total.toLocaleString()}</strong>
         </div>
-        <div>
+        <div style={compactMetric}>
           <span>DELIVERED</span>
-          <strong>{delivered.toLocaleString()}</strong>
+          <strong style={compactValue}>{delivered.toLocaleString()}</strong>
         </div>
-        <div>
+        <div style={compactMetric}>
           <span>FAILED</span>
-          <strong>{failed.toLocaleString()}</strong>
+          <strong style={compactValue}>{failed.toLocaleString()}</strong>
         </div>
-        <div>
-          <span>{isFlex ? "BILLING MODEL" : "EVENTS REMAINING"}</span>
-          <strong>
-            {isFlex
-              ? "Flex"
-              : remaining === null ? "Unlimited" : Math.max(remaining, 0).toLocaleString()}
+        <div style={compactMetric}>
+          <span>{isFlex ? "BILLING MODEL" : "MONTHLY ALLOWANCE"}</span>
+          <strong style={compactValue}>
+            {isFlex ? "Flex" : quota == null ? "Unlimited" : quota.toLocaleString()}
           </strong>
-          {!isFlex && quota !== null && (
-            <small className="workspace-muted">of {quota.toLocaleString()} monthly</small>
-          )}
+          <small
+            className="workspace-muted"
+            style={{ display: "block", fontSize: 11, marginTop: 3 }}
+          >
+            {quota != null && !isFlex
+              ? `${Math.min(total, quota).toLocaleString()} of ${quota.toLocaleString()} used`
+              : `${total.toLocaleString()} events this month`}
+          </small>
         </div>
       </section>
       <section id="activity" className="content-card activity-card">
