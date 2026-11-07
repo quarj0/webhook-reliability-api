@@ -146,3 +146,5 @@
 [data-theme="dark"] .hs-support-project-health li span, .dark .hs-support-project-health li span { background: #2b483b; }
 [data-theme="dark"] .hs-support-action-area :is(input, select), .dark .hs-support-action-area :is(input, select) { background: #20332a; color: #f0f6f0; border-color: #486354; }
 [data-theme="dark"] .hs-support-action-secret code, .dark .hs-support-action-secret code { background: #2c3e35; }
+
+.hs-support-project-health li .hs-support-diagnostic-hint { flex-basis: 100%; margin: 2px 0 4px; font-size: 11px; }
