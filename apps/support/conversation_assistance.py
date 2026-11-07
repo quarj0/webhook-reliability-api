@@ -95,9 +95,12 @@ def verified_reply(question, previous_user_question, project):
         r"get|start|how)\b", text,
     ):
         return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
+            "A refund request requires a confirmed successful payment in your "
+            "selected project. The standard policy covers unused prepaid "
+            "purchases within 14 days; exceptional cases can receive human "
+            "review. I'll check your existing payment record when you submit "
+            "the refund form, without contacting the payment provider. "
+            "A ticket is not an automatic refund. I cannot change billing.",
             "ticket",
         )
 
