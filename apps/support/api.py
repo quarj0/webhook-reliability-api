@@ -467,14 +467,28 @@ class StaffTicketsView(APIView):
             tickets = tickets.filter(status=state)
         if category:
             tickets = tickets.filter(category=category)
-        return Response({"tickets": [
-            {
-                "id": str(t.pk), "reference": t.reference, "subject": t.subject,
-                "category": t.category, "priority": t.priority, "status": t.status,
-                "project": str(t.project_id) if t.project_id else None,
-                "created_at": t.created_at.isoformat(),
-            } for t in tickets[:100]
-        ]})
+        if state and state not in SupportTicket.Status.values:
+            raise serializers.ValidationError({"status": "Invalid ticket status."})
+        page = serializers.IntegerField(min_value=1, max_value=100000).run_validation(
+            request.query_params.get("page", "1")
+        )
+        page_size = 100
+        start = (page - 1) * page_size
+        batch = list(tickets[start:start + page_size + 1])
+        response = Response({
+            "tickets": [
+                {
+                    "id": str(t.pk), "reference": t.reference, "subject": t.subject,
+                    "category": t.category, "priority": t.priority,
+                    "status": t.status,
+                    "project": str(t.project_id) if t.project_id else None,
+                    "created_at": t.created_at.isoformat(),
+                } for t in batch[:page_size]
+            ],
+            "next_page": page + 1 if len(batch) > page_size else None,
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class StaffTicketInput(serializers.Serializer):
