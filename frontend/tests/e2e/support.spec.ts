@@ -629,3 +629,95 @@ test("connection and route edit offer review-only controls and no secret rotatio
     .toContainText("billing.*");
   expect(confirmationCalls).toBe(0);
 });
+
+
+test("refund tickets show only locally successful project payments and never verify them", async ({ page }) => {
+  const projectId = "d0bb0a11-98af-40d2-aa1f-419f21463a11";
+  let paymentHistoryReads = 0;
+  let submitted = 0;
+  await page.route("**/api/support/refund-payments?*", async (route) => {
+    paymentHistoryReads++;
+    expect(new URL(route.request().url()).searchParams.get("project_id")).toBe(projectId);
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        records: [
+          { reference: "whr_success", status: "succeeded",
+            amount_minor: 3000, currency: "GHS" },
+          { reference: "whr_failed", status: "failed",
+            amount_minor: 3000, currency: "GHS" },
+          { reference: "whr_pending", status: "pending",
+            amount_minor: 3000, currency: "GHS" },
+          { reference: "whr_processing", status: "succeeded",
+            amount_minor: 3000, currency: "GHS" },
+        ],
+        refunds: [{ payment_reference: "whr_processing", status: "processing" }],
+      }),
+    });
+  });
+  await page.route("**/api/support/tickets", async (route) => {
+    submitted++;
+    const body = route.request().postDataJSON() as {
+      category: string; project_id: string; payment_reference: string;
+      refund_reason: string;
+    };
+    expect(body.category).toBe("refund");
+    expect(body.project_id).toBe(projectId);
+    expect(body.payment_reference).toBe("whr_success");
+    expect(body.refund_reason).toBe("unused");
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({ reference: "HS-REFUND-TEST", status: "open" }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Need a person.*Create a support ticket/ }).click();
+  await page.getByRole("combobox", { name: "Category" }).selectOption("refund");
+  const payment = page.getByRole("combobox", { name: "Confirmed payment" });
+  await expect(payment).toBeEnabled();
+  await expect(payment.locator("option")).toHaveCount(2);
+  await expect(payment.locator("option", { hasText: "whr_success" })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Billing and Refund Policy" }))
+    .toHaveAttribute("href", "/billing-policy");
+  await payment.selectOption("whr_success");
+  await page.getByRole("button", { name: "Create ticket" }).click();
+  await expect(page.getByText("HS-REFUND-TEST")).toBeVisible();
+  expect(paymentHistoryReads).toBe(1);
+  expect(submitted).toBe(1);
+});
+
+test("refund form makes no payment-verification request for failed checkouts", async ({ page }) => {
+  const projectId = "d0bb0a11-98af-40d2-aa1f-419f21463a11";
+  let verifyCalls = 0;
+  let submitted = 0;
+  await page.route("**/api/control/projects/**/billing/verify", async (route) => {
+    verifyCalls++;
+    await route.fulfill({ status: 503, body: "Unexpected verification request." });
+  });
+  await page.route("**/api/support/refund-payments?*", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        records: [{ reference: "whr_failed", status: "failed",
+          amount_minor: 3000, currency: "GHS" }],
+        refunds: [],
+      }),
+    });
+  });
+  await page.route("**/api/support/tickets", async (route) => {
+    submitted++;
+    await route.fulfill({ status: 500, body: "Unexpected refund ticket." });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Need a person.*Create a support ticket/ }).click();
+  await page.getByRole("combobox", { name: "Category" }).selectOption("refund");
+  await expect(page.getByRole("combobox", { name: "Confirmed payment" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Create ticket" })).toBeDisabled();
+  expect(submitted).toBe(0);
+  expect(verifyCalls).toBe(0);
+});
