@@ -72,6 +72,24 @@ entitlements and limits rather than assumptions. Billing disputes, refunds or
 unexpected payments should be handled through a support ticket, not approved by
 the assistant.
 
+## Refund requests and billing disputes
+Hookstride's published Billing and Refund Policy at /billing-policy describes
+unused prepaid purchases requested within 14 calendar days after confirmed
+payment, with separate individual consideration for partial use, older
+purchases, service issues, duplicate or incorrect charges, and mandatory
+legal rights. Refund requests require the workspace owner to select their
+project, choose a payment that Hookstride has already recorded as successfully
+verified, and provide a reason. Support checks the stored payment record for
+that project before creating a refund ticket. Pending, failed and abandoned
+checkout records are not confirmed charges and cannot be submitted for a
+standard refund request; if the customer was debited, use Billing discrepancy
+to investigate the payment. A refund already in progress or processed
+should not create another refund ticket. Support does not call Paystack
+to verify or refund a charge when answering questions or creating tickets.
+The refund request opens a human review; it does not promise eligibility,
+automatically approve a refund, change credits or initiate payout reversals.
+Always direct the customer to the published refund policy first.
+
 ## Troubleshooting and human assistance
 For delivery problems, provide a short description of the symptom, the project
 context and an event reference where appropriate. Never include access tokens,
