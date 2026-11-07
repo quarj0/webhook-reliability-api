@@ -82,6 +82,124 @@ class SupportAPITests(TestCase):
         self.assertEqual(Endpoint.objects.count(), 0)
         model.assert_not_called()
 
+    @patch("apps.support.api.stream_answer")
+    def test_chat_destination_counts_are_verified_and_project_scoped(self, model):
+        Endpoint.objects.create(
+            project=self.project, name="Receiver A", url="https://example.org/a"
+        )
+        Endpoint.objects.create(
+            project=self.project, name="Receiver B", url="https://example.org/b",
+            is_active=False,
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "How many destinations have I added?",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        output = b"".join(response.streaming_content).decode()
+        self.assertIn("**2 destinations**", output)
+        self.assertIn("**1 active**", output)
+        self.assertIn("**Demo**", output)
+        self.assertIn('"kind": "project_actions"', output)
+        self.assertNotIn("Receiver A", output)
+        self.assertNotIn("https://example.org", output)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_destination_followup_opens_form_without_mutation(self, model):
+        first = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "I want to add a destination.",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(first.status_code, 200)
+        b"".join(first.streaming_content)
+        conversation = SupportConversation.objects.latest("created_at")
+        followup = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can't you do it for me?",
+             "project_id": str(self.project.pk),
+             "conversation": conversation_token(conversation)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(followup.status_code, 200)
+        output = b"".join(followup.streaming_content).decode()
+        self.assertIn('"kind": "destination"', output)
+        self.assertIn("confirm creation", output)
+        self.assertEqual(Endpoint.objects.filter(project=self.project).count(), 0)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_which_project_was_checked_and_missing_scope(self, model):
+        for payload, phrase in (
+            ({"message": "Which project did you check?",
+              "project_id": str(self.project.pk)}, "Demo"),
+            ({"message": "How many destinations do I have?"}, "Choose"),
+        ):
+            response = self.client.post(
+                "/control/v1/support/ai/", payload,
+                content_type="application/json", **self.auth(),
+            )
+            self.assertEqual(response.status_code, 200)
+            output = b"".join(response.streaming_content).decode()
+            self.assertIn(phrase.lower(), output.lower())
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_summary_uses_only_current_conversation_not_document_retrieval(self, model):
+        first = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you add a destination for me?",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        b"".join(first.streaming_content)
+        conv = SupportConversation.objects.latest("created_at")
+        model.return_value = iter([
+            ("delta", "We discussed creating and reviewing a destination."),
+        ])
+        summary = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Summarize our conversation so far",
+             "project_id": str(self.project.pk),
+             "conversation": conversation_token(conv)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(summary.status_code, 200)
+        body = b"".join(summary.streaming_content).decode()
+        self.assertIn("We discussed creating", body)
+        self.assertEqual(model.call_args.kwargs["mode"], "summary")
+        self.assertEqual(model.call_args.kwargs["references"], [])
+        self.assertIsNone(model.call_args.kwargs["project_status"])
+
+    @patch("apps.support.api.stream_answer")
+    def test_human_handoff_is_not_an_automatic_ticket(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "I need a human help"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        output = b"".join(response.streaming_content).decode()
+        self.assertIn('"kind": "ticket"', output)
+        self.assertIn("review", output.lower())
+        self.assertEqual(SupportTicket.objects.count(), 0)
+        model.assert_not_called()
+
+    def test_project_counts_cannot_access_another_tenant(self):
+        other = Account.objects.create(name="Other", slug="other-support-account")
+        project = Project.objects.create(account=other, name="Private", slug="private")
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "How many destinations do I have?",
+             "project_id": str(project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 403)
+
     def test_public_support_diagnostics_use_only_safe_http_status_codes(self):
         hints = {
             401: "authentication",
