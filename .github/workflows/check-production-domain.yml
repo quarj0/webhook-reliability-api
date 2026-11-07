@@ -1,8 +1,8 @@
 name: Verify Hookstride production domains
 
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['**']
     paths:
       - "frontend/cloudflare.config.ts"
       - "frontend/src/app/layout.tsx"
@@ -21,9 +21,12 @@ permissions:
 jobs:
   public-domain-check:
     if: >-
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'quarj0') ||
+      (github.event_name == 'push' &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+        (github.actor == 'quarj0' ||
+         github.ref == 'refs/heads/main' ||
+         github.ref == 'refs/heads/backend-dev' ||
+         github.ref == 'refs/heads/frontend-dev')) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 5
