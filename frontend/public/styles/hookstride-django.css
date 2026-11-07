@@ -7731,3 +7731,35 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
   }
 }
 
+
+/* Simple inline destination editing; no overlay or extra dashboard cards. */
+.console-shell .destination-edit-form {
+  margin: 16px 0 20px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+}
+.console-shell .destination-edit-form h3 {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.console-shell .destination-edit-form .workspace-muted {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.console-shell .destination-edit-form .workspace-actions {
+  margin-top: 14px;
+}
+@media (max-width: 650px) {
+  .console-shell .destination-edit-form { padding: 14px; }
+  .console-shell .destination-edit-form .workspace-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .console-shell .destination-edit-form .workspace-button { width: 100%; min-width: 0; }
+}
+@media (max-width: 390px) {
+  .console-shell .destination-edit-form .workspace-actions { grid-template-columns: 1fr; }
+}
+
