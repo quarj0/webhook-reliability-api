@@ -84,6 +84,19 @@ def verified_reply(question, previous_user_question, project):
         )
 
     if re.search(
+        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
+    ) and re.search(
+        r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
+        r"get|start|how)\b", text,
+    ):
+        return (
+            "I can help you submit a refund or payment dispute ticket for "
+            "human review. Review the details before sending. I cannot issue "
+            "refunds or change billing from this chat.",
+            "ticket",
+        )
+
+    if re.search(
         r"\b(?:which|what)\s+(?:workspace|project)\b", text,
     ) and re.search(
         r"\b(?:check|inspect|diagnos|review|select|using|working|in|on|look)\w*\b",
