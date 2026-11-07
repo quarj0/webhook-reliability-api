@@ -4,13 +4,14 @@ import { FormEvent, useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 
 type Source = {
-  id: string; name: string; provider: string; routing: string; is_active: boolean;
+  id: string; name: string; provider: string; routing: string;
+  reference_path: string; is_active: boolean;
 };
 type Route = {
   id: string; source: string; endpoint: string;
-  event_pattern: string; is_active: boolean;
+  event_pattern: string; match_path: string; match_value: string; is_active: boolean;
 };
-type Destination = { id: string; name: string; is_active: boolean };
+type Destination = { id: string; name: string; url: string; is_active: boolean };
 type EventSummary = {
   id: string; status: string; attempts: number;
   http_status: number | null; duration_ms: number | null; hint?: string;
@@ -20,59 +21,93 @@ type Snapshot = {
   activity: EventSummary[];
 };
 type FormValues = {
-  name: string; url: string; source_id: string; route_id: string;
+  name: string; url: string; source_id: string; route_id: string; destination_id: string;
   provider: string; routing: string; reference_path: string; signing_secret: string;
-  default_destination: string;
+  default_destination: string; match_path: string; match_value: string;
   is_active: string; source: string; endpoint: string; event_pattern: string;
 };
 type Action =
   | "source.create" | "source.update" | "source.delete"
-  | "route.create" | "route.delete" | "destination.create";
+  | "route.create" | "route.update" | "route.delete"
+  | "destination.create" | "destination.update" | "destination.delete";
 
 const ACTIONS: { value: Action; title: string }[] = [
   { value: "source.create", title: "Create incoming connection" },
   { value: "source.update", title: "Update or disable connection" },
   { value: "source.delete", title: "Delete unused connection" },
   { value: "route.create", title: "Create incoming event route" },
+  { value: "route.update", title: "Edit or disable event route" },
   { value: "route.delete", title: "Delete event route" },
   { value: "destination.create", title: "Create destination" },
+  { value: "destination.update", title: "Edit or disable destination" },
+  { value: "destination.delete", title: "Delete unused destination" },
 ];
 const initial: FormValues = {
-  name: "", url: "", source_id: "", route_id: "", provider: "custom",
+  name: "", url: "", source_id: "", route_id: "", destination_id: "",
+  provider: "custom",
   routing: "rules", reference_path: "", signing_secret: "", default_destination: "",
   is_active: "true",
-  source: "", endpoint: "", event_pattern: "*",
+  source: "", endpoint: "", event_pattern: "*", match_path: "", match_value: "",
 };
 
-function payloadFor(action: Action, form: FormValues): Record<string, unknown> {
+function payloadFor(action: Action, form: FormValues, snapshot: Snapshot | null): Record<string, unknown> {
+  const source = snapshot?.sources.find(item => item.id === form.source_id);
+  const route = snapshot?.routes.find(item => item.id === form.route_id);
+  const destination = snapshot?.destinations.find(item => item.id === form.destination_id);
   if (action === "source.create") return {
     name: form.name, provider: form.provider, routing: form.routing,
     reference_path: form.reference_path, signing_secret: form.signing_secret,
     ...(form.routing === "rules" && form.default_destination
       ? { default_destination: form.default_destination } : {}),
   };
-  if (action === "source.update") return {
-    source_id: form.source_id, name: form.name, is_active: form.is_active === "true",
-  };
+  if (action === "source.update") {
+    if (!source) throw new Error("Select an incoming connection.");
+    return {
+      source_id: form.source_id, name: form.name,
+      is_active: form.is_active === "true", reference_path: form.reference_path,
+      expected_name: source.name, expected_is_active: source.is_active,
+      expected_reference_path: source.reference_path,
+    };
+  }
   if (action === "source.delete") return { source_id: form.source_id };
   if (action === "route.create") return {
     source: form.source, endpoint: form.endpoint, event_pattern: form.event_pattern,
+    match_path: form.match_path, match_value: form.match_value,
   };
+  if (action === "route.update") {
+    if (!route) throw new Error("Select an event route.");
+    return {
+      route_id: route.id, endpoint: form.endpoint, event_pattern: form.event_pattern,
+      match_path: form.match_path, match_value: form.match_value,
+      is_active: form.is_active === "true",
+      expected_endpoint: route.endpoint, expected_event_pattern: route.event_pattern,
+      expected_match_path: route.match_path || "", expected_match_value: route.match_value || "",
+      expected_is_active: route.is_active,
+    };
+  }
   if (action === "route.delete") return { route_id: form.route_id };
-  return { name: form.name, url: form.url };
+  if (action === "destination.create") return { name: form.name, url: form.url };
+  if (!destination) throw new Error("Select a destination.");
+  const expected = {
+    destination_id: destination.id, expected_url: destination.url,
+    expected_name: destination.name, expected_is_active: destination.is_active,
+  };
+  if (action === "destination.delete") return expected;
+  return { ...expected, name: form.name, url: form.url,
+    is_active: form.is_active === "true" };
 }
 
 async function readJSON(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;
 }
 
-export function SupportProjectActions({ projectId, onBack }: {
-  projectId: string; onBack: () => void;
+export function SupportProjectActions({ projectId, onBack, initialAction = "source.create" }: {
+  projectId: string; onBack: () => void; initialAction?: Action;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [action, setAction] = useState<Action>("source.create");
+  const [action, setAction] = useState<Action>(initialAction);
   const [form, setForm] = useState<FormValues>(initial);
   const [approval, setApproval] = useState<string | null>(null);
   const [preview, setPreview] = useState<Record<string, unknown> | null>(null);
@@ -133,7 +168,7 @@ export function SupportProjectActions({ projectId, onBack }: {
     setOneTimeSecret("");
     setResult("");
     try {
-      const payload = payloadFor(action, form);
+      const payload = payloadFor(action, form, snapshot);
       const response = await fetch("/api/support/project-actions/preview", {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ project_id: projectId, action, payload }),
@@ -179,6 +214,7 @@ export function SupportProjectActions({ projectId, onBack }: {
   }
 
   const source = snapshot?.sources.find(item => item.id === form.source_id);
+  const destination = snapshot?.destinations.find(item => item.id === form.destination_id);
   return (
     <div className="hs-support-project-view">
       <button type="button" className="hs-support-back" onClick={onBack}>
