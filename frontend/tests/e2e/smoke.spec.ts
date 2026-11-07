@@ -93,12 +93,15 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Authenticator enrollment QR code" })).toBeVisible();
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
   const secretDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
   await expect(secretDialog).toBeVisible();
   await expect(secretDialog.locator("code")).toContainText("0123456789abcdef");
   await expect(secretDialog.locator("code")).toContainText("abcdef0123456789");
+  await page.keyboard.press("Escape");
+  await expect(secretDialog).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
   expect(overflow, "recovery modal should not overflow mobile screens").toBeLessThanOrEqual(3);
