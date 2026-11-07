@@ -22,8 +22,28 @@ ACTION_HELP = (
 )
 
 
+CLI_HELP = (
+    "Yes! Hookstride has a command-line interface. Install the published "
+    "package with `uv tool install hookstride-cli` (Python 3.11+), then run "
+    "`hookstride --version`, `hookstride --help`, or `hookstride console`.\\n\\n"
+    "From the terminal you can inspect projects, destinations, events, "
+    "delivery statistics, incoming connections and billing. Your installed "
+    "version determines which create or update commands are available. "
+    "Use a **Control API token** from your dashboard for authentication; "
+    "never paste it into this chat. You can also run `hookstride projects list` "
+    "or `hookstride events list --status failed` to get started."
+)
+
+
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
+    if re.search(
+        r"\\b(?:cli|command[- ]line|terminal (?:tool|client|interface)|"
+        r"hookstride-cli)\\b",
+        text,
+    ):
+        return CLI_HELP
+
     if re.fullmatch(
         r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
         r"help me|can you help me|how can you help(?: me)?|"
