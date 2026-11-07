@@ -77,8 +77,19 @@ credentials, request bodies, private logs, or customer records.
 ## Plans, usage and payments
 The pricing page and authenticated billing dashboard provide the current
 published plans, quotas and payment status. Use those pages for exact amounts,
-entitlements and limits rather than assumptions. Billing disputes, refunds, or unexpected payments should be handled through
-a reviewable support ticket for human assistance. The assistant cannot issue
+entitlements and limits rather than assumptions. For refund requests, a signed-in workspace owner must select the relevant
+project, provide a local payment reference, and choose a reason. Before creating
+a refund ticket, Support checks that Hookstride has recorded a successful direct
+payment for that project. It does not request a new payment or call Paystack
+during this check. Pending, failed, abandoned or already-refunded payments are
+not treated as eligible for a refund ticket; users who believe a charge actually
+settled should open a billing-dispute ticket instead. Standard refunds require
+an unused prepaid purchase within 14 calendar days of the confirmed payment.
+Exceptional requests for duplicate or incorrect charges, service incidents,
+older purchases or non-waivable legal rights may still be sent for human review
+when a successful project payment exists. The ticket does not approve a refund.
+Billing disputes and other payment issues can be escalated separately.
+The assistant cannot issue
 refunds, change plans or payment settings, or perform sensitive account actions
 such as MFA and API key management.
 
