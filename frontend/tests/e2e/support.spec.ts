@@ -498,10 +498,10 @@ test("receiving endpoint edit proposes .net with review and explicit confirmatio
   await page.route("**/api/support/ai", async route => {
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"edit-endpoint","references":[]}\\n\\n' +
-        'event: action\\ndata: {"kind":"destination_edit"}\\n\\n' +
-        'event: delta\\ndata: {"text":"I can help edit the receiving endpoint after approval."}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000043"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"edit-endpoint","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"destination_edit"}\n\n' +
+        'event: delta\ndata: {"text":"I can help edit the receiving endpoint after approval."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000043"}\n\n',
     });
   });
   await page.route("**/api/support/project-actions?*", async route => {
