@@ -16,7 +16,6 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
-    BillingRefund,
     ProjectSubscription,
 )
 from apps.webhooks.models import Project
@@ -47,32 +46,15 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = _owner(request.user, project_id)
         subscription = project.subscription
-        # A billing history read never contacts the payment provider.
-        # New checkouts are confirmed through their return flow or webhook.
+        # Payment history is read-only: provider reconciliation runs via checkout
+        # return verification or authenticated payment webhooks, never on GET.
         records = BillingRecord.objects.filter(
             subscription=subscription,
         ).order_by(
             "-created_at"
         )[:50]
-        refunds = BillingRefund.objects.filter(
-            billing_record__subscription=subscription,
-        ).select_related("billing_record").order_by("-updated_at")[:50]
         return Response(
             {
-                "refunds": [
-                    {
-                        "id": str(refund.id),
-                        "payment_reference": refund.billing_record.external_id,
-                        "refund_reference": refund.refund_reference,
-                        "amount_minor": refund.amount_minor,
-                        "currency": refund.currency,
-                        "status": refund.status,
-                        "requires_review": refund.requires_review,
-                        "entitlement_adjusted": refund.entitlement_adjusted,
-                        "updated_at": refund.updated_at,
-                    }
-                    for refund in refunds
-                ],
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
@@ -139,7 +121,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             or not urlsplit(frontend_origin).hostname
         ):
             return Response(
-                {"detail": "Checkout is not configured."},
+                {"detail": "Checkout is not configured for the Next.js frontend."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
@@ -209,6 +191,8 @@ class BillingVerifyView(ControlPlaneAuthenticatedView):
             )
         if record.status == BillingRecord.Status.SUCCEEDED:
             return Response({"status": "already"})
+        # A historical terminal payment cannot be manually recharged or
+        # rechecked. The provider webhook remains the reconciliation path.
         if record.status in (
             BillingRecord.Status.FAILED,
             BillingRecord.Status.ABANDONED,

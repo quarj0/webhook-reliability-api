@@ -22,7 +22,6 @@ type Reply = {
   signing_secret?: string;
   key?: string;
   created?: boolean;
-  default_route?: IncomingRoute;
 };
 function responseError(body: Reply): string {
   if (typeof body.detail === "string") return body.detail;
@@ -59,9 +58,9 @@ export function IncomingManager({
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
   const activeDestinations = destinations.filter((d) => d.is_active);
-  const preferredDestination = activeDestinations.length === 1 ? activeDestinations[0].id : "";
-  const [destinationId, setDestinationId] = useState(preferredDestination);
-  const [defaultDestinationId, setDefaultDestinationId] = useState(preferredDestination);
+  const [destinationId, setDestinationId] = useState(
+    activeDestinations.length === 1 ? activeDestinations[0].id : "",
+  );
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
@@ -105,7 +104,6 @@ export function IncomingManager({
         routing,
         signing_secret: secret,
         reference_path: referencePath,
-        ...(routing === "rules" && defaultDestinationId ? { default_destination: defaultDestinationId } : {}),
       };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
@@ -122,7 +120,6 @@ export function IncomingManager({
         ...old,
       ]);
       setNewCredential(response.signing_secret ?? "");
-      if (response.default_route) setRoutes(old => [response.default_route!, ...old]);
       setSourceId(response.id);
       setSourceName("");
       setSecret("");
@@ -413,29 +410,6 @@ export function IncomingManager({
                 <option value="reference">Reference binding</option>
               </select>
             </label>
-            {routing === "rules" && (
-              <label>
-                <span className="mb-2 block text-sm">Default destination (optional)</span>
-                <select
-                  className="field"
-                  value={defaultDestinationId}
-                  onChange={e => setDefaultDestinationId(e.target.value)}
-                >
-                  <option value="">No default — only events matching your rules</option>
-                  {activeDestinations.map(destination => (
-                    <option value={destination.id} key={destination.id}>{destination.name}</option>
-                  ))}
-                </select>
-                <span className="workspace-muted text-sm">
-                  Leave empty to forward only matching events. Add your event rules below after creating the source.
-                </span>
-                {!activeDestinations.length && (
-                  <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">
-                    Add a destination first →
-                  </Link>
-                )}
-              </label>
-            )}
             {provider !== "custom" && (
               <label>
                 <span className="mb-2 block text-sm">

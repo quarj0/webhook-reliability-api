@@ -24,10 +24,11 @@ x-app-env: &app-env
   RESEND_API_KEY: "${RESEND_API_KEY:-}"
   AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
   HOOKSTRIDE_SUPPORT_EMAIL: "${HOOKSTRIDE_SUPPORT_EMAIL:-}"
+  SUPPORT_NOTIFICATION_EMAIL: "${SUPPORT_NOTIFICATION_EMAIL:-}"
+  SUPPORT_EMAIL_FROM: "${SUPPORT_EMAIL_FROM:-}"
   GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
   GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
-  PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
   BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
   # Enable only with a dedicated egress proxy and 32-byte URL-safe base64 secret.
   WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
@@ -90,6 +91,10 @@ services:
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
+      # AI credentials are API-only; the background worker does not need them.
+      SUPPORT_AI_API_KEY: "${SUPPORT_AI_API_KEY:-}"
+      SUPPORT_AI_MODEL: "${SUPPORT_AI_MODEL:-gpt-6-luna}"
+      SUPPORT_AI_BASE_URL: "${SUPPORT_AI_BASE_URL:-https://api.openai.com/v1}"
     command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
     expose:
       - "8000"
@@ -115,6 +120,11 @@ services:
 
   worker:
     <<: *app
+    environment:
+      <<: *app-env
+      # The worker has no direct Internet route. Use the existing restricted
+      # HTTPS-only Squid proxy for Resend notification delivery.
+      HTTPS_PROXY: "http://egress-proxy:3128"
     command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
     # Neither of these networks has a route to the public Internet.
     # Outbound webhook HTTP is allowed only via Squid on the egress network.

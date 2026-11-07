@@ -14,8 +14,7 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy",
-    "deploy:dev:vinext": "HOOKSTRIDE_CF_ENV=dev HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev pnpm run deploy:vinext",
-    "deploy:prod:vinext": "HOOKSTRIDE_CF_ENV=production HOOKSTRIDE_CF_WORKER_NAME=webhook-reliability-api pnpm run deploy:vinext"
+    "deploy:dev:vinext": "HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev pnpm run deploy:vinext"
   },
   "dependencies": {
     "@vinext/cloudflare": "1.2.0",
@@ -39,8 +38,8 @@
     "@vitejs/plugin-react": "6.1.2",
     "@vitejs/plugin-rsc": "^0.5.38",
     "cf": "1.0.0-beta.20",
-    "eslint": "^9.39.1",
-    "eslint-config-next": "16.4.1",
+    "eslint": "^4.0.0",
+    "eslint-config-next": "^0.2.4",
     "postcss": "^8.4.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.9.0",
