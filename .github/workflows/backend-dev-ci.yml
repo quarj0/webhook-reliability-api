@@ -23,9 +23,13 @@ permissions:
 
 jobs:
   api:
-    runs-on: ubuntu-latest
+    # Trusted backend-dev pushes use Contabo; pull requests remain on GitHub-hosted runners.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
