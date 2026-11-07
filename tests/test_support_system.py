@@ -13,6 +13,7 @@ from apps.controlplane.models import AccountMembership, ControlToken
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
+from apps.support.assisted_actions import diagnostic_hint
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
 from apps.support.models import (
@@ -80,6 +81,23 @@ class SupportAPITests(TestCase):
         self.assertIn("cannot make account changes from a chat instruction", body)
         self.assertEqual(Endpoint.objects.count(), 0)
         model.assert_not_called()
+
+    def test_public_support_diagnostics_use_only_safe_http_status_codes(self):
+        hints = {
+            401: "authentication",
+            403: "authentication",
+            404: "path",
+            429: "rate limiting",
+            502: "server error",
+            504: "timed out",
+            400: "rejected",
+        }
+        for code, phrase in hints.items():
+            with self.subTest(code=code):
+                self.assertIn(phrase, diagnostic_hint("failed", code))
+        self.assertIn("reachability", diagnostic_hint("failed", None))
+        self.assertIn("Queued", diagnostic_hint("pending", None))
+        self.assertNotIn("password", diagnostic_hint("failed", 503))
 
     def test_delivery_diagnostics_expose_only_safe_status_fields(self):
         endpoint = Endpoint.objects.create(
