@@ -543,6 +543,7 @@ export function SupportWidget() {
                           {message.action === "destination" ? "Review destination setup →"
                             : message.action === "project_actions" ? "Open project assistance →"
                             : message.action === "select_project" ? "Choose a project →"
+                            : message.action === "refund_ticket" ? "Check refund eligibility →"
                             : "Contact a person →"}
                         </button>
                       </div>
