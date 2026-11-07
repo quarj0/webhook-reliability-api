@@ -34,7 +34,7 @@ from .diagnostics import (
     diagnostic_summary,
     is_diagnostics_question,
 )
-from .intents import canned_answer
+from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -241,12 +241,22 @@ class SupportChatView(APIView):
             verified_reply(question, earlier_user, project)
             if not blocked and not summary_mode else None
         )
-        friendly = None if blocked or intent or summary_mode else canned_answer(question)
+        policy_answer = (
+            usage_policy_answer(question, earlier_user)
+            if not blocked and not intent and not summary_mode else None
+        )
+        friendly = (
+            None if blocked or intent or summary_mode
+            else policy_answer or canned_answer(question)
+        )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
             and is_diagnostics_question(question)
         )
         source_list = (
+            [{"title": "Billing and Refund Policy",
+              "url": "/billing-policy", "excerpt": ""}]
+            if policy_answer else
             [] if blocked or friendly or safe_diagnostics or intent or summary_mode
             else retrieve(question)
         )
