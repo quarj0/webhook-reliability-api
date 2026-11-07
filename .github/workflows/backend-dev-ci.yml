@@ -25,15 +25,9 @@ concurrency:
 
 jobs:
   api:
-    if: >-
-      (github.event_name == 'push' &&
-      github.repository == 'quarj0/webhook-reliability-api' &&
-        (github.actor == 'quarj0' ||
-         github.ref == 'refs/heads/main' ||
-         github.ref == 'refs/heads/backend-dev' ||
-         github.ref == 'refs/heads/frontend-dev')) ||
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/backend-dev')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # Run checks on the separate CI-only account for every repository push.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -74,9 +68,9 @@ jobs:
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
   docker:
-    # No PR Docker execution on the persistent server; trusted backend-dev pushes only.
+    # Dev images run with a disposable rootless daemon on the CI-only runner.
     if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     needs: api
     env:
       COMPOSE_PROJECT_NAME: hookstride-squid-ci
