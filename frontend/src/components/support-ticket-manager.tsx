@@ -124,6 +124,9 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
       toast.success("Ticket updated");
       setNote("");
       await inspect(selected);
+      // The list is server-filtered and paginated. Refresh its active query
+      // so a resolved ticket leaves the Open view immediately.
+      await loadTickets(filter, 1, true);
       router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save ticket.");
