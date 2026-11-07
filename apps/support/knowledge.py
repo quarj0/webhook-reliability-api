@@ -25,6 +25,7 @@ PUBLIC_DOC_LINKS = {
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
     "Plans, usage and payments": "/pricing",
+    "Refund requests and billing disputes": "/billing-policy",
     "Troubleshooting and human assistance": "/support",
 }
 STOP_WORDS = {
