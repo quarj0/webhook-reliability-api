@@ -198,7 +198,7 @@ class SupportAPITests(TestCase):
              "project_id": str(project.pk)},
             content_type="application/json", **self.auth(),
         )
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.status_code, 404)
 
     def test_public_support_diagnostics_use_only_safe_http_status_codes(self):
         hints = {
