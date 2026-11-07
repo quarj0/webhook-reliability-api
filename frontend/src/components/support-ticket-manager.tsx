@@ -49,7 +49,7 @@ export function SupportTicketManager({ tickets, initialNextPage }: {
     try {
       const query = new URLSearchParams({ page: String(page) });
       if (state !== "all") query.set("status", state);
-      const response = await fetch("/api/support/admin/tickets?" + query, {
+      const response = await fetch("/api/support/admin/tickets?" + query.toString(), {
         cache: "no-store",
       });
       const body = await response.json() as {
