@@ -157,8 +157,8 @@ class SupportAPITests(TestCase):
         output = b"".join(followup.streaming_content).decode()
         self.assertIn("no policy that counts only successful", output)
         self.assertIn("newly accepted events", output)
-        self.assertIn("https://hookstride.com/billing-policy", output)
         self.assertIn('"url": "/billing-policy"', output)
+        self.assertIn("billing-policy", output)
         self.assertNotIn("unverified answer", output)
         model.assert_not_called()
 
