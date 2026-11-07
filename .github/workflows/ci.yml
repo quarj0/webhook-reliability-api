@@ -1,22 +1,23 @@
 name: CI
 
 on:
+  # Only a push to a branch in this repository can schedule code on Contabo.
+  # Fork pull-request code is not executed on the persistent runner.
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    branches: ['**']
 
 permissions:
   contents: read
 
 jobs:
   test:
-    # Only main and PRs authored from this repository by the owner use the isolated runner.
+    # Run only pushes by the repository owner, or trusted environment branches.
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.login == 'quarj0')
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      (github.actor == 'quarj0' ||
+       github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/backend-dev' ||
+       github.ref == 'refs/heads/frontend-dev')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 30
     steps:
