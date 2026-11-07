@@ -18,7 +18,13 @@ concurrency:
 
 jobs:
   live-smoke:
-    runs-on: ubuntu-latest
+    if: >-
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev'))
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 15
     defaults:
       run:
@@ -28,6 +34,8 @@ jobs:
       HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -38,7 +46,7 @@ jobs:
       - name: Install locked frontend dependencies
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
       - name: Validate authenticated local QA runner syntax (no credentials)
         run: |
           node --check scripts/live-account-qa.mjs
