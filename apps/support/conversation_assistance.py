@@ -151,8 +151,9 @@ def verified_reply(question, previous_user_question, project):
 
     topic = _topic(question)
     deictic = bool(re.search(
-        r"\b(?:can(?:not|'t)? you|could you|do (?:it|that) for me|"
-        r"please do (?:it|that)|set it up for me|go ahead)\b", text,
+        r"\b(?:do (?:it|that) for me|please do (?:it|that)|"
+        r"(?:can|could) you (?:do|handle) (?:it|that)(?: for me)?|"
+        r"set it up for me|go ahead)\b", text,
     ))
     if not topic and deictic:
         topic = earlier_topic
