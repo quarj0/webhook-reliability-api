@@ -43,6 +43,21 @@ if grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status; then
   exit 1
 fi
 
+# The Dockerfile image build can run without a user manager; dev Squid tests
+# require a running systemd user manager to start rootless containers.
+if [[ "$mode" == backend-dev ]]; then
+  hookstride_uid="$(id -u)"
+  cgroup_path="/sys/fs/cgroup/user.slice/user-${hookstride_uid}.slice/cgroup.controllers"
+  bus_path="/run/user/${hookstride_uid}/bus"
+  if [[ ! -e "$cgroup_path" || ! -S "$bus_path" ]]; then
+    echo "Rootless container cgroup or user bus is missing." >&2
+    echo "On Contabo run: sudo loginctl enable-linger gha-hookstride" >&2
+    echo "Then run: sudo systemctl start user@${hookstride_uid}.service" >&2
+    exit 1
+  fi
+  export DBUS_SESSION_BUS_ADDRESS="unix:path=$bus_path"
+fi
+
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
 mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
