@@ -81,3 +81,73 @@ Where supported, link the current conversation to the ticket with the user's
 approval. Never copy sensitive content into a ticket draft without review.
 If the problem requires a protected account action, is unresolved, or concerns
 security or billing, create a support ticket for human review.
+
+## Hookstride CLI
+Hookstride provides a public command-line interface named `hookstride-cli`.
+Install the published package on Python 3.11 or later using
+`uv tool install hookstride-cli` or `pipx install hookstride-cli`.
+Run `hookstride --version` to see the installed version, `hookstride --help`
+for available commands, `hookstride status` for connectivity, and
+`hookstride console` for an interactive session. Upgrade with
+`uv tool upgrade hookstride-cli`. Do not assume every feature from a
+development version is included in the installed published release.
+The CLI can inspect projects, configured destinations, API key metadata,
+delivery events and statistics, incoming connections and routing, and billing
+records. Commands available for creating or modifying resources vary by
+installed release. Use `hookstride --help` or command-specific help to verify
+a command before recommending it. The public package index is
+https://pypi.org/project/hookstride-cli/ .
+Never request a token through chat or display its value in a response.
+
+## CLI authentication and console
+Authenticated CLI operations use a Control API token issued in the
+authenticated dashboard, not a project delivery API key. Start
+`hookstride console`, then type `auth login` and enter the token only at
+the terminal's hidden prompt. Console assistance is available through
+`help`. `hookstride projects list` shows accessible projects,
+`hookstride projects use PROJECT_UUID` selects one,
+`hookstride destinations list` shows destinations,
+`hookstride events list --status failed` shows failed events, and
+`hookstride billing history` shows billing records. Project and account
+authorization apply equally to CLI and dashboard requests.
+Only share non-secret command output when asking support for help.
+
+## Dashboard and developer API
+The dashboard provides workspace and project selection, destination
+configuration, incoming source and routing management, delivery event
+history, individual attempt status and retry information, project usage,
+billing, and account security controls. Developers can also integrate
+using the publicly documented API with project-scoped credentials.
+A project delivery API key and a Control API token have different purposes
+and permissions. Authentication secrets and webhook signature secrets must
+never be pasted into support chat. The official developer documentation
+provides current request formats and integration examples.
+
+## Project administration and team access
+Workspaces contain projects and team membership. The project selector
+determines which environment, billing records, destinations, and delivery
+events are displayed. Workspace owners and administrators can manage
+eligible membership and project settings; developers can manage permitted
+project configuration; viewers have read-only access where supported.
+Permissions must always be checked by the server for each operation.
+Never infer that a person owns another project or has a particular role.
+
+## Deliveries, event replay and activity
+Hookstride records attempted deliveries, their current status and HTTP
+responses, and retries eligible delivery failures. The dashboard can display
+recent event activity and inspect a delivery's attempt history, including
+whether it was pending, delivering, delivered, or failed. Authorized users
+may use the available replay action where allowed. Replay is a write action
+and must not be triggered by the support assistant without explicit user
+confirmation. Do not promise guaranteed exactly-once delivery; receivers
+must tolerate duplicate events.
+
+## Billing and account security
+The dashboard provides subscription, project-scoped usage, and payment
+history. Published plans and entitlements should always be checked on the
+pricing page. Support can explain status meanings but cannot issue refunds,
+complete payments, change billing details, reveal API tokens, bypass MFA, or
+recover another person's account. Users can manage credential rotation and
+MFA/recovery options through appropriate authenticated interfaces subject
+to current permissions and verification. Sensitive or disputed requests
+must be referred to human support.
