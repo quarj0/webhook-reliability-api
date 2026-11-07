@@ -188,6 +188,43 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_receiving_endpoint_change_opens_edit_without_any_write(self, model):
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver",
+            url="https://api.example.com/hookstride/receive",
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "edit my receiving endpoint tp use .net insted of .com",
+                "project_id": str(self.project.pk),
+            },
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        output = b"".join(response.streaming_content).decode()
+        self.assertIn('"kind": "destination_edit"', output)
+        self.assertIn("Nothing changes until you approve", output)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.url, "https://api.example.com/hookstride/receive")
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_refund_request_only_opens_human_ticket(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you get me a refund for a payment?",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        output = b"".join(response.streaming_content).decode()
+        self.assertIn('"kind": "ticket"', output)
+        self.assertIn("human review", output)
+        self.assertEqual(SupportTicket.objects.count(), 0)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_which_project_was_checked_and_missing_scope(self, model):
         for payload, phrase in (
             ({"message": "Which project did you check?",
