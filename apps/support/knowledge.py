@@ -20,6 +20,12 @@ PUBLIC_DOC_LINKS = {
     "Projects and account data": "/docs",
     "Plans, usage and payments": "/pricing",
     "Troubleshooting and human assistance": "/support",
+    "Hookstride CLI": "/docs",
+    "CLI authentication and console": "/docs",
+    "Dashboard and developer API": "/docs",
+    "Project administration and team access": "/docs",
+    "Deliveries, event replay and activity": "/docs",
+    "Billing and account security": "/support",
 }
 STOP_WORDS = {
     "a", "an", "and", "are", "can", "do", "for", "from", "how", "i", "in",
