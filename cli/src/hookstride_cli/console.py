@@ -30,7 +30,7 @@ ALLOWED_COMMANDS: dict[str, set[str]] = {
     "projects": {"list", "use", "create", "update"},
     "destinations": {"list", "create", "update"},
     "keys": {"list"},
-    "events": {"list", "show"},
+    "events": {"list", "show", "send"},
     "billing": {"status", "history"},
     "incoming": {"sources", "routes", "bindings", "registration-keys"},
     "config": {"show"},
@@ -69,7 +69,7 @@ SAFE_HISTORY_COMMANDS = frozenset(
 COMMAND_COMPLETIONS = sorted(
     {
         *SAFE_HISTORY_COMMANDS,
-        "use ", "projects use ", "events show ", "events list --status ",
+        "use ", "projects use ", "events show ", "events send ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
         "projects create --name ", "projects update ",
         "destinations create --name ", "destinations update ",
@@ -210,6 +210,7 @@ class HookstrideConsole:
             "[bold]show events[/bold]           View recent events\n"
             "[bold]events list --status failed[/bold]   Filter delivery history\n"
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
+            "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
@@ -447,7 +448,8 @@ def _requires_project(group: str, action: str | None) -> bool:
 
 
 def _requires_token(group: str, action: str | None) -> bool:
-    return group != "status" and not (group == "config" and action == "show")
+    return (group != "status" and not (group == "config" and action == "show")
+            and not (group == "events" and action == "send"))
 
 
 def run_console(session: cli.Session) -> None:
