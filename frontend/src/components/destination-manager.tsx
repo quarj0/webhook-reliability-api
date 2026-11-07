@@ -6,6 +6,7 @@ import { Fragment, FormEvent, useState } from "react";
 import Link from "next/link";
 
 import type { Destination } from "@/lib/types";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 type SecretResponse = {
   destination?: Destination;
@@ -205,27 +206,13 @@ export function DestinationManager({
       
       
       {secret && (
-        <section
-          className="workspace-card"
-          role="status"
-          aria-label="One-time destination signing secret"
-        >
-          <h2>Save your signing secret now</h2>
-          <p>
-            The secret is shown only once. Store it in the receiving backend;
-            never in your frontend.
-          </p>
-          <div className="workspace-actions">
-            <code className="workspace-secret">{secret}</code>
-            <button
-              type="button"
-              className="workspace-button workspace-button-alt"
-              onClick={() => void navigator.clipboard.writeText(secret)}
-            >
-              Copy secret
-            </button>
-          </div>
-        </section>
+        <OneTimeSecretModal
+          secret={secret}
+          title="Save your signing secret"
+          description="This secret is shown only once. Store it in your receiving backend, never your frontend."
+          copyLabel="Copy secret"
+          onDone={() => setSecret("")}
+        />
       )}
       {canManage && (
         <section

@@ -2,6 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 type Source = {
   id: string; name: string; provider: string; routing: string;
@@ -554,14 +555,13 @@ export function SupportProjectActions({
         )}
         {result && <p role="status">{result}</p>}
         {oneTimeSecret && (
-          <div className="hs-support-action-secret" role="status">
-            <strong>Save this one-time signing secret</strong>
-            <p>It won't be shown again. Never paste it into the chat.</p>
-            <code>{oneTimeSecret}</code>
-            <button type="button" onClick={() => void navigator.clipboard.writeText(oneTimeSecret)}>
-              Copy secret
-            </button>
-          </div>
+          <OneTimeSecretModal
+            secret={oneTimeSecret}
+            title="Save your signing secret"
+            description="This secret is shown only once. Never paste it into support chat."
+            copyLabel="Copy secret"
+            onDone={() => setOneTimeSecret("")}
+          />
         )}
       </section>
     </div>

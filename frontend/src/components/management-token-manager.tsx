@@ -3,6 +3,7 @@
 import toast from "react-hot-toast";
 
 import { FormEvent, useState } from "react";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 export type ManagementCredential = {
   id: string;
@@ -160,18 +161,13 @@ export function ManagementTokenManager({
         </p>
       )}
       {issued && (
-        <section className="workspace-card management-token-secret-card" aria-label="One-time management token">
-          <h2>Your new management token</h2>
-          <p>Copy this credential now. Only its masked identifier will be available later.</p>
-          <code className="workspace-secret" id="issued-management-token">{issued}</code>
-          <div className="workspace-actions">
-            <button type="button" className="workspace-button" data-copy="issued-management-token">
-              Copy token
-            </button>
-            <button type="button" className="workspace-button workspace-button-alt"
-              onClick={() => setIssued("")}>I've saved it — hide secret</button>
-          </div>
-        </section>
+        <OneTimeSecretModal
+          secret={issued}
+          title="Save your Control API token"
+          description="This token is shown only once. Only its masked identifier will be available later."
+          copyLabel="Copy token"
+          onDone={() => setIssued("")}
+        />
       )}
       <section className="workspace-card management-token-create-card" aria-labelledby="issue-token-heading">
         <div className="workspace-card-head">

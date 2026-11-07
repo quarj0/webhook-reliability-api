@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 
 import { FormEvent, useState } from "react";
 import type { ApiKey } from "@/lib/types";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 export function KeyManager({
   projectId,
@@ -168,27 +169,14 @@ export function KeyManager({
         </span>
       </div>
       {secret && (
-        <div className="secret-panel" role="status" aria-label="New API key">
-          <div>
-            <strong>Save your new key now.</strong>
-            <p>
-              It is shown only once. Put it in your backend secrets manager.
-            </p>
-          </div>
-          <div className="secret-row">
-            <code id="issued-project-api-key">{secret}</code>
-            <button
-              type="button"
-              className="copy-btn"
-              data-copy="issued-project-api-key"
-            >
-              Copy key
-            </button>
-          </div>
-        </div>
+        <OneTimeSecretModal
+          secret={secret}
+          title="Save your API key"
+          description="This key is shown only once. Store it in your backend secrets manager."
+          copyLabel="Copy key"
+          onDone={() => setSecret("")}
+        />
       )}
-      
-      
       {canManage && (
         <form onSubmit={create} className="card-form">
           <label>
