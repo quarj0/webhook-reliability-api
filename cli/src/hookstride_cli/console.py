@@ -307,6 +307,8 @@ class HookstrideConsole:
             raise cli.CLIError("No project selected. Run 'show projects' then 'use UUID'.")
         if _requires_token(group, action) and not self._current_token():
             raise cli.CLIError("No management token for this environment. Run 'auth login'.")
+        if args[:2] == ["events", "show"] and len(args) == 2:
+            raise cli.CLIError("Usage: events show EVENT_UUID.")
         options = ["--env", self.environment, "--api-url", self.session.origin]
         if self.project:
             options += ["--project", self.project]
@@ -320,9 +322,17 @@ class HookstrideConsole:
                     standalone_mode=False,
                 )
         except click.exceptions.Exit as exc:
-            # 'status' already displayed a red Offline panel. Do not add an
-            # unrelated error when returning to the interactive prompt.
+            # The nested CLI must never terminate the interactive console.
+            if exc.exit_code == 0:
+                return
+            # 'status' already displayed a red Offline panel.
             if group == "status" and not json_output and exc.exit_code == 1:
+                return
+            raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
+        except SystemExit as exc:
+            # Some Typer/Click error paths raise SystemExit instead of Exit.
+            # Do not allow them to unwind run() and clear in-memory auth.
+            if exc.code in (0, None):
                 return
             raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
         except (click.ClickException, click.Abort):
