@@ -37,6 +37,7 @@ from .diagnostics import (
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .refunds import REFUND_REASONS, verify_refund_ticket
 from .policy import (
     PRIVATE_REPLY,
     UNVERIFIED_REPLY,
@@ -377,6 +378,30 @@ class TicketInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
+    payment_reference = serializers.CharField(
+        required=False, min_length=5, max_length=255,
+    )
+    refund_reason = serializers.ChoiceField(
+        required=False, choices=REFUND_REASONS,
+    )
+
+    def validate(self, attrs):
+        is_refund = attrs["category"] == SupportTicket.Category.REFUND
+        if is_refund and ("payment_reference" not in attrs or "refund_reason" not in attrs):
+            raise serializers.ValidationError({
+                "payment_reference": (
+                    "A successful payment reference and refund reason are required."
+                ),
+            })
+        if not is_refund and ("payment_reference" in attrs or "refund_reason" in attrs):
+            raise serializers.ValidationError(
+                "Payment refund fields are only valid for refund requests."
+            )
+        if is_refund and "project_id" not in attrs:
+            raise serializers.ValidationError({
+                "project_id": "Select the project that was billed.",
+            })
+        return attrs
 
     def validate_subject(self, value):
         return safe_text(value)
@@ -412,10 +437,22 @@ class SupportTicketView(APIView):
             else None
         )
         with transaction.atomic():
+            payment = None
+            manual_review = False
+            if data["category"] == SupportTicket.Category.REFUND:
+                # Local, previously reconciled payment state only. No Paystack
+                # verification or other network request is made for a ticket.
+                payment, manual_review = verify_refund_ticket(
+                    request.user, project, data["payment_reference"],
+                    data["refund_reason"],
+                )
             ticket = SupportTicket.objects.create(
                 user=request.user if request.user.is_authenticated else None,
                 account=project.account if project else None,
                 project=project,
+                payment_record=payment,
+                refund_reason=data.get("refund_reason", ""),
+                refund_requires_review=manual_review,
                 conversation=conv,
                 email=email,
                 subject=data["subject"],
@@ -442,11 +479,21 @@ class SupportTicketView(APIView):
                     "Hookstride support escalation " + ticket.reference,
                     "New support ticket " + ticket.reference
                     + "\nCategory: " + ticket.category + "\nPriority: " + ticket.priority
+                    + (
+                        "\nPayment reference: " + payment.external_id
+                        + "\nRefund reason: " + ticket.refund_reason
+                        + "\nManual policy review: " + str(manual_review)
+                        if payment else ""
+                    )
                     + "\nReview it in the support management console.",
                 )
             transaction.on_commit(enqueue_notifications)
         result = Response(
-            {"reference": ticket.reference, "status": ticket.status},
+            {
+                "reference": ticket.reference,
+                "status": ticket.status,
+                **({"requires_review": manual_review} if payment else {}),
+            },
             status=status.HTTP_201_CREATED,
         )
         result["Cache-Control"] = "no-store"
@@ -460,7 +507,9 @@ class StaffTicketsView(APIView):
     def get(self, request):
         if not request.user.is_authenticated or not request.user.is_staff:
             raise PermissionDenied("Support staff only.")
-        tickets = SupportTicket.objects.select_related("project").all()
+        tickets = SupportTicket.objects.select_related(
+            "project", "payment_record",
+        ).all()
         state = request.query_params.get("status", "")
         category = request.query_params.get("category", "")
         if state:
@@ -482,6 +531,10 @@ class StaffTicketsView(APIView):
                     "category": t.category, "priority": t.priority,
                     "status": t.status,
                     "project": str(t.project_id) if t.project_id else None,
+                    "payment_reference": (
+                        t.payment_record.external_id if t.payment_record_id else None
+                    ),
+                    "refund_requires_review": t.refund_requires_review,
                     "created_at": t.created_at.isoformat(),
                 } for t in batch[:page_size]
             ],
@@ -524,6 +577,14 @@ class StaffTicketDetailView(APIView):
             "subject": ticket.subject, "description": ticket.description,
             "category": ticket.category, "status": ticket.status,
             "priority": ticket.priority, "conversation": messages,
+            "payment_reference": (
+                ticket.payment_record.external_id if ticket.payment_record_id else None
+            ),
+            "payment_status": (
+                ticket.payment_record.status if ticket.payment_record_id else None
+            ),
+            "refund_reason": ticket.refund_reason,
+            "refund_requires_review": ticket.refund_requires_review,
             "notes": [
                 {"content": n.content, "public": n.is_public, "created_at": n.created_at}
                 for n in ticket.notes.all()
