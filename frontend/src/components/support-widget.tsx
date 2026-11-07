@@ -64,6 +64,7 @@ export function SupportWidget() {
   const [showTicket, setShowTicket] = useState(false);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
+  const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
   const [question, setQuestion] = useState("");
@@ -118,6 +119,32 @@ export function SupportWidget() {
   function dismissNudge() {
     sessionStorage.setItem(NUDGE_KEY, "1");
     setShowNudge(false);
+  }
+
+  async function openProjectActions() {
+    if (!projectId || busy || ticketBusy || actionOpening) return;
+    setActionOpening(true);
+    try {
+      const response = await fetch(
+        "/api/support/project-actions?project_id=" + encodeURIComponent(projectId),
+        { cache: "no-store" },
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({})) as { detail?: string };
+        throw new Error(
+          response.status === 404
+            ? "Project assistance isn't available on this environment yet."
+            : body.detail || "Project assistance is unavailable.",
+        );
+      }
+      setShowTicket(false);
+      setShowDestination(false);
+      setShowActions(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
+    } finally {
+      setActionOpening(false);
+    }
   }
 
   function openSupport() {
@@ -429,13 +456,10 @@ export function SupportWidget() {
               </form>
               <div className="hs-support-quick-actions">
                 {projectId && (
-                  <button type="button" onClick={() => {
-                    if (busy || ticketBusy) return;
-                    setShowTicket(false);
-                    setShowDestination(false);
-                    setShowActions(true);
-                  }}>
-                    Manage connections and diagnose deliveries
+                  <button type="button" disabled={actionOpening}
+                    onClick={() => void openProjectActions()}>
+                    {actionOpening ? "Checking project assistance…" :
+                      "Manage connections and diagnose deliveries"}
                   </button>
                 )}
                 {projectId && (
