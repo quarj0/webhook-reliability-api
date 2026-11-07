@@ -148,3 +148,44 @@
 [data-theme="dark"] .hs-support-action-secret code, .dark .hs-support-action-secret code { background: #2c3e35; }
 
 .hs-support-project-health li .hs-support-diagnostic-hint { flex-basis: 100%; margin: 2px 0 4px; font-size: 11px; }
+
+.hs-support-project-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border: 1px solid #d6e1da;
+  border-radius: 7px;
+  background: #fff;
+  text-align: left;
+  color: #173b2b;
+  cursor: pointer;
+}
+.hs-support-project-choice:hover,
+.hs-support-project-choice:focus-visible { border-color: #31866b; background: #f2f8f4; }
+.hs-support-project-choice strong { font-size: 13px; }
+.hs-support-project-choice span { color: #667c6f; font-size: 11px; }
+.hs-support-message .hs-support-quick-actions > .hs-support-primary {
+  border: 1px solid #d3e4da;
+  border-radius: 6px;
+  padding: 7px 10px;
+  background: #f1f7f3;
+  color: #236348;
+  text-align: left;
+}
+[data-theme="dark"] .hs-support-project-choice,
+.dark .hs-support-project-choice {
+  color: #e7f4e9;
+  border-color: #456051;
+  background: #23372d;
+}
+[data-theme="dark"] .hs-support-project-choice span,
+.dark .hs-support-project-choice span { color: #acc2b4; }
+[data-theme="dark"] .hs-support-message .hs-support-quick-actions > .hs-support-primary,
+.dark .hs-support-message .hs-support-quick-actions > .hs-support-primary {
+  background: #244233;
+  color: #b2eac8;
+  border-color: #426a52;
+}

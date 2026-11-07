@@ -343,3 +343,97 @@ test("support does not expose account controls before backend actions are deploy
     .toBeVisible();
   await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
 });
+
+test("a chat suggestion opens destination review but never creates it by itself", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let writes = 0;
+  await page.route("**/api/projects/" + projectId + "/destinations", async route => {
+    writes++;
+    await route.fulfill({ status: 500, body: "Unexpected write" });
+  });
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"safe-action","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"destination"}\n\n' +
+        'event: delta\ndata: {"text":"I can prepare the destination for your review."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000031"}\n\n',
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("Can you add a destination for me?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("I can prepare the destination for your review.")).toBeVisible();
+  expect(writes).toBe(0);
+  await page.getByRole("button", { name: "Review destination setup" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })
+    .getByRole("heading", { name: "Add a destination" })).toBeVisible();
+  expect(writes).toBe(0);
+});
+
+test("human escalation from chat opens a reviewable ticket linked to conversation", async ({ page }) => {
+  let writes = 0;
+  await page.route("**/api/support/tickets", async route => {
+    writes++;
+    await route.fulfill({ status: 500, body: "Unexpected write" });
+  });
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"human-escalation","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"ticket"}\n\n' +
+        'event: delta\ndata: {"text":"I can connect you with support."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000032"}\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("I need human support");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await page.getByRole("button", { name: "Contact a person" }).click();
+  await expect(page.getByText(/conversation will be linked/)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Details" })).toContainText("linked support conversation");
+  expect(writes).toBe(0);
+});
+
+test("support selects an authorized project before answering account questions", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  const requests: Array<{ project_id?: string }> = [];
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id: projectId, name: "Production", account_name: "Testing",
+          is_active: true }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai", async route => {
+    const payload = route.request().postDataJSON() as { project_id?: string };
+    requests.push(payload);
+    const scoped = payload.project_id === projectId;
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"project-choice","references":[]}\n\n' +
+        (scoped ? "" : 'event: action\ndata: {"kind":"select_project"}\n\n') +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: scoped ? "I checked Production in Testing." : "Choose a project first.",
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000033"}\n\n',
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How many destinations do I have?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await page.getByRole("button", { name: "Choose a project →" }).click();
+  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
+  await page.getByRole("button", { name: /Production/ }).click();
+  const input = page.getByRole("textbox", { name: "Your support question" });
+  await input.fill("Which project did you check?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByText("I checked Production in Testing.")).toBeVisible();
+  expect(requests[0].project_id).toBeUndefined();
+  expect(requests[1].project_id).toBe(projectId);
+});
