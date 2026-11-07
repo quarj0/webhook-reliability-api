@@ -76,6 +76,22 @@ def verified_reply(question, previous_user_question, project):
     text = _normalize_product_words(question).strip()
     earlier_topic = _topic(previous_user_question or "")
 
+    if re.search(r"\brefund(?:s|ing|able)?\b", text, re.I):
+        reply = (
+            "Hookstride's Billing and Refund Policy permits requests for unused "
+            "prepaid purchases within 14 calendar days after a confirmed payment. "
+            "Partial use, older purchases, duplicate or incorrect charges, "
+            "service issues and legal rights require individual review. "
+            "Before a refund ticket is created, Support checks that the payment "
+            "was successfully recorded for your selected project. Failed, "
+            "pending and abandoned checkouts aren't eligible refund payments; "
+            "if money was debited, use Billing discrepancy. "
+            "A request never triggers an automatic refund."
+        )
+        if project is None:
+            return (reply + " Select the relevant project to continue.", "select_project")
+        return (reply + " Review the policy and choose the payment to continue.", "refund_ticket")
+
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"
