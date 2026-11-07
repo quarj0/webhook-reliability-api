@@ -15,14 +15,9 @@ concurrency:
 
 jobs:
   test:
-    # Run only pushes by the repository owner, or trusted environment branches.
-    if: >-
-      github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.actor == 'quarj0' ||
-       github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/backend-dev' ||
-       github.ref == 'refs/heads/frontend-dev')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # A dedicated, unprivileged runner handles all repository branch tests.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
     steps:
       - name: Check out repository
