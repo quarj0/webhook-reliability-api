@@ -373,7 +373,7 @@ class TicketInput(serializers.Serializer):
     subject = serializers.CharField(min_length=5, max_length=160)
     description = serializers.CharField(min_length=15, max_length=4000)
     category = serializers.ChoiceField(choices=SupportTicket.Category.choices)
-    email = serializers.EmailField(required=False)
+    email = serializers.EmailField(required=False, allow_blank=True)
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
