@@ -413,9 +413,17 @@ export function SupportWidget() {
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
-      const data = await response.json() as { detail?: string; reference?: string };
+      const data = await response.json() as {
+        detail?: string; reference?: string;
+        payment_reference?: string[]; project_id?: string[];
+        refund_reason?: string[];
+      };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not create the ticket.");
+        throw new Error(
+          data.detail || data.payment_reference?.[0] ||
+          data.project_id?.[0] || data.refund_reason?.[0] ||
+          "Could not create the ticket.",
+        );
       }
       setTicketReference(data.reference);
       toast.success("Support ticket created");
