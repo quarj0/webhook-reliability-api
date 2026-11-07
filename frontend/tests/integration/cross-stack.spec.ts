@@ -81,6 +81,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  // The server-rendered form is visible before client-side submit handlers attach.
+  // Wait for hydration before filling; otherwise early input may be reset.
+  await expect(page.locator('form[data-ready="true"]')).toBeVisible();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
