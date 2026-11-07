@@ -87,6 +87,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify rootless builder script syntax
+        run: bash -n scripts/ci/rootless-docker.sh
+
       - name: Build production image on isolated Contabo engine
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'quarj0'
         run: bash scripts/ci/rootless-docker.sh main
