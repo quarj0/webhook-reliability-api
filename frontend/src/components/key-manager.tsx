@@ -177,7 +177,7 @@ export function KeyManager({
           onDone={() => setSecret("")}
         />
       )}
-            {canManage && (
+      {canManage && (
         <form onSubmit={create} className="card-form">
           <label>
             <span>Key name</span>
