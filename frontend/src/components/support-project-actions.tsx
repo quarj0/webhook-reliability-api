@@ -141,8 +141,16 @@ export function SupportProjectActions({
       const next = body as unknown as Snapshot;
       setSnapshot(next);
       const active = next.destinations.filter(item => item.is_active);
-      setForm(current => current.default_destination || active.length !== 1
-        ? current : { ...current, default_destination: active[0].id });
+      // A refreshed snapshot may differ from the values the user started
+      // editing. Invalidate unfinished forms and approvals rather than
+      // accidentally pairing stale input with fresh concurrency expectations.
+      setForm({
+        ...initial,
+        default_destination: active.length === 1 ? active[0].id : "",
+      });
+      setApproval(null);
+      setPreview(null);
+      setApprovedPayload(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Unable to load project.");
     } finally {
