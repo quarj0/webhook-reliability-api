@@ -1,0 +1,36 @@
+name: Validate CLI console usage fix on Contabo
+
+on:
+  push:
+    branches: [fix/cli-console-send-usage-032]
+    paths:
+      - "cli/**"
+      - ".github/workflows/validate-cli-console-usage.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.actor == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Check locked packages and run CLI tests
+        run: |
+          uv lock --check --project cli
+          bash cli/scripts/check.sh
+          test "$(uv run --project cli hookstride --version)" = "hookstride 0.3.2"
+      - name: Verify patch distribution
+        run: |
+          uv build cli --out-dir "$RUNNER_TEMP/cli-patch-dist"
+          uvx --from twine twine check "$RUNNER_TEMP"/cli-patch-dist/*
+          test -f "$RUNNER_TEMP/cli-patch-dist/hookstride_cli-0.3.2.tar.gz"
+          test "$(find "$RUNNER_TEMP/cli-patch-dist" -maxdepth 1 -name 'hookstride_cli-0.3.2-*.whl' | wc -l)" -eq 1
+          echo "CLI v0.3.2 validated without touching live user data or PyPI."
