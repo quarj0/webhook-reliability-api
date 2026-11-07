@@ -629,3 +629,70 @@ test("connection and route edit offer review-only controls and no secret rotatio
     .toContainText("billing.*");
   expect(confirmationCalls).toBe(0);
 });
+
+test("refund requests use a policy-aware form and send no request without a project", async ({ page }) => {
+  let writes = 0;
+  await page.route("**/api/support/tickets", async route => {
+    writes++;
+    await route.fulfill({ status: 500, body: "Unexpected ticket" });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", {
+    name: /Need a person.*Create a support ticket/,
+  }).click();
+  await page.getByRole("combobox", { name: "Category" }).selectOption("refund");
+  await expect(page.getByRole("link", { name: /Billing and Refund Policy/ }))
+    .toHaveAttribute("href", "/billing-policy");
+  await page.getByRole("textbox", { name: /Payment reference/ }).fill("whr_payment_001");
+  await page.getByRole("combobox", { name: "Refund reason" })
+    .selectOption("unused_purchase");
+  await page.getByRole("button", { name: "Create ticket" }).click();
+  await expect(page.getByText(/Select the project that was billed/)).toBeVisible();
+  expect(writes).toBe(0);
+});
+
+test("refund chat opens a project-scoped form and submits one verified reference", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let writes = 0;
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"refund-chat","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"refund_ticket"}\n\n' +
+        'event: delta\ndata: {"text":"We can check your verified payment."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000055"}\n\n',
+    });
+  });
+  await page.route("**/api/support/tickets", async route => {
+    writes++;
+    const body = route.request().postDataJSON() as {
+      category: string; project_id: string;
+      refund_reason: string; payment_reference: string;
+    };
+    expect(body.category).toBe("refund");
+    expect(body.project_id).toBe(projectId);
+    expect(body.refund_reason).toBe("duplicate_charge");
+    expect(body.payment_reference).toBe("whr_confirmed_001");
+    await route.fulfill({
+      status: 201, contentType: "application/json",
+      body: JSON.stringify({
+        reference: "HS-REFUND01", status: "open", requires_review: true,
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" })
+    .fill("Can I request a refund?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await page.getByRole("button", { name: "Check refund eligibility" }).click();
+  expect(writes).toBe(0);
+  await page.getByRole("textbox", { name: /Payment reference/ }).fill("whr_confirmed_001");
+  await page.getByRole("combobox", { name: "Refund reason" })
+    .selectOption("duplicate_charge");
+  await page.getByRole("button", { name: "Create ticket" }).click();
+  await expect(page.getByText("HS-REFUND01")).toBeVisible();
+  await expect(page.getByText(/individual policy review/)).toBeVisible();
+  expect(writes).toBe(1);
+});
