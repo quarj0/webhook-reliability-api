@@ -110,6 +110,26 @@ plain-text body. This applies to support tickets and staff responses only;
 authentication, invitation, and MFA emails are unchanged. Thunderbird's manual
 signature is configured separately.
 
+## Confirmed project actions and scoped diagnostics
+
+The project Support panel offers reviewed connection creation, status changes,
+renaming and deletion for authorized members. All changes use typed forms and
+must be explicitly confirmed in the browser; the model cannot call write
+endpoints, approve a change, or receive provider credentials. The existing
+role checks require Developer or higher for writes. Secret values from custom
+source creation are shown only once in the separate form, never stored in the
+chat transcript. Provider/routing type cannot be changed in place.
+
+A source with accepted event history cannot be permanently deleted; members
+may deactivate it instead to preserve delivery records. Safe source changes
+are logged with project, actor and object identifiers, never credential values.
+
+Authorized members can request a read-only project diagnostic summary of
+incoming-source activity, missing active routes, destination availability,
+recent delivery statuses and HTTP response codes. Raw request/response data,
+log strings, headers and credentials are not included. These checks reuse the
+existing project membership checks and are unavailable to public sessions.
+
 ## API
 
 - `POST /control/v1/support/ai/`: stream responses as server-sent events.
