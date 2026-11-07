@@ -1,7 +1,7 @@
 name: Django and Next.js integration
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['**']
     paths:
       - 'apps/**'
       - 'config/**'
@@ -14,11 +14,13 @@ permissions:
 
 jobs:
   cross-stack:
-    # Only PRs from the repository owner may run integration code on Contabo.
+    # No pull_request_target or fork code on the persistent runner.
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == 'quarj0'
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      (github.actor == 'quarj0' ||
+       github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/backend-dev' ||
+       github.ref == 'refs/heads/frontend-dev')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     env:
       DJANGO_DEBUG: "1"
