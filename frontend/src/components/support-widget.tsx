@@ -190,7 +190,11 @@ export function SupportWidget() {
 
   function openSuggestedAction(action: SupportAction, requestText = "") {
     if (action === "select_project") setShowProjectPicker(true);
-    if (action === "ticket") openHumanTicket();
+    if (action === "ticket") {
+      if (/\brefund\b/i.test(requestText)) setCategory("refund");
+      else if (/\b(?:dispute|chargeback)\b/i.test(requestText)) setCategory("dispute");
+      openHumanTicket();
+    }
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
     if (action === "destination_edit") {
@@ -443,6 +447,32 @@ export function SupportWidget() {
                         <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {category === "refund" && (
+                    <>
+                      <p>
+                        Refund requests require a confirmed payment in your selected
+                        project and a policy reason. Support checks existing
+                        payment records without contacting the payment provider.
+                        See <a href="/billing-policy">Billing and Refund Policy</a>.
+                      </p>
+                      {!projectId && (
+                        <p role="status">Sign in and open the project associated with your payment.</p>
+                      )}
+                      <label>Payment reference
+                        <input name="payment_reference" required maxLength={100}
+                          placeholder="Reference from your project billing history" />
+                      </label>
+                      <label>Refund reason
+                        <select name="refund_reason" required defaultValue="unused_purchase">
+                          <option value="unused_purchase">Unused prepaid purchase (within 14 days)</option>
+                          <option value="duplicate_charge">Duplicate charge</option>
+                          <option value="incorrect_charge">Incorrect charge</option>
+                          <option value="service_incident">Service incident</option>
+                          <option value="legal_right">Other legally required refund</option>
+                        </select>
+                      </label>
+                    </>
+                  )}
                   <label>Subject
                     <input name="subject" minLength={5} maxLength={160} required
                       defaultValue="Follow-up to my support conversation"
@@ -456,7 +486,7 @@ export function SupportWidget() {
                       required defaultValue="Please review the linked support conversation. I would like help resolving the issue discussed there."
                       placeholder="Tell us what happened." />
                   </label>
-                  <button type="submit" className="hs-support-primary" disabled={ticketBusy}>
+                  <button type="submit" className="hs-support-primary" disabled={ticketBusy || (category === "refund" && !projectId)}>
                     {ticketBusy ? "Submitting…" : "Create ticket"}
                   </button>
                 </form>
