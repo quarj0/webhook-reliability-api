@@ -23,8 +23,13 @@ permissions:
 
 jobs:
   api:
-    # Only trusted backend-dev pushes use Contabo; pull requests and manual runs use GitHub-hosted runners.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/backend-dev') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/backend-dev')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -65,7 +70,9 @@ jobs:
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
   docker:
-    runs-on: ubuntu-latest
+    # No PR Docker execution on the persistent server; trusted backend-dev pushes only.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     needs: api
     env:
       COMPOSE_PROJECT_NAME: hookstride-squid-ci
@@ -74,20 +81,9 @@ jobs:
       POSTGRES_PASSWORD: ci-only-docker-postgres-password
     steps:
       - uses: actions/checkout@v4
-      - name: Build Coolify API image
-        run: docker build -t hookstride-api-dev:ci .
-      - name: Validate running Squid policy and network isolation
-        run: |
-          set -euo pipefail
-          docker compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
-          docker compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
-          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.2 \
-            hookstride-api-dev:ci python deploy/egress/smoke_check.py
-          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.4 \
-            hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
-      - name: Show Squid diagnostics on failure
-        if: failure()
-        run: docker compose -f docker-compose.api-dev.yml logs --tail=120 egress-proxy || true
-      - name: Remove isolated CI stack
-        if: always()
-        run: docker compose -f docker-compose.api-dev.yml down --remove-orphans || true
+        with:
+          persist-credentials: false
+      - name: Validate rootless builder script
+        run: bash -n scripts/ci/rootless-docker.sh
+      - name: Build and verify isolated dev image and egress policy
+        run: bash scripts/ci/rootless-docker.sh backend-dev
