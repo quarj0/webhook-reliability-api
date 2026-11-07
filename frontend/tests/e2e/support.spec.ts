@@ -437,3 +437,55 @@ test("support selects an authorized project before answering account questions",
   expect(requests[0].project_id).toBeUndefined();
   expect(requests[1].project_id).toBe(projectId);
 });
+
+test("support connection preview includes an authorized default destination", async ({ page }) => {
+  const projectId = "00000000-0000-4000-8000-000000000001";
+  const destinationId = "00000000-0000-4000-8000-000000000002";
+  let previewCalls = 0;
+  let confirmCalls = 0;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        sources: [], routes: [],
+        destinations: [{ id: destinationId, name: "Receiver", is_active: true }],
+        activity: [],
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/preview", async route => {
+    const payload = route.request().postDataJSON() as {
+      action: string; payload: { default_destination?: string };
+    };
+    expect(payload.action).toBe("source.create");
+    expect(payload.payload.default_destination).toBe(destinationId);
+    previewCalls++;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        approval_id: "00000000-0000-4000-8000-000000000004",
+        preview: { name: "Incoming", default_destination: destinationId,
+          default_destination_name: "Receiver" },
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/confirm", async route => {
+    confirmCalls++;
+    await route.fulfill({ status: 500, body: "Unexpected confirmation" });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", {
+    name: "Manage connections and diagnose deliveries",
+  }).click();
+  await page.getByRole("textbox", { name: "Connection name" }).fill("Incoming");
+  await expect(page.getByRole("combobox", { name: /Default destination/ }))
+    .toHaveValue(destinationId);
+  await page.getByRole("button", { name: "Review action" }).click();
+  await expect(page.getByRole("region", { name: "Review project change" }))
+    .toContainText("Receiver");
+  expect(previewCalls).toBe(1);
+  expect(confirmCalls).toBe(0);
+});
