@@ -22,6 +22,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.controlplane.access import get_project_membership
+from apps.controlplane.models import AccountMembership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
@@ -37,6 +38,7 @@ from .diagnostics import (
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
+from .refund_screening import REASONS, check_refund_request
 from .policy import (
     PRIVATE_REPLY,
     UNVERIFIED_REPLY,
@@ -377,6 +379,8 @@ class TicketInput(serializers.Serializer):
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
+    payment_reference = serializers.CharField(required=False, max_length=100)
+    refund_reason = serializers.ChoiceField(choices=sorted(REASONS), required=False)
 
     def validate_subject(self, value):
         return safe_text(value)
@@ -399,6 +403,31 @@ class SupportTicketView(APIView):
         if data.get("website"):
             return Response({"detail": "Request received."}, status=202)
         project = resolve_project(request, data.get("project_id"))
+        if data["category"] == SupportTicket.Category.REFUND:
+            if not request.user.is_authenticated or project is None:
+                raise serializers.ValidationError({
+                    "project_id": "Sign in and select the project for this payment."
+                })
+            # Refund requests require the owner, not simply any team member.
+            owner = AccountMembership.objects.filter(
+                account=project.account, user=request.user,
+                is_active=True, role=AccountMembership.Role.OWNER,
+            ).exists()
+            if not owner:
+                raise PermissionDenied("Only the workspace owner can request a refund.")
+            if not data.get("payment_reference") or not data.get("refund_reason"):
+                raise serializers.ValidationError({
+                    "payment_reference": "Select a confirmed payment and refund reason."
+                })
+            check_refund_request(
+                project=project,
+                reference=data["payment_reference"],
+                reason=data["refund_reason"],
+            )
+        elif data.get("payment_reference") or data.get("refund_reason"):
+            raise serializers.ValidationError(
+                "Refund-specific fields are only accepted for refund requests."
+            )
         email = (
             request.user.email or request.user.username
             if request.user.is_authenticated
@@ -419,7 +448,13 @@ class SupportTicketView(APIView):
                 conversation=conv,
                 email=email,
                 subject=data["subject"],
-                description=data["description"],
+                description=(
+                    "Payment reference: " + data["payment_reference"]
+                    + "\nRefund reason: " + data["refund_reason"]
+                    + "\n\n" + data["description"]
+                    if data["category"] == SupportTicket.Category.REFUND
+                    else data["description"]
+                ),
                 category=data["category"],
                 priority=(
                     SupportTicket.Priority.URGENT
