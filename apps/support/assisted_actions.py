@@ -24,6 +24,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
 from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
+from apps.ingress.verification import valid_match_path
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
@@ -31,7 +32,8 @@ from .models import SupportActionApproval
 
 ACTIONS = frozenset({
     "source.create", "source.update", "source.delete",
-    "route.create", "route.delete", "destination.create", "destination.update",
+    "route.create", "route.update", "route.delete",
+    "destination.create", "destination.update", "destination.delete",
 })
 
 
@@ -135,6 +137,66 @@ def _validated(project, action, payload):
                 "event_pattern": data["event_pattern"],
                 "match_path": data.get("match_path", ""),
                 "match_value": data.get("match_value", "")}
+    if action == "route.update":
+        expected_keys = {
+            "route_id", "endpoint", "event_pattern", "match_path",
+            "match_value", "is_active", "expected_endpoint",
+            "expected_event_pattern", "expected_match_path",
+            "expected_match_value", "expected_is_active",
+        }
+        if set(payload) != expected_keys:
+            raise ValidationError("Unexpected route fields.")
+        try:
+            route_id = uuid.UUID(str(payload["route_id"]))
+        except (ValueError, TypeError, AttributeError):
+            raise ValidationError("Invalid route.") from None
+        route = get_object_or_404(
+            EventRoute, pk=route_id, source__project=project,
+        )
+        if (
+            str(route.endpoint_id) != str(payload["expected_endpoint"])
+            or route.event_pattern != payload["expected_event_pattern"]
+            or route.match_path != payload["expected_match_path"]
+            or route.match_value != payload["expected_match_value"]
+            or route.is_active != payload["expected_is_active"]
+        ):
+            raise ValidationError("Route details changed. Review them again.")
+        if not isinstance(payload["is_active"], bool):
+            raise ValidationError("Invalid route status.")
+        ser = RouteInput(data={
+            "source": str(route.source_id),
+            "endpoint": payload["endpoint"],
+            "event_pattern": payload["event_pattern"],
+            "match_path": payload["match_path"],
+            "match_value": payload["match_value"],
+        })
+        ser.is_valid(raise_exception=True)
+        target = get_object_or_404(
+            Endpoint, pk=ser.validated_data["endpoint"], project=project,
+        )
+        if not target.is_active and payload["is_active"]:
+            raise ValidationError("Choose an active destination to enable a route.")
+        changes = {
+            "endpoint_id": target.pk,
+            "event_pattern": ser.validated_data["event_pattern"],
+            "match_path": ser.validated_data.get("match_path", ""),
+            "match_value": ser.validated_data.get("match_value", ""),
+            "is_active": payload["is_active"],
+        }
+        if all(getattr(route, key) == value for key, value in changes.items()):
+            raise ValidationError("No route changes to apply.")
+        return {
+            "route_id": str(route.pk), "source_id": str(route.source_id),
+            "current_destination": str(route.endpoint_id),
+            "new_destination": str(target.pk),
+            "current_event_pattern": route.event_pattern,
+            "new_event_pattern": changes["event_pattern"],
+            "current_active": route.is_active, "new_active": changes["is_active"],
+            "current_match_path": route.match_path,
+            "new_match_path": changes["match_path"],
+            "current_match_value": route.match_value,
+            "new_match_value": changes["match_value"],
+        }
     if action == "route.delete":
         if set(payload) != {"route_id"}:
             raise ValidationError("Unexpected route fields.")
@@ -144,29 +206,61 @@ def _validated(project, action, payload):
             raise ValidationError("Invalid route.") from None
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
         return {"route_id": str(route.pk)}
-    if action == "destination.update":
-        if set(payload) != {"destination_id", "url", "expected_url"}:
-            raise ValidationError("Only the receiving URL can be edited here.")
+    if action in ("destination.update", "destination.delete"):
+        expected_keys = {
+            "destination_id", "expected_url", "expected_name", "expected_is_active",
+        }
+        if action == "destination.update":
+            expected_keys |= {"url", "name", "is_active"}
+        if set(payload) != expected_keys:
+            raise ValidationError("Unexpected destination fields.")
         try:
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
-        endpoint = get_object_or_404(
-            Endpoint, pk=destination_id, project=project,
-        )
-        url = payload["url"]
-        expected = payload["expected_url"]
-        if not isinstance(url, str) or not url.startswith("https://"):
-            raise ValidationError("An HTTPS receiver URL is required.")
-        if not isinstance(expected, str) or endpoint.url != expected:
-            raise ValidationError("The destination URL has changed. Review it again.")
-        ser = EndpointSerializer(endpoint, data={"url": url}, partial=True)
-        ser.is_valid(raise_exception=True)
-        if ser.validated_data["url"] == endpoint.url:
-            raise ValidationError("The new URL must differ from the current URL.")
-        return {
+        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        if (
+            endpoint.url != payload["expected_url"]
+            or endpoint.name != payload["expected_name"]
+            or endpoint.is_active != payload["expected_is_active"]
+        ):
+            raise ValidationError("Destination details changed. Review them again.")
+        previous = {
             "destination_id": str(endpoint.pk), "name": endpoint.name,
-            "current_url": endpoint.url, "new_url": ser.validated_data["url"],
+            "current_url": endpoint.url, "active": endpoint.is_active,
+        }
+        if action == "destination.delete":
+            if (
+                endpoint.events.exists() or endpoint.incoming_routes.exists()
+                or endpoint.reference_bindings.exists()
+                or endpoint.incoming_route_receipts.exists()
+                or endpoint.reference_registration_keys.exists()
+            ):
+                raise ValidationError(
+                    "This destination has delivery history or active dependencies. "
+                    "Disable it instead to preserve its records."
+                )
+            return {**previous, "delete": True}
+        if (
+            not isinstance(payload["url"], str)
+            or not isinstance(payload["name"], str)
+            or not isinstance(payload["is_active"], bool)
+        ):
+            raise ValidationError("Invalid destination changes.")
+        ser = EndpointSerializer(
+            endpoint,
+            data={key: payload[key] for key in ("name", "url", "is_active")},
+            partial=True,
+        )
+        ser.is_valid(raise_exception=True)
+        values = ser.validated_data
+        if not any(getattr(endpoint, key) != values[key] for key in values):
+            raise ValidationError("No destination changes to apply.")
+        return {
+            **previous,
+            "new_name": values["name"],
+            "new_url": values["url"],
+            "new_active": values["is_active"],
         }
     if action == "destination.create":
         if set(payload) != {"name", "url"}:
@@ -253,6 +347,45 @@ def _perform(project, action, payload):
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
         return {"id": str(route.pk)}
+    if action == "route.update":
+        route = get_object_or_404(
+            EventRoute.objects.select_for_update(),
+            pk=payload["route_id"], source__project=project,
+        )
+        if (
+            str(route.endpoint_id) != str(payload["expected_endpoint"])
+            or route.event_pattern != payload["expected_event_pattern"]
+            or route.match_path != payload["expected_match_path"]
+            or route.match_value != payload["expected_match_value"]
+            or route.is_active != payload["expected_is_active"]
+        ):
+            raise ValidationError("Route details changed. Review them again.")
+        ser = RouteInput(data={
+            "source": str(route.source_id),
+            "endpoint": payload["endpoint"],
+            "event_pattern": payload["event_pattern"],
+            "match_path": payload["match_path"],
+            "match_value": payload["match_value"],
+        })
+        ser.is_valid(raise_exception=True)
+        target = get_object_or_404(
+            Endpoint, pk=ser.validated_data["endpoint"], project=project,
+        )
+        if not target.is_active and payload["is_active"]:
+            raise ValidationError("Choose an active destination to enable a route.")
+        route.endpoint = target
+        route.event_pattern = ser.validated_data["event_pattern"]
+        route.match_path = ser.validated_data.get("match_path", "")
+        route.match_value = ser.validated_data.get("match_value", "")
+        route.is_active = payload["is_active"]
+        try:
+            route.save(update_fields=[
+                "endpoint", "event_pattern", "match_path",
+                "match_value", "is_active",
+            ])
+        except IntegrityError:
+            raise ValidationError("A matching route already exists.") from None
+        return {"id": str(route.pk), "is_active": route.is_active}
     if action == "route.delete":
         route = get_object_or_404(
             EventRoute.objects.select_for_update(),
@@ -260,20 +393,53 @@ def _perform(project, action, payload):
         )
         route.delete()
         return {"deleted": True}
-    if action == "destination.update":
+    if action in ("destination.update", "destination.delete"):
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
         )
-        if endpoint.url != payload["expected_url"]:
-            raise ValidationError("The destination URL has changed. Review it again.")
-        ser = EndpointSerializer(endpoint, data={"url": payload["url"]}, partial=True)
+        if (
+            endpoint.url != payload["expected_url"]
+            or endpoint.name != payload["expected_name"]
+            or endpoint.is_active != payload["expected_is_active"]
+        ):
+            raise ValidationError("Destination details changed. Review them again.")
+        if action == "destination.delete":
+            if (
+                endpoint.events.exists() or endpoint.incoming_routes.exists()
+                or endpoint.reference_bindings.exists()
+                or endpoint.incoming_route_receipts.exists()
+                or endpoint.reference_registration_keys.exists()
+            ):
+                raise ValidationError(
+                    "This destination has delivery history or active dependencies. "
+                    "Disable it instead."
+                )
+            try:
+                endpoint.delete()
+            except ProtectedError:
+                raise ValidationError(
+                    "Destination has retained dependencies. Disable it instead."
+                ) from None
+            return {"deleted": True}
+        ser = EndpointSerializer(
+            endpoint,
+            data={key: payload[key] for key in ("name", "url", "is_active")},
+            partial=True,
+        )
         ser.is_valid(raise_exception=True)
-        if ser.validated_data["url"] == endpoint.url:
-            raise ValidationError("The new URL must differ from the current URL.")
-        endpoint.url = ser.validated_data["url"]
-        endpoint.save(update_fields=["url", "updated_at"])
-        return {"id": str(endpoint.pk), "name": endpoint.name, "url": endpoint.url}
+        if not any(
+            getattr(endpoint, key) != value
+            for key, value in ser.validated_data.items()
+        ):
+            raise ValidationError("No destination changes to apply.")
+        for key, value in ser.validated_data.items():
+            setattr(endpoint, key, value)
+        endpoint.save(update_fields=[*ser.validated_data, "updated_at"])
+        return {
+            "id": str(endpoint.pk), "name": endpoint.name,
+            "url": endpoint.url, "is_active": endpoint.is_active,
+        }
     if action == "destination.create":
         ser = EndpointCreateSerializer(data=payload)
         ser.is_valid(raise_exception=True)
@@ -340,7 +506,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             ],
             "routes": [
                 {"id": str(r.pk), "source": str(r.source_id), "endpoint": str(r.endpoint_id),
-                 "event_pattern": r.event_pattern, "is_active": r.is_active}
+                 "event_pattern": r.event_pattern, "is_active": r.is_active,
+                 "match_path": r.match_path, "match_value": r.match_value}
                 for r in EventRoute.objects.filter(source__project=project)[:100]
             ],
             "destinations": [
