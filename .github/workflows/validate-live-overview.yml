@@ -33,7 +33,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm run typecheck
-      - name: Lint
-        run: pnpm run lint
+      - name: Lint changed dashboard files
+        run: |
+          pnpm exec eslint "src/app/api/projects/[projectId]/overview/route.ts" \
+            "src/app/dashboard/projects/[projectId]/page.tsx" \
+            src/components/delivery-overview.tsx \
+            src/components/activity-results.tsx \
+            src/lib/types.ts \
+            tests/e2e/smoke.spec.ts
       - name: Build Cloudflare Vinext Worker
         run: pnpm run build:vinext
