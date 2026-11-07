@@ -1,0 +1,31 @@
+name: Validate support allowance policy accuracy
+
+on:
+  push:
+    branches: [fix/support-usage-policy-accuracy]
+    paths:
+      - "apps/support/**"
+      - "tests/test_support_system.py"
+      - ".github/workflows/validate-support-allowance.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.actor == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: false
+      - name: Check policy files and test suite
+        run: |
+          uv sync --frozen --all-groups
+          uv run ruff check apps/support/ai.py apps/support/intents.py apps/support/api.py apps/support/policy.py apps/support/knowledge.py tests/test_support_system.py
+          uv run pytest -q tests/test_support_system.py
+          uv run python manage.py check
