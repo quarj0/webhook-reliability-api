@@ -52,7 +52,8 @@ jobs:
       - name: Test deployed development services (no email)
         run: pnpm exec playwright test --config=playwright.live.config.ts
       - name: Attach browser traces on failure
-        if: failure()
+        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
+        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: deployed-dev-smoke
