@@ -10,11 +10,11 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
+from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
-from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.models import (
     SupportActionApproval,
     SupportConversation,
