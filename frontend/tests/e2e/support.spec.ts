@@ -354,10 +354,10 @@ test("a chat suggestion opens destination review but never creates it by itself"
   await page.route("**/api/support/ai", async route => {
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"safe-action","references":[]}\\n\\n' +
-        'event: action\\ndata: {"kind":"destination"}\\n\\n' +
-        'event: delta\\ndata: {"text":"I can prepare the destination for your review."}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000031"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"safe-action","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"destination"}\n\n' +
+        'event: delta\ndata: {"text":"I can prepare the destination for your review."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000031"}\n\n',
     });
   });
   await page.goto("/docs?support_project_id=" + projectId);
@@ -380,10 +380,10 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
   await page.route("**/api/support/ai", async route => {
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"human-escalation","references":[]}\\n\\n' +
-        'event: action\\ndata: {"kind":"ticket"}\\n\\n' +
-        'event: delta\\ndata: {"text":"I can connect you with support."}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000032"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"human-escalation","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"ticket"}\n\n' +
+        'event: delta\ndata: {"text":"I can connect you with support."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000032"}\n\n',
     });
   });
   await page.goto("/support");
@@ -400,10 +400,10 @@ test("project-specific chat cannot disclose project data when no scope is select
   await page.route("**/api/support/ai", async route => {
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"choose-project","references":[]}\\n\\n' +
-        'event: action\\ndata: {"kind":"select_project"}\\n\\n' +
-        'event: delta\\ndata: {"text":"Open a project to check its destinations."}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000033"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"choose-project","references":[]}\n\n' +
+        'event: action\ndata: {"kind":"select_project"}\n\n' +
+        'event: delta\ndata: {"text":"Open a project to check its destinations."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000033"}\n\n',
     });
   });
   await page.goto("/docs");
