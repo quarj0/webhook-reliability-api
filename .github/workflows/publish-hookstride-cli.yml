@@ -123,6 +123,6 @@ jobs:
       - name: Generate PyPI provenance attestations
         uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
         with:
-          artifacts: dist/*
+          paths: dist/*
       - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
         run: uv publish --trusted-publishing always dist/*
