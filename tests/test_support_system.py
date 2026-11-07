@@ -166,6 +166,30 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_typo_destination_request_and_natural_capability_followup(self, model):
+        action = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Add a deestination so I can test it.",
+             "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(action.status_code, 200)
+        body = b"".join(action.streaming_content).decode()
+        self.assertIn('"kind": "destination"', body)
+
+        help_response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "So what can you help me do?"},
+            content_type="application/json",
+        )
+        self.assertEqual(help_response.status_code, 200)
+        self.assertIn(
+            "configure destinations",
+            b"".join(help_response.streaming_content).decode(),
+        )
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_summary_uses_only_current_conversation_not_document_retrieval(self, model):
         first = self.client.post(
             "/control/v1/support/ai/",
