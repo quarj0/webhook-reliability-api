@@ -17,8 +17,7 @@ jobs:
     name: Validate and package CLI
     if: >-
       github.event_name != 'release' ||
-      (!github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v') &&
+      (startsWith(github.event.release.tag_name, 'cli-v') &&
       github.actor == 'quarj0')
     # Owner-initiated releases and manual validation use Contabo; PRs stay hosted.
     runs-on: ${{ github.event_name != 'pull_request' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
@@ -41,7 +40,9 @@ jobs:
             exit 1
           }
           python - <<'PY'
+          import json
           import os
+          import re
           import tomllib
           from pathlib import Path
 
@@ -50,6 +51,10 @@ jobs:
           actual = os.environ["GITHUB_REF_NAME"]
           if actual != expected or project["name"] != "hookstride-cli":
               raise SystemExit(f"Release tag must match package name/version: {expected}")
+          prerelease_version = bool(re.search(r"(?:a|b|rc)[0-9]*$", project["version"]))
+          release = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())["release"]
+          if bool(release["prerelease"]) != prerelease_version:
+              raise SystemExit("GitHub prerelease flag must match the package version.")
           PY
       - uses: actions/setup-python@v6
         with:
@@ -68,11 +73,13 @@ jobs:
           uvx --from twine twine check dist/*
           python - <<'PY'
           import pathlib
+          import re
           import tomllib
 
           project = tomllib.loads(pathlib.Path("cli/pyproject.toml").read_text())["project"]
           normalized = project["name"].replace("-", "_")
-          version = project["version"]
+          # PEP 440 normalizes an implicit beta number: 0.3b -> 0.3b0.
+          version = re.sub(r"(a|b|rc)$", r"\g<1>0", project["version"])
           wheel = list(pathlib.Path("dist").glob(f"{normalized}-{version}-*.whl"))
           sdist = list(pathlib.Path("dist").glob(f"{normalized}-{version}.tar.gz"))
           if len(wheel) != 1 or len(sdist) != 1:
@@ -101,7 +108,6 @@ jobs:
     name: Publish to PyPI
     if: >-
       github.event_name == 'release' &&
-      !github.event.release.prerelease &&
       startsWith(github.event.release.tag_name, 'cli-v') &&
       github.actor == 'quarj0'
     needs: build

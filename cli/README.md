@@ -2,9 +2,12 @@
 
 Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-Version 0.3.1 adds signed test-event sending with an existing project's delivery API key, and optional delivery-status polling. Project and destination management remain available; billing and credential changes, delivery replay, and destructive operations remain unavailable.
+Version 0.3b (beta) adds signed test-event sending with an existing project's delivery API key, and optional delivery-status polling. Project and destination management remain available; billing and credential changes, delivery replay, and destructive operations remain unavailable.
 
 ## Installation
+
+This beta is published as `0.3b0` on PyPI (PEP 440 normalization). It is older than the existing stable `0.3.0` in version ordering, so `uv tool upgrade` will not select it automatically. Once the beta release is published, install it explicitly with `uv tool install 'hookstride-cli==0.3b0' --reinstall`.
+
 
 Requires Python 3.11 or later.
 
