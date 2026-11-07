@@ -237,13 +237,13 @@ class SupportChatView(APIView):
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
-        intent = (
-            verified_reply(question, earlier_user, project)
-            if not blocked and not summary_mode else None
-        )
         policy_answer = (
             usage_policy_answer(question, earlier_user)
-            if not blocked and not intent and not summary_mode else None
+            if not blocked and not summary_mode else None
+        )
+        intent = (
+            verified_reply(question, earlier_user, project)
+            if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (
             None if blocked or intent or summary_mode
