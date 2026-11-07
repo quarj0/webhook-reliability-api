@@ -82,7 +82,7 @@ def check_refund_request(*, project, reference, reason):
         raise ValidationError({
             "refund_reason": (
                 "The standard unused-purchase conditions could not be confirmed. "
-                 "For a duplicate or incorrect charge, partially used purchase, "
+                "For a duplicate or incorrect charge, partially used purchase, "
                 "older payment, service incident, or legal "
                 "exception, choose that reason for human review. See the refund policy."
             )
