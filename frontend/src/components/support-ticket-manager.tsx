@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import type { TicketSummary } from "@/app/dashboard/support/page";
@@ -26,6 +26,8 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState<string>("");
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [detailFor, setDetailFor] = useState("");
+  const latestRequest = useRef(0);
   const [status, setStatus] = useState("open");
   const [note, setNote] = useState("");
   const [reply, setReply] = useState(false);
@@ -36,25 +38,31 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
   );
 
   async function inspect(ticketId: string) {
+    const version = ++latestRequest.current;
     setSelected(ticketId);
     setDetail(null);
+    setDetailFor("");
     try {
       const response = await fetch("/api/support/admin/tickets/" + ticketId, { cache: "no-store" });
       const body = await response.json() as TicketDetail & { detail?: string };
       if (!response.ok) throw new Error(body.detail || "Could not load ticket.");
+      if (version !== latestRequest.current) return;
       setDetail(body);
+      setDetailFor(ticketId);
       setStatus(body.status);
       setNote("");
       setReply(false);
     } catch (error) {
+      if (version !== latestRequest.current) return;
       setSelected("");
+      setDetailFor("");
       toast.error(error instanceof Error ? error.message : "Could not load ticket.");
     }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || busy || !detail) return;
+    if (!selected || busy || !detail || selected !== detailFor) return;
     setBusy(true);
     try {
       const response = await fetch("/api/support/admin/tickets/" + selected, {
@@ -101,8 +109,8 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
         </div>
         <div className="support-inbox-detail">
           {!selected && <p>Select a ticket to inspect its history and respond.</p>}
-          {selected && !detail && <p>Loading ticket…</p>}
-          {detail && (
+          {selected && (!detail || selected !== detailFor) && <p>Loading ticket…</p>}
+          {detail && selected === detailFor && (
             <>
               <div className="support-inbox-detail-title">
                 <span>{detail.reference}</span>
