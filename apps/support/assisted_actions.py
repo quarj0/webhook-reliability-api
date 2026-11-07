@@ -61,6 +61,23 @@ def _fingerprint(action, payload):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+DESTINATION_EXPECTED_FIELDS = {
+    "expected_name", "expected_url", "expected_is_active",
+}
+
+
+def _check_expected_destination(endpoint, payload):
+    supplied = DESTINATION_EXPECTED_FIELDS & set(payload)
+    if not supplied:
+        return
+    if not DESTINATION_EXPECTED_FIELDS <= set(payload) or (
+        endpoint.name != payload["expected_name"]
+        or endpoint.url != payload["expected_url"]
+        or endpoint.is_active != payload["expected_is_active"]
+    ):
+        raise ValidationError("Destination details changed. Review them again.")
+
+
 def _validated(project, action, payload):
     """Validate typed inputs and enforce a hard project boundary before preview."""
     if not isinstance(payload, dict):
@@ -243,13 +260,15 @@ def _validated(project, action, payload):
         return {"name": ser.validated_data["name"],
                 "url": ser.validated_data["url"]}
     if action == "destination.update":
-        if set(payload) != {"destination_id", "name", "url", "is_active"}:
+        required = {"destination_id", "name", "url", "is_active"}
+        if not required <= set(payload) or set(payload) - (required | DESTINATION_EXPECTED_FIELDS):
             raise ValidationError("Invalid destination update fields.")
         try:
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        _check_expected_destination(endpoint, payload)
         serializer = EndpointSerializer(
             endpoint, data={
                 "name": payload["name"], "url": payload["url"],
@@ -264,15 +283,20 @@ def _validated(project, action, payload):
             "is_active": serializer.validated_data["is_active"],
         }
     if action == "destination.delete":
-        if set(payload) != {"destination_id"}:
+        if "destination_id" not in payload or set(payload) - (
+            {"destination_id"} | DESTINATION_EXPECTED_FIELDS
+        ):
             raise ValidationError("Invalid destination delete fields.")
         try:
             destination_id = uuid.UUID(str(payload["destination_id"]))
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid destination.") from None
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
-                or endpoint.reference_bindings.exists()):
+                or endpoint.reference_bindings.exists()
+                or endpoint.incoming_route_receipts.exists()
+                or endpoint.reference_registration_keys.exists()):
             raise ValidationError(
                 "This destination has delivery history or dependencies. Disable it instead."
             )
@@ -424,6 +448,7 @@ def _perform(project, action, payload):
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
         )
+        _check_expected_destination(endpoint, payload)
         ser = EndpointSerializer(
             endpoint, data={
                 "name": payload["name"], "url": payload["url"],
@@ -439,8 +464,11 @@ def _perform(project, action, payload):
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
         )
+        _check_expected_destination(endpoint, payload)
         if (endpoint.events.exists() or endpoint.incoming_routes.exists()
-                or endpoint.reference_bindings.exists()):
+                or endpoint.reference_bindings.exists()
+                or endpoint.incoming_route_receipts.exists()
+                or endpoint.reference_registration_keys.exists()):
             raise ValidationError(
                 "This destination has retained history or dependencies. Disable it instead."
             )
