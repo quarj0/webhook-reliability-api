@@ -194,6 +194,24 @@ export function SupportProjectActions({ projectId, onBack }: {
           </ul>
         ) : <p>No recent delivery records.</p>}
       </section>
+      <section className="hs-support-project-health" aria-label="Incoming connections">
+        <div className="hs-support-project-head">
+          <strong>Incoming connections</strong>
+          <small>{snapshot?.sources.length ?? 0} configured</small>
+        </div>
+        {snapshot?.sources.length ? (
+          <ul>
+            {snapshot.sources.slice(0, 12).map(connection => (
+              <li key={connection.id}>
+                <strong>{connection.name}</strong>
+                <span>{connection.provider}</span>
+                <span>{connection.routing}</span>
+                <span>{connection.is_active ? "Active" : "Disabled"}</span>
+              </li>
+            ))}
+          </ul>
+        ) : <p>No incoming connections configured.</p>}
+      </section>
       <section className="hs-support-action-area">
         <h4>Connection and destination actions</h4>
         <label>Choose an action
