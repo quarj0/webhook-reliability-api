@@ -724,6 +724,46 @@ class SupportAPITests(TestCase):
         self.assertEqual(deliver_support_outbox(), 0)
         send.assert_not_called()
 
+    def test_staff_ticket_pagination_keeps_old_open_requests_accessible(self):
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        old = SupportTicket.objects.create(
+            subject="Old unresolved request", category="technical",
+            status=SupportTicket.Status.OPEN,
+            description="My earliest unresolved event is missing.",
+            email="old@example.com",
+        )
+        SupportTicket.objects.bulk_create([
+            SupportTicket(
+                subject=f"Resolved request {index}", category="technical",
+                status=SupportTicket.Status.RESOLVED,
+                description="Previously completed request.",
+                email="resolved@example.com",
+            ) for index in range(110)
+        ])
+        all_page = self.client.get(
+            "/control/v1/support/admin/tickets/", **self.auth()
+        )
+        self.assertEqual(all_page.status_code, 200)
+        self.assertEqual(len(all_page.json()["tickets"]), 100)
+        self.assertEqual(all_page.json()["next_page"], 2)
+        next_page = self.client.get(
+            "/control/v1/support/admin/tickets/?page=2", **self.auth()
+        )
+        self.assertEqual(next_page.status_code, 200)
+        self.assertIn(str(old.pk), {
+            ticket["id"] for ticket in next_page.json()["tickets"]
+        })
+        self.assertIsNone(next_page.json()["next_page"])
+        open_page = self.client.get(
+            "/control/v1/support/admin/tickets/?status=open", **self.auth()
+        )
+        self.assertEqual(open_page.status_code, 200)
+        self.assertEqual(
+            [ticket["id"] for ticket in open_page.json()["tickets"]],
+            [str(old.pk)],
+        )
+
     def test_normal_workspace_member_cannot_manage_staff_tickets(self):
         response = self.client.get(
             "/control/v1/support/admin/tickets/", **self.auth()
