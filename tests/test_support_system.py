@@ -967,7 +967,7 @@ class SupportAPITests(TestCase):
         body = {"project_id": str(self.project.pk), "action": "route.update",
                 "payload": {"route_id": str(route.pk),
                             "endpoint": str(second.pk),
-                            "event_pattern": "orders.*", "is_active": True}}
+                            "event_pattern": " orders.* ", "is_active": True}}
         preview = self.client.post(
             "/control/v1/support/project-actions/preview/", body,
             content_type="application/json", **self.auth(),
