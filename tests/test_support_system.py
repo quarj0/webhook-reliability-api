@@ -820,6 +820,87 @@ class SupportAPITests(TestCase):
         self.assertEqual(SupportConversation.objects.count(), 0)
 
 
+    @patch("apps.support.api.stream_answer")
+    def test_receiving_endpoint_edit_is_reviewed_not_private(self, model):
+        for question in (
+            "edit my receiving endpoint tp use .net insted of .com",
+            "Please update my receiving endpoint URL",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question, "project_id": str(self.project.pk)},
+                    content_type="application/json", **self.auth(),
+                )
+                self.assertEqual(response.status_code, 200)
+                output = b"".join(response.streaming_content).decode()
+                self.assertIn('"kind": "project_actions"', output)
+                self.assertNotIn("private operation", output)
+        model.assert_not_called()
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_destination_edit_preview_and_confirm(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver", url="https://example.com/receive",
+        )
+        payload = {"destination_id": str(endpoint.pk), "name": "Receiver",
+                   "url": "https://example.net/receive", "is_active": True}
+        body = {"project_id": str(self.project.pk),
+                "action": "destination.update", "payload": payload}
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["preview"]["previous_url"], endpoint.url)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.url, "https://example.com/receive")
+        confirmed = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.url, "https://example.net/receive")
+        self.assertEqual(confirmed.json()["result"]["id"], str(endpoint.pk))
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_destination_edit_rejects_ssrf_and_changed_approval(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver", url="https://example.com/hook",
+        )
+        data = {"project_id": str(self.project.pk), "action": "destination.update",
+                "payload": {"destination_id": str(endpoint.pk), "name": "Receiver",
+                            "url": "https://example.net/hook", "is_active": True}}
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", data,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        data["approval_id"] = preview.json()["approval_id"]
+        data["payload"]["url"] = "https://example.org/changed"
+        tampered = self.client.post(
+            "/control/v1/support/project-actions/confirm/", data,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(tampered.status_code, 400)
+        data.pop("approval_id")
+        data["payload"]["url"] = "http://127.0.0.1/internal"
+        invalid = self.client.post(
+            "/control/v1/support/project-actions/preview/", data,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(invalid.status_code, 400)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.url, "https://example.com/hook")
+
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,
         WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
