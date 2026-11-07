@@ -7,9 +7,9 @@ from django.test import TestCase, override_settings
 
 from apps.controlplane.base import _issue_control_token
 from apps.controlplane.models import AccountMembership
+from apps.ingress.models import IncomingMessage, IncomingSource
 from apps.security.mfa import _totp, check_code, start_enrollment
 from apps.security.passwordless import verified_user
-from apps.ingress.models import IncomingMessage, IncomingSource
 from apps.webhooks.models import APIKey, Project
 
 
