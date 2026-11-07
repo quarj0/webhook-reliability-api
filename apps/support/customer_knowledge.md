@@ -88,7 +88,7 @@ Install the published package on Python 3.11 or later using
 `uv tool install hookstride-cli` or `pipx install hookstride-cli`.
 Run `hookstride --version` to see the installed version, `hookstride --help`
 for available commands, `hookstride status` for connectivity, and
-`hookstride console` for an interactive session. Upgrade with
+`hookstride --env production console` for an interactive production session.\nThe CLI defaults to development; production accounts must use\n`--env production` on commands and a Control API token issued for production.\nUse `--env dev` only with a development account. Upgrade with
 `uv tool upgrade hookstride-cli`. Do not assume every feature from a
 development version is included in the installed published release.
 The CLI can inspect projects, configured destinations, API key metadata,
@@ -103,12 +103,12 @@ Never request a token through chat or display its value in a response.
 Authenticated CLI operations use a Control API token issued in the
 authenticated dashboard, not a project delivery API key. Start
 `hookstride console`, then type `auth login` and enter the token only at
-the terminal's hidden prompt. Console assistance is available through
-`help`. `hookstride projects list` shows accessible projects,
-`hookstride projects use PROJECT_UUID` selects one,
-`hookstride destinations list` shows destinations,
-`hookstride events list --status failed` shows failed events, and
-`hookstride billing history` shows billing records. Project and account
+the terminal's hidden prompt. Choose the correct environment before login;\n`hookstride --env production console` is the production example.\nConsole assistance is available through
+`help`. `hookstride --env production projects list` shows accessible production projects,
+`hookstride --env production projects use PROJECT_UUID` selects one,
+`hookstride --env production destinations list` shows destinations,
+`hookstride --env production events list --status failed` shows failed events, and
+`hookstride --env production billing history` shows billing records. Project and account
 authorization apply equally to CLI and dashboard requests.
 Only share non-secret command output when asking support for help.
 
