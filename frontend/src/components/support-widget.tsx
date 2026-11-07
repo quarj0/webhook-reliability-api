@@ -105,7 +105,7 @@ export function SupportWidget() {
     setRefundLoading(true);
     setRefundRecords([]);
     setRefundError("");
-    fetch("/api/control/projects/" + encodeURIComponent(projectId) + "/billing", {
+    fetch("/api/support/refund-payments?project_id=" + encodeURIComponent(projectId), {
       cache: "no-store", signal: controller.signal,
     }).then(async response => {
       if (!response.ok) throw new Error(
