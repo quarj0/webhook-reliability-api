@@ -10,14 +10,26 @@ on:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    # External PRs are excluded from the persistent self-hosted runner.
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/frontend-dev') ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     defaults:
       run:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -42,6 +54,6 @@ jobs:
       - name: Build Cloudflare Vinext Worker
         run: pnpm run build:vinext
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
       - name: Browser smoke tests (desktop and mobile)
         run: pnpm run e2e
