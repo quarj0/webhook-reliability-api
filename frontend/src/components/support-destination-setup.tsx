@@ -92,51 +92,51 @@ export function SupportDestinationSetup({
         />
       )}
       <div className="hs-support-destination" aria-label="Destination setup">
-      <button type="button" className="hs-support-back" onClick={onBack}>
-        ← Back to conversation
-      </button>
-      {created ? (
-        <div className="hs-support-destination-done">
-          <Check size={22} aria-hidden="true" />
-          <h3>Destination created</h3>
-          <p><strong>{created.name}</strong> is ready in this project.</p>
-                    <Link href={managementUrl}>Open Destinations →</Link>
-        </div>
-      ) : reviewing ? (
-        <div className="hs-support-destination-review">
-          <h3>Confirm destination</h3>
-          <p>This will create a destination in your selected project.</p>
-          <dl><dt>Name</dt><dd>{name}</dd><dt>Receiver URL</dt><dd>{url}</dd></dl>
-          <p>Only approve URLs you control. Hookstride may send webhook
-            events to this receiver after you configure routing.</p>
-          <div className="hs-support-destination-buttons">
-            <button type="button" disabled={busy} onClick={() => setReviewing(false)}>
-              Edit
-            </button>
-            <button type="button" disabled={busy}
-              className="hs-support-primary" onClick={createDestination}>
-              {busy ? "Creating…" : "Confirm & create"}
-            </button>
+        <button type="button" className="hs-support-back" onClick={onBack}>
+          ← Back to conversation
+        </button>
+        {created ? (
+          <div className="hs-support-destination-done">
+            <Check size={22} aria-hidden="true" />
+            <h3>Destination created</h3>
+            <p><strong>{created.name}</strong> is ready in this project.</p>
+            <Link href={managementUrl}>Open Destinations →</Link>
           </div>
-        </div>
-      ) : (
-        <form onSubmit={review} className="hs-support-destination-form">
-          <h3>Add a destination</h3>
-          <p>Enter a trusted HTTPS endpoint in your application.
-            No changes will be made until you review and confirm.</p>
-          <label>Name
-            <input required minLength={1} maxLength={120} autoComplete="off"
-              value={name} onChange={event => setName(event.target.value)}
-              placeholder="My webhook receiver" />
-          </label>
-          <label>HTTPS receiver URL
-            <input required type="url" maxLength={500} autoComplete="off"
-              value={url} onChange={event => setUrl(event.target.value)}
-              placeholder="https://example.com/webhooks" />
-          </label>
-          <button type="submit" className="hs-support-primary">Review destination</button>
-        </form>
-      )}
+        ) : reviewing ? (
+          <div className="hs-support-destination-review">
+            <h3>Confirm destination</h3>
+            <p>This will create a destination in your selected project.</p>
+            <dl><dt>Name</dt><dd>{name}</dd><dt>Receiver URL</dt><dd>{url}</dd></dl>
+            <p>Only approve URLs you control. Hookstride may send webhook
+              events to this receiver after you configure routing.</p>
+            <div className="hs-support-destination-buttons">
+              <button type="button" disabled={busy} onClick={() => setReviewing(false)}>
+                Edit
+              </button>
+              <button type="button" disabled={busy}
+                className="hs-support-primary" onClick={createDestination}>
+                {busy ? "Creating…" : "Confirm & create"}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={review} className="hs-support-destination-form">
+            <h3>Add a destination</h3>
+            <p>Enter a trusted HTTPS endpoint in your application.
+              No changes will be made until you review and confirm.</p>
+            <label>Name
+              <input required minLength={1} maxLength={120} autoComplete="off"
+                value={name} onChange={event => setName(event.target.value)}
+                placeholder="My webhook receiver" />
+            </label>
+            <label>HTTPS receiver URL
+              <input required type="url" maxLength={500} autoComplete="off"
+                value={url} onChange={event => setUrl(event.target.value)}
+                placeholder="https://example.com/webhooks" />
+            </label>
+            <button type="submit" className="hs-support-primary">Review destination</button>
+          </form>
+        )}
       </div>
     </>
   );
