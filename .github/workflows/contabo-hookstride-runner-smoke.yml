@@ -1,0 +1,37 @@
+name: Hookstride Contabo runner smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/contabo-hookstride-runner-smoke.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify-runner:
+    name: Verify isolated backend runner
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/main' && github.actor == 'quarj0'
+    runs-on: [self-hosted, Linux, X64, contabo, hookstride-backend]
+    timeout-minutes: 5
+    steps:
+      - name: Verify runner account and environment (no checkout)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride"
+          test "$(uname -m)" = "x86_64"
+          if id -nG | tr ' ' '\n' | grep -qx docker; then
+            echo "::error::CI runner must not belong to the docker group."
+            exit 1
+          fi
+          if sudo -n true >/dev/null 2>&1; then
+            echo "::error::CI runner must not have passwordless sudo."
+            exit 1
+          fi
+          echo "Runner: $RUNNER_NAME"
+          echo "User: $(id -un)"
+          echo "Architecture: $(uname -m)"
+          df -h /
+          echo "Hookstride backend runner is ready."
