@@ -2,7 +2,7 @@
 
 Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-Version 0.3.0 adds project creation and updates, plus destination creation, updates, and pausing/resuming. Billing and credential changes, delivery replay, and destructive operations remain unavailable.
+Version 0.3.1 adds signed test-event sending with an existing project's delivery API key, and optional delivery-status polling. Project and destination management remain available; billing and credential changes, delivery replay, and destructive operations remain unavailable.
 
 ## Installation
 
@@ -63,6 +63,7 @@ hookstride destinations update DESTINATION_UUID --resume
 hookstride keys list
 hookstride events list --status failed
 hookstride events show EVENT_UUID
+hookstride events send DESTINATION_UUID --type webhook.test --wait
 hookstride stats
 
 hookstride incoming sources
@@ -89,7 +90,7 @@ hookstride --project PROJECT_UUID events list
 hookstride console
 ```
 
-Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`. The same `projects create/update` and `destinations create/update` commands work inside the console. Commands with customer-provided names and URLs are not saved to console history.
+Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`. The same `projects create/update`, `destinations create/update`, and `events send` commands work inside the console. Commands with customer-provided names and URLs are not saved to console history.
 
 ### JSON output
 
@@ -102,6 +103,33 @@ hookstride --env production --json billing history
 ```
 
 Errors go to standard error; unsuccessful requests return a nonzero exit code. When creating a destination, the server returns a signing secret **once**. Save it securely immediately. Both terminal output and `--json` deliberately include that one-time secret, so avoid piping creation output into logs or public CI artifacts.
+
+### Send a test event
+
+Use an existing active destination from `hookstride destinations list`.
+The command securely prompts for a project delivery API key (`whrk_`). It cannot use a
+Control API token (`whrctl_`); these credentials have different permissions.
+
+```bash
+hookstride --env production projects use PROJECT_UUID
+hookstride --env production events send DESTINATION_UUID --wait
+hookstride --env production events show EVENT_UUID
+```
+
+The event type defaults to `webhook.test`, with a harmless JSON payload:
+`{"message":"Hookstride CLI delivery test","source":"cli"}`.
+To send a different JSON object without placing its contents in shell history:
+
+```bash
+hookstride --env production events send DESTINATION_UUID --type demo.delivery --payload-file ./demo-payload.json --wait
+```
+
+To avoid the hidden prompt, set `HOOKSTRIDE_PRODUCTION_API_KEY` or
+`HOOKSTRIDE_DEV_API_KEY` for the matching environment only.
+Never add keys to CLI arguments, commit them to Git, or paste them into a public CI log.
+The CLI does not save delivery keys or their prompts in its configuration or history.
+The `--wait` flag polls for a terminal status and exits nonzero if delivery fails.
+A non-delivered event can be examined using `events show` with the usual Control token.
 
 ## Environments and local settings
 
