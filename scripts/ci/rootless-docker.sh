@@ -67,6 +67,14 @@ cleanup() {
     kill -9 "$daemon_pid" 2>/dev/null || true
     wait "$daemon_pid" 2>/dev/null || true
   fi
+  # Docker stores some image layers with subordinate UID/GID ownership.
+  # Remove the ephemeral data root from a matching rootless user namespace.
+  if [[ -d "$base/data" ]]; then
+    if ! rootlesskit rm -rf "$base/data"; then
+      echo "Rootless image data could not be removed inside its user namespace." >&2
+      status=1
+    fi
+  fi
   if [[ -d "$base" && "$base" == "$RUNNER_TEMP"/hsd.* ]]; then
     if ! rm -rf -- "$base"; then
       echo "Rootless temporary data directory could not be fully removed." >&2
