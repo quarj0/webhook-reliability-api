@@ -38,6 +38,85 @@ ACTION_HELP = (
 )
 
 
+
+# Published Billing and Refund Policy, section 3. Keep this answer
+# deterministic: accepted events count regardless of delivery outcome.
+_USAGE_POLICY_REPLY = (
+    "Hookstride's **Billing and Refund Policy (section 3)** counts **newly "
+    "accepted events**, not only successful deliveries. An event that is accepted "
+    "and later fails delivery still uses **one unit** of your allowance. "
+    "Automatic retries and valid idempotent duplicate requests do **not** use "
+    "another unit. Manual replays may use an additional unit. Requests rejected "
+    "before acceptance do not consume allowance. For incoming webhooks, one "
+    "distinct provider notification counts once even if routed to multiple "
+    "destinations. Paid plans are prepaid: there is no automatic overage "
+    "billing, and event intake is restricted when the applicable allowance or "
+    "credits are exhausted. Details: [Billing and Refund Policy, section 3]"
+    "(https://hookstride.com/billing-policy)."
+)
+
+
+def _asks_about_event_metering(value):
+    text = value.casefold()
+    unit = re.search(
+        r"\\b(?:allowance|quotas?|metering|billable|overages?|"
+        r"(?:event\\s+)?credits?|usage)\\b", text,
+    )
+    event_context = re.search(
+        r"\\b(?:events?|deliver(?:y|ies|ed)?|success(?:ful|fully)?|"
+        r"fail(?:ed|ure|ures)?|accepted|count(?:ed|s|ing)?|"
+        r"consum(?:e|es|ed|ption)|bill(?:ed|ing)?|"
+        r"charg(?:e|es|ed|ing)|policy|remain(?:ing)?|"
+        r"limit(?:s|ed)?|use[d]?)\\b", text,
+    )
+    delivery_rule = re.search(
+        r"\\b(?:success(?:ful|fully)?|fail(?:ed|ure|ures)?)\\b"
+        r".{0,65}\\b(?:deliver(?:y|ies|ed)?|event|bill|count)\\b|"
+        r"\\b(?:deliver(?:y|ies|ed)?|event|bill|count)\\b"
+        r".{0,65}\\b(?:success(?:ful|fully)?|fail(?:ed|ure|ures)?)\\b",
+        text,
+    )
+    billing_rule = re.search(
+        r"\\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\\b"
+        r".{0,70}\\b(?:events?|deliver(?:y|ies|ed)?|success|fail|"
+        r"allowance|quota|usage|overage|count)\\b|"
+        r"\\b(?:events?|deliver(?:y|ies|ed)?|success|fail|"
+        r"allowance|quota|usage|overage|count)\\b"
+        r".{0,70}\\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\\b",
+        text,
+    )
+    return bool((unit and event_context) or delivery_rule or billing_rule)
+
+
+def usage_policy_answer(question, previous_user_question=""):
+    """Ground event-metering questions and short follow-ups in the public policy."""
+    text = question.casefold().strip()
+    direct = _asks_about_event_metering(text)
+    followup = (
+        _asks_about_event_metering(previous_user_question)
+        and bool(re.search(
+            r"\\b(?:so|then|right|correct|does that mean|"
+            r"is that|there is no|are you sure|really|but)\\b", text,
+        ))
+        and bool(re.search(
+            r"\\b(?:that|this|it|right|correct|only|same|"
+            r"polic(?:y|ies)|plociy|true|sure|means?|thta)\\b", text,
+        ))
+        and len(text) <= 175
+    )
+    if not direct and not followup:
+        return None
+    if re.search(r"\\bonly\\b.{0,55}\\bsuccess(?:ful|fully)?\\b|"
+                 r"\\bsuccess(?:ful|fully)?\\b.{0,55}\\bonly\\b", text):
+        return "No—billing is **not limited to successful deliveries**. " + _USAGE_POLICY_REPLY
+    if followup and re.search(r"\\b(?:no|not|isn.t|doesn.t)\\b", text):
+        return (
+            "Correct: there is **no policy that counts only successful "
+            "deliveries**. " + _USAGE_POLICY_REPLY
+        )
+    return _USAGE_POLICY_REPLY
+
+
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if re.fullmatch(
