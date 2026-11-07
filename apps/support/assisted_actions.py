@@ -1,0 +1,307 @@
+"""Explicit, scoped customer-approved connection operations.
+
+No model-generated action calls are accepted. The user must inspect a preview
+and confirm via the dedicated first-party UI. Sensitive fields never enter chat.
+"""
+import hashlib
+import json
+import uuid
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from drf_spectacular.utils import extend_schema
+from rest_framework import serializers, status
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership
+from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
+from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
+from apps.webhooks.models import DeliveryAttempt, Endpoint, Event
+from apps.webhooks.serializers import EndpointCreateSerializer
+
+from .models import SupportActionApproval
+
+ACTIONS = frozenset({
+    "source.create", "source.update", "source.delete",
+    "route.create", "route.delete", "destination.create",
+})
+
+
+class ActionInput(serializers.Serializer):
+    project_id = serializers.UUIDField()
+    action = serializers.ChoiceField(choices=sorted(ACTIONS))
+    payload = serializers.DictField()
+    approval_id = serializers.UUIDField(required=False)
+
+
+def _project(request, project_id, *, write=False):
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        raise Http404
+    project, membership = get_project_membership(request.user, project_id)
+    if write:
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+    return project
+
+
+def _fingerprint(action, payload):
+    value = json.dumps(
+        {"action": action, "payload": payload},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    )
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _validated(project, action, payload):
+    """Validate typed inputs and enforce a hard project boundary before preview."""
+    if not isinstance(payload, dict):
+        raise ValidationError("Invalid action fields.")
+    if action == "source.create":
+        ser = SourceInput(data=payload)
+        ser.is_valid(raise_exception=True)
+        if set(payload) - {
+            "name", "provider", "routing", "reference_path", "signing_secret"
+        }:
+            raise ValidationError("Unexpected connection fields.")
+        return {"name": ser.validated_data["name"],
+                "provider": ser.validated_data["provider"],
+                "routing": ser.validated_data["routing"],
+                "reference_path": ser.validated_data.get("reference_path", ""),
+                "credential_included": bool(ser.validated_data.get("signing_secret"))}
+    if action == "source.update":
+        ser = serializers.Serializer()
+        if set(payload) != {"source_id", "name", "is_active"}:
+            raise ValidationError("Only the name and active state can be edited here.")
+        try:
+            source_id = uuid.UUID(str(payload["source_id"]))
+        except (ValueError, TypeError, AttributeError):
+            raise ValidationError("Invalid source.") from None
+        source = get_object_or_404(IncomingSource, pk=source_id, project=project)
+        if not isinstance(payload["name"], str) or not 1 <= len(payload["name"]) <= 120:
+            raise ValidationError("Invalid source name.")
+        if not isinstance(payload["is_active"], bool):
+            raise ValidationError("Invalid connection status.")
+        return {"source_id": str(source.pk), "name": payload["name"],
+                "is_active": payload["is_active"]}
+    if action == "source.delete":
+        if set(payload) != {"source_id"}:
+            raise ValidationError("Unexpected connection fields.")
+        try:
+            source_id = uuid.UUID(str(payload["source_id"]))
+        except (ValueError, TypeError, AttributeError):
+            raise ValidationError("Invalid source.") from None
+        source = get_object_or_404(IncomingSource, pk=source_id, project=project)
+        if (source.messages.exists() or source.receipts.exists()
+                or source.routes.exists() or source.bindings.exists()
+                or source.registration_keys.exists()):
+            raise ValidationError(
+                "This connection has history or dependencies. Disable it instead."
+            )
+        return {"source_id": str(source.pk), "name": source.name}
+    if action == "route.create":
+        if set(payload) - {"source", "endpoint", "event_pattern",
+                           "match_path", "match_value"}:
+            raise ValidationError("Unexpected route fields.")
+        ser = RouteInput(data=payload)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        source = get_object_or_404(
+            IncomingSource, pk=data["source"], project=project, routing="rules"
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=data["endpoint"], project=project, is_active=True
+        )
+        return {"source": str(source.pk), "endpoint": str(endpoint.pk),
+                "event_pattern": data["event_pattern"],
+                "match_path": data.get("match_path", ""),
+                "match_value": data.get("match_value", "")}
+    if action == "route.delete":
+        if set(payload) != {"route_id"}:
+            raise ValidationError("Unexpected route fields.")
+        try:
+            route_id = uuid.UUID(str(payload["route_id"]))
+        except (ValueError, TypeError, AttributeError):
+            raise ValidationError("Invalid route.") from None
+        route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
+        return {"route_id": str(route.pk)}
+    if action == "destination.create":
+        if set(payload) != {"name", "url"}:
+            raise ValidationError("A destination name and URL are required.")
+        ser = EndpointCreateSerializer(data=payload)
+        ser.is_valid(raise_exception=True)
+        return {"name": ser.validated_data["name"],
+                "url": ser.validated_data["url"]}
+    raise ValidationError("Unsupported action.")
+
+
+def _perform(project, action, payload):
+    if action == "source.create":
+        ser = SourceInput(data=payload)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data.copy()
+        credential = data.pop("signing_secret", "") or new_source_secret()
+        active = not (data["provider"] == "stripe" and not payload.get("signing_secret"))
+        source = IncomingSource.objects.create(
+            project=project, signing_secret=credential, is_active=active, **data
+        )
+        result = _source_dict(source)
+        if source.provider == "custom":
+            result["one_time_secret"] = source.get_signing_secret()
+        return result
+    if action == "source.update":
+        source = get_object_or_404(
+            IncomingSource.objects.select_for_update(),
+            pk=payload["source_id"], project=project,
+        )
+        source.name = payload["name"]
+        source.is_active = payload["is_active"]
+        source.save(update_fields=["name", "is_active", "updated_at"])
+        return _source_dict(source)
+    if action == "source.delete":
+        source = get_object_or_404(
+            IncomingSource.objects.select_for_update(),
+            pk=payload["source_id"], project=project,
+        )
+        if (source.messages.exists() or source.receipts.exists()
+                or source.routes.exists() or source.bindings.exists()
+                or source.registration_keys.exists()):
+            raise ValidationError("This connection cannot be deleted. Disable it instead.")
+        try:
+            source.delete()
+        except ProtectedError:
+            raise ValidationError("This connection has retained history.") from None
+        return {"deleted": True}
+    if action == "route.create":
+        ser = RouteInput(data=payload)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        source = get_object_or_404(
+            IncomingSource, pk=data["source"], project=project, routing="rules"
+        )
+        endpoint = get_object_or_404(
+            Endpoint, pk=data["endpoint"], project=project, is_active=True
+        )
+        try:
+            route = EventRoute.objects.create(
+                source=source, endpoint=endpoint,
+                event_pattern=data["event_pattern"],
+                match_path=data.get("match_path", ""),
+                match_value=data.get("match_value", ""),
+            )
+        except IntegrityError:
+            raise ValidationError("This route already exists.") from None
+        return {"id": str(route.pk)}
+    if action == "route.delete":
+        route = get_object_or_404(
+            EventRoute.objects.select_for_update(),
+            pk=payload["route_id"], source__project=project,
+        )
+        route.delete()
+        return {"deleted": True}
+    if action == "destination.create":
+        ser = EndpointCreateSerializer(data=payload)
+        ser.is_valid(raise_exception=True)
+        endpoint = ser.save(project=project)
+        return {"id": str(endpoint.pk), "name": endpoint.name,
+                "one_time_secret": endpoint.signing_secret}
+    raise ValidationError("Unsupported action.")
+
+
+class SupportProjectActionView(ControlPlaneAuthenticatedView):
+    """Read-only, redacted dashboard snapshot for an authenticated project."""
+
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        project_id = request.query_params.get("project_id")
+        if not project_id:
+            raise ValidationError("Select a project.")
+        project = _project(request, project_id)
+        events = Event.objects.filter(endpoint__project=project).order_by("-created_at")[:12]
+        activity = []
+        for event in events:
+            attempt = (
+                DeliveryAttempt.objects.filter(event=event)
+                .order_by("-attempt_number")
+                .values("status_code", "duration_ms").first()
+            )
+            activity.append({
+                "id": str(event.pk), "status": event.status,
+                "attempts": event.attempt_count,
+                "http_status": attempt["status_code"] if attempt else None,
+                "duration_ms": attempt["duration_ms"] if attempt else None,
+            })
+        response = Response({
+            "sources": [_source_dict(s) for s in IncomingSource.objects.filter(project=project)[:100]],
+            "routes": [
+                {"id": str(r.pk), "source": str(r.source_id), "endpoint": str(r.endpoint_id),
+                 "event_pattern": r.event_pattern, "is_active": r.is_active}
+                for r in EventRoute.objects.filter(source__project=project)[:100]
+            ],
+            "destinations": [
+                {"id": str(d.pk), "name": d.name, "is_active": d.is_active}
+                for d in Endpoint.objects.filter(project=project)[:100]
+            ],
+            "activity": activity,
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class SupportActionPreviewView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=ActionInput, responses={200: dict})
+    def post(self, request):
+        ser = ActionInput(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        if "approval_id" in data:
+            raise ValidationError("Preview cannot consume an existing approval.")
+        project = _project(request, data["project_id"], write=True)
+        safe = _validated(project, data["action"], data["payload"])
+        approval = SupportActionApproval.objects.create(
+            user=request.user, project=project, action=data["action"],
+            payload_digest=_fingerprint(data["action"], data["payload"]),
+            expires_at=timezone.now() + timedelta(minutes=5),
+        )
+        response = Response({
+            "approval_id": str(approval.pk),
+            "action": data["action"],
+            "preview": safe,
+            "expires_at": approval.expires_at,
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+class SupportActionConfirmView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=ActionInput, responses={200: dict})
+    @transaction.atomic
+    def post(self, request):
+        ser = ActionInput(data=request.data)
+        ser.is_valid(raise_exception=True)
+        data = ser.validated_data
+        if "approval_id" not in data:
+            raise ValidationError("Preview and explicit confirmation are required.")
+        project = _project(request, data["project_id"], write=True)
+        approval = get_object_or_404(
+            SupportActionApproval.objects.select_for_update(),
+            pk=data["approval_id"], project=project, user=request.user,
+        )
+        if (approval.confirmed_at or approval.expires_at <= timezone.now()
+                or approval.action != data["action"]
+                or approval.payload_digest != _fingerprint(data["action"], data["payload"])):
+            raise ValidationError("Approval is expired, used, or does not match the preview.")
+        # Revalidate all roles, permissions, object ownership and dependencies.
+        _validated(project, data["action"], data["payload"])
+        result = _perform(project, data["action"], data["payload"])
+        approval.confirmed_at = timezone.now()
+        approval.save(update_fields=["confirmed_at"])
+        response = Response({"success": True, "result": result})
+        response["Cache-Control"] = "private, no-store"
+        return response
