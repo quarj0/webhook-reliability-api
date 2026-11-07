@@ -164,3 +164,46 @@ class CustomSourceSecretSecurityTests(TestCase):
             self.client.delete(detail, **self.control_auth).status_code, 403
         )
 
+
+
+    def test_configured_stripe_source_can_be_paused_and_resumed(self):
+        created = self.client.post(
+            self.control_url,
+            json.dumps({
+                "name": "Stripe webhook",
+                "provider": "stripe",
+                "routing": "rules",
+                "signing_secret": "whsec_configured_test_only",
+            }),
+            content_type="application/json",
+            **self.control_auth,
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        detail = self.control_url + created.json()["id"] + "/"
+        paused = self.client.patch(
+            detail, '{"is_active":false}',
+            content_type="application/json", **self.control_auth,
+        )
+        self.assertEqual(paused.status_code, 200)
+        self.assertFalse(paused.json()["is_active"])
+        resumed = self.client.patch(
+            detail, '{"is_active":true}',
+            content_type="application/json", **self.control_auth,
+        )
+        self.assertEqual(resumed.status_code, 200, resumed.content)
+        self.assertTrue(resumed.json()["is_active"])
+        self.assertNotIn("signing_secret", resumed.json())
+
+        unconfigured = self.client.post(
+            self.control_url,
+            '{"name":"New Stripe","provider":"stripe","routing":"rules"}',
+            content_type="application/json", **self.control_auth,
+        )
+        self.assertEqual(unconfigured.status_code, 201, unconfigured.content)
+        self.assertFalse(unconfigured.json()["is_active"])
+        not_ready = self.client.patch(
+            self.control_url + unconfigured.json()["id"] + "/",
+            '{"is_active":true}',
+            content_type="application/json", **self.control_auth,
+        )
+        self.assertEqual(not_ready.status_code, 400)
