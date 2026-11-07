@@ -37,7 +37,6 @@ from .diagnostics import (
 from .intents import canned_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
-from .refunds import REFUND_REASONS, verify_refund_ticket
 from .policy import (
     PRIVATE_REPLY,
     UNVERIFIED_REPLY,
@@ -46,6 +45,7 @@ from .policy import (
     is_safe_answer,
     normalize,
 )
+from .refunds import REFUND_REASONS, verify_refund_ticket
 from .tasks import enqueue_notifications, new_notification
 
 logger = logging.getLogger(__name__)
