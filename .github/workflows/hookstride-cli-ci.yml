@@ -17,13 +17,9 @@ concurrency:
 jobs:
   cli:
     # Triggered only by pushes in this repository, never fork PR events.
-    if: >-
-      github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.actor == 'quarj0' ||
-       github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/backend-dev' ||
-       github.ref == 'refs/heads/frontend-dev')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
