@@ -6,6 +6,7 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 import type {
   IncomingBinding,
@@ -69,6 +70,7 @@ export function IncomingManager({
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
   const [newCredential, setNewCredential] = useState("");
+  const [credentialKind, setCredentialKind] = useState<"source" | "registration">("source");
 
 
   const [busy, setBusy] = useState(false);
@@ -121,6 +123,7 @@ export function IncomingManager({
         },
         ...old,
       ]);
+      setCredentialKind("source");
       setNewCredential(response.signing_secret ?? "");
       if (response.default_route) setRoutes(old => [response.default_route!, ...old]);
       setSourceId(response.id);
@@ -244,6 +247,7 @@ export function IncomingManager({
       });
       if (!result.id || !result.key)
         throw new Error("No credential was returned.");
+      setCredentialKind("registration");
       setNewCredential(result.key);
       setKeys((old) => [
         ...old,
@@ -350,21 +354,15 @@ export function IncomingManager({
       
       
       {newCredential && (
-        <div role="status" className="workspace-note">
-          <strong>Save this secret now; it will not be shown again.</strong>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <code className="workspace-secret" id="issued-incoming-secret">
-              {newCredential}
-            </code>
-            <button
-              type="button"
-              className="workspace-button workspace-button-alt"
-              data-copy="issued-incoming-secret"
-            >
-              Copy
-            </button>
-          </div>
-        </div>
+        <OneTimeSecretModal
+          secret={newCredential}
+          title={credentialKind === "source" ? "Save your connection signing secret" : "Save your registration key"}
+          description={credentialKind === "source"
+            ? "This secret is shown only once. Store it with your sender's credentials."
+            : "This registration key is shown only once. Store it securely."}
+          copyLabel={credentialKind === "source" ? "Copy secret" : "Copy key"}
+          onDone={() => setNewCredential("")}
+        />
       )}
       <section className="workspace-card" id="incoming-source">
         <p className="incoming-section-label">STEP 01 · RECEIVE EVENTS</p>
