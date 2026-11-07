@@ -69,13 +69,6 @@ def _asks_about_event_metering(value):
         r"charg(?:e|es|ed|ing)|policy|remain(?:ing)?|"
         r"limit(?:s|ed)?|use[d]?)\b", text,
     )
-    delivery_rule = re.search(
-        r"\b(?:success(?:ful|fully)?|fail(?:ed|ure|ures)?)\b"
-        r".{0,65}\b(?:deliver(?:y|ies|ed)?|event|bill|count)\b|"
-        r"\b(?:deliver(?:y|ies|ed)?|event|bill|count)\b"
-        r".{0,65}\b(?:success(?:ful|fully)?|fail(?:ed|ure|ures)?)\b",
-        text,
-    )
     billing_rule = re.search(
         r"\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\b"
         r".{0,70}\b(?:events?|deliver(?:y|ies|ed)?|success|fail|"
@@ -85,7 +78,7 @@ def _asks_about_event_metering(value):
         r".{0,70}\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\b",
         text,
     )
-    return bool((unit and event_context) or delivery_rule or billing_rule)
+    return bool((unit and event_context) or billing_rule)
 
 
 def usage_policy_answer(question, previous_user_question=""):
