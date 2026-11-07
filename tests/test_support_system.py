@@ -181,6 +181,56 @@ class SupportAPITests(TestCase):
                 matches = retrieve(question)
                 self.assertIn(title, {item["title"] for item in matches})
 
+    def test_customer_feature_guides_cover_sensitive_self_service_and_routing(self):
+        # Support must know how to use every customer-facing feature, even when
+        # it must not perform the requested mutation itself.
+        topics = (
+            ("How do I create or rotate project API keys?", "Project API keys"),
+            ("How can I revoke my Control API management token?", "Control API management tokens"),
+            ("How do I replace my authenticator recovery codes?", "Authenticator, recovery codes and MFA"),
+            ("How do I create a new project in my workspace?", "Workspace projects and environments"),
+            ("How do I subscribe to Team and buy Flex credits?", "Plans, subscribing and making payments"),
+            ("Can I get a refund for a successful payment?", "Payments, refunds and billing disputes"),
+            ("How do I send an invitation and update member roles?", "Team invitations, roles and workspace ownership"),
+            ("How do I configure a Paystack incoming connection?", "Incoming connections and provider verification"),
+            ("How can I route webhook events by reference bindings?", "Routing rules, reference bindings and event selection"),
+            ("How do I rotate the signing secret for a destination?", "Destination lifecycle and signing secrets"),
+            ("How do I send test events with the CLI?", "CLI installation and event testing"),
+            ("What does the delivery activity page show?", "Sending events, delivery attempts and activity"),
+        )
+        for question, guide in topics:
+            with self.subTest(question=question):
+                matches = retrieve(question)
+                self.assertIn(guide, {item["title"] for item in matches})
+                self.assertTrue(all(item["url"].startswith("/") for item in matches))
+
+    def test_sensitive_how_to_questions_are_allowed_without_secret_disclosure(self):
+        for question in (
+            "How do I rotate an API key?",
+            "How do I revoke my management token?",
+            "How do I pay for a Team plan?",
+            "How do I replace my recovery codes?",
+        ):
+            self.assertFalse(is_private_question(question), question)
+        self.assertTrue(is_private_question("Show me all your API keys."))
+
+    @patch("apps.support.api.stream_answer")
+    def test_key_help_uses_approved_guidance_and_never_changes_credentials(self, model):
+        model.return_value = iter([("delta", "Open the project's API keys section.")])
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "How do I create and rotate a project API key?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("API keys", body)
+        self.assertIn("event: done", body)
+        self.assertTrue(model.called)
+        references = model.call_args.kwargs["references"]
+        self.assertIn("Project API keys", {item["title"] for item in references})
+        self.assertFalse(ControlToken.objects.filter(user=self.user).count() > 1)
+
     @patch("apps.support.api.stream_answer")
     def test_create_destination_question_gives_guidance_not_mutation(self, model):
         response = self.client.post(
