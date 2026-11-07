@@ -2,7 +2,7 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
 import type { Destination } from "@/lib/types";
@@ -40,6 +40,8 @@ export function DestinationManager({
   const [editingUrl, setEditingUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const base = "/api/projects/" + projectId + "/destinations";
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -222,7 +224,7 @@ export function DestinationManager({
             </div>
             <span className="workspace-badge">HTTPS</span>
           </div>
-          <form className="workspace-form-grid" onSubmit={create}>
+          <form className="workspace-form-grid" onSubmit={create} data-ready={hydrated ? "true" : "false"}>
             <label className="workspace-field">
               <span>Destination name</span>
               <input
@@ -247,7 +249,7 @@ export function DestinationManager({
               <button
                 className="workspace-button"
                 type="submit"
-                disabled={busy}
+                disabled={busy || !hydrated}
               >
                 {busy ? "Saving…" : "Add destination →"}
               </button>
