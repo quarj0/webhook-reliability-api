@@ -38,8 +38,8 @@ CLI_HELP = (
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if re.search(
-        r"\\b(?:cli|command[- ]line|terminal (?:tool|client|interface)|"
-        r"hookstride-cli)\\b",
+        r"\b(?:cli|command[- ]line|terminal (?:tool|client|interface)|"
+        r"hookstride-cli)\b",
         text,
     ):
         return CLI_HELP
