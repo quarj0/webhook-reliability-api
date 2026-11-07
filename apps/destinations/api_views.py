@@ -5,6 +5,7 @@ Existing delivery API-key endpoints remain unchanged. All lookups are project-sc
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models.deletion import ProtectedError
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
@@ -75,6 +76,30 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data)
+
+    @extend_schema(request=None, responses={204: None, 409: dict})
+    @transaction.atomic
+    def delete(self, request, project_id, destination_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.DEVELOPER)
+        endpoint = get_object_or_404(
+            Endpoint.objects.select_for_update(),
+            pk=destination_id,
+            project=project,
+        )
+        try:
+            endpoint.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "This destination has existing deliveries or routing references. "
+                        "Pause it instead to preserve history."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class DestinationRotateSecretView(ControlPlaneAuthenticatedView):

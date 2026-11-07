@@ -2,7 +2,7 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { Fragment, FormEvent, useState } from "react";
 import Link from "next/link";
 
 import type { Destination } from "@/lib/types";
@@ -35,6 +35,9 @@ export function DestinationManager({
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
   const base = "/api/projects/" + projectId + "/destinations";
@@ -60,6 +63,78 @@ export function DestinationManager({
       setSecret(data.signing_secret ?? "");
       setName("");
       setUrl("");
+    } catch {
+      toast.error("Could not connect to the destination service.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function startEdit(item: Destination) {
+    setSecret("");
+    setEditingId(item.id);
+    setEditName(item.name);
+    setEditUrl(item.url);
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>, item: Destination) {
+    event.preventDefault();
+    const newName = editName.trim();
+    const newUrl = editUrl.trim();
+    if (!newName || !newUrl.startsWith("https://")) {
+      toast.error("Enter a name and a valid HTTPS destination URL.");
+      return;
+    }
+    if (newName === item.name && newUrl === item.url) {
+      setEditingId(null);
+      return;
+    }
+    setBusy(true);
+    setSecret("");
+    try {
+      const response = await fetch(base + "/" + item.id, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: newName, url: newUrl }),
+      });
+      const data = (await response.json()) as Destination & Feedback;
+      if (!response.ok || !data.id) {
+        toast.error(errorMessage(data, "Could not update destination."));
+        return;
+      }
+      setItems((previous) =>
+        previous.map((current) => (current.id === item.id ? data : current)),
+      );
+      setEditingId(null);
+      toast.success("Destination updated.");
+    } catch {
+      toast.error("Could not connect to the destination service.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(item: Destination) {
+    if (
+      !window.confirm(
+        `Delete "${item.name}"? This cannot be undone. Destinations with delivery history or routing references cannot be deleted; pause them instead.`,
+      )
+    )
+      return;
+    setBusy(true);
+    setSecret("");
+    try {
+      const response = await fetch(base + "/" + item.id, {
+        method: "DELETE",
+      });
+      if (response.status !== 204) {
+        const data = (await response.json()) as Feedback;
+        toast.error(errorMessage(data, "Could not delete destination."));
+        return;
+      }
+      setItems((previous) => previous.filter((current) => current.id !== item.id));
+      if (editingId === item.id) setEditingId(null);
+      toast.success("Destination deleted.");
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -223,7 +298,8 @@ export function DestinationManager({
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr className="destination-row" key={item.id}>
+                  <Fragment key={item.id}>
+                  <tr className="destination-row">
                     <td data-label="Destination">
                       <strong>{item.name}</strong>
                       <br />
@@ -255,6 +331,17 @@ export function DestinationManager({
                               type="button"
                               className="destination-action"
                               disabled={busy}
+                              aria-expanded={editingId === item.id}
+                              onClick={() =>
+                                editingId === item.id ? setEditingId(null) : startEdit(item)
+                              }
+                            >
+                              {editingId === item.id ? "Cancel edit" : "Edit"}
+                            </button>
+                            <button
+                              type="button"
+                              className="destination-action"
+                              disabled={busy}
                               onClick={() => void toggle(item)}
                             >
                               {item.is_active ? "Pause" : "Resume"}
@@ -267,11 +354,69 @@ export function DestinationManager({
                             >
                               Rotate secret
                             </button>
+                            <button
+                              type="button"
+                              className="destination-action destination-action-danger"
+                              disabled={busy}
+                              onClick={() => void remove(item)}
+                            >
+                              Delete
+                            </button>
                           </>
                         )}
                       </div>
                     </td>
                   </tr>
+                  {canManage && editingId === item.id && (
+                    <tr className="destination-edit-row">
+                      <td colSpan={4}>
+                        <form
+                          className="workspace-form-grid destination-edit-form"
+                          onSubmit={(event) => void saveEdit(event, item)}
+                          aria-label={`Edit ${item.name}`}
+                        >
+                          <label className="workspace-field">
+                            <span>Destination name</span>
+                            <input
+                              required
+                              maxLength={120}
+                              value={editName}
+                              disabled={busy}
+                              onChange={(event) => setEditName(event.target.value)}
+                            />
+                          </label>
+                          <label className="workspace-field">
+                            <span>HTTPS webhook URL</span>
+                            <input
+                              required
+                              type="url"
+                              maxLength={500}
+                              value={editUrl}
+                              disabled={busy}
+                              onChange={(event) => setEditUrl(event.target.value)}
+                            />
+                          </label>
+                          <div className="workspace-actions workspace-full">
+                            <button className="workspace-button" disabled={busy} type="submit">
+                              {busy ? "Saving…" : "Save changes"}
+                            </button>
+                            <button
+                              className="workspace-button workspace-button-alt"
+                              disabled={busy}
+                              type="button"
+                              onClick={() => setEditingId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                          <p className="workspace-muted workspace-full destination-edit-help">
+                            Changes apply to future deliveries. Existing attempts stay in history.
+                          </p>
+                        </form>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>

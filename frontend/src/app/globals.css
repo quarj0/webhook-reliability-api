@@ -2946,3 +2946,45 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
     padding-top: 24px;
   }
 }
+
+/* Inline destination editing uses the same card layout on desktop and mobile. */
+.console-shell .destination-table .destination-edit-row td {
+  padding: 14px 0 20px;
+  text-align: left;
+}
+.console-shell .destination-table .destination-edit-row td::before {
+  content: none;
+  display: none;
+}
+.console-shell .destination-edit-row .destination-edit-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.console-shell .destination-edit-form .workspace-field {
+  min-width: 0;
+}
+.console-shell .destination-edit-form .workspace-field input {
+  min-width: 0;
+  max-width: 100%;
+}
+.console-shell .destination-edit-form .destination-edit-help {
+  margin: 0;
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .console-shell .destination-table .destination-edit-row td {
+    display: block;
+    width: 100%;
+  }
+}
+@media (max-width: 650px) {
+  .console-shell .destination-edit-row .destination-edit-form {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+}
