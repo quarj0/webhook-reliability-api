@@ -861,6 +861,247 @@ class SupportAPITests(TestCase):
         WEBHOOK_INGRESS_ENABLED=True,
         WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
     )
+    def test_assisted_destination_update_is_approved_and_scoped(self):
+        original = Endpoint.objects.create(
+            project=self.project, name="Existing",
+            url="https://api.example.com/receive?tokenless=yes",
+        )
+        secret = original.signing_secret
+        body = {
+            "project_id": str(self.project.pk), "action": "destination.update",
+            "payload": {
+                "destination_id": str(original.pk),
+                "expected_name": "Existing",
+                "expected_url": original.url,
+                "expected_is_active": True,
+                "name": "Updated",
+                "url": "https://api.example.net/receive?tokenless=yes",
+                "is_active": True,
+            },
+        }
+        viewer = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(viewer.status_code, 403)
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        snapshot = self.client.get(
+            "/control/v1/support/project-actions/",
+            {"project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(snapshot.status_code, 200)
+        self.assertEqual(snapshot.json()["destinations"][0]["url"], original.url)
+        self.assertNotIn(secret, str(snapshot.json()))
+
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["preview"]["current_url"], original.url)
+        self.assertEqual(
+            preview.json()["preview"]["new_url"],
+            "https://api.example.net/receive?tokenless=yes",
+        )
+        original.refresh_from_db()
+        self.assertEqual(original.url, body["payload"]["expected_url"])
+        self.assertNotIn(secret, str(preview.json()))
+        confirmation = {
+            **body, "approval_id": preview.json()["approval_id"],
+        }
+        done = self.client.post(
+            "/control/v1/support/project-actions/confirm/", confirmation,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(done.status_code, 200, done.content)
+        original.refresh_from_db()
+        self.assertEqual(original.name, "Updated")
+        self.assertEqual(original.url, "https://api.example.net/receive?tokenless=yes")
+        self.assertEqual(original.signing_secret, secret)
+        self.assertEqual(
+            self.client.post(
+                "/control/v1/support/project-actions/confirm/", confirmation,
+                content_type="application/json", **self.auth(),
+            ).status_code, 400,
+        )
+
+        other = Account.objects.create(name="Unrelated", slug="unrelated-scope")
+        foreign = Project.objects.create(
+            account=other, name="Private", slug="private-scope",
+        )
+        foreign_endpoint = Endpoint.objects.create(
+            project=foreign, name="Hidden", url="https://hidden.example.org/receiver",
+        )
+        body["payload"] = {
+            **body["payload"], "destination_id": str(foreign_endpoint.pk),
+            "expected_name": foreign_endpoint.name,
+            "expected_url": foreign_endpoint.url,
+        }
+        response = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 404)
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_destination_edit_rejects_stale_state(self):
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Receiver",
+            url="https://example.com/original",
+        )
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        body = {
+            "project_id": str(self.project.pk), "action": "destination.update",
+            "payload": {
+                "destination_id": str(endpoint.pk), "expected_name": endpoint.name,
+                "expected_url": endpoint.url, "expected_is_active": True,
+                "name": endpoint.name, "url": "https://example.net/original",
+                "is_active": True,
+            },
+        }
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200)
+        endpoint.url = "https://example.com/changed"
+        endpoint.save(update_fields=["url"])
+        denied = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 400)
+        endpoint.refresh_from_db()
+        self.assertEqual(endpoint.url, "https://example.com/changed")
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_destination_delete_preserves_history_and_routes(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="Used", url="https://example.com/used",
+        )
+        source = IncomingSource.objects.create(
+            project=self.project, name="Source",
+            provider="custom", routing="rules", signing_secret="test-secret",
+        )
+        route = EventRoute.objects.create(source=source, endpoint=endpoint)
+        body = {
+            "project_id": str(self.project.pk), "action": "destination.delete",
+            "payload": {
+                "destination_id": str(endpoint.pk), "expected_name": endpoint.name,
+                "expected_url": endpoint.url, "expected_is_active": True,
+            },
+        }
+        blocked = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(blocked.status_code, 400)
+        self.assertTrue(Endpoint.objects.filter(pk=endpoint.pk).exists())
+        route.delete()
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", body,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertTrue(Endpoint.objects.filter(pk=endpoint.pk).exists())
+        done = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertFalse(Endpoint.objects.filter(pk=endpoint.pk).exists())
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
+    def test_assisted_connection_and_route_edit_require_review(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        source = IncomingSource.objects.create(
+            project=self.project, name="Incoming",
+            provider="custom", routing="rules", signing_secret="test-secret",
+        )
+        endpoint = Endpoint.objects.create(
+            project=self.project, name="First", url="https://example.com/one",
+        )
+        next_endpoint = Endpoint.objects.create(
+            project=self.project, name="Second", url="https://example.net/two",
+        )
+        route = EventRoute.objects.create(source=source, endpoint=endpoint)
+        source_update = {
+            "project_id": str(self.project.pk), "action": "source.update",
+            "payload": {
+                "source_id": str(source.pk), "name": "Renamed",
+                "is_active": False, "reference_path": "",
+                "expected_name": source.name, "expected_is_active": True,
+                "expected_reference_path": "",
+            },
+        }
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", source_update,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        source.refresh_from_db()
+        self.assertTrue(source.is_active)
+        confirmed = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**source_update, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200)
+        source.refresh_from_db()
+        self.assertFalse(source.is_active)
+
+        route_update = {
+            "project_id": str(self.project.pk), "action": "route.update",
+            "payload": {
+                "route_id": str(route.pk), "endpoint": str(next_endpoint.pk),
+                "event_pattern": "payment.*", "match_path": "",
+                "match_value": "", "is_active": True,
+                "expected_endpoint": str(endpoint.pk),
+                "expected_event_pattern": "*", "expected_match_path": "",
+                "expected_match_value": "", "expected_is_active": True,
+            },
+        }
+        preview = self.client.post(
+            "/control/v1/support/project-actions/preview/", route_update,
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        route.refresh_from_db()
+        self.assertEqual(route.endpoint_id, endpoint.pk)
+        result = self.client.post(
+            "/control/v1/support/project-actions/confirm/",
+            {**route_update, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(result.status_code, 200, result.content)
+        route.refresh_from_db()
+        self.assertEqual(route.endpoint_id, next_endpoint.pk)
+        self.assertEqual(route.event_pattern, "payment.*")
+
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_assisted_action_requires_explicit_confirmation(self):
         payload = {"name": "Lodvex", "provider": "custom", "routing": "rules"}
         body = {"project_id": str(self.project.pk),
