@@ -95,21 +95,19 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
-  const recoveryList = page.getByRole("list", { name: "Recovery codes" });
-  await expect(recoveryList.locator("li")).toHaveCount(2);
-  // The dark code box must not inherit the panel's navy foreground in either theme.
-  await expect(recoveryList).toHaveCSS("background-color", "rgb(15, 23, 42)");
-  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
+  const secretDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(secretDialog).toBeVisible();
+  await expect(secretDialog.locator("code")).toContainText("0123456789abcdef");
+  await expect(secretDialog.locator("code")).toContainText("abcdef0123456789");
   await page.setViewportSize({ width: 390, height: 844 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  expect(overflow, "recovery codes should not overflow mobile screens").toBeLessThanOrEqual(3);
+  expect(overflow, "recovery modal should not overflow mobile screens").toBeLessThanOrEqual(3);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download recovery codes" }).click();
+  await secretDialog.getByRole("button", { name: "Download codes" }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe("hookstride-recovery-codes.txt");
+  await secretDialog.getByRole("button", { name: "Done" }).click();
+  await expect(secretDialog).toHaveCount(0);
 });
 
 test("authentication errors are visible and do not reveal raw access tokens", async ({ page }) => {
