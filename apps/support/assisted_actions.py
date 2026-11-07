@@ -24,6 +24,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
 from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
+from apps.ingress.verification import valid_match_path
 from apps.webhooks.models import DeliveryAttempt, Endpoint, Event
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
@@ -91,19 +92,48 @@ def _validated(project, action, payload):
             "default_destination_name": destination.name if destination else None,
         }
     if action == "source.update":
-        if set(payload) != {"source_id", "name", "is_active"}:
-            raise ValidationError("Only the name and active state can be edited here.")
+        required = {"source_id", "name", "is_active"}
+        optional = {
+            "reference_path", "expected_name", "expected_is_active",
+            "expected_reference_path",
+        }
+        if not required <= set(payload) or set(payload) - (required | optional):
+            raise ValidationError("Invalid connection update fields.")
         try:
             source_id = uuid.UUID(str(payload["source_id"]))
         except (ValueError, TypeError, AttributeError):
-            raise ValidationError("Invalid source.") from None
+            raise ValidationError("Invalid connection.") from None
         source = get_object_or_404(IncomingSource, pk=source_id, project=project)
+        expected = {"expected_name", "expected_is_active", "expected_reference_path"}
+        if expected & set(payload):
+            if not expected <= set(payload) or (
+                source.name != payload["expected_name"]
+                or source.is_active != payload["expected_is_active"]
+                or source.reference_path != payload["expected_reference_path"]
+            ):
+                raise ValidationError("Connection details changed. Review them again.")
         if not isinstance(payload["name"], str) or not 1 <= len(payload["name"]) <= 120:
-            raise ValidationError("Invalid source name.")
+            raise ValidationError("Invalid connection name.")
         if not isinstance(payload["is_active"], bool):
             raise ValidationError("Invalid connection status.")
-        return {"source_id": str(source.pk), "name": payload["name"],
-                "is_active": payload["is_active"]}
+        path = payload.get("reference_path", source.reference_path)
+        if not isinstance(path, str) or len(path) > 160:
+            raise ValidationError("Invalid reference field path.")
+        if path and not valid_match_path(path):
+            raise ValidationError("Invalid reference field path.")
+        if source.routing != "reference" and path != source.reference_path:
+            raise ValidationError("Reference path is not editable for event-rule connections.")
+        if (source.name, source.is_active, source.reference_path) == (
+            payload["name"], payload["is_active"], path,
+        ):
+            raise ValidationError("No connection changes to apply.")
+        return {
+            "source_id": str(source.pk),
+            "current_name": source.name, "new_name": payload["name"],
+            "current_active": source.is_active, "new_active": payload["is_active"],
+            "current_reference_path": source.reference_path,
+            "new_reference_path": path,
+        }
     if action == "source.delete":
         if set(payload) != {"source_id"}:
             raise ValidationError("Unexpected connection fields.")
@@ -260,9 +290,21 @@ def _perform(project, action, payload):
             IncomingSource.objects.select_for_update(),
             pk=payload["source_id"], project=project,
         )
+        if "expected_name" in payload and (
+            source.name != payload["expected_name"]
+            or source.is_active != payload["expected_is_active"]
+            or source.reference_path != payload["expected_reference_path"]
+        ):
+            raise ValidationError("Connection details changed. Review them again.")
+        path = payload.get("reference_path", source.reference_path)
+        if (path and not valid_match_path(path)) or (
+            source.routing != "reference" and path != source.reference_path
+        ):
+            raise ValidationError("Invalid reference field path.")
         source.name = payload["name"]
         source.is_active = payload["is_active"]
-        source.save(update_fields=["name", "is_active", "updated_at"])
+        source.reference_path = path
+        source.save(update_fields=["name", "is_active", "reference_path", "updated_at"])
         return _source_dict(source)
     if action == "source.delete":
         source = get_object_or_404(
