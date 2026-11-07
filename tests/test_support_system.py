@@ -468,7 +468,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(SupportConversation.objects.count(), 0)
 
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_assisted_action_requires_explicit_confirmation(self):
         payload = {"name": "Lodvex", "provider": "custom", "routing": "rules"}
         body = {"project_id": str(self.project.pk),
@@ -505,7 +508,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(repeated.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 1)
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_assisted_action_changes_are_tamper_protected(self):
         member = AccountMembership.objects.get(user=self.user, account=self.account)
         member.role = AccountMembership.Role.DEVELOPER
@@ -527,7 +533,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(IncomingSource.objects.count(), 0)
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_assisted_connection_delete_refuses_retained_history(self):
         member = AccountMembership.objects.get(user=self.user, account=self.account)
         member.role = AccountMembership.Role.DEVELOPER
@@ -549,7 +558,10 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertTrue(IncomingSource.objects.filter(pk=source.pk).exists())
 
-    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    @override_settings(
+        WEBHOOK_INGRESS_ENABLED=True,
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+    )
     def test_assisted_snapshot_is_authorized_and_redacted(self):
         response = self.client.get(
             "/control/v1/support/project-actions/",
