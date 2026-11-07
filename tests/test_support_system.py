@@ -1043,9 +1043,9 @@ class SupportAPITests(TestCase):
             content_type="application/json", **self.auth(),
         )
         self.assertEqual(preview.status_code, 200, preview.content)
-        self.assertEqual(preview.json()["preview"]["current_url"], original.url)
+        self.assertEqual(preview.json()["preview"]["previous_url"], original.url)
         self.assertEqual(
-            preview.json()["preview"]["new_url"],
+            preview.json()["preview"]["url"],
             "https://api.example.net/receive?tokenless=yes",
         )
         original.refresh_from_db()
