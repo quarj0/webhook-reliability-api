@@ -24,7 +24,7 @@ permissions:
 jobs:
   api:
     # Only trusted backend-dev pushes use Contabo; pull requests and manual runs use GitHub-hosted runners.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
