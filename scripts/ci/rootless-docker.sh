@@ -50,6 +50,14 @@ cleanup() {
     echo "Rootless builder diagnostics:" >&2
     tail -n 70 "$base/dockerd.log" >&2 2>/dev/null || true
   fi
+  # Delete images, cache and layers THROUGH the verified rootless daemon,
+  # before its user namespace disappears (some layers have subordinate UIDs).
+  if [[ "${data_root:-}" == "$base/data" ]]; then
+    if ! docker -H "$DOCKER_HOST" system prune -af --volumes >/dev/null; then
+      echo "Rootless image/cache cleanup failed." >&2
+      status=1
+    fi
+  fi
   if [[ -n "$daemon_pid" ]]; then
     kill "$daemon_pid" 2>/dev/null || true
     for _ in {1..20}; do
@@ -60,7 +68,10 @@ cleanup() {
     wait "$daemon_pid" 2>/dev/null || true
   fi
   if [[ -d "$base" && "$base" == "$RUNNER_TEMP"/hsd.* ]]; then
-    rm -rf -- "$base"
+    if ! rm -rf -- "$base"; then
+      echo "Rootless temporary data directory could not be fully removed." >&2
+      status=1
+    fi
   fi
   exit "$status"
 }
