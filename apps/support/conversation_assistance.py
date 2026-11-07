@@ -157,7 +157,7 @@ def verified_reply(question, previous_user_question, project):
     if not topic and deictic:
         topic = earlier_topic
     asks_for_instructions = bool(re.match(
-        r"^how\\s+(?:do|can|should|would)\\s+i\\b", text,
+        r"^how\s+(?:do|can|should|would)\s+i\b", text,
     ))
     if topic and (_is_action_request(question) or deictic) and not asks_for_instructions:
         missing = _project_required(project)
