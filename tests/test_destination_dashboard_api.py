@@ -2,15 +2,16 @@
 
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership
 from apps.controlplane.passwordless import verified_user
-from apps.ingress.models import IncomingRoute
+from apps.ingress.models import EventRoute
 from apps.webhooks.models import Endpoint, Event, Project
 
 
+@override_settings(WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=")
 class DestinationDashboardAPITests(TestCase):
     def setUp(self):
         self.user = verified_user(email="dest-owner@example.com", workspace_name="Example team")
@@ -73,9 +74,10 @@ class DestinationDashboardAPITests(TestCase):
         source = IncomingSource.objects.create(
             project=self.project,
             name="Test source",
-            provider="generic",
+            provider="custom",
+            signing_secret="test-source-secret",
         )
-        IncomingRoute.objects.create(source=source, endpoint=self.destination)
+        EventRoute.objects.create(source=source, endpoint=self.destination)
         response = self.client.delete(self.path)
         self.assertEqual(response.status_code, 409, response.data)
         self.assertTrue(Endpoint.objects.filter(pk=self.destination.pk).exists())
