@@ -82,11 +82,13 @@ jobs:
       - name: Install built wheel and smoke test
         shell: bash
         run: |
-          uv venv /tmp/hookstride-cli-smoke --python 3.12
-          uv pip install --python /tmp/hookstride-cli-smoke/bin/python dist/*.whl
-          /tmp/hookstride-cli-smoke/bin/hookstride --version
-          /tmp/hookstride-cli-smoke/bin/hookstride --help > /dev/null
-          /tmp/hookstride-cli-smoke/bin/hookstride console --help > /dev/null
+          smoke_dir="$RUNNER_TEMP/hookstride-cli-smoke-$GITHUB_RUN_ID"
+          uv venv "$smoke_dir" --python 3.12
+          uv pip install --python "$smoke_dir/bin/python" dist/*.whl
+          "$smoke_dir/bin/hookstride" --version
+          "$smoke_dir/bin/hookstride" --help > /dev/null
+          "$smoke_dir/bin/hookstride" console --help > /dev/null
+          rm -rf -- "$smoke_dir"
       - name: Upload release distribution artifacts
         uses: actions/upload-artifact@v5
         with:
@@ -118,5 +120,9 @@ jobs:
         with:
           name: hookstride-cli-dist
           path: dist/
+      - name: Generate PyPI provenance attestations
+        uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
+        with:
+          artifacts: dist/*
       - name: Publish to PyPI via GitHub OIDC (no Docker daemon)
         run: uv publish --trusted-publishing always dist/*
