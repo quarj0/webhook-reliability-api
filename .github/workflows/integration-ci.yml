@@ -19,13 +19,9 @@ concurrency:
 jobs:
   cross-stack:
     # No pull_request_target or fork code on the persistent runner.
-    if: >-
-      github.repository == 'quarj0/webhook-reliability-api' &&
-      (github.actor == 'quarj0' ||
-       github.ref == 'refs/heads/main' ||
-       github.ref == 'refs/heads/backend-dev' ||
-       github.ref == 'refs/heads/frontend-dev')
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     env:
       DJANGO_DEBUG: "1"
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
