@@ -383,10 +383,12 @@ export default function HowPage() {
                       Paystack secret key <code>sk_...</code>
                     </td>
                     <td>
-                      Your application's server. Paystack also uses this{" "}
-                      <em>full-access API key</em> to sign webhooks, so
-                      Hookstride's optional Paystack source would need it to
-                      verify events. Treat that as a high-trust integration.
+                      Keep this API key in your backend. For incoming
+                      verification, prefer a dedicated endpoint signing secret
+                      when timestamped signatures are available. Legacy
+                      signatures may require this{" "}
+                      <em>full-access API key</em>; review the risk before
+                      sharing it with any webhook relay.
                     </td>
                   </tr>
                   <tr>
