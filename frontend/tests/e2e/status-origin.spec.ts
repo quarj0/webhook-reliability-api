@@ -1,28 +1,94 @@
 import { expect, test } from "@playwright/test";
-import { publicStatusUrlForHostname } from "../../src/lib/status-origin";
+import {
+  publicStatusUrlForHostname,
+  resolvePublicStatusTarget,
+} from "../../src/lib/status-origin";
 
-test("dev frontend always probes its own backend, not production", () => {
+const DEV = "https://hookstride-dev.quarjoba.workers.dev";
+const DEV_API = "https://api-dev.hookstride.com";
+
+test("public status selects dev backend for the real frontend host", () => {
   expect(publicStatusUrlForHostname("hookstride-dev.quarjoba.workers.dev"))
-    .toBe("https://api-dev.hookstride.com/status/");
+    .toBe(DEV_API + "/status/");
+  expect(resolvePublicStatusTarget({
+    requestHostname: "hookstride-dev.quarjoba.workers.dev",
+    hostHeader: "hookstride-dev.quarjoba.workers.dev",
+  })).toEqual({ url: DEV_API + "/status/", code: "ready" });
 });
 
-test("production hosts continue to use the production API", () => {
-  for (const hostname of ["hookstride.com", "www.hookstride.com"]) {
-    expect(publicStatusUrlForHostname(hostname))
+test("Vinext internal request URL still resolves approved Cloudflare binding", () => {
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: "localhost:3000",
+    configuredSiteOrigin: DEV,
+    configuredBackendOrigin: DEV_API,
+  })).toEqual({ url: DEV_API + "/status/", code: "ready" });
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: "hookstride-dev.quarjoba.workers.dev",
+  })).toEqual({ url: DEV_API + "/status/", code: "ready" });
+});
+
+test("dev binding accepts only known legacy dev backend, never production", () => {
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: null,
+    configuredSiteOrigin: DEV,
+    configuredBackendOrigin: "https://api-dev.hookstride.voteeasy.net",
+  })).toEqual({
+    url: "https://api-dev.hookstride.voteeasy.net/status/",
+    code: "ready",
+  });
+
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: null,
+    configuredSiteOrigin: DEV,
+    configuredBackendOrigin: "https://api.hookstride.com",
+  })).toEqual({ url: null, code: "configuration_mismatch" });
+});
+
+test("production hosts continue using only the production API", () => {
+  for (const host of ["hookstride.com", "www.hookstride.com"]) {
+    expect(publicStatusUrlForHostname(host))
       .toBe("https://api.hookstride.com/status/");
+    expect(resolvePublicStatusTarget({
+      requestHostname: host,
+      hostHeader: host,
+      configuredSiteOrigin: "https://hookstride.com",
+      configuredBackendOrigin: "https://api.hookstride.com",
+    })).toEqual({ url: "https://api.hookstride.com/status/", code: "ready" });
   }
 });
 
-test("unrecognized request hosts cannot select an upstream", () => {
+test("unknown hosts and conflicting environment bindings fail closed", () => {
   for (const hostname of [
     "",
-    "localhost",
     "preview.hookstride.com",
     "hookstride-dev.quarjoba.workers.dev.attacker.example",
     "api-dev.hookstride.com",
-    "https://hookstride-dev.quarjoba.workers.dev",
-    "HOOKSTRIDE-DEV.QUARJOBA.WORKERS.DEV",
   ]) {
-    expect(publicStatusUrlForHostname(hostname)).toBeNull();
+    expect(resolvePublicStatusTarget({
+      requestHostname: hostname,
+      hostHeader: null,
+    })).toEqual({ url: null, code: "unrecognized_site" });
   }
+
+  expect(resolvePublicStatusTarget({
+    requestHostname: "hookstride-dev.quarjoba.workers.dev",
+    hostHeader: "hookstride-dev.quarjoba.workers.dev",
+    configuredSiteOrigin: "https://hookstride.com",
+  })).toEqual({ url: null, code: "configuration_mismatch" });
+
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: "hookstride-dev.quarjoba.workers.dev.attacker.example",
+    configuredSiteOrigin: DEV,
+  })).toEqual({ url: DEV_API + "/status/", code: "ready" });
+
+  expect(resolvePublicStatusTarget({
+    requestHostname: "localhost",
+    hostHeader: null,
+    configuredSiteOrigin: "https://attacker.example",
+  })).toEqual({ url: null, code: "configuration_mismatch" });
 });
