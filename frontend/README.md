@@ -40,6 +40,17 @@ Provide `HOOKSTRIDE_BACKEND_ORIGIN` (HTTPS for production builds),
 `NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN` (public backend gateway URL), and
 `NEXT_PUBLIC_LEGACY_DASHBOARD_URL` (fallback).
 
+**Cloudflare Git deployments require three runtime Worker secrets:**
+`HOOKSTRIDE_SESSION_SECRET`, `GOOGLE_OAUTH_CLIENT_ID`, and
+`GOOGLE_OAUTH_CLIENT_SECRET`. They are declared as required encrypted bindings
+in `cloudflare.config.ts`. The Google values in Coolify do **not** automatically
+become Worker secrets. Add both Google secrets to the **`hookstride-dev` Worker**
+under Settings → Variables and Secrets before its first dev deploy. Use the
+same development Google OAuth client as the backend and register the exact
+`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback` URI.
+See `CLOUDFLARE_BETA.md` for the safe setup; do not put credential values
+into Git or Cloudflare's build-only variables.
+
 In Django, configure `HOOKSTRIDE_FRONTEND_ORIGIN` to the **exact HTTPS origin**
 of this frontend. The Paystack checkout callback uses that trusted origin.
 Also configure `PAYSTACK_SECRET_KEY`, `WEBHOOK_INGRESS_ENABLED`,
