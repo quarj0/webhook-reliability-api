@@ -97,8 +97,9 @@ export default function HomePage() {
               <span className="eyebrow">TWO WAYS TO START</span>
               <h2>Route incoming webhooks or send your own.</h2>
               <p>
-                Choose the workflow that matches your application. Both use
-                the same delivery history, retries, and destination management.
+                Send events from your backend, or connect a provider when
+                inbound routing is enabled. Both workflows share delivery
+                history, retries, and destination management.
               </p>
             </div>
             <div className="intro-cards">
@@ -106,8 +107,9 @@ export default function HomePage() {
                 <span className="eyebrow">FROM A SERVICE YOU USE</span>
                 <h3>Connect a source</h3>
                 <p>
-                  Add your receiving endpoint, connect a supported webhook
-                  sender, and route verified incoming events to one or more apps.
+                  When the inbound gateway is enabled, connect a supported
+                  webhook sender and route verified events to your receiving
+                  applications.
                 </p>
                 <a className="text-link" href="/docs#inbound-routing">
                   Set up incoming webhooks →
