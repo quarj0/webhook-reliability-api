@@ -115,6 +115,11 @@ export default async function ProjectPage({
           </Link>
         )}
         {project.role === "owner" && (
+          <Link href={"/dashboard/projects/" + projectId + "/alerts"}>
+            Failure alerts ↗
+          </Link>
+        )}
+        {project.role === "owner" && (
           <Link href={"/dashboard/projects/" + projectId + "/billing"}>
             Billing ↗
           </Link>

@@ -312,6 +312,7 @@ GET  /api/v1/events/{id}/
 POST /api/v1/events/{id}/replay/
 
 GET  /api/v1/stats/
+GET  /api/v1/delivery-metrics/?days=7
 ```
 
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.

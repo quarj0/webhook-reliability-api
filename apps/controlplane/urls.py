@@ -1,4 +1,5 @@
 from django.urls import path
+from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.billing.control_api import (
@@ -14,6 +15,7 @@ from apps.destinations.api_views import (
 )
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
+    ProjectDeliveryWindowMetricsView,
     ProjectEventDetailView,
     ProjectEventExportView,
     ProjectEventReplayView,
@@ -71,6 +73,14 @@ from .views import (
 )
 
 urlpatterns = [
+    path(
+        "projects/<uuid:project_id>/alerts/",
+        ProjectFailureAlertsView.as_view(), name="control-project-failure-alerts",
+    ),
+    path(
+        "projects/<uuid:project_id>/alerts/test/",
+        ProjectFailureAlertTestView.as_view(), name="control-project-failure-alert-test",
+    ),
     path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
@@ -246,6 +256,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/delivery-stats/",
         ProjectDeliveryStatsView.as_view(),
         name="control-project-delivery-stats",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-metrics/",
+        ProjectDeliveryWindowMetricsView.as_view(),
+        name="control-project-delivery-window-metrics",
     ),
     path(
         "projects/<uuid:project_id>/",
