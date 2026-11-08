@@ -12,20 +12,36 @@ KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
 PUBLIC_DOC_LINKS = {
     "What Hookstride does": "/how-it-works",
     "Getting started": "/docs",
+    "Command-line interface (CLI)": "/docs",
+    "CLI authentication and console": "/docs",
+    "Dashboard and developer API": "/docs",
+    "Project administration and team access": "/docs",
+    "Deliveries, event replay and activity": "/docs",
+    "Billing and account security": "/support",
     "Webhook destinations": "/docs",
     "Incoming webhooks and routing": "/docs",
     "Delivery attempts, failures and retries": "/docs",
     "Signing and receiver security": "/docs",
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
-    "Plans, usage and payments": "/pricing",
+    "Plans, usage and payments": "/billing-policy",
+    "Event allowance and billing measurement": "/billing-policy",
+    "Account registration, login and Google sign-in": "/docs",
+    "Authenticator, recovery codes and MFA": "/dashboard/security",
+    "Workspace projects and environments": "/dashboard",
+    "Project API keys": "/docs/reference",
+    "Control API management tokens": "/dashboard/control-token",
+    "Incoming connections and provider verification": "/docs",
+    "Routing rules, reference bindings and event selection": "/docs",
+    "Destination lifecycle and signing secrets": "/docs",
+    "Sending events, delivery attempts and activity": "/docs",
+    "CLI installation and event testing": "/docs",
+    "Team invitations, roles and workspace ownership": "/dashboard",
+    "Plans, subscribing and making payments": "/#pricing",
+    "Payments, refunds and billing disputes": "/billing-policy",
+    "Support assistance and sensitive self-service operations": "/support",
+    "Security, privacy and legal policies": "/security-policy",
     "Troubleshooting and human assistance": "/support",
-    "Hookstride CLI": "/docs",
-    "CLI authentication and console": "/docs",
-    "Dashboard and developer API": "/docs",
-    "Project administration and team access": "/docs",
-    "Deliveries, event replay and activity": "/docs",
-    "Billing and account security": "/support",
 }
 STOP_WORDS = {
     "a", "an", "and", "are", "can", "do", "for", "from", "how", "i", "in",
@@ -53,7 +69,9 @@ def retrieve(question, *, limit=4):
         url = PUBLIC_DOC_LINKS.get(title)
         if not url:
             continue  # Unreviewed headings are not public support knowledge.
-        score = len(terms & _words(title + " " + body))
+        # Topic headings are deliberate editorial tags and rank above
+        # incidental mentions in a broad how-to paragraph.
+        score = 4 * len(terms & _words(title)) + len(terms & _words(body))
         if score:
             candidates.append((score, title, url, body.strip()[:1400]))
     candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
