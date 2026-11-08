@@ -83,6 +83,33 @@ class HistoryTests(unittest.TestCase):
         self.sample("api", self.slot, "up")
         self.assertEqual(monitor.last_incident_state(self.db, "api")[1], "opened")
 
+    def test_unresolved_outage_survives_more_than_forty_recent_incidents(self):
+        self.sample("delivery", self.slot - 100, "down")
+        self.sample("delivery", self.slot - 99, "down")
+        unresolved = self.db.execute(
+            "SELECT incident_id FROM incident_events "
+            "WHERE service='delivery' AND action='opened'"
+        ).fetchone()[0]
+        for i in range(45):
+            incident = f"closed-{i}"
+            self.db.execute(
+                "INSERT INTO incident_events("
+                "incident_id, service, action, recorded_at, reason"
+                ") VALUES (?, 'api', 'opened', ?, 'http_status')",
+                (incident, monitor.utc(self.now)),
+            )
+            self.db.execute(
+                "INSERT INTO incident_events("
+                "incident_id, service, action, recorded_at, reason"
+                ") VALUES (?, 'api', 'resolved', ?, 'recovered')",
+                (incident, monitor.utc(self.now)),
+            )
+        self.db.commit()
+        history = monitor.summarize(self.db, now=self.now, days=1)["incidents"]
+        self.assertEqual(history[0]["id"], unresolved)
+        self.assertIsNone(history[0]["resolved_at"])
+        self.assertEqual(len(history), 41)
+
     def test_public_report_is_metadata_only(self):
         self.sample("api", self.slot, "up")
         report = monitor.summarize(self.db, now=self.now, days=1)
