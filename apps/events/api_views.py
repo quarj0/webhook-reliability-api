@@ -19,8 +19,8 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
-from apps.webhooks.models import Event
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
+from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
     EventSerializer,
     SafeEventDetailSerializer,
