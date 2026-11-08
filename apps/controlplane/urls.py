@@ -1,6 +1,6 @@
 from django.urls import path
-from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 
+from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.billing.control_api import (
     BillingCheckoutView,
