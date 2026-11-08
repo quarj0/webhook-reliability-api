@@ -16,6 +16,8 @@ test("public service status is honest about its limits", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Hookstride service status" })).toBeVisible();
   const card = page.getByRole("region", { name: "Current operational status" });
   await expect(card.getByRole("status")).toContainText("Operational");
+  await expect(card).not.toContainText("delivery worker");
+  await expect(card).not.toContainText("dependencies");
   await expect(card).toContainText("8 Nov 2026");
   await expect(page.getByText(/A historical uptime percentage/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Report an incident/ })).toHaveAttribute(
