@@ -28,3 +28,14 @@ html[data-theme="dark"] .status-refresh { background: #253b48; border-color: #4a
 html[data-theme="dark"] .status-page :is(.status-page-lead, .status-explainer p, .status-current-result p, .status-checked-at) { color: #acc1c9; }
 html[data-theme="dark"] .status-page-links a { color: #8dd3c0; }
 @media (max-width: 600px) { .status-page { padding: 50px 0; } .status-page-links { flex-direction: column; } }
+
+.status-history-table { overflow-x: auto; width: 100%; margin: 16px 0; }
+.status-history-table table { width: 100%; border-collapse: collapse; min-width: 460px; }
+.status-history-table th, .status-history-table td {
+  text-align: left; padding: 11px 8px; border-bottom: 1px solid var(--edge, #dce7e3);
+  font-size: 13px;
+}
+.status-explainer ol { padding-left: 22px; }
+.status-explainer li { padding: 7px 0; line-height: 1.6; }
+html[data-theme="dark"] .status-history-table th,
+html[data-theme="dark"] .status-history-table td { border-color: #344957; }
