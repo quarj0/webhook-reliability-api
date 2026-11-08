@@ -42,7 +42,7 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 1. In Cloudflare, create **a new Worker** with Git integration; choose the private GitHub repository `quarj0/webhook-reliability-api`.
 2. Set the **deployment branch to `frontend-dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
 3. Build command: `pnpm run build:vinext`.
-4. Deploy command: `pnpm run deploy:dev:vinext`. Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
+4. Deploy command: `pnpm run deploy:dev:vinext`. This now passes `--env dev` to Vinext so both the Vite build and `cf deploy` evaluate the **development** configuration. Do not use `pnpm run dev:vinext`; it starts a local server.
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
    and automatically point to `https://api-dev.hookstride.com`.
