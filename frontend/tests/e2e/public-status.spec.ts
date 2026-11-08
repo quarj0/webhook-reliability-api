@@ -19,7 +19,7 @@ test("public service status is honest about its limits", async ({ page }) => {
   await expect(card).not.toContainText("delivery worker");
   await expect(card).not.toContainText("dependencies");
   await expect(card).toContainText("8 Nov 2026");
-  await expect(page.getByText(/do not calculate availability from browser visits/i)).toBeVisible();
+  await expect(page.getByText(/Operational means the service checks needed for event acceptance/i)).toBeVisible();
   await expect(page.getByRole("link", { name: /Report an incident/ })).toHaveAttribute(
     "href", "/support?topic=technical",
   );
@@ -54,5 +54,18 @@ test("public status API returns a bounded shape and does not expose dependencies
   const payload = await result.json() as Record<string, unknown>;
   expect(["operational", "degraded", "unavailable"]).toContain(payload.status);
   expect(typeof payload.checked_at).toBe("string");
-  expect(Object.keys(payload).sort()).toEqual(["checked_at", "status"]);
+  // A failed probe may include a bounded, non-sensitive diagnostic reason.
+  expect(Object.keys(payload).sort()).toEqual(
+    payload.reason ? ["checked_at", "reason", "status"] : ["checked_at", "status"],
+  );
+  if (payload.reason) {
+    expect([
+      "unrecognized_site",
+      "configuration_mismatch",
+      "backend_request_failed",
+      "backend_response_invalid",
+      "backend_unexpected_status",
+    ]).toContain(payload.reason);
+  }
+  expect(JSON.stringify(payload)).not.toContain("https://api.");
 });
