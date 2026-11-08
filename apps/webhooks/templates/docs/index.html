@@ -489,7 +489,7 @@ async def hookstride_receiver(request: Request):
         raise HTTPException(status_code=400, detail="Invalid event body")
     # TODO: durably store envelope["id"] as UNIQUE before returning 2xx,
     # and process pending receipts idempotently with your worker.
-    return {"received": True}</code></pre>
+    raise HTTPException(status_code=503, detail="Durable receipt not configured")</code></pre>
             </details>
             <details class="guide-framework">
               <summary>Express / Node.js receiver example</summary>
@@ -531,7 +531,7 @@ app.post("/webhooks/hookstride",
     }
     // TODO: durably store envelope.id with a unique constraint
     // before returning 2xx; process with an idempotent worker.
-    return res.status(200).json({ received: true });
+    return res.status(503).json({ error: "Durable receipt not configured" });
   }
 );</code></pre>
             </details>
@@ -566,7 +566,7 @@ if (!is_array($envelope) || !isset($envelope['id']) ||
 }
 // TODO: durably store $envelope['id'] as UNIQUE before returning 2xx,
 // and process with a queued, idempotent job.
-return response()->json(['received' => true]);</code></pre>
+abort(503); // Replace only after durable receipt storage is implemented.</code></pre>
             </details>
 
             <div class="guide-grid">
@@ -637,20 +637,9 @@ return response()->json(['received' => true]);</code></pre>
                   <tr>
                     <td>Paystack public key <code>pk_...</code> and secret key <code>sk_...</code></td>
                     <td>Public key: your <strong>checkout frontend</strong>. Secret key: your <strong>backend</strong>.
-                      Paystack also signs webhooks with its <em>full-access API secret key</em>; its optional Hookstride
-                      incoming source requires that key for signature checking. Only configure this high-trust
-                      connection after a security review.</td>
-                  </tr>
-                  <tr>
-                    <td>PayPal client ID, client secret and webhook ID</td>
-                    <td>Client ID for approved client integrations, client secret on your backend; webhook ID identifies
-                      the PayPal listener for signature verification. <strong>PayPal is not a native Hookstride incoming
-                        source yet.</strong></td>
-                  </tr>
-                  <tr>
-                    <td>Didit API key and webhook signing secret</td>
-                    <td>Didit API key: your <strong>backend</strong>. Its separate webhook signing secret: the verified
-                      Didit receiver. <strong>Didit is not a native Hookstride incoming source yet.</strong></td>
+                      Prefer the endpoint's dedicated <code>whsec_...</code> webhook signing secret for newer
+                      timestamped Paystack webhooks. Only legacy signature mode requires the full-access
+                      <code>sk_...</code> API secret. Assess the risk before sharing a legacy credential.</td>
                   </tr>
                 </tbody>
               </table>
@@ -662,8 +651,8 @@ return response()->json(['received' => true]);</code></pre>
                 <code>order.paid</code> to Hookstride using only its <strong>Hookstride project API key</strong>.
                 Hookstride delivers the event to the store's fulfillment endpoint, which verifies the <strong>Hookstride
                   destination signing secret</strong>.</p>
-              <p><strong>No Stripe, PayPal, Didit or Paystack key is entered into Hookstride for this outgoing
-                  workflow.</strong> See <a class="guide-link" href="#send-events">sending events</a> and <a
+              <p><strong>Your upstream provider keys stay in your own backend for this outgoing
+                  workflow. Hookstride uses your project API key.</strong> See <a class="guide-link" href="#send-events">sending events</a> and <a
                   class="guide-link" href="#receive-webhooks">receiving deliveries</a>.</p>
             </div>
             <h3 class="guide-subheading">Optional: forwarding external Stripe or Paystack webhooks</h3>
@@ -678,9 +667,10 @@ return response()->json(['received' => true]);</code></pre>
                 <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider
                   signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp;
                   activate</strong>. Until activated, Hookstride rejects incoming events.</li>
-              <li><strong>Paystack:</strong> obtain your <code>sk_...</code> API secret from Paystack's settings first.
-                Configure a Hookstride Paystack source with that full-access credential, then paste its generated URL
-                into Paystack's webhook settings. This is a high-trust integration, requiring security review.</li>
+              <li><strong>Paystack:</strong> register the generated Hookstride source URL in Paystack. Prefer
+                the dedicated <code>whsec_...</code> signing secret for timestamped webhooks and save it
+                on the source. Older legacy webhook configurations may require the full-access
+                <code>sk_...</code> API key; review the risk before using that compatibility mode.</li>
             </ol>
             {% else %}
             <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong>
@@ -743,19 +733,19 @@ curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
               </div>
               <div class="info-card"><span class="kicker">PAYSTACK</span>
                 <h3>Understand the access required</h3>
-                <p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source
-                  must use that same credential to verify requests. This grants a third-party service sensitive payment
-                  API access if compromised, so do not enable this workflow casually. Paste the generated source URL
-                  into Paystack's webhook URL settings only after security review.</p>
+                <p>Prefer the dedicated <code>whsec_...</code> webhook signing secret for timestamped Paystack
+                  signatures. Older <code>X-Paystack-Signature</code> configurations may require your
+                  full-access <code>sk_...</code> API key instead. Avoid sharing the full-access credential
+                  unless you understand and accept that risk. Register the generated source URL in Paystack.</p>
               </div>
             </div>
             <div class="info-card">
-              <h3>What about PayPal or Didit?</h3>
-              <p>The current Hookstride inbound verifier implements <strong>Stripe, Paystack, GitHub and custom
-                  HMAC</strong> only. PayPal requires verification using its webhook ID and signed transmission data;
-                Didit has its own webhook signing contract. <strong>Do not select “Custom” to bypass their native
-                  signature verification.</strong> Until verified adapters exist, receive and authenticate those events
-                in your own backend, then submit a new event to Hookstride's outgoing API.</p>
+              <h3>Connect events from other services</h3>
+              <p>Hookstride can deliver events sent by any application using its authenticated outgoing API.
+                If you receive another provider's webhook, verify its native signature in your backend first,
+                then submit the trusted event to Hookstride. For a sender you control, use the documented
+                timestamped JSON HMAC signing format with a Custom incoming connection.
+                Custom does not automatically validate other providers' signatures.</p>
             </div>
             <h3 class="guide-subheading">Example: environment variables in your application</h3>
             <pre class="guide-code"><code># Your application backend: set actual values in your secret manager
@@ -819,8 +809,7 @@ STRIPE_WEBHOOK_SECRET=&lt;stripe-whsec-secret&gt;</code></pre>
             <div class="info-card">
               <h3>Gateway URL format</h3>
               <div class="inline-code multi-line">{{ base_url }}/ingest/v1/SOURCE_UUID/</div>
-              <p class="muted-caption">Custom HMAC, GitHub, Stripe and Paystack verifiers are available. For other
-                senders, add an adapter that validates their signed payload.</p>
+              <p class="muted-caption">Use a documented signed incoming format, or verify external events in your backend before forwarding them through the outgoing API.</p>
             </div>
             <div class="info-card">
               <h3>Trusted reference routing</h3>

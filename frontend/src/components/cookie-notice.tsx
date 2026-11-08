@@ -1,0 +1,46 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+import styles from "./cookie-notice.module.css";
+
+const NOTICE_KEY = "hookstride-cookie-notice-v1";
+
+export function CookieNotice() {
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    try {
+      setVisible(window.localStorage.getItem(NOTICE_KEY) !== "acknowledged");
+    } catch {
+      // Browsers may disable storage. The information remains accessible.
+      setVisible(true);
+    }
+  }, []);
+
+  function acknowledge() {
+    try {
+      window.localStorage.setItem(NOTICE_KEY, "acknowledged");
+    } catch {
+      // Dismiss for this page without depending on storage availability.
+    }
+    setVisible(false);
+  }
+
+  if (!visible) return null;
+
+  return (
+    <aside className={styles.notice} aria-label="Cookie information">
+      <p>
+        Hookstride uses essential cookies to keep sign-in secure and browser
+        storage to remember your display preference. We do not currently use
+        advertising cookies.{" "}
+        <Link href="/cookies">How storage works</Link>
+      </p>
+      <button type="button" onClick={acknowledge}>
+        Got it
+      </button>
+    </aside>
+  );
+}

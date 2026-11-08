@@ -301,7 +301,7 @@ export function IncomingManager({
     custom:
       "Hookstride generates a strong signing secret and shows it only once. Use it in your server, IoT gateway or automation; do not invent a weak secret.",
     paystack:
-      "Paystack signs webhooks with its full-access API secret key. Use a dedicated test account for a pilot, protect this high-trust credential, and consider verifying Paystack in your own backend instead. It is not your Hookstride API key.",
+      "Prefer the Paystack endpoint's whsec_ webhook signing secret for timestamped webhooks. Older X-Paystack-Signature endpoints may require the full-access sk_ API key; assess that risk before using legacy verification. These are not Hookstride API keys.",
     github:
       "Use the webhook secret configured in your GitHub repository. Set content type to application/json. Events normalize to github.event.",
     stripe:

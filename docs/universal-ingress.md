@@ -17,10 +17,12 @@ system. The platform is **not** specific to payments.
      events, and reveal Stripe's **`whsec_...` webhook signing secret**.
      Return to Hookstride, expand the source's **Finish setup** form, paste
      the `whsec_...` secret, then click **Save secret & activate**.
-   - **Paystack:** its `sk_...` secret API key also signs webhook messages.
-     This is a full-access credential, so evaluate the risk of sharing it
-     with a third-party relay before production use. Enter this key at source
-     creation, then copy the generated URL into Paystack's webhook settings.
+   - **Paystack:** prefer the dedicated `whsec_...` webhook signing secret
+     for Paystack endpoints with timestamped signatures. Register the generated
+     Hookstride source URL in Paystack and save that endpoint's signing secret.
+     Legacy endpoints using `X-Paystack-Signature` can instead use the
+     `sk_...` API secret key, but it is a full-access credential and should
+     only be shared after a deliberate security review.
    - **Custom/GitHub:** configure the documented signing secret and register
      the generated URL with the sender.
 4. Once the source is configured and **active**, send a signed test webhook and
@@ -33,12 +35,15 @@ customer's frontend where required, provider API secret keys belong to the
 customer's backend, and Hookstride's outgoing project API key belongs in the
 sending backend. For **Stripe**, its endpoint-scoped `whsec_...` signing
 secret is used by the optional Hookstride Stripe source; its `sk_...` API
-key is **not** needed there. For **Paystack**, the full-access `sk_...`
-key is required for native webhook signature validation. Each receiving
+key is **not** needed there. For **Paystack**, prefer an endpoint-scoped
+`whsec_...` secret when timestamped signing is available; only older legacy
+signatures require the full-access `sk_...` API key. Each receiving
 application stores the independent **Hookstride destination signing secret**
-to verify Hookstride's outbound delivery. PayPal and Didit require their
-own native webhook-verification adapters, which this gateway does **not**
-currently implement. Never select Custom to bypass verification of a provider.
+to verify Hookstride's outbound delivery. Other services can integrate through a trusted backend that first verifies
+their original webhook and then sends an authenticated event through Hookstride's
+outgoing API. A sender you control may also use Custom when it produces the
+specified timestamped JSON HMAC signature; Custom is not a substitute for
+validating an upstream provider's own webhook.
 
 **No inbound gateway required:** A server can verify provider messages itself,
 then submit its own `order.paid` or `verification.completed` event using
@@ -312,7 +317,7 @@ outbound deliveries are tracked individually.
 | Custom | HMAC-SHA256 of timestamp + "." + raw body (5-minute window) |
 | GitHub | `X-Hub-Signature-256`, HMAC-SHA256 of raw body |
 | Stripe | `Stripe-Signature`, timestamp-bound HMAC-SHA256 (5-minute window) |
-| Paystack | `x-paystack-signature`, HMAC-SHA512 of raw body |
+| Paystack | Timestamped `Paystack-Signature` with `t` / `v1` and `whsec_` (preferred); legacy `X-Paystack-Signature` with an API secret (HMAC-SHA512) |
 
 For other senders, add an explicit verifier for their documented authentication
 scheme. The current source options deliberately **do not** provide an insecure

@@ -325,8 +325,8 @@ export default function HowPage() {
             </h2>
             <p>
               Provider integrations are optional; you can send booking,
-              messaging, logistics, or SaaS events without connecting Stripe,
-              Paystack, PayPal, or Didit. <strong>API credentials</strong> let
+              messaging, logistics, or SaaS events from your own backend
+              without linking an upstream provider. <strong>API credentials</strong> let
               your application call a provider.{" "}
               <strong>Webhook signing credentials</strong> let a receiver verify
               an incoming notification. <strong>Hookstride project keys</strong>{" "}
@@ -383,26 +383,12 @@ export default function HowPage() {
                       Paystack secret key <code>sk_...</code>
                     </td>
                     <td>
-                      Your application's server. Paystack also uses this{" "}
-                      <em>full-access API key</em> to sign webhooks, so
-                      Hookstride's optional Paystack source would need it to
-                      verify events. Treat that as a high-trust integration.
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>PayPal client ID and client secret</td>
-                    <td>
-                      Your application's PayPal integration; Hookstride does not
-                      currently implement native PayPal webhook verification
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Didit API key and webhook signing secret</td>
-                    <td>
-                      Keep the API key in your own backend; use the separate
-                      signing secret in a compatible verified receiver.
-                      Hookstride does not currently implement native Didit
-                      webhook verification
+                      Keep this API key in your backend. For incoming
+                      verification, prefer a dedicated endpoint signing secret
+                      when timestamped signatures are available. Legacy
+                      signatures may require this{" "}
+                      <em>full-access API key</em>; review the risk before
+                      sharing it with any webhook relay.
                     </td>
                   </tr>
                   <tr>
@@ -428,10 +414,11 @@ export default function HowPage() {
               <strong>optional inbound gateway</strong> is enabled, create an
               incoming source in Hookstride, copy its generated URL into the
               provider's webhook settings, and enter the provider's correct
-              webhook verification credential in Hookstride. The gateway
-              currently supports Stripe, Paystack, GitHub and custom HMAC
-              sources—not PayPal or Didit. Do not enable it in production
-              without completing its security and network-egress review.
+              webhook verification credential in Hookstride. For any other
+              service, verify its webhook in your own backend before submitting
+              an event to Hookstride. A sender you control can instead use the
+              documented Custom HMAC contract; it cannot bypass verification.
+              Inbound gateway production activation requires its security review.
             </p>
             <p>
               <a className="text-link" href="/docs#provider-credentials">
@@ -573,8 +560,9 @@ export default function HowPage() {
                   an incoming source, the provider's signing secret, and a route
                   to an active destination. The core events API remains
                   available without incoming connections. The gateway supports
-                  Stripe, Paystack, GitHub, and custom HMAC senders; other
-                  providers need their own verified receiver or adapter.
+                  built-in signed source formats. For another sender, verify
+                  events in your backend and send through Hookstride&apos;s API,
+                  or use a compatible sender you control with Custom HMAC.
                 </p>
               </details>
             </div>

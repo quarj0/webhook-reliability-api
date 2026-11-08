@@ -224,5 +224,43 @@ The project's Billing page lists payment attempts with their references, plans, 
 ## Support assistance and sensitive self-service operations
 Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For authorized destination, connection and route operations, Support may open a review form and request explicit approval before applying permitted changes. It cannot perform API key or management-token issuance, rotation, revocation or deletion; manage MFA or recovery codes; change memberships or ownership; subscribe, change billing or credits; initiate checkout, finalize payment verification or process refunds. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
 
+## Current service status and incident reporting
+The public Status page at https://hookstride.com/status shows a point-in-time
+check of the API and delivery worker. It distinguishes operational, degraded and
+unavailable checks. It does not publish audited uptime, historical availability
+or an SLA, and cannot prove that a customer's own receiver is online. A failed
+delivery may occur when the customer's destination is unavailable even while
+Hookstride's own service is operational. For a specific incident, inspect the
+project's Activity > event details, which now includes HTTP-status-based
+troubleshooting guidance. Use the public support form to report suspected
+service incidents, without including tokens or raw payloads.
+
+## Supported native providers and delivery formatting
+The Integrations page at https://hookstride.com/integrations explains the two
+workflows: send events from a backend through the outgoing API, or use the
+optional incoming gateway when enabled. Native incoming verification currently
+supports Stripe, GitHub, Paystack and signed custom JSON. Stripe uses its
+endpoint-specific signing secret; GitHub uses its webhook secret. For Paystack,
+prefer the provider's dedicated whsec_ webhook signing secret when using its
+timestamped signature mode. Older Paystack endpoints may require the
+full-access sk_ API key for legacy signatures. Never present the full-access
+key as mandatory for all Paystack incoming connections; advise customers to
+avoid sharing it where dedicated signing credentials are available.
+Events from other services also work with Hookstride when the customer's
+backend verifies the upstream webhook and submits an authenticated outgoing
+event. A sender under the developer's control can use a Custom incoming source
+if it generates the documented timestamped JSON HMAC signature. Do not imply
+that Custom automatically validates an unrelated provider's native signature.
+
+Incoming event routes can filter event types and optional exact fields;
+multiple matching rules may deliver to several destinations, within configured
+fan-out limits. Trusted reference bindings associate an event reference with
+an intended application. Destinations support a standard delivery envelope,
+a JSON representation of the upstream payload, and bounded custom field
+mapping. Each outgoing destination has a separate signing credential. The core
+outgoing API does not automatically fan out one submission to arbitrary
+destinations, and neither programmable transformation scripts nor upstream
+signature impersonation are available. Support must not claim otherwise.
+
 ## Security, privacy and legal policies
 The Security Policy, Privacy Policy, Terms of Service, Acceptable Use Policy, Cookies and Storage Policy, Billing and Refund Policy and Data Processing Addendum are available from the public website. For product-use questions, point users to the relevant current policy or customer help page. Never claim a policy or pricing term that is not published. For a suspected exposed key, direct the user to the appropriate secure API-key, Control-token, destination-signing or provider-verification controls and advise rotating or revoking the affected credential. For account takeover concerns and lost MFA, direct them to human account support. Support can explain public security safeguards and user controls but must not discuss private implementation, source code, deployment, databases, hosting providers or internal architecture.

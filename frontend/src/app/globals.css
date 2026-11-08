@@ -3071,3 +3071,15 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
 @media (max-width: 480px) {
   .hs-secret-dialog-actions button { flex: 1 1 auto; }
 }
+
+/* Compact delivery diagnostics: actionable guidance without extra cards or shadows. */
+.console-shell .activity-diagnostic {
+  margin: 18px 0;
+  padding: 4px 0 4px 16px;
+  border-left: 3px solid #3d967a;
+}
+.console-shell .activity-diagnostic h2 { font-size: 15px; margin: 0 0 5px; }
+.console-shell .activity-diagnostic strong { display: block; font-size: 13px; }
+.console-shell .activity-diagnostic p { margin: 6px 0 9px; line-height: 1.6; overflow-wrap: anywhere; }
+.console-shell .activity-diagnostic a { display: inline-block; margin-top: 4px; }
+html[data-theme="dark"] .console-shell .activity-diagnostic { border-left-color: #80bda5; }
