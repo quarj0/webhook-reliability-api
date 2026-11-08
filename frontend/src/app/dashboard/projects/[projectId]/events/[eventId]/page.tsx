@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { ReplayButton } from "@/components/replay-button";
+import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryEventDetail, Project } from "@/lib/types";
@@ -44,6 +45,14 @@ export default async function EventDetailPage({
   ]);
   const canReplay = ["owner", "admin", "developer"].includes(project.role ?? "") &&
     ["delivered", "failed"].includes(event.status);
+  const lastAttempt = event.attempts.reduce<typeof event.attempts[number] | null>(
+    (latest, attempt) =>
+      latest === null || attempt.attempt_number > latest.attempt_number ? attempt : latest,
+    null,
+  );
+  const guidance = guidanceForDelivery(
+    event.status, lastAttempt?.status_code ?? null, Boolean(event.next_attempt_at),
+  );
   return (
     <div className="workspace-main activity-explorer">
       <header className="workspace-heading">
@@ -111,6 +120,16 @@ export default async function EventDetailPage({
             <h2>Last delivery error</h2>
             <p>{event.last_error}</p>
           </div>
+        )}
+        {event.status !== "delivered" && (
+          <section className="activity-diagnostic" aria-labelledby="delivery-guidance-heading">
+            <h2 id="delivery-guidance-heading">What to check next</h2>
+            <strong>{guidance.title}</strong>
+            <p>{guidance.detail}</p>
+            <Link href="/docs#receive-webhooks" className="workspace-back">
+              Receiver setup and signature verification →
+            </Link>
+          </section>
         )}
         <JsonPanel label="Event payload (redacted)" value={event.payload}/>
       </section>
