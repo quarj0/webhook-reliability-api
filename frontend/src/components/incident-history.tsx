@@ -70,7 +70,7 @@ export function IncidentHistory() {
             External checks recorded at {formatted(history.checked_at!)}.
             These are observations, not an uptime guarantee or SLA.
           </p>
-          <div className="integration-table-scroll">
+          <div className="status-history-table">
             <table>
               <thead>
                 <tr><th scope="col">Service</th><th scope="col">Current</th>
