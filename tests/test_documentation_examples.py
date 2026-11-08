@@ -28,3 +28,62 @@ def test_no_project_specific_business_claims_in_generic_receiver():
     assert "VoteEasy" not in source
     assert "Marketlift" not in source
     assert "Idovra" not in source
+
+
+def test_public_receiver_snippets_do_not_ack_before_durable_storage():
+    """Framework snippets must fail closed until the integration is completed."""
+    from html.parser import HTMLParser
+
+    class SnippetParser(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.target = None
+            self.parts = []
+            self.snippets = {}
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            if tag == "code" and attrs.get("id") in {
+                "guide-receive-fastapi",
+                "guide-receive-express",
+                "guide-receive-laravel",
+            }:
+                self.target = attrs["id"]
+                self.parts = []
+
+        def handle_data(self, data):
+            if self.target:
+                self.parts.append(data)
+
+        def handle_endtag(self, tag):
+            if tag == "code" and self.target:
+                self.snippets[self.target] = "".join(self.parts)
+                self.target = None
+
+    docs = EXAMPLES.parent / "apps/webhooks/templates/docs/index.html"
+    parser = SnippetParser()
+    parser.feed(docs.read_text(encoding="utf-8"))
+    assert set(parser.snippets) == {
+        "guide-receive-fastapi", "guide-receive-express", "guide-receive-laravel",
+    }
+
+    fastapi = parser.snippets["guide-receive-fastapi"]
+    ast.parse(fastapi)
+    assert "raise HTTPException(status_code=503" in fastapi
+    assert 'return {"received": True}' not in fastapi
+
+    express = parser.snippets["guide-receive-express"]
+    assert "res.status(503)" in express
+    assert "res.status(200)" not in express
+
+    laravel = parser.snippets["guide-receive-laravel"]
+    assert "abort(503)" in laravel
+    assert "response()->json(['received' => true])" not in laravel
+
+    # The Next.js frontend copies these examples from the canonical HTML.
+    frontend = (
+        EXAMPLES.parent / "frontend/src/data/django-docs-examples.ts"
+    ).read_text(encoding="utf-8")
+    assert 'raise HTTPException(status_code=503' in frontend
+    assert 'res.status(503)' in frontend
+    assert 'abort(503)' in frontend
