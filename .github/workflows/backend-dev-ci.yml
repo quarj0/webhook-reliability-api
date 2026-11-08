@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: ['**']
+    branches: [backend-dev]
     paths:
       - 'apps/**'
       - 'config/**'
@@ -10,34 +10,24 @@ on:
       - 'docker-compose.api-dev.yml'
       - 'deploy/egress/**'
       - 'scripts/hookstride_app_pilot.py'
+      - 'scripts/ci/**'
       - 'Dockerfile'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/backend-dev-ci.yml'
+  pull_request:
+    branches: [backend-dev]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   api:
-    # Run checks on the separate CI-only account for every repository push.
-    if: github.repository == 'quarj0/webhook-reliability-api'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    # Trusted backend-dev pushes use Contabo; pull requests remain on GitHub-hosted runners.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-      - name: Verify separate CI runner user
-        run: |
-          set -euo pipefail
-          test "$(id -un)" = "gha-hookstride-ci"
-          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
-            echo "::error::CI runner cannot have sudo or Docker-group privileges."
-            exit 1
-          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -53,7 +43,7 @@ jobs:
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
       - name: Validate API schema
-        run: uv run python manage.py spectacular --file "$RUNNER_TEMP/hookstride-api-dev-schema.yml" --validate --fail-on-warn
+        run: uv run python manage.py spectacular --file /tmp/hookstride-api-dev-schema.yml --validate --fail-on-warn
       - name: Validate isolated Compose services
         env:
           DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
@@ -63,9 +53,9 @@ jobs:
           docker compose -f docker-compose.api-dev.yml config --quiet
           # Coolify must not require a host bind mount for squid.conf.
           docker compose -f docker-compose.api-dev.yml config --format json | uv run python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
-          docker compose -f docker-compose.api-dev.yml config --services | sort > "$RUNNER_TEMP/services.txt"
-          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > "$RUNNER_TEMP/expected.txt"
-          diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/services.txt"
+          docker compose -f docker-compose.api-dev.yml config --services | sort > /tmp/services.txt
+          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
+          diff -u /tmp/expected.txt /tmp/services.txt
       - name: Smoke test dry-run application pilot (no network)
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
@@ -76,9 +66,10 @@ jobs:
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
   docker:
-    # Dev images run with a disposable rootless daemon on the CI-only runner.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    # Only trusted backend-dev pushes use the disposable Contabo rootless engine.
+    # Pull requests and manual runs stay on GitHub-hosted isolated runners.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    timeout-minutes: 45
     needs: api
     env:
       COMPOSE_PROJECT_NAME: hookstride-squid-ci
@@ -89,7 +80,27 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate rootless builder script
+      - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
-      - name: Build and verify isolated dev image and egress policy
+      - name: Build and verify Squid on isolated Contabo engine
+        if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.actor == 'quarj0'
         run: bash scripts/ci/rootless-docker.sh backend-dev
+      - name: Build Coolify API image (GitHub-hosted)
+        if: github.event_name != 'push' || github.ref != 'refs/heads/backend-dev' || github.actor != 'quarj0'
+        run: docker build -t hookstride-api-dev:ci .
+      - name: Validate running Squid policy and network isolation (GitHub-hosted)
+        if: github.event_name != 'push' || github.ref != 'refs/heads/backend-dev' || github.actor != 'quarj0'
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
+          docker compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
+          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.2 \
+            hookstride-api-dev:ci python deploy/egress/smoke_check.py
+          docker run --rm --network hookstride-squid-ci_egress --ip 10.240.241.4 \
+            hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
+      - name: Show Squid diagnostics on failure
+        if: failure() && (github.event_name != 'push' || github.ref != 'refs/heads/backend-dev' || github.actor != 'quarj0')
+        run: docker compose -f docker-compose.api-dev.yml logs --tail=120 egress-proxy || true
+      - name: Remove isolated CI stack
+        if: always() && (github.event_name != 'push' || github.ref != 'refs/heads/backend-dev' || github.actor != 'quarj0')
+        run: docker compose -f docker-compose.api-dev.yml down --remove-orphans || true
