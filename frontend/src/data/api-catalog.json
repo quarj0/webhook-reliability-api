@@ -484,6 +484,46 @@
       "status": 200
     },
     {
+      "group": "webhook",
+      "method": "GET",
+      "path": "/api/v1/delivery-metrics/",
+      "title": "Delivery metrics by time window",
+      "description": "Project-scoped rolling 1-, 7- or 30-day accepted-event outcomes, retry recovery and delivery-attempt latency. Requires a project API key. These counts are not billing allowance.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "window": {
+          "days": 7,
+          "start": "2026-11-01T00:00:00Z",
+          "end": "2026-11-08T00:00:00Z",
+          "timezone": "UTC"
+        },
+        "events": {
+          "total": 10,
+          "delivered": 7,
+          "failed": 1,
+          "pending": 2,
+          "recovered_after_retry": 2,
+          "terminal_success_rate": 87.5
+        },
+        "attempts": {
+          "total": 14,
+          "succeeded": 7,
+          "not_succeeded": 7,
+          "with_duration": 14,
+          "mean_duration_ms": 195.4
+        },
+        "notes": {
+          "event_cohort": "Events accepted during the rolling UTC window.",
+          "attempt_scope": "Attempts for the selected event cohort, including retries.",
+          "terminal_success_rate": "Delivered / (delivered + terminally failed); pending events are excluded.",
+          "billing": "Read-only measurements; not a billing allowance counter."
+        }
+      },
+      "status": 200
+    },
+    {
       "group": "ingress",
       "method": "GET",
       "path": "/api/v1/sources/",

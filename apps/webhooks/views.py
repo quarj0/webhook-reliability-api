@@ -16,9 +16,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .log_redaction import safe_text
+from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from .models import Endpoint, Event, generate_signing_secret
 from .serializers import (
     DeliveryStatsSerializer,
+    DeliveryWindowMetricsSerializer,
     EndpointCreateSerializer,
     EndpointSecretRotationSerializer,
     EndpointSerializer,
@@ -295,4 +297,37 @@ class DeliveryStatsView(APIView):
                     "success_rate": success_rate,
                 },
             }
+        )
+
+
+class DeliveryWindowMetricsView(APIView):
+    """Read-only project-scoped delivery outcomes for bounded UTC windows.
+
+    Counts accepted events in the window. Attempt statistics cover all attempts
+    belonging to those events, so retries never become new accepted events.
+    This endpoint does not modify metering or expose payloads/recipient URLs.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "days",
+                int,
+                description="Rolling window in days (1, 7, or 30; default 7).",
+            )
+        ],
+        responses=DeliveryWindowMetricsSerializer,
+    )
+    def get(self, request):
+        raw_days = request.query_params.get("days", "7")
+        if raw_days not in ALLOWED_METRIC_WINDOWS:
+            return Response(
+                {"days": ["Choose a window of 1, 7, or 30 days."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            delivery_window_snapshot(project=request.auth.project, days=int(raw_days))
         )

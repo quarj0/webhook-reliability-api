@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
     EventSerializer,
@@ -286,3 +287,26 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
                 },
             }
         )
+
+
+class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
+    """Read-only metrics restricted to the authenticated workspace membership."""
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "days", int,
+                description="Rolling UTC window: 1, 7 or 30 days (default 7).",
+            ),
+        ],
+        responses=OpenApiTypes.OBJECT,
+    )
+    def get(self, request, project_id):
+        project, _ = get_project_membership(request.user, project_id)
+        raw_days = request.query_params.get("days", "7")
+        if raw_days not in ALLOWED_METRIC_WINDOWS:
+            return Response(
+                {"days": ["Choose a window of 1, 7, or 30 days."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(delivery_window_snapshot(project=project, days=int(raw_days)))

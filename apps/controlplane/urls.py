@@ -14,6 +14,7 @@ from apps.destinations.api_views import (
 )
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
+    ProjectDeliveryWindowMetricsView,
     ProjectEventDetailView,
     ProjectEventExportView,
     ProjectEventReplayView,
@@ -246,6 +247,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/delivery-stats/",
         ProjectDeliveryStatsView.as_view(),
         name="control-project-delivery-stats",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-metrics/",
+        ProjectDeliveryWindowMetricsView.as_view(),
+        name="control-project-delivery-window-metrics",
     ),
     path(
         "projects/<uuid:project_id>/",
