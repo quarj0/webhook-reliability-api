@@ -39,9 +39,11 @@ key is **not** needed there. For **Paystack**, prefer an endpoint-scoped
 `whsec_...` secret when timestamped signing is available; only older legacy
 signatures require the full-access `sk_...` API key. Each receiving
 application stores the independent **Hookstride destination signing secret**
-to verify Hookstride's outbound delivery. PayPal and Didit require their
-own native webhook-verification adapters, which this gateway does **not**
-currently implement. Never select Custom to bypass verification of a provider.
+to verify Hookstride's outbound delivery. Other services can integrate through a trusted backend that first verifies
+their original webhook and then sends an authenticated event through Hookstride's
+outgoing API. A sender you control may also use Custom when it produces the
+specified timestamped JSON HMAC signature; Custom is not a substitute for
+validating an upstream provider's own webhook.
 
 **No inbound gateway required:** A server can verify provider messages itself,
 then submit its own `order.paid` or `verification.completed` event using
