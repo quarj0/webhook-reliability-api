@@ -19,11 +19,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </Link>
           <nav className="site-nav" aria-label="Main navigation">
             <Link href="/how-it-works">How it works</Link>
-            <Link href="/#features">Features</Link>
             <Link href="/#pricing">Pricing</Link>
             <Link href="/integrations">Integrations</Link>
             <Link href="/docs">Documentation</Link>
-            <Link href="/status">Status</Link>
             <Link href="/support">Contact</Link>
           </nav>
           <div className="header-actions">
