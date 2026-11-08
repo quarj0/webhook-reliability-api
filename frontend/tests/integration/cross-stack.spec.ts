@@ -106,6 +106,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(typeof createdDestination.signing_secret).toBe("string");
   expect(createdDestination.signing_secret?.length ?? 0).toBeGreaterThan(16);
   const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
+  // Give the client a brief chance to render before Fast Refresh replaces it.
+  await destinationSecret.waitFor({ state: "visible", timeout: 2_500 }).catch(() => {});
   if (await destinationSecret.isVisible()) {
     await expect(destinationSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
     await destinationSecret.getByRole("button", { name: "Done" }).click();
@@ -125,6 +127,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
   ).toContainText("*");
   const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
+  // Give the client a brief chance to render before Fast Refresh replaces it.
+  await connectionSecret.waitFor({ state: "visible", timeout: 2_500 }).catch(() => {});
   if (await connectionSecret.isVisible()) {
     await expect(connectionSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
     await connectionSecret.getByRole("button", { name: "Done" }).click();
