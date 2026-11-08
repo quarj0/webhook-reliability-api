@@ -15,6 +15,7 @@ export default function SubprocessorsPage() {
     <LegalShell
       title="Service Providers and Subprocessors"
       intro="How third-party processing supports Hookstride, and who receives information."
+      lastUpdated="8 November 2026"
     >
       <p>
         We use service providers where necessary to operate Hookstride.
