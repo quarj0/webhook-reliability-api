@@ -95,7 +95,7 @@
   <section class="explainer-section" id="credentials">
     <span class="eyebrow">07 / OPTIONAL PROVIDER CREDENTIALS</span>
     <h2>Integrating payments or identity providers? Keep the keys separate.</h2>
-    <p>Provider integrations are optional; you can send booking, messaging, logistics, or SaaS events without connecting Stripe, Paystack, PayPal, or Didit. <strong>API credentials</strong> let your application call a provider. <strong>Webhook signing credentials</strong> let a receiver verify an incoming notification. <strong>Hookstride project keys</strong> let your backend send events to Hookstride. These are different credentials and are not interchangeable.</p>
+    <p>Provider integrations are optional; you can send booking, messaging, logistics, or SaaS events without linking an external provider. <strong>API credentials</strong> let your application call a provider. <strong>Webhook signing credentials</strong> let a receiver verify an incoming notification. <strong>Hookstride project keys</strong> let your backend send events to Hookstride. These are different credentials and are not interchangeable.</p>
     <div class="explainer-table-wrap"><table class="explainer-table">
       <thead><tr><th>Credential</th><th>Where to store or configure it</th></tr></thead>
       <tbody>
@@ -104,13 +104,11 @@
         <tr><td>Stripe webhook signing secret <code>whsec_...</code></td><td>Hookstride <strong>Connections → Incoming sources → Stripe → Signing secret</strong>, only when the inbound gateway is enabled; otherwise your own Stripe webhook receiver</td></tr>
         <tr><td>Paystack public key <code>pk_...</code></td><td>Your application's checkout frontend</td></tr>
         <tr><td>Paystack secret key <code>sk_...</code></td><td>Your application's server. Paystack also uses this <em>full-access API key</em> to sign webhooks, so Hookstride's optional Paystack source would need it to verify events. Treat that as a high-trust integration.</td></tr>
-        <tr><td>PayPal client ID and client secret</td><td>Your application's PayPal integration; Hookstride does not currently implement native PayPal webhook verification</td></tr>
-        <tr><td>Didit API key and webhook signing secret</td><td>Keep the API key in your own backend; use the separate signing secret in a compatible verified receiver. Hookstride does not currently implement native Didit webhook verification</td></tr>
         <tr><td>Hookstride project API key</td><td>Your sending backend environment; create in <strong>Dashboard → API keys</strong></td></tr>
         <tr><td>Hookstride destination signing secret</td><td>Your receiving backend environment; supplied once when creating a destination in Hookstride</td></tr>
       </tbody>
     </table></div>
-    <p class="explainer-note"><strong>Two different paths:</strong> For the standard outgoing API, your provider keys remain in your application. If the <strong>optional inbound gateway</strong> is enabled, create an incoming source in Hookstride, copy its generated URL into the provider's webhook settings, and enter the provider's correct webhook verification credential in Hookstride. The gateway currently supports Stripe, Paystack, GitHub and custom HMAC sources—not PayPal or Didit. Do not enable it in production without completing its security and network-egress review.</p>
+    <p class="explainer-note"><strong>Two different paths:</strong> For the standard outgoing API, your provider keys remain in your application. If the <strong>optional inbound gateway</strong> is enabled, create an incoming source in Hookstride, copy its generated URL into the provider's webhook settings, and enter the provider's correct webhook verification credential in Hookstride. The incoming gateway has built-in signed-source formats. For other services, verify their webhook in your backend and submit a trusted event through Hookstride. Custom HMAC is for senders that can produce its documented signature, not for bypassing a provider's verification. Production inbound activation requires its security review.</p>
     <p><a class="text-link" href="{% url 'docs' %}#provider-credentials">See the credential table, source setup and environment-variable examples →</a></p>
   </section>
 
