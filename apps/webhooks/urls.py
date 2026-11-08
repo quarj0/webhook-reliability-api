@@ -2,6 +2,7 @@ from django.urls import include, path
 
 from .views import (
     DeliveryStatsView,
+    DeliveryWindowMetricsView,
     EndpointDetailView,
     EndpointListCreateView,
     EndpointRotateSecretView,
@@ -27,4 +28,5 @@ urlpatterns = [
     path("events/<uuid:id>/", EventDetailView.as_view(), name="event-detail"),
     path("events/<uuid:id>/replay/", EventReplayView.as_view(), name="event-replay"),
     path("stats/", DeliveryStatsView.as_view(), name="delivery-stats"),
+    path("delivery-metrics/", DeliveryWindowMetricsView.as_view(), name="delivery-window-metrics"),
 ]
