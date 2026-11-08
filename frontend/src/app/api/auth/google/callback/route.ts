@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch, readResponse } from "@/lib/backend";
+import { googleSignInEnabled } from "@/lib/google-signin-policy";
 import {
   cookieOptions,
   MFA_COOKIE,
@@ -43,6 +44,9 @@ function failure(request: NextRequest, detail: string) {
 }
 
 export async function GET(request: NextRequest) {
+  if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
+    return failure(request, "Google sign-in is disabled on the development site.");
+  }
   const raw = request.cookies.get("hookstride_google_oauth")?.value;
   const payload = raw ? unsealToken(raw) : null;
   let state: State;
