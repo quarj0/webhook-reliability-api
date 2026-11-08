@@ -220,6 +220,32 @@ def summarize(conn, *, now=None, days=30, interval=DEFAULT_INTERVAL,
     }
 
 
+def prune_history(conn, *, now=None, check_days=90, incident_days=365,
+                  interval=DEFAULT_INTERVAL):
+    """Retention removes old records only; samples never change in-place."""
+    now = now or datetime.now(UTC)
+    if check_days < 30 or incident_days < check_days:
+        raise ValueError("Check retention >=30 days; incident retention >= check retention.")
+    cutoff_slot = int(now.timestamp()) // interval - (check_days * 86400 // interval)
+    incident_cutoff = utc(now - timedelta(days=incident_days))
+    with conn:
+        samples = conn.execute(
+            "DELETE FROM checks WHERE slot < ?", (cutoff_slot,)
+        ).rowcount
+        # Only purge fully resolved incidents whose resolution is older than
+        # retention. Never discard an unresolved incident's open transition.
+        finished = conn.execute(
+            "SELECT incident_id FROM incident_events GROUP BY incident_id "
+            "HAVING SUM(CASE WHEN action='resolved' THEN 1 ELSE 0 END) > 0 "
+            "AND MAX(recorded_at) < ?", (incident_cutoff,)
+        ).fetchall()
+        for (incident_id,) in finished:
+            conn.execute(
+                "DELETE FROM incident_events WHERE incident_id=?", (incident_id,)
+            )
+    return {"expired_samples": samples, "expired_incidents": len(finished)}
+
+
 def write_report(path, data):
     """Atomic replacement: no partially written public report."""
     destination = Path(path).resolve()
@@ -238,7 +264,7 @@ def write_report(path, data):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("check", "report"))
+    parser.add_argument("command", choices=("check", "report", "prune"))
     parser.add_argument("--db", required=True)
     parser.add_argument("--frontend-origin", default="https://hookstride.com")
     parser.add_argument("--api-origin", default="")
@@ -246,6 +272,8 @@ def main(argv=None):
     parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL)
     parser.add_argument("--days", type=int, choices=(1, 7, 30), default=30)
     parser.add_argument("--output")
+    parser.add_argument("--retain-days", type=int, default=90)
+    parser.add_argument("--incident-retain-days", type=int, default=365)
     args = parser.parse_args(argv)
     if args.interval < 60 or args.interval > 3600:
         parser.error("--interval must be between 60 and 3600")
@@ -262,6 +290,12 @@ def main(argv=None):
             print(json.dumps(results, sort_keys=True))
             # A failing check must not prevent an external scheduler from
             # continuing to collect independent samples.
+            return 0
+        if args.command == "prune":
+            print(json.dumps(prune_history(
+                db, check_days=args.retain_days,
+                incident_days=args.incident_retain_days, interval=args.interval,
+            ), sort_keys=True))
             return 0
         if not args.output:
             parser.error("report requires --output")
