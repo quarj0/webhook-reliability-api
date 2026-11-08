@@ -46,8 +46,10 @@ destination UUIDs are different. Each receives an independently signed,
 retriable event that the receiver can distinguish by its event type. The
 shared-event syntax above continues to work unchanged; do not mix the
 two request shapes. Each destination has its **own signing secret**, even if
-the URL is identical. A receiver configured with both destinations must
-verify against the corresponding secret; never disable signature checking. A change in any destination, event type or payload
+the URL is identical. The `X-Webhook-Destination` request header identifies
+the destination UUID so a shared receiver can select the correct secret,
+then **verify the signature** before trusting that header or event type.
+Never disable signature checking. A change in any destination, event type or payload
 with the same `Idempotency-Key` is a conflict.
 
 The API key must belong to the project owning **every** destination.
