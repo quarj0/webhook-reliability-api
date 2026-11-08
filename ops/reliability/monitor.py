@@ -192,21 +192,36 @@ def summarize(conn, *, now=None, days=30, interval=DEFAULT_INTERVAL,
                 if observed and coverage >= min_coverage else None
             ),
         }
-    history = []
-    events = conn.execute(
-        "SELECT incident_id, service, action, recorded_at "
-        "FROM incident_events ORDER BY id DESC LIMIT 500"
+    # Never let a long-running open incident fall out of a recent-history
+    # window. Always include unresolved incidents before bounded closed ones.
+    open_rows = conn.execute(
+        "SELECT o.incident_id, o.service, o.recorded_at "
+        "FROM incident_events AS o WHERE o.action='opened' "
+        "AND NOT EXISTS (SELECT 1 FROM incident_events AS r "
+        "WHERE r.incident_id=o.incident_id AND r.action='resolved') "
+        "ORDER BY o.id DESC"
     ).fetchall()
-    indexed = {}
-    for incident_id, service, action, recorded_at in reversed(events):
-        if action == "opened":
-            indexed[incident_id] = {
-                "id": incident_id, "service": service,
-                "opened_at": recorded_at, "resolved_at": None,
-            }
-        elif incident_id in indexed:
-            indexed[incident_id]["resolved_at"] = recorded_at
-    history = list(indexed.values())[-40:][::-1]
+    closed_rows = conn.execute(
+        "SELECT r.incident_id, o.service, o.recorded_at, r.recorded_at "
+        "FROM incident_events AS r "
+        "JOIN incident_events AS o ON o.incident_id=r.incident_id "
+        "AND o.action='opened' WHERE r.action='resolved' "
+        "ORDER BY r.id DESC LIMIT 40"
+    ).fetchall()
+    history = [
+        {
+            "id": incident_id, "service": service,
+            "opened_at": opened, "resolved_at": None,
+        }
+        for incident_id, service, opened in open_rows
+    ]
+    history.extend(
+        {
+            "id": incident_id, "service": service,
+            "opened_at": opened, "resolved_at": resolved,
+        }
+        for incident_id, service, opened, resolved in closed_rows
+    )
     return {
         "schema_version": 1,
         "generated_at": utc(now),
