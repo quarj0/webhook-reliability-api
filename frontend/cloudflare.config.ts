@@ -1,8 +1,8 @@
 import { bindings, defineConfig, defineWorker } from "cf/config";
 
 // A plain `pnpm deploy:vinext` on main must target production.
-// The dev deploy script sets HOOKSTRIDE_CF_ENV=dev explicitly.
-const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "production";
+// The dev deploy script selects BOTH HOOKSTRIDE_CF_ENV=dev and --env dev,
+// so the Vite build and cf deploy consume the same environment mode.
 const deploymentTargets = {
   dev: {
     workerName: "hookstride-dev",
@@ -27,20 +27,31 @@ const deploymentTargets = {
   },
 } as const;
 
-if (deploymentEnvironment !== "dev" && deploymentEnvironment !== "production") {
-  throw new Error("HOOKSTRIDE_CF_ENV must be either dev or production.");
-}
+export default defineConfig(({ mode }) => {
+  const deploymentEnvironment = process.env.HOOKSTRIDE_CF_ENV || "production";
+  if (deploymentEnvironment !== "dev" && deploymentEnvironment !== "production") {
+    throw new Error("HOOKSTRIDE_CF_ENV must be either dev or production.");
+  }
+  // The mode belongs to the Vite/cf build, not NODE_ENV. Explicitly require
+  // the two selectors to agree for dev, so a production-mode build cannot
+  // accidentally collect production-only Google OAuth secret bindings.
+  if (deploymentEnvironment === "dev" && mode !== "dev") {
+    throw new Error("The dev Worker must be built and deployed with --env dev.");
+  }
+  if (deploymentEnvironment === "production" && mode === "dev") {
+    throw new Error("The dev build mode cannot deploy the production Worker.");
+  }
 
-const target = deploymentTargets[deploymentEnvironment];
-const workerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || target.workerName;
-if (workerName !== target.workerName) {
-  throw new Error(
-    `The ${deploymentEnvironment} deployment may only target ${target.workerName}.`,
-  );
-}
+  const target = deploymentTargets[deploymentEnvironment];
+  const workerName = process.env.HOOKSTRIDE_CF_WORKER_NAME || target.workerName;
+  if (workerName !== target.workerName) {
+    throw new Error(
+      `The ${deploymentEnvironment} deployment may only target ${target.workerName}.`,
+    );
+  }
 
-export default defineConfig({
-  worker: defineWorker({
+  return {
+    worker: defineWorker({
     name: workerName,
     entrypoint: "vinext/server/fetch-handler",
     compatibilityDate: target.compatibilityDate,
@@ -64,15 +75,13 @@ export default defineConfig({
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
-      // Google sign-in is enabled in production only. Keep its credentials
-      // as encrypted Worker secrets, but do not require either on the
-      // isolated development Worker used for UI and email-sign-in tests.
-      ...(deploymentEnvironment === "production"
-        ? {
-            GOOGLE_OAUTH_CLIENT_ID: bindings.secret(),
-            GOOGLE_OAUTH_CLIENT_SECRET: bindings.secret(),
-          }
-        : {}),
+      // Production keeps the existing encrypted Google OAuth secrets. The
+      // development mode explicitly omits these binding keys altogether.
+      // cf config supports undefined for conditional bindings.
+      GOOGLE_OAUTH_CLIENT_ID:
+        deploymentEnvironment === "production" ? bindings.secret() : undefined,
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        deploymentEnvironment === "production" ? bindings.secret() : undefined,
       // These are optional PUBLIC business particulars, not private credentials.
       // Set Cloudflare Git build variables only after verifying registered details.
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(
@@ -95,5 +104,6 @@ export default defineConfig({
         ? bindings.text(process.env.HOOKSTRIDE_DPC_REGISTRATION_NUMBER)
         : undefined,
     },
-  }),
+    }),
+  };
 });
