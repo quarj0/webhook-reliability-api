@@ -53,7 +53,7 @@ jobs:
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
       - name: Validate API schema
-        run: uv run python manage.py spectacular --file /tmp/hookstride-api-dev-schema.yml --validate --fail-on-warn
+        run: uv run python manage.py spectacular --file "$RUNNER_TEMP/hookstride-api-dev-schema.yml" --validate --fail-on-warn
       - name: Validate isolated Compose services
         env:
           DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
@@ -63,9 +63,9 @@ jobs:
           docker compose -f docker-compose.api-dev.yml config --quiet
           # Coolify must not require a host bind mount for squid.conf.
           docker compose -f docker-compose.api-dev.yml config --format json | uv run python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
-          docker compose -f docker-compose.api-dev.yml config --services | sort > /tmp/services.txt
-          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > /tmp/expected.txt
-          diff -u /tmp/expected.txt /tmp/services.txt
+          docker compose -f docker-compose.api-dev.yml config --services | sort > "$RUNNER_TEMP/services.txt"
+          printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > "$RUNNER_TEMP/expected.txt"
+          diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/services.txt"
       - name: Smoke test dry-run application pilot (no network)
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
