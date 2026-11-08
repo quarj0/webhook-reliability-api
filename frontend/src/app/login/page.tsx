@@ -1,6 +1,8 @@
 import LoginClient from "./login-client";
 import { googleSignInEnabled } from "@/lib/google-signin-policy";
 
+export const dynamic = "force-dynamic";
+
 export default function LoginPage() {
   return (
     <LoginClient
