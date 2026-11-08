@@ -12,7 +12,7 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership
@@ -213,14 +213,20 @@ def deliver_failure_alerts():
 @shared_task(ignore_result=True)
 def reconcile_failure_alerts():
     """Recover failed events when a task publication after commit was lost."""
-    eligible_projects = FailureAlertPreference.objects.filter(enabled=True).values("project_id")
+    eligible = "endpoint__project__failure_alert_preference"
+    cutoff = F(eligible + "__updated_at")
     events = (
         Event.objects.filter(
             status=Event.Status.FAILED,
-            endpoint__project_id__in=eligible_projects,
+            endpoint__project__failure_alert_preference__enabled=True,
             created_at__gte=timezone.now() - timedelta(days=30),
+            failure_alert__isnull=True,
         )
-        .filter(failure_alert__isnull=True)
+        .filter(
+            Q(attempts__created_at__gte=cutoff)
+            | Q(attempts__isnull=True, created_at__gte=cutoff)
+        )
+        .distinct()
         .order_by("created_at")
         .values_list("id", flat=True)[:200]
     )
