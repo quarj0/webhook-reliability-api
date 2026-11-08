@@ -19,7 +19,7 @@ test("public service status is honest about its limits", async ({ page }) => {
   await expect(card).not.toContainText("delivery worker");
   await expect(card).not.toContainText("dependencies");
   await expect(card).toContainText("8 Nov 2026");
-  await expect(page.getByText(/A historical uptime percentage/)).toBeVisible();
+  await expect(page.getByText(/do not calculate availability from browser visits/i)).toBeVisible();
   await expect(page.getByRole("link", { name: /Report an incident/ })).toHaveAttribute(
     "href", "/support?topic=technical",
   );
