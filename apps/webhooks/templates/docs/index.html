@@ -489,7 +489,7 @@ async def hookstride_receiver(request: Request):
         raise HTTPException(status_code=400, detail="Invalid event body")
     # TODO: durably store envelope["id"] as UNIQUE before returning 2xx,
     # and process pending receipts idempotently with your worker.
-    return {"received": True}</code></pre>
+    raise HTTPException(status_code=503, detail="Durable receipt not configured")</code></pre>
             </details>
             <details class="guide-framework">
               <summary>Express / Node.js receiver example</summary>
@@ -531,7 +531,7 @@ app.post("/webhooks/hookstride",
     }
     // TODO: durably store envelope.id with a unique constraint
     // before returning 2xx; process with an idempotent worker.
-    return res.status(200).json({ received: true });
+    return res.status(503).json({ error: "Durable receipt not configured" });
   }
 );</code></pre>
             </details>
@@ -566,7 +566,7 @@ if (!is_array($envelope) || !isset($envelope['id']) ||
 }
 // TODO: durably store $envelope['id'] as UNIQUE before returning 2xx,
 // and process with a queued, idempotent job.
-return response()->json(['received' => true]);</code></pre>
+abort(503); // Replace only after durable receipt storage is implemented.</code></pre>
             </details>
 
             <div class="guide-grid">
