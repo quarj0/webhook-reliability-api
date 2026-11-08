@@ -58,3 +58,19 @@
     align-self: center;
   }
 }
+
+:global(html[data-theme="dark"]) .notice {
+  border-color: #324e53;
+  background: #152a33;
+  color: #e8f4f3;
+}
+
+:global(html[data-theme="dark"]) .notice a {
+  color: #7fd9c8;
+}
+
+:global(html[data-theme="dark"]) .notice button {
+  border-color: #7fd9c8;
+  background: #7fd9c8;
+  color: #14252c;
+}
