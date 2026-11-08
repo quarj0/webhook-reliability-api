@@ -10,10 +10,10 @@ import json
 import os
 import sys
 import time
-from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from urllib.parse import urlsplit
 
 from monitor import secure_origin
