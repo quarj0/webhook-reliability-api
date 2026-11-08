@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -40,7 +41,30 @@ def validate_target(api_origin, receiver_origin, total, concurrency, rate):
     return api, receiver
 
 
-def measure(api_origin, receiver_origin, destination, key, receipt_token, *, seconds):
+class SubmissionLimiter:
+    """Enforce pacing at the actual API submit point across all worker threads."""
+
+    def __init__(self, rate, *, sleeper=time.sleep, clock=time.monotonic):
+        self.interval = 1.0 / rate
+        self.sleeper = sleeper
+        self.clock = clock
+        self.lock = Lock()
+        self.next_send = clock()
+
+    def wait(self):
+        with self.lock:
+            now = self.clock()
+            if now < self.next_send:
+                self.sleeper(self.next_send - now)
+            started = self.clock()
+            self.next_send = started + self.interval
+            return started
+
+
+def measure(api_origin, receiver_origin, destination, key, receipt_token, *,
+            seconds, limiter=None):
+    if limiter is not None:
+        limiter.wait()
     started = time.monotonic()
     result = send_and_verify(
         api_origin, receiver_origin, destination, key, receipt_token,
@@ -54,15 +78,13 @@ def execute(api, receiver, destination, key, token, *, total=10,
             concurrency=2, rate=1, poll_seconds=60, sleeper=time.sleep,
             clock=time.monotonic):
     samples = []
-    start = clock()
+    limiter = SubmissionLimiter(rate, sleeper=sleeper, clock=clock)
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = []
-        for index in range(total):
-            scheduled = start + index / rate
-            sleeper(max(0, scheduled - clock()))
+        for _ in range(total):
             futures.append(pool.submit(
                 measure, api, receiver, destination, key, token,
-                seconds=poll_seconds,
+                seconds=poll_seconds, limiter=limiter,
             ))
         for task in as_completed(futures):
             samples.append(task.result())
