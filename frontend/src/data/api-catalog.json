@@ -401,6 +401,41 @@
     {
       "group": "webhook",
       "method": "POST",
+      "path": "/api/v1/events/fanout/",
+      "title": "Send one event to multiple destinations",
+      "description": "Atomic, project-scoped multi-destination submission. Requires Idempotency-Key header; one existing event unit per destination. 2-25 recipients by configured limit; any invalid recipient or insufficient quota rejects the entire request. Each destination is delivered and retried independently.",
+      "auth": "project",
+      "body": {
+        "endpoints": [
+          "DESTINATION_UUID_1",
+          "DESTINATION_UUID_2"
+        ],
+        "event_type": "booking.confirmed",
+        "payload": {
+          "booking_id": "BK-1042"
+        }
+      },
+      "response": {
+        "duplicate": false,
+        "routed": 2,
+        "events": [
+          {
+            "id": "EVENT_UUID_1",
+            "endpoint": "DESTINATION_UUID_1",
+            "status": "pending"
+          },
+          {
+            "id": "EVENT_UUID_2",
+            "endpoint": "DESTINATION_UUID_2",
+            "status": "pending"
+          }
+        ]
+      },
+      "status": 201
+    },
+    {
+      "group": "webhook",
+      "method": "POST",
       "path": "/api/v1/events/",
       "title": "Send an event",
       "description": "Persist and enqueue a signed webhook. Send an optional Idempotency-Key header to prevent duplicates.",

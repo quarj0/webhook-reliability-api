@@ -434,6 +434,19 @@ export default async function DocsPage() {
             <CodeBlock id="guide-send-curl">
               {productionExample("guide-send-curl", baseUrl)}
             </CodeBlock>
+            <div className="info-card">
+              <h3>One event, multiple destinations (optional)</h3>
+              <p>
+                To send the same confirmed business event to several receivers,
+                use <code>POST /api/v1/events/fanout/</code>. Supply two or more
+                distinct, active destination UUIDs in your project and an{" "}
+                <code>Idempotency-Key</code>. Each recipient gets its own
+                independently retried event and consumes one existing event
+                allowance unit. Requests are atomic: an invalid destination or
+                insufficient quota rejects the entire submission.
+              </p>
+              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+            </div>
             <h3 className="guide-subheading">
               cURL: task collaboration event{" "}
               <button

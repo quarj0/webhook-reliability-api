@@ -119,9 +119,11 @@ export default function IntegrationsPage() {
             </div>
             <p>
               Current limits: arbitrary scripts, transformations that run user
-              code, reproducing an upstream provider&apos;s native signature and
-              general outbound API fan-out are not supported. Incoming routing
-              rules and field mapping are deliberately constrained.
+              code and reproducing an upstream provider&apos;s native signature
+              are not supported. The optional outbound fan-out endpoint can
+              notify multiple project destinations in one atomic submission;
+              each destination consumes one event allowance unit. Incoming
+              routing rules and field mapping remain deliberately constrained.
             </p>
           </section>
 

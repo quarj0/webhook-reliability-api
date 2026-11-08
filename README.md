@@ -55,8 +55,13 @@ for interactive user-facing communications; use Hookstride to notify other
 backends once the underlying event is committed. Near-real-time delivery is
 possible, but latency and immediate arrival are not guaranteed.
 
-The standard outgoing API targets one destination per event. Optional inbound
-routing has additional security controls and remains disabled by default.
+The standard outgoing API sends to one destination. The additional
+`POST /api/v1/events/fanout/` endpoint accepts several active destinations
+in the same project, atomically creates a separate signed event for each and
+charges one existing event unit per recipient. See
+[`docs/OUTBOUND_FANOUT.md`](docs/OUTBOUND_FANOUT.md) for staging guidance.
+Optional inbound routing has separate security controls and remains disabled
+by default.
 
 ## Hookstride CLI
 
