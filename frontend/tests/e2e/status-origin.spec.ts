@@ -92,3 +92,28 @@ test("unknown hosts and conflicting environment bindings fail closed", () => {
     configuredSiteOrigin: "https://attacker.example",
   })).toEqual({ url: null, code: "configuration_mismatch" });
 });
+
+test("public status returns a versioned, sanitized response", async ({ request }) => {
+  const response = await request.get("/api/public-status");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["x-hookstride-status-route-version"]).toBe("3");
+  const result = await response.json() as {
+    status: string;
+    checked_at: string;
+    reason?: string;
+  };
+  expect(["operational", "degraded", "unavailable"]).toContain(result.status);
+  expect(Number.isFinite(Date.parse(result.checked_at))).toBe(true);
+  if (result.status === "unavailable") {
+    expect([
+      "unrecognized_site",
+      "configuration_mismatch",
+      "backend_request_failed",
+      "backend_response_invalid",
+      "backend_unexpected_status",
+    ]).toContain(result.reason);
+  }
+  expect(Object.keys(result).sort()).toEqual(
+    result.reason ? ["checked_at", "reason", "status"] : ["checked_at", "status"],
+  );
+});
