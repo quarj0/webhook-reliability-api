@@ -76,7 +76,7 @@ class OutboundFanoutTests(APITestCase):
         self.assertEqual(
             UsageMonthly.objects.get(project=self.project).events_ingested, 2
         )
-        called = {args[0] for args, _ in (call for call in send.call_args_list)}
+        called = {call.args[0] for call in send.call_args_list}
         self.assertEqual(
             called, {str(event.pk) for event in Event.objects.all()}
         )
