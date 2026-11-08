@@ -4,7 +4,13 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.webhooks.models import (
-    Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly,
+    Account,
+    APIKey,
+    DeliveryAttempt,
+    Endpoint,
+    Event,
+    Project,
+    UsageMonthly,
 )
 
 
