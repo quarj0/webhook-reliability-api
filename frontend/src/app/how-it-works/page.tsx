@@ -530,11 +530,14 @@ export default function HowPage() {
                   Can I send one event to multiple destinations?
                 </summary>
                 <p>
-                  The standard outgoing API targets one destination UUID per
-                  event. Create an event for each destination you want to
-                  notify. An optional inbound gateway supports routing a
-                  verified upstream webhook to one or more destinations, but
-                  that gateway is disabled by default.
+                  Yes. The standard events endpoint sends to one destination.
+                  To notify several project destinations in one operation, use
+                  the optional <code>POST /api/v1/events/fanout/</code> endpoint
+                  with an Idempotency-Key. Each destination receives its own
+                  signed, independently retried event and consumes one event
+                  allowance unit. The separately enabled incoming gateway can
+                  also route a verified upstream notification to multiple
+                  destinations.
                 </p>
               </details>
               <details>
