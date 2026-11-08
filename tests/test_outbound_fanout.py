@@ -181,3 +181,117 @@ class OutboundFanoutTests(APITestCase):
             self.assertTrue(event.idempotency_key.startswith("fanout:"))
             self.assertEqual(event.attempt_count, 0)
             self.assertEqual(event.payload, {"reference": "BK-123"})
+
+    def separate_deliveries(self, second_payload=None):
+        return {
+            "deliveries": [
+                {
+                    "endpoint": str(self.first.id),
+                    "event_type": "booking.confirmed",
+                    "payload": {"booking_id": "BK-1042"},
+                },
+                {
+                    "endpoint": str(self.second.id),
+                    "event_type": "device.alert",
+                    "payload": second_payload or {"device_id": "AL-100"},
+                },
+            ]
+        }
+
+    @patch("apps.webhooks.fanout.deliver_event.delay")
+    def test_distinct_events_can_share_one_receiver_url(self, send):
+        self.second.url = self.first.url
+        self.second.save(update_fields=["url"])
+        body = self.separate_deliveries()
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.post(body)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(response.data["routed"], 2)
+        one = Event.objects.get(endpoint=self.first)
+        two = Event.objects.get(endpoint=self.second)
+        self.assertEqual(one.endpoint.url, two.endpoint.url)
+        self.assertNotEqual(one.id, two.id)
+        self.assertEqual(one.event_type, "booking.confirmed")
+        self.assertEqual(one.payload, {"booking_id": "BK-1042"})
+        self.assertEqual(two.event_type, "device.alert")
+        self.assertEqual(two.payload, {"device_id": "AL-100"})
+        self.assertEqual(
+            {item["event_type"] for item in response.data["events"]},
+            {"booking.confirmed", "device.alert"},
+        )
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project).events_ingested, 2
+        )
+
+    @patch("apps.webhooks.fanout.deliver_event.delay")
+    def test_per_recipient_idempotency_is_order_independent(self, send):
+        body = self.separate_deliveries()
+        with self.captureOnCommitCallbacks(execute=True):
+            initial = self.post(body)
+        reordered = self.post({"deliveries": list(reversed(body["deliveries"]))})
+        self.assertEqual(initial.status_code, 201, initial.data)
+        self.assertEqual(reordered.status_code, 200, reordered.data)
+        self.assertTrue(reordered.data["duplicate"])
+        self.assertEqual(
+            {row["id"] for row in initial.data["events"]},
+            {row["id"] for row in reordered.data["events"]},
+        )
+        self.assertEqual(Event.objects.count(), 2)
+        self.assertEqual(send.call_count, 2)
+        self.assertEqual(
+            UsageMonthly.objects.get(project=self.project).events_ingested, 2
+        )
+
+    def test_per_recipient_change_reusing_key_returns_conflict(self):
+        body = self.separate_deliveries()
+        self.assertEqual(self.post(body).status_code, 201)
+        changed_type = self.separate_deliveries()
+        changed_type["deliveries"][1]["event_type"] = "device.recovered"
+        changed_payload = self.separate_deliveries({"device_id": "AL-101"})
+        for changed in (changed_type, changed_payload):
+            response = self.post(changed)
+            self.assertEqual(response.status_code, 409, response.data)
+        self.assertEqual(Event.objects.count(), 2)
+
+    def test_per_recipient_rejects_mixed_or_duplicate_input(self):
+        body = self.separate_deliveries()
+        mixed = {**body, "event_type": "booking.confirmed"}
+        duplicate = self.separate_deliveries()
+        duplicate["deliveries"][1]["endpoint"] = str(self.first.id)
+        for invalid in (mixed, duplicate, {"deliveries": []}):
+            response = self.post(invalid)
+            self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Event.objects.exists())
+
+    def test_per_recipient_rejects_foreign_destination_atomically(self):
+        body = self.separate_deliveries()
+        body["deliveries"][1]["endpoint"] = str(self.foreign.id)
+        response = self.post(body)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Event.objects.exists())
+        self.assertFalse(UsageMonthly.objects.filter(
+            project=self.project
+        ).exists())
+
+    def test_per_recipient_quota_failure_rolls_back_all(self):
+        self.project.monthly_event_quota = 1
+        self.project.save(update_fields=["monthly_event_quota"])
+        response = self.post(self.separate_deliveries())
+        self.assertEqual(response.status_code, 429, response.data)
+        self.assertFalse(Event.objects.exists())
+        self.assertFalse(UsageMonthly.objects.filter(
+            project=self.project
+        ).exists())
+
+    @override_settings(WEBHOOK_MAX_FANOUT=2)
+    def test_per_recipient_fanout_limit(self):
+        body = self.separate_deliveries()
+        body["deliveries"].append({
+            "endpoint": str(self.third.id),
+            "event_type": "task.updated",
+            "payload": {"task_id": "T-104"},
+        })
+        response = self.post(body)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertFalse(Event.objects.exists())
