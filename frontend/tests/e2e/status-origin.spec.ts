@@ -1,30 +1,28 @@
 import { expect, test } from "@playwright/test";
-import { publicStatusUrl } from "../../src/lib/status-origin";
+import { publicStatusUrlForHostname } from "../../src/lib/status-origin";
 
-test("development status checks the development backend, never production", () => {
-  const devSite = "https://hookstride-dev.quarjoba.workers.dev";
-  expect(publicStatusUrl(devSite, "https://api-dev.hookstride.com"))
+test("dev frontend always probes its own backend, not production", () => {
+  expect(publicStatusUrlForHostname("hookstride-dev.quarjoba.workers.dev"))
     .toBe("https://api-dev.hookstride.com/status/");
-  expect(publicStatusUrl(devSite, "https://api-dev.hookstride.voteeasy.net"))
-    .toBe("https://api-dev.hookstride.voteeasy.net/status/");
-  expect(publicStatusUrl(devSite, "https://api.hookstride.com")).toBeNull();
 });
 
-test("production keeps its own fixed status endpoint", () => {
-  const prodSite = "https://hookstride.com";
-  expect(publicStatusUrl(prodSite, "https://api.hookstride.com"))
-    .toBe("https://api.hookstride.com/status/");
-  expect(publicStatusUrl(prodSite, "https://api-dev.hookstride.com")).toBeNull();
+test("production hosts continue to use the production API", () => {
+  for (const hostname of ["hookstride.com", "www.hookstride.com"]) {
+    expect(publicStatusUrlForHostname(hostname))
+      .toBe("https://api.hookstride.com/status/");
+  }
 });
 
-test("status URL resolution rejects unknown and modified origins", () => {
-  expect(publicStatusUrl(undefined, "https://api.hookstride.com")).toBeNull();
-  expect(publicStatusUrl("https://hookstride-dev.quarjoba.workers.dev", undefined))
-    .toBeNull();
-  expect(publicStatusUrl("https://hookstride-dev.quarjoba.workers.dev",
-    "https://api-dev.hookstride.com.attacker.example")).toBeNull();
-  expect(publicStatusUrl("https://hookstride-dev.quarjoba.workers.dev",
-    "http://api-dev.hookstride.com")).toBeNull();
-  expect(publicStatusUrl("https://hookstride-dev.quarjoba.workers.dev",
-    "https://api-dev.hookstride.com/evil")).toBeNull();
+test("unrecognized request hosts cannot select an upstream", () => {
+  for (const hostname of [
+    "",
+    "localhost",
+    "preview.hookstride.com",
+    "hookstride-dev.quarjoba.workers.dev.attacker.example",
+    "api-dev.hookstride.com",
+    "https://hookstride-dev.quarjoba.workers.dev",
+    "HOOKSTRIDE-DEV.QUARJOBA.WORKERS.DEV",
+  ]) {
+    expect(publicStatusUrlForHostname(hostname)).toBeNull();
+  }
 });
