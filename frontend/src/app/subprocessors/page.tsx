@@ -49,7 +49,7 @@ export default function SubprocessorsPage() {
         </ul>
         <p>
           The relevant providers and data involved can differ by feature and
-          environment. We do not publish infrastructure configuration here.
+          environment.
           Organizations needing verified provider identities, processing
           locations or contractual details can contact privacy support before
           submitting regulated data.
