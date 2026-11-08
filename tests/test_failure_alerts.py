@@ -10,8 +10,12 @@ from rest_framework.test import APIClient
 
 from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference
 from apps.alerts.tasks import (
-    MAX_PER_PROJECT_HOUR, _safe_message, deliver_failure_alerts,
-    owner_is_verified, queue_failure, reconcile_failure_alerts,
+    MAX_PER_PROJECT_HOUR,
+    _safe_message,
+    deliver_failure_alerts,
+    owner_is_verified,
+    queue_failure,
+    reconcile_failure_alerts,
 )
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
