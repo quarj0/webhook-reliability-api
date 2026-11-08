@@ -49,6 +49,18 @@ function hostnameOnly(value: string | null): string | null {
   }
 }
 
+// Cloudflare Workers rejects redirect: "error" with a TypeError before sending
+// the request. Manual redirects let the caller reject 3xx without following
+// an untrusted Location header.
+export function publicStatusFetchOptions(signal: AbortSignal): RequestInit {
+  return {
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+    redirect: "manual",
+    signal,
+  };
+}
+
 export function publicStatusUrlForHostname(hostname: string): string | null {
   const origin = Object.hasOwn(SITE_TO_BACKEND, hostname)
     ? SITE_TO_BACKEND[hostname]
