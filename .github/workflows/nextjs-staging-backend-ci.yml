@@ -42,7 +42,7 @@ jobs:
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
       - name: Validate API schema
-        run: uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
+        run: uv run python manage.py spectacular --file "$RUNNER_TEMP/hookstride-staging-schema-${GITHUB_RUN_ID}.yml" --validate --fail-on-warn
       - name: Ruff
         run: uv run ruff check .
       - name: Django tests
