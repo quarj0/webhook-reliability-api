@@ -12,7 +12,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
