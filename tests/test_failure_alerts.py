@@ -1,7 +1,7 @@
 """Security and deduplication tests for opt-in terminal failure notifications."""
 
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
