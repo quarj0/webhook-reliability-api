@@ -1,0 +1,144 @@
+from datetime import timedelta
+
+from django.utils import timezone
+from rest_framework.test import APITestCase
+
+from apps.webhooks.models import (
+    Account, APIKey, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly,
+)
+
+
+class DeliveryWindowMetricsTests(APITestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Metrics Tenant", slug="metrics-tenant")
+        self.project = Project.objects.create(
+            account=account, name="Production", slug="production",
+        )
+        self.destination = Endpoint.objects.create(
+            project=self.project, name="Receiver", url="https://example.com/hooks",
+        )
+        _, token = APIKey.issue(project=self.project, name="Metrics read")
+        self.auth = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        other = Account.objects.create(name="Other Metrics", slug="other-metrics")
+        self.other_project = Project.objects.create(
+            account=other, name="Production", slug="production",
+        )
+        self.other_destination = Endpoint.objects.create(
+            project=self.other_project, name="Private", url="https://example.net/hooks",
+        )
+
+    def event(self, *, status, destination=None, attempts=0, age_days=0):
+        entry = Event.objects.create(
+            endpoint=destination or self.destination,
+            event_type="test.event",
+            payload={"private": "must-not-leak"},
+            status=status,
+            attempt_count=attempts,
+        )
+        if age_days:
+            Event.objects.filter(pk=entry.pk).update(
+                created_at=timezone.now() - timedelta(days=age_days),
+            )
+        return entry
+
+    def test_requires_project_api_key(self):
+        response = self.client.get("/api/v1/delivery-metrics/")
+        self.assertEqual(response.status_code, 401)
+
+    def test_empty_window_is_unambiguous(self):
+        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["window"]["days"], 7)
+        self.assertEqual(response.data["events"]["total"], 0)
+        self.assertEqual(response.data["attempts"]["total"], 0)
+        self.assertIsNone(response.data["events"]["terminal_success_rate"])
+        self.assertIsNone(response.data["attempts"]["mean_duration_ms"])
+
+    def test_retries_do_not_increase_accepted_event_count(self):
+        delivered = self.event(status=Event.Status.DELIVERED, attempts=3)
+        failed = self.event(status=Event.Status.FAILED, attempts=1)
+        self.event(status=Event.Status.PENDING)
+        DeliveryAttempt.objects.create(
+            event=delivered, attempt_number=1, status_code=500, duration_ms=100,
+        )
+        DeliveryAttempt.objects.create(
+            event=delivered, attempt_number=2, status_code=429, duration_ms=300,
+        )
+        DeliveryAttempt.objects.create(
+            event=delivered, attempt_number=3, status_code=200, duration_ms=200,
+        )
+        DeliveryAttempt.objects.create(
+            event=failed, attempt_number=1, status_code=403, duration_ms=None,
+        )
+
+        response = self.client.get("/api/v1/delivery-metrics/?days=7", **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        events = response.data["events"]
+        self.assertEqual(
+            (events["total"], events["delivered"], events["failed"], events["pending"]),
+            (3, 1, 1, 1),
+        )
+        self.assertEqual(events["recovered_after_retry"], 1)
+        self.assertEqual(events["terminal_success_rate"], 50.0)
+        attempts = response.data["attempts"]
+        self.assertEqual(attempts["total"], 4)
+        self.assertEqual(attempts["succeeded"], 1)
+        self.assertEqual(attempts["not_succeeded"], 3)
+        self.assertEqual(attempts["with_duration"], 3)
+        self.assertEqual(attempts["mean_duration_ms"], 200.0)
+        self.assertNotIn("private", str(response.data))
+        self.assertNotIn("example.com", str(response.data))
+
+    def test_project_isolation_includes_attempt_aggregates(self):
+        mine = self.event(status=Event.Status.DELIVERED, attempts=1)
+        theirs = self.event(
+            status=Event.Status.FAILED, destination=self.other_destination, attempts=2,
+        )
+        DeliveryAttempt.objects.create(
+            event=mine, attempt_number=1, status_code=204, duration_ms=20,
+        )
+        DeliveryAttempt.objects.create(
+            event=theirs, attempt_number=1, status_code=500, duration_ms=999,
+        )
+        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        self.assertEqual(response.data["events"]["total"], 1)
+        self.assertEqual(response.data["events"]["failed"], 0)
+        self.assertEqual(response.data["attempts"]["total"], 1)
+        self.assertEqual(response.data["attempts"]["mean_duration_ms"], 20.0)
+        self.assertEqual(response.data["project"], str(self.project.id))
+
+    def test_window_filters_by_event_acceptance_not_attempt_timestamps(self):
+        older = self.event(status=Event.Status.FAILED, attempts=1, age_days=9)
+        current = self.event(status=Event.Status.DELIVERED, attempts=1, age_days=3)
+        DeliveryAttempt.objects.create(
+            event=older, attempt_number=1, status_code=500, duration_ms=900,
+        )
+        DeliveryAttempt.objects.create(
+            event=current, attempt_number=1, status_code=200, duration_ms=50,
+        )
+        seven = self.client.get("/api/v1/delivery-metrics/?days=7", **self.auth)
+        thirty = self.client.get("/api/v1/delivery-metrics/?days=30", **self.auth)
+        self.assertEqual(seven.data["events"]["total"], 1)
+        self.assertEqual(seven.data["attempts"]["total"], 1)
+        self.assertEqual(thirty.data["events"]["total"], 2)
+        self.assertEqual(thirty.data["attempts"]["total"], 2)
+
+    def test_rejects_arbitrary_or_invalid_window_values(self):
+        for value in ("0", "-1", "8", "999", "seven", "7.0", ""):
+            response = self.client.get(
+                "/api/v1/delivery-metrics/", {"days": value}, **self.auth,
+            )
+            self.assertEqual(response.status_code, 400, value)
+            self.assertEqual(set(response.data), {"days"})
+
+    def test_reads_do_not_change_event_usage_or_delivery_attempts(self):
+        event = self.event(status=Event.Status.FAILED, attempts=1)
+        DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=500)
+        before = (Event.objects.count(), DeliveryAttempt.objects.count(),
+                  UsageMonthly.objects.count())
+        for _ in range(3):
+            response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+            self.assertEqual(response.status_code, 200)
+        after = (Event.objects.count(), DeliveryAttempt.objects.count(),
+                 UsageMonthly.objects.count())
+        self.assertEqual(before, after)
