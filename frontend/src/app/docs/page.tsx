@@ -132,7 +132,7 @@ export default async function DocsPage() {
           <section className="doc-section" id="concepts">
             <SectionHead
               kicker="BEFORE YOU BUILD"
-              title="What is Hookstride, and when should you use it?"
+              title="What is Hookstride?"
             >
               One transport and retry layer for application events—not a product
               tied to payments, framework, or industry.
@@ -236,34 +236,12 @@ export default async function DocsPage() {
                 </article>
               ))}
             </div>
-          </section>
-          <section className="doc-section" id="realtime-boundary">
-            <SectionHead
-              kicker="WHEN TO USE IT"
-              title="Delivery when an event matters"
-            >
-              Hookstride handles transport, not your application's business
-              logic. Your receiver remains responsible for verifying signatures
-              and processing duplicate deliveries safely.
-            </SectionHead>
-            <div className="guide-grid hs-doc-grid">
-              <article className="info-card">
-                <span className="kicker">YOUR BACKEND</span>
-                <h3>Defines the event</h3>
-                <p>
-                  Commit the business action, then submit an event to
-                  Hookstride.
-                </p>
-              </article>
-              <article className="info-card">
-                <span className="kicker">HOOKSTRIDE</span>
-                <h3>Delivers and retries</h3>
-                <p>
-                  Store the event, sign HTTP requests, monitor attempts and
-                  retry eligible failures.
-                </p>
-              </article>
-            </div>
+            <p className="muted-caption" id="realtime-boundary">
+              Your backend defines and commits each business event. Hookstride
+              handles signed delivery and retries; receiving applications verify
+              signatures and safely handle repeated deliveries. For live chat or
+              collaborative editing, use a real-time channel alongside webhooks.
+            </p>
           </section>
           <section className="doc-section" id="quickstart">
             <SectionHead kicker="GET STARTED" title="Integrate in three steps">
