@@ -45,7 +45,9 @@ The destinations may use the **same receiving URL** as long as their
 destination UUIDs are different. Each receives an independently signed,
 retriable event that the receiver can distinguish by its event type. The
 shared-event syntax above continues to work unchanged; do not mix the
-two request shapes. A change in any destination, event type or payload
+two request shapes. Each destination has its **own signing secret**, even if
+the URL is identical. A receiver configured with both destinations must
+verify against the corresponding secret; never disable signature checking. A change in any destination, event type or payload
 with the same `Idempotency-Key` is a conflict.
 
 The API key must belong to the project owning **every** destination.
