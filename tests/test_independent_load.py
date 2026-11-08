@@ -49,6 +49,23 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result, 0)
         execute.assert_not_called()
 
+    def test_actual_submit_limiter_is_shared_and_never_bursts(self):
+        class Clock:
+            now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+
+        clock = Clock()
+        limiter = load_test.SubmissionLimiter(
+            2, sleeper=clock.sleep, clock=clock.monotonic
+        )
+        stamps = [limiter.wait() for _ in range(4)]
+        self.assertEqual(stamps, [0.0, 0.5, 1.0, 1.5])
+
     def test_delivery_confirmation_classification(self):
         with patch.object(load_test, "send_and_verify", return_value={
             "result": "unknown", "stage": "pending_delivery",
