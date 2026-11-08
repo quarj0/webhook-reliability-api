@@ -52,6 +52,8 @@ jobs:
         run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
       - name: Audit customer-facing copy
         run: node scripts/audit-copy.mjs
+      - name: Check dev Worker branch preflight
+        run: node --test scripts/check-dev-worker-build.test.mjs
       - name: TypeScript
         run: pnpm run typecheck
       - name: Build

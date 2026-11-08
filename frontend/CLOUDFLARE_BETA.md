@@ -16,7 +16,7 @@ This beta frontend follows the working Marketlift `dev` build configuration (the
 
 - `packageManager: "pnpm@11.28.7"` and a committed `pnpm-lock.yaml`.
 - `pnpm run build:vinext` builds Cloudflare Worker output with Vite.
-- `pnpm run deploy:dev:vinext` calls `vinext-cloudflare deploy` through the isolated `hookstride-dev` worker configuration.
+- `pnpm run deploy:dev:vinext` selects `vinext-cloudflare deploy --env dev` explicitly for the isolated `hookstride-dev` Worker. Vinext defaults to **production build mode** without this flag, even when the Worker name is `hookstride-dev`. The mode is distinct from the production deployment target.
 - `pnpm run deploy:prod:vinext` calls `vinext-cloudflare deploy` through the production Worker configuration.
 - Uses the current Vinext Cloudflare integration (as tested on Marketlift), with **no separate Wrangler install step**.
 - A plain `pnpm deploy:vinext` targets production. Beta deployments must use
@@ -37,12 +37,14 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 
 ## Cloudflare Workers Builds (Git-connected)
 
-**Beta deployment:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
+**Beta deployment:** In Cloudflare Workers & Pages, open **hookstride-dev → Settings → Build → Branch control** and set the connected Git **production branch for this dev Worker** to `frontend-dev` (not `main`). That setting selects which commit Cloudflare checks out; putting `dev` in the deploy command does **not** change the Git branch. The separate production Worker must continue building `main`. The Worker name and URL remain unchanged.
+
+The `deploy:dev:vinext` preflight now prints the Cloudflare Git branch and abbreviated commit SHA, and rejects an unexpected branch. If its message never appears in a build log, first check that Cloudflare is actually building a commit containing this script. The source revision is also available as `WORKERS_CI_COMMIT_SHA` in Cloudflare Builds. The Vinext deployment should show `Deploying Build Output in mode: dev` rather than `mode: production`; the latter is a **build mode**, not proof of a production Worker deployment.
 
 1. In Cloudflare, create **a new Worker** with Git integration; choose the private GitHub repository `quarj0/webhook-reliability-api`.
 2. Set the **deployment branch to `frontend-dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
 3. Build command: `pnpm run build:vinext`.
-4. Deploy command: `pnpm run deploy:dev:vinext`. Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
+4. Deploy command: `pnpm run deploy:dev:vinext` (includes explicit `--env dev` and branch preflight). Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
    and automatically point to `https://api-dev.hookstride.com`.
