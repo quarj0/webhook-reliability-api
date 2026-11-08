@@ -5,9 +5,8 @@ import hmac
 import json
 import sqlite3
 import sys
-import tempfile
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 MODULES = Path(__file__).resolve().parents[1] / "ops" / "reliability"
@@ -133,10 +132,18 @@ class ReceiverTests(unittest.TestCase):
             self.assertIsNone(receiver.verify(self.secret, altered, self.body, now=self.timestamp))
 
     def test_body_signature_clock_and_type_rejected(self):
-        self.assertIsNone(receiver.verify(self.secret, self.headers, self.body + b" ", now=self.timestamp))
-        self.assertIsNone(receiver.verify(self.secret, self.headers, self.body, now=self.timestamp + 301))
-        self.assertIsNone(receiver.verify("wrong" * 10, self.headers, self.body, now=self.timestamp))
-        self.assertIsNone(receiver.verify(self.secret, self.headers, b"x" * 20000, now=self.timestamp))
+        self.assertIsNone(receiver.verify(
+            self.secret, self.headers, self.body + b" ", now=self.timestamp
+        ))
+        self.assertIsNone(receiver.verify(
+            self.secret, self.headers, self.body, now=self.timestamp + 301
+        ))
+        self.assertIsNone(receiver.verify(
+            "wrong" * 10, self.headers, self.body, now=self.timestamp
+        ))
+        self.assertIsNone(receiver.verify(
+            self.secret, self.headers, b"x" * 20000, now=self.timestamp
+        ))
 
 
 if __name__ == "__main__":
