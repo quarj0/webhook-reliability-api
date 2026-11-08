@@ -6,9 +6,9 @@ type Status = "operational" | "degraded" | "unavailable";
 type StatusResponse = { status: Status; checked_at: string };
 
 const descriptions: Record<Status, string> = {
-  operational: "API dependencies and the delivery worker are responding.",
-  degraded: "At least one API dependency or delivery-worker check is unhealthy.",
-  unavailable: "We cannot confirm the API's health at the moment.",
+  operational: "Current service checks are passing.",
+  degraded: "One or more service checks are reporting a problem.",
+  unavailable: "We cannot confirm service health at the moment.",
 };
 
 function validSnapshot(value: unknown): value is StatusResponse {
