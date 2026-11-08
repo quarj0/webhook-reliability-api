@@ -12,7 +12,6 @@ import sys
 import time
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from monitor import secure_origin
@@ -89,7 +88,8 @@ def main(argv=None):
     p.add_argument("--poll-seconds", type=int, default=45)
     args = p.parse_args(argv)
     if not args.execute:
-        print("Dry run: no event submitted. Use --execute --confirm-test-project for an isolated staging project.")
+        print("Dry run: no event submitted. "
+              "Use --execute --confirm-test-project for isolated staging.")
         return 0
     if not args.confirm_test_project:
         p.error("Must explicitly confirm the project and receiver are test-only.")
