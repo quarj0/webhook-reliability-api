@@ -637,9 +637,9 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
                   <tr>
                     <td>Paystack public key <code>pk_...</code> and secret key <code>sk_...</code></td>
                     <td>Public key: your <strong>checkout frontend</strong>. Secret key: your <strong>backend</strong>.
-                      Paystack also signs webhooks with its <em>full-access API secret key</em>; its optional Hookstride
-                      incoming source requires that key for signature checking. Only configure this high-trust
-                      connection after a security review.</td>
+                      Prefer the endpoint's dedicated <code>whsec_...</code> webhook signing secret for newer
+                      timestamped Paystack webhooks. Only legacy signature mode requires the full-access
+                      <code>sk_...</code> API secret. Assess the risk before sharing a legacy credential.</td>
                   </tr>
                   <tr>
                     <td>PayPal client ID, client secret and webhook ID</td>
@@ -678,9 +678,10 @@ abort(503); // Replace only after durable receipt storage is implemented.</code>
                 <code>whsec_...</code> secret there. Back in Hookstride, select <strong>Finish setup: enter provider
                   signing secret</strong>, paste <code>whsec_...</code>, and click <strong>Save secret &amp;
                   activate</strong>. Until activated, Hookstride rejects incoming events.</li>
-              <li><strong>Paystack:</strong> obtain your <code>sk_...</code> API secret from Paystack's settings first.
-                Configure a Hookstride Paystack source with that full-access credential, then paste its generated URL
-                into Paystack's webhook settings. This is a high-trust integration, requiring security review.</li>
+              <li><strong>Paystack:</strong> register the generated Hookstride source URL in Paystack. Prefer
+                the dedicated <code>whsec_...</code> signing secret for timestamped webhooks and save it
+                on the source. Older legacy webhook configurations may require the full-access
+                <code>sk_...</code> API key; review the risk before using that compatibility mode.</li>
             </ol>
             {% else %}
             <p>The inbound gateway is <strong>disabled in this deployment</strong>. The <strong>Connections</strong>
@@ -743,10 +744,10 @@ curl -X PATCH '{{ base_url }}/api/v1/sources/SOURCE_UUID/' \
               </div>
               <div class="info-card"><span class="kicker">PAYSTACK</span>
                 <h3>Understand the access required</h3>
-                <p>Paystack signs the webhook payload with your <code>sk_...</code> secret API key. Its inbound source
-                  must use that same credential to verify requests. This grants a third-party service sensitive payment
-                  API access if compromised, so do not enable this workflow casually. Paste the generated source URL
-                  into Paystack's webhook URL settings only after security review.</p>
+                <p>Prefer the dedicated <code>whsec_...</code> webhook signing secret for timestamped Paystack
+                  signatures. Older <code>X-Paystack-Signature</code> configurations may require your
+                  full-access <code>sk_...</code> API key instead. Avoid sharing the full-access credential
+                  unless you understand and accept that risk. Register the generated source URL in Paystack.</p>
               </div>
             </div>
             <div class="info-card">
