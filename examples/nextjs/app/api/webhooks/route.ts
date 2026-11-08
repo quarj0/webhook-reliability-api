@@ -41,10 +41,10 @@ export async function POST(request: NextRequest) {
   let event: { id: string; type: string; data: Record<string, unknown> };
   try {
     event = JSON.parse(body.toString("utf8"));
+    // Delivery headers are unsigned; compare them with verified body fields.
     if (!event || typeof event.id !== "string" ||
         typeof event.type !== "string" || typeof event.data !== "object" ||
         !event.data || Array.isArray(event.data) ||
-        // Headers are not signed; compare them with the verified envelope.
         event.id !== request.headers.get("x-webhook-id") ||
         event.type !== request.headers.get("x-webhook-event")) {
       throw new Error("Invalid");
