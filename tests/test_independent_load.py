@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "reliability"))
 import load_test  # noqa: E402
-import synthetic  # noqa: E402
 
 
 class BenchmarkTests(unittest.TestCase):
