@@ -40,7 +40,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
     attempt_stats = attempts.aggregate(
         total=Count("id"),
         succeeded=Count(
-            "id", filter=Q(status_code__gte=200, status_code__lt=300),
+            "id", filter=Q(status_code__gte=200, status_code__lt=300, error=""),
         ),
         timed=Count("id", filter=Q(duration_ms__isnull=False)),
         mean_duration_ms=Avg("duration_ms"),
