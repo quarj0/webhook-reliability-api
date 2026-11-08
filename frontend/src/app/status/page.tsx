@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { PublicShell } from "@/components/public-shell";
 import { StatusProbe } from "@/components/status-probe";
+import { IncidentHistory } from "@/components/incident-history";
 import "./status.css";
 
 export const metadata: Metadata = {
@@ -23,6 +24,7 @@ export default function StatusPage() {
             This is not a guarantee that every destination is reachable.
           </p>
           <StatusProbe />
+          <IncidentHistory />
           <section className="status-explainer" aria-labelledby="status-meaning">
             <h2 id="status-meaning">What this check tells you</h2>
             <p>
@@ -32,9 +34,10 @@ export default function StatusPage() {
             </p>
             <p>
               These results are a point-in-time check, refreshed on request and
-              briefly cached to protect the API. A historical uptime percentage,
-              audited SLA and incident archive are not yet published. We will
-              not calculate availability from browser visits.
+              briefly cached to protect the API. Independently recorded
+              history is displayed separately when available and complete
+              enough to support an observed-availability percentage. We do
+              not calculate availability from browser visits or claim an SLA.
             </p>
           </section>
           <div className="status-page-links">
