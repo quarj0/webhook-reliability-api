@@ -424,6 +424,9 @@ export default async function DocsPage() {
                 consumes one existing event allowance unit. Invalid
                 destinations or insufficient quota reject the whole request.
               </p>
+              <p><strong>Example 1: Same event and payload for all destinations</strong></p>
+              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <p><strong>Example 2: Different event and payload for each destination</strong></p>
               <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
