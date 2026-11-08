@@ -8,12 +8,23 @@ case "$mode" in
   *) echo "Usage: $0 main|backend-dev" >&2; exit 2 ;;
 esac
 
-if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_ACTOR" != quarj0 ]]; then
+# The builder is only invoked after a trusted branch push. Never build PR code
+# on the persistent runner, even when a PR author is the repository owner.
+if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
   echo "Refusing a container build for an untrusted event." >&2
   exit 1
 fi
-if [[ "$(id -un)" != gha-hookstride ]]; then
-  echo "This CI job must run as gha-hookstride." >&2
+if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
+   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+  echo "Refusing to build from an unexpected branch." >&2
+  exit 1
+fi
+expected_user=gha-hookstride
+if [[ "$mode" == backend-dev ]]; then
+  expected_user=gha-hookstride-ci
+fi
+if [[ "$(id -un)" != "$expected_user" ]]; then
+  echo "CI mode $mode must run as $expected_user." >&2
   exit 1
 fi
 if id -nG | tr ' ' '\n' | grep -qx docker; then
