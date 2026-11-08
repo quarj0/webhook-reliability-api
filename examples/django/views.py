@@ -21,7 +21,7 @@ from .models import ReceivedWebhook
 
 
 def apply_business_event(event_type: str, data: dict) -> None:
-    """Replace with VoteEasy, Marketlift, Idovra, or any app's own handlers."""
+    """Implement and commit your application's business operation."""
     raise NotImplementedError(
         "Implement app-specific event handling before going live."
     )
@@ -37,7 +37,7 @@ def receive_webhook(request):
 
     try:
         seconds = int(timestamp) if timestamp.isascii() and timestamp.isdecimal() else 0
-    except AttributeError, TypeError, ValueError:
+    except (AttributeError, TypeError, ValueError):
         seconds = 0
     if abs(time.time() - seconds) > 300:
         return HttpResponse(status=401)

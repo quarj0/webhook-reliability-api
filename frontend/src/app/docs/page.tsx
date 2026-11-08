@@ -692,10 +692,12 @@ export default async function DocsPage() {
                   <tr>
                     <td>Paystack public and secret keys</td>
                     <td>
-                      Public key in the checkout frontend; secret key in the
-                      backend. Paystack verifies webhooks with its{" "}
-                      <strong>full-access API secret key</strong>, so a
-                      Hookstride incoming connection requires security review.
+                      Public key in the checkout frontend; API secret key
+                      in your backend. For incoming verification, prefer the
+                      Paystack endpoint&apos;s dedicated <code>whsec_...</code>
+                      webhook secret. Legacy signature mode may instead require
+                      a full-access <code>sk_...</code> API key; evaluate that
+                      credential-sharing risk before enabling it.
                     </td>
                   </tr>
                   <tr>
@@ -775,10 +777,12 @@ export default async function DocsPage() {
                 <span className="kicker">PAYSTACK</span>
                 <h3>Understand the access required</h3>
                 <p>
-                  Paystack signs webhooks with the full API secret key. Use the
-                  incoming connection only after security review, or verify
-                  Paystack events in your own backend and send outgoing
-                  Hookstride events.
+                  Prefer Paystack&apos;s dedicated <code>whsec_...</code>
+                  endpoint signing secret for timestamped webhooks. Older
+                  <code> X-Paystack-Signature</code> endpoints may require the
+                  full-access API secret key; do not share it without
+                  assessing the risk. You can also verify Paystack events in
+                  your own backend and send outgoing Hookstride events.
                 </p>
               </article>
             </div>

@@ -107,6 +107,12 @@ export default async function EventsPage({
           <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
         ))}
       </section>
+      <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
+        {stats.events.total > 0
+          ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
+          : "No accepted events recorded for this project yet."}
+        {" "}Pending events are included in the denominator; this is not service uptime.
+      </p>
 
       <section className="workspace-card activity-filters" aria-label="Search activity">
         <div className="workspace-card-head">
