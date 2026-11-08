@@ -192,9 +192,20 @@ The approved beta frontend origin is **`https://hookstride-dev.quarjoba.workers.
 Replace the example with the actual hostname you add in Coolify.
 Do not point these variables at production for beta tests.
 
-Also configure a distinct `HOOKSTRIDE_SESSION_SECRET` in the Cloudflare
-Worker secrets. Register the exact beta frontend OAuth callback URI:
-`https://YOUR-BETA-FRONTEND/api/auth/google/callback`.
+In the **`hookstride-dev` Cloudflare Worker** configure these three
+**runtime Secret bindings**, independently of the Coolify backend:
+`HOOKSTRIDE_SESSION_SECRET` (distinct, 32+ random characters),
+`GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET`.
+Both Google secrets are required by the checked-in `bindings.secret()`
+declarations. Copy the development OAuth client values securely from your
+credential manager; setting them only in Coolify does not configure Cloudflare.
+Use Worker Settings → Variables and Secrets, **not** Git build variables.
+
+Register the exact beta frontend OAuth callback URI:
+`https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`.
+The backend verifies this client's ID-token audience; it must use the
+corresponding development OAuth client ID and secret. Do not substitute
+production credentials or a callback on the backend API hostname.
 The frontend calls Django server-to-server via its `/api/...` routes, so
 browser CORS access to Django is not required for normal dashboard operation.
 
