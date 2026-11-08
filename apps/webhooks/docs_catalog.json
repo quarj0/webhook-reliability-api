@@ -402,18 +402,26 @@
       "group": "webhook",
       "method": "POST",
       "path": "/api/v1/events/fanout/",
-      "title": "Send one event to multiple destinations",
-      "description": "Atomic, project-scoped multi-destination submission. Requires Idempotency-Key header; one existing event unit per destination. 2-25 recipients by configured limit; any invalid recipient or insufficient quota rejects the entire request. Each destination is delivered and retried independently.",
+      "title": "Send events to multiple destinations",
+      "description": "Atomic, project-scoped fan-out. Use endpoints/event_type/payload for the same event everywhere, or deliveries for different event types and payloads per destination. Two or more distinct destination IDs, even if they share a URL. Requires Idempotency-Key; one existing event unit per recipient. Invalid destinations, quota shortages, and conflicting retries reject the entire request.",
       "auth": "project",
       "body": {
-        "endpoints": [
-          "DESTINATION_UUID_1",
-          "DESTINATION_UUID_2"
-        ],
-        "event_type": "booking.confirmed",
-        "payload": {
-          "booking_id": "BK-1042"
-        }
+        "deliveries": [
+          {
+            "endpoint": "DESTINATION_UUID_1",
+            "event_type": "booking.confirmed",
+            "payload": {
+              "booking_id": "BK-1042"
+            }
+          },
+          {
+            "endpoint": "DESTINATION_UUID_2",
+            "event_type": "device.alert",
+            "payload": {
+              "device_id": "AL-100"
+            }
+          }
+        ]
       },
       "response": {
         "duplicate": false,
@@ -422,12 +430,14 @@
           {
             "id": "EVENT_UUID_1",
             "endpoint": "DESTINATION_UUID_1",
-            "status": "pending"
+            "status": "pending",
+            "event_type": "booking.confirmed"
           },
           {
             "id": "EVENT_UUID_2",
             "endpoint": "DESTINATION_UUID_2",
-            "status": "pending"
+            "status": "pending",
+            "event_type": "device.alert"
           }
         ]
       },
