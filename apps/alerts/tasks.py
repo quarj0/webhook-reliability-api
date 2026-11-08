@@ -233,3 +233,39 @@ def reconcile_failure_alerts():
         )
         if failed_after_opt_in >= pref.updated_at:
             queue_failure(event_id)
+
+@shared_task(ignore_result=True)
+def send_test_failure_alert(project_id, owner_id):
+    """User-requested test, one per project per hour; never an event failure."""
+    preference = (
+        FailureAlertPreference.objects.select_related("owner", "project__account")
+        .filter(project_id=project_id, owner_id=owner_id, enabled=True)
+        .first()
+    )
+    if preference is None or not owner_is_verified(preference):
+        return
+    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+        return
+    hour = timezone.now().strftime("%Y%m%d%H")
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": "Bearer " + settings.RESEND_API_KEY,
+                "Idempotency-Key": f"hookstride-alert-test-{project_id}-{hour}",
+            },
+            json={
+                "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
+                "to": [preference.owner.email.strip()],
+                "subject": "Hookstride delivery alerts: test notification",
+                "text": (
+                    "This is a test of your opt-in delivery failure alerts. "
+                    "No webhook failed and no event data was included.\n"
+                    "Manage alerts from your project dashboard."
+                ),
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        logger.warning("Delivery alert test deferred (%s)", type(exc).__name__)
