@@ -113,11 +113,24 @@ def test_standalone_receiver_examples_bind_metadata_to_signed_event():
         EXAMPLES / "nextjs/app/api/webhooks/route.ts"
     ).read_text(encoding="utf-8")
 
-    for source, id_header, type_header in (
-        (django, 'request.headers.get("X-Webhook-Id", "")', 'request.headers.get("X-Webhook-Event", "")'),
-        (fastapi, 'request.headers.get("x-webhook-id", "")', 'request.headers.get("x-webhook-event", "")'),
-        (nextjs, 'request.headers.get("x-webhook-id")', 'request.headers.get("x-webhook-event")'),
-    ):
+    header_checks = (
+        (
+            django,
+            'request.headers.get("X-Webhook-Id", "")',
+            'request.headers.get("X-Webhook-Event", "")',
+        ),
+        (
+            fastapi,
+            'request.headers.get("x-webhook-id", "")',
+            'request.headers.get("x-webhook-event", "")',
+        ),
+        (
+            nextjs,
+            'request.headers.get("x-webhook-id")',
+            'request.headers.get("x-webhook-event")',
+        ),
+    )
+    for source, id_header, type_header in header_checks:
         assert id_header in source
         assert type_header in source
         assert "hmac" in source or "createHmac" in source
