@@ -14,7 +14,7 @@
     "build:vinext": "vite build",
     "start:vinext": "vite preview",
     "deploy:vinext": "vinext-cloudflare deploy",
-    "deploy:dev:vinext": "HOOKSTRIDE_CF_ENV=dev HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev pnpm run deploy:vinext",
+    "deploy:dev:vinext": "node scripts/check-dev-worker-build.mjs && HOOKSTRIDE_CF_ENV=dev HOOKSTRIDE_CF_WORKER_NAME=hookstride-dev vinext-cloudflare deploy --env dev",
     "deploy:prod:vinext": "HOOKSTRIDE_CF_ENV=production HOOKSTRIDE_CF_WORKER_NAME=webhook-reliability-api pnpm run deploy:vinext"
   },
   "dependencies": {

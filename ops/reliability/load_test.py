@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Bounded, opt-in staging throughput probe. Never target production.
+
+Measures externally observed acceptance and signed delivery confirmation, not
+server-side queue latency. Uses an isolated test project and receiver.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import UTC, datetime
+from pathlib import Path
+from threading import Lock
+from urllib.parse import urlsplit
+
+from monitor import secure_origin
+from synthetic import send_and_verify
+
+
+def percentile(values, percent):
+    if not values:
+        return None
+    ordered = sorted(values)
+    index = max(0, ((len(ordered) * percent + 99) // 100) - 1)
+    return round(ordered[index], 2)
+
+
+def validate_target(api_origin, receiver_origin, total, concurrency, rate):
+    api = secure_origin(api_origin)
+    receiver = secure_origin(receiver_origin)
+    hostname = urlsplit(api).hostname or ""
+    if not any(tag in hostname for tag in ("-dev.", "-staging.", ".staging.", "localhost")):
+        raise ValueError("Load tests require an explicitly named staging/dev API origin.")
+    if api == receiver:
+        raise ValueError("The owned test receiver must be independent of the API origin.")
+    if not 1 <= total <= 100 or not 1 <= concurrency <= 8 or not 0.1 <= rate <= 2:
+        raise ValueError("Safety limits: total 1-100, concurrency 1-8, rate 0.1-2 per second.")
+    return api, receiver
+
+
+class SubmissionLimiter:
+    """Enforce pacing at the actual API submit point across all worker threads."""
+
+    def __init__(self, rate, *, sleeper=time.sleep, clock=time.monotonic):
+        self.interval = 1.0 / rate
+        self.sleeper = sleeper
+        self.clock = clock
+        self.lock = Lock()
+        self.next_send = clock()
+
+    def wait(self):
+        with self.lock:
+            now = self.clock()
+            if now < self.next_send:
+                self.sleeper(self.next_send - now)
+            started = self.clock()
+            self.next_send = started + self.interval
+            return started
+
+
+def measure(api_origin, receiver_origin, destination, key, receipt_token, *,
+            seconds, limiter=None):
+    if limiter is not None:
+        limiter.wait()
+    started = time.monotonic()
+    result = send_and_verify(
+        api_origin, receiver_origin, destination, key, receipt_token,
+        poll_seconds=seconds,
+    )
+    return {"result": result["result"], "stage": result["stage"],
+            "elapsed_ms": round((time.monotonic() - started) * 1000, 2)}
+
+
+def execute(api, receiver, destination, key, token, *, total=10,
+            concurrency=2, rate=1, poll_seconds=60, sleeper=time.sleep,
+            clock=time.monotonic):
+    samples = []
+    limiter = SubmissionLimiter(rate, sleeper=sleeper, clock=clock)
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = []
+        for _ in range(total):
+            futures.append(pool.submit(
+                measure, api, receiver, destination, key, token,
+                seconds=poll_seconds, limiter=limiter,
+            ))
+        for task in as_completed(futures):
+            samples.append(task.result())
+    accepted = sum(x["stage"] != "acceptance" for x in samples)
+    delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
+    return {
+        "schema_version": 1,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "environment": "isolated-staging",
+        "total": total,
+        "concurrency": concurrency,
+        "max_submission_rate_per_second": rate,
+        "accepted": accepted,
+        "delivered_confirmed": len(delivered_samples),
+        "failed": sum(x["result"] == "failed" for x in samples),
+        "unknown_or_pending": sum(x["result"] == "unknown" for x in samples),
+        "external_delivery_elapsed_ms": {
+            "p50": percentile(delivered_samples, 50),
+            "p95": percentile(delivered_samples, 95),
+        },
+        "notes": "End-to-end result includes receiver polling; pending is not terminal failure. "
+                 "These measurements do not establish maximum service capacity or an SLA.",
+    }
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--api-origin", required=True)
+    parser.add_argument("--receiver-origin", required=True)
+    parser.add_argument("--destination", required=True)
+    parser.add_argument("--total", type=int, default=10)
+    parser.add_argument("--concurrency", type=int, default=2)
+    parser.add_argument("--rate", type=float, default=1.0)
+    parser.add_argument("--execute", action="store_true")
+    parser.add_argument("--confirm-test-only", action="store_true")
+    parser.add_argument("--output")
+    args = parser.parse_args(argv)
+    try:
+        api, receiver = validate_target(
+            args.api_origin, args.receiver_origin, args.total,
+            args.concurrency, args.rate,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not args.execute:
+        print("Dry run: bounded synthetic deliveries only; no events created.")
+        return 0
+    if not args.confirm_test_only:
+        parser.error("Confirm isolated staging project/receiver with --confirm-test-only.")
+    key = os.environ.get("HOOKSTRIDE_TEST_API_KEY", "")
+    token = os.environ.get("HOOKSTRIDE_TEST_RECEIPT_TOKEN", "")
+    if not key.startswith("whrk_") or len(token) < 32:
+        parser.error("Isolated test credentials are required.")
+    output = execute(
+        api, receiver, args.destination, key, token,
+        total=args.total, concurrency=args.concurrency, rate=args.rate,
+    )
+    report = json.dumps(output, indent=2, sort_keys=True)
+    if args.output:
+        Path(args.output).write_text(report + "\n", encoding="utf-8")
+    print(report)
+    return 0 if output["delivered_confirmed"] == args.total else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

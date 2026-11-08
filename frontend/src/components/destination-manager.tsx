@@ -2,7 +2,7 @@
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useState } from "react";
+import { Fragment, FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 
 import type { Destination } from "@/lib/types";
@@ -41,6 +41,9 @@ export function DestinationManager({
   const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
+  // Prevent premature native submissions before client event handlers mount.
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
   const base = "/api/projects/" + projectId + "/destinations";
 
   async function create(event: FormEvent<HTMLFormElement>) {
@@ -251,7 +254,7 @@ export function DestinationManager({
               <button
                 className="workspace-button"
                 type="submit"
-                disabled={busy}
+                disabled={busy || !hydrated}
               >
                 {busy ? "Saving…" : "Add destination →"}
               </button>

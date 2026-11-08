@@ -31,10 +31,12 @@ export function LegalShell({
   title,
   intro,
   children,
+  lastUpdated = LEGAL_LAST_UPDATED,
 }: {
   title: string;
   intro?: string;
   children: ReactNode;
+  lastUpdated?: string;
 }) {
   return (
     <PublicShell>
@@ -47,7 +49,7 @@ export function LegalShell({
               {intro ||
                 "Clear terms and practices for using Hookstride's event-delivery services."}
             </p>
-            <span className="updated">Last updated {LEGAL_LAST_UPDATED}</span>
+            <span className="updated">Last updated {lastUpdated}</span>
           </div>
         </section>
         <div className="container narrow">

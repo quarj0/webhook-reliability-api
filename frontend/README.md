@@ -40,6 +40,17 @@ Provide `HOOKSTRIDE_BACKEND_ORIGIN` (HTTPS for production builds),
 `NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN` (public backend gateway URL), and
 `NEXT_PUBLIC_LEGACY_DASHBOARD_URL` (fallback).
 
+**Cloudflare dev UI deployments do not require Google OAuth credentials.**
+The `hookstride-dev` Worker needs its existing
+`HOOKSTRIDE_SESSION_SECRET` and the public site-origin binding, but not
+`GOOGLE_OAUTH_CLIENT_ID` or `GOOGLE_OAUTH_CLIENT_SECRET`.
+The development login UI hides Google sign-in; email-code login and MFA
+remain available. Remove any placeholder Google variables on the dev Worker
+and match `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` to
+`https://hookstride-dev.quarjoba.workers.dev`. The production Worker
+continues to require real Google OAuth secrets and preserves Google login.
+See `CLOUDFLARE_BETA.md` for the exact strict-config remediation.
+
 In Django, configure `HOOKSTRIDE_FRONTEND_ORIGIN` to the **exact HTTPS origin**
 of this frontend. The Paystack checkout callback uses that trusted origin.
 Also configure `PAYSTACK_SECRET_KEY`, `WEBHOOK_INGRESS_ENABLED`,

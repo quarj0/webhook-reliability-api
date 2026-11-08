@@ -64,10 +64,15 @@ export default defineConfig({
       // Store this in Cloudflare as a secret (32+ random characters), never in Git.
       // Explicit declaration protects it from being omitted during cf deploys.
       HOOKSTRIDE_SESSION_SECRET: bindings.secret(),
-      // OAuth server-side credentials must survive each Worker deployment.
-      // Store both values as encrypted Worker secrets in Cloudflare.
-      GOOGLE_OAUTH_CLIENT_ID: bindings.secret(),
-      GOOGLE_OAUTH_CLIENT_SECRET: bindings.secret(),
+      // Google sign-in is enabled in production only. Keep its credentials
+      // as encrypted Worker secrets, but do not require either on the
+      // isolated development Worker used for UI and email-sign-in tests.
+      ...(deploymentEnvironment === "production"
+        ? {
+            GOOGLE_OAUTH_CLIENT_ID: bindings.secret(),
+            GOOGLE_OAUTH_CLIENT_SECRET: bindings.secret(),
+          }
+        : {}),
       // These are optional PUBLIC business particulars, not private credentials.
       // Set Cloudflare Git build variables only after verifying registered details.
       NEXT_PUBLIC_HOOKSTRIDE_LEGAL_NAME: bindings.text(

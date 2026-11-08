@@ -337,3 +337,42 @@ class DeliveryStatsEventsSerializer(serializers.Serializer):
 class DeliveryStatsSerializer(serializers.Serializer):
     project = serializers.UUIDField()
     events = DeliveryStatsEventsSerializer()
+
+
+class DeliveryWindowMetricsWindowSerializer(serializers.Serializer):
+    days = serializers.IntegerField()
+    start = serializers.DateTimeField()
+    end = serializers.DateTimeField()
+    timezone = serializers.CharField()
+
+
+class DeliveryWindowMetricsEventsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    delivered = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    pending = serializers.IntegerField()
+    recovered_after_retry = serializers.IntegerField()
+    terminal_success_rate = serializers.FloatField(allow_null=True)
+
+
+class DeliveryWindowMetricsAttemptsSerializer(serializers.Serializer):
+    total = serializers.IntegerField()
+    succeeded = serializers.IntegerField()
+    not_succeeded = serializers.IntegerField()
+    with_duration = serializers.IntegerField()
+    mean_duration_ms = serializers.FloatField(allow_null=True)
+
+
+class DeliveryWindowMetricsNotesSerializer(serializers.Serializer):
+    event_cohort = serializers.CharField()
+    attempt_scope = serializers.CharField()
+    terminal_success_rate = serializers.CharField()
+    billing = serializers.CharField()
+
+
+class DeliveryWindowMetricsSerializer(serializers.Serializer):
+    project = serializers.UUIDField()
+    window = DeliveryWindowMetricsWindowSerializer()
+    events = DeliveryWindowMetricsEventsSerializer()
+    attempts = DeliveryWindowMetricsAttemptsSerializer()
+    notes = DeliveryWindowMetricsNotesSerializer()

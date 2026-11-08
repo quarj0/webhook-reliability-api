@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { sealToken } from "@/lib/session";
 import { googleRedirectUri } from "@/lib/google-redirect";
+import { googleSignInEnabled } from "@/lib/google-signin-policy";
 
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 export const runtime = "nodejs";
@@ -10,6 +11,13 @@ export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const secret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   const redirect = new URL("/login", request.url);
+  if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
+    redirect.searchParams.set(
+      "google_error",
+      "Google sign-in is disabled on the development site.",
+    );
+    return NextResponse.redirect(redirect);
+  }
   if (!clientId || !secret) {
     redirect.searchParams.set(
       "google_error",

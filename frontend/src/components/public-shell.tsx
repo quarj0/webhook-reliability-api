@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { CookieNotice } from "@/components/cookie-notice";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -19,8 +20,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </Link>
           <nav className="site-nav" aria-label="Main navigation">
             <Link href="/how-it-works">How it works</Link>
-            <Link href="/#features">Features</Link>
             <Link href="/#pricing">Pricing</Link>
+            <Link href="/integrations">Integrations</Link>
             <Link href="/docs">Documentation</Link>
             <Link href="/support">Contact</Link>
           </nav>
@@ -46,7 +47,9 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </div>
           <nav aria-label="Resources">
             <Link href="/how-it-works">What is Hookstride?</Link>
+            <Link href="/integrations">Integrations &amp; routing</Link>
             <Link href="/docs">Developer docs</Link>
+            <Link href="/status">Service status</Link>
             <Link href="/support">Support</Link>
           </nav>
           <nav aria-label="Legal and policies">
@@ -61,6 +64,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </footer>
+      <CookieNotice />
     </div>
   );
 }

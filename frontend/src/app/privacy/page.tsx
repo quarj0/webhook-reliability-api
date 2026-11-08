@@ -19,6 +19,7 @@ export default function PrivacyPage() {
     <LegalShell
       title="Privacy Policy"
       intro="How we handle account information, usage records and personal data associated with webhook delivery."
+      lastUpdated="8 November 2026"
     >
       <p>
         This Privacy Policy explains how information is processed when you visit
@@ -95,9 +96,9 @@ export default function PrivacyPage() {
           submit a webhook, pay, or contact support; from authorized workspace
           administrators who invite you; from configured sending applications or
           third-party providers; and automatically from browsers, servers and
-          security systems as needed to operate the service. If you elect Google
-          sign-in, identity information may be received from Google to
-          authenticate your session.
+          security systems as needed to operate the service. If you choose
+          an external sign-in provider, we may receive identity information
+          from that provider to authenticate your session.
         </p>
       </LegalSection>
       <LegalSection title="4. Purposes and lawful grounds">
@@ -150,9 +151,9 @@ export default function PrivacyPage() {
           <Link href="/subprocessors" className="underline">
             Service Providers and Subprocessors
           </Link>{" "}
-          page describes currently identified third-party service categories and
-          relevant providers. A provider's own services and policies may also
-          apply if you leave Hookstride to sign in or complete checkout.
+          page explains the categories of recipients and how to request
+          verified provider details. Payment and sign-in services you choose
+          may also have their own privacy policies.
         </p>
       </LegalSection>
       <LegalSection title="7. International data processing">
@@ -235,8 +236,7 @@ export default function PrivacyPage() {
           <Link href="/cookies" className="underline">
             Cookie and Storage Policy
           </Link>{" "}
-          for specific storage names, approximate lifetimes, and browser
-          controls.
+          for purposes, approximate lifetimes and browser controls.
         </p>
       </LegalSection>
       <LegalSection title="11. Your privacy rights">

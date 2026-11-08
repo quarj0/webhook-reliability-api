@@ -126,6 +126,15 @@ def _release_database_connection_before_network_wait() -> None:
         connection.close()
 
 
+def _queue_terminal_failure_alert(event: Event) -> None:
+    """Publish after commit; outbox reconciler recovers failed publication."""
+    from apps.alerts.tasks import enqueue_terminal_failure
+
+    transaction.on_commit(
+        lambda: enqueue_terminal_failure.delay(str(event.id)), robust=True
+    )
+
+
 def _fail_without_delivery(event: Event, error: str) -> None:
     event.status = Event.Status.FAILED
     event.last_error = error
@@ -142,6 +151,7 @@ def _fail_without_delivery(event: Event, error: str) -> None:
         ]
     )
     record_terminal_event(event.endpoint.project_id, delivered=False)
+    _queue_terminal_failure_alert(event)
 
 
 @shared_task(bind=True, max_retries=None)
@@ -230,6 +240,7 @@ def deliver_event(self, event_id: str) -> None:
                 "Content-Type": "application/json",
                 "User-Agent": "Hookstride/0.3",
                 "X-Webhook-Id": str(event.id),
+                "X-Webhook-Destination": str(event.endpoint_id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
                 "X-Webhook-Signature": _signature(
@@ -376,6 +387,7 @@ def deliver_event(self, event_id: str) -> None:
                 ]
             )
             record_terminal_event(project_id, delivered=False)
+            _queue_terminal_failure_alert(event)
             return
 
         countdown = retry_after or _backoff_seconds(attempt_number)

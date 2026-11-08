@@ -113,6 +113,7 @@ INSTALLED_APPS = [
     "apps.api_keys",
     "apps.destinations",
     "apps.events",
+    "apps.alerts",
     "apps.billing",
     "apps.ingress",
     "apps.support",
@@ -519,6 +520,14 @@ CELERY_BEAT_SCHEDULE = {
     },
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",
+        "schedule": 300.0,
+    },
+    "deliver-opted-in-failure-alerts": {
+        "task": "apps.alerts.tasks.deliver_failure_alerts",
+        "schedule": 60.0,
+    },
+    "reconcile-opted-in-failure-alerts": {
+        "task": "apps.alerts.tasks.reconcile_failure_alerts",
         "schedule": 300.0,
     },
     "prune-expired-terminal-events": {

@@ -132,7 +132,7 @@ export default async function DocsPage() {
           <section className="doc-section" id="concepts">
             <SectionHead
               kicker="BEFORE YOU BUILD"
-              title="What is Hookstride, and when should you use it?"
+              title="What is Hookstride?"
             >
               One transport and retry layer for application events—not a product
               tied to payments, framework, or industry.
@@ -236,34 +236,11 @@ export default async function DocsPage() {
                 </article>
               ))}
             </div>
-          </section>
-          <section className="doc-section" id="realtime-boundary">
-            <SectionHead
-              kicker="WHEN TO USE IT"
-              title="Delivery when an event matters"
-            >
-              Hookstride handles transport, not your application's business
-              logic. Your receiver remains responsible for verifying signatures
-              and processing duplicate deliveries safely.
-            </SectionHead>
-            <div className="guide-grid hs-doc-grid">
-              <article className="info-card">
-                <span className="kicker">YOUR BACKEND</span>
-                <h3>Defines the event</h3>
-                <p>
-                  Commit the business action, then submit an event to
-                  Hookstride.
-                </p>
-              </article>
-              <article className="info-card">
-                <span className="kicker">HOOKSTRIDE</span>
-                <h3>Delivers and retries</h3>
-                <p>
-                  Store the event, sign HTTP requests, monitor attempts and
-                  retry eligible failures.
-                </p>
-              </article>
-            </div>
+            <p className="muted-caption" id="realtime-boundary">
+              Your backend defines and commits each business event. Hookstride
+              handles signed delivery and retries; receiving applications verify
+              signatures and safely handle repeated deliveries.
+            </p>
           </section>
           <section className="doc-section" id="quickstart">
             <SectionHead kicker="GET STARTED" title="Integrate in three steps">
@@ -434,6 +411,24 @@ export default async function DocsPage() {
             <CodeBlock id="guide-send-curl">
               {productionExample("guide-send-curl", baseUrl)}
             </CodeBlock>
+            <div className="info-card">
+              <h3>Send to multiple destinations (optional)</h3>
+              <p>
+                Use <code>POST /api/v1/events/fanout/</code> to notify two or
+                more destinations. Each destination can have its own event type
+                and payload, even when both destinations use the same URL.
+                You can also send the same event to every destination with
+                <code> endpoints</code>, <code>event_type</code> and
+                <code> payload</code>. Supply an <code>Idempotency-Key</code>.
+                Each recipient gets an independently retried event and
+                consumes one existing event allowance unit. Invalid
+                destinations or insufficient quota reject the whole request.
+              </p>
+              <p><strong>Example 1: Same event and payload for all destinations</strong></p>
+              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <p><strong>Example 2: Different event and payload for each destination</strong></p>
+              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
+            </div>
             <h3 className="guide-subheading">
               cURL: task collaboration event{" "}
               <button
@@ -692,28 +687,12 @@ export default async function DocsPage() {
                   <tr>
                     <td>Paystack public and secret keys</td>
                     <td>
-                      Public key in the checkout frontend; secret key in the
-                      backend. Paystack verifies webhooks with its{" "}
-                      <strong>full-access API secret key</strong>, so a
-                      Hookstride incoming connection requires security review.
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>PayPal client ID, client secret and webhook ID</td>
-                    <td>
-                      Use the backend for confidential credentials.{" "}
-                      <strong>
-                        PayPal is not a native Hookstride incoming source yet.
-                      </strong>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Didit API key and signing secret</td>
-                    <td>
-                      Keep these in your backend and verified Didit receiver.{" "}
-                      <strong>
-                        Didit is not a native Hookstride incoming source yet.
-                      </strong>
+                      Public key in the checkout frontend; API secret key
+                      in your backend. For incoming verification, prefer the
+                      Paystack endpoint&apos;s dedicated <code>whsec_...</code>
+                      webhook secret. Legacy signature mode may instead require
+                      a full-access <code>sk_...</code> API key; evaluate that
+                      credential-sharing risk before enabling it.
                     </td>
                   </tr>
                 </tbody>
@@ -732,8 +711,9 @@ export default async function DocsPage() {
               </p>
               <p>
                 <strong>
-                  No Stripe, PayPal, Didit or Paystack key is entered into
-                  Hookstride for this outgoing workflow.
+                  Your upstream provider keys stay in your own backend for
+                  this outgoing workflow. Hookstride needs only your project
+                  API key to accept the event.
                 </strong>{" "}
                 See{" "}
                 <a className="guide-link" href="#send-events">
@@ -775,23 +755,26 @@ export default async function DocsPage() {
                 <span className="kicker">PAYSTACK</span>
                 <h3>Understand the access required</h3>
                 <p>
-                  Paystack signs webhooks with the full API secret key. Use the
-                  incoming connection only after security review, or verify
-                  Paystack events in your own backend and send outgoing
-                  Hookstride events.
+                  Prefer Paystack&apos;s dedicated <code>whsec_...</code>
+                  endpoint signing secret for timestamped webhooks. Older
+                  <code> X-Paystack-Signature</code> endpoints may require the
+                  full-access API secret key; do not share it without
+                  assessing the risk. You can also verify Paystack events in
+                  your own backend and send outgoing Hookstride events.
                 </p>
               </article>
             </div>
             <div className="info-card">
-              <h3>What about PayPal or Didit?</h3>
+              <h3>Connect events from other services</h3>
               <p>
-                Hookstride has native incoming verifiers for Stripe, Paystack,
-                GitHub and custom HMAC only.{" "}
-                <strong>
-                  Do not select Custom to bypass another provider&apos;s
-                  signature verification.
-                </strong>{" "}
-                Receive and verify those webhooks in your own backend first.
+                Hookstride delivers events from any application that can send
+                authenticated requests to its outgoing API. For an upstream
+                webhook, verify that provider&apos;s signature in your backend,
+                then submit the verified event to Hookstride for delivery.
+                If you control the sender, you can instead use a Custom
+                incoming connection by signing its JSON requests with
+                Hookstride&apos;s documented timestamped HMAC format. Custom
+                does not automatically verify another provider&apos;s signature.
               </p>
             </div>
           </section>
@@ -866,8 +849,9 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                Custom HMAC, GitHub, Stripe and Paystack verifiers are
-                available. Other senders require a signed adapter.
+                The gateway accepts its documented signed incoming formats.
+                Other senders can connect through a trusted verifying adapter
+                or your backend and the outgoing API.
               </p>
             </div>
             <div className="info-card">
