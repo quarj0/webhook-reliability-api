@@ -16,7 +16,7 @@ This beta frontend follows the working Marketlift `dev` build configuration (the
 
 - `packageManager: "pnpm@11.28.7"` and a committed `pnpm-lock.yaml`.
 - `pnpm run build:vinext` builds Cloudflare Worker output with Vite.
-- `pnpm run deploy:dev:vinext` calls `vinext-cloudflare deploy` through the isolated `hookstride-dev` worker configuration.
+- `pnpm run deploy:dev:vinext` explicitly selects Vite/Cloudflare `--env dev` and targets `hookstride-dev`. This keeps dev binding evaluation separate from the default production mode.
 - `pnpm run deploy:prod:vinext` calls `vinext-cloudflare deploy` through the production Worker configuration.
 - Uses the current Vinext Cloudflare integration (as tested on Marketlift), with **no separate Wrangler install step**.
 - A plain `pnpm deploy:vinext` targets production. Beta deployments must use
