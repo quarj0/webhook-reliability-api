@@ -61,6 +61,13 @@ jobs:
       - name: Install Chromium
         working-directory: frontend
         run: pnpm exec playwright install chromium
+      - name: Build Next.js for production-mode integration
+        working-directory: frontend
+        env:
+          HOOKSTRIDE_BACKEND_ORIGIN: "http://127.0.0.1:8765"
+          HOOKSTRIDE_SESSION_SECRET: "test-only-cookie-encryption-secret-longer-than-32-characters"
+          NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "http://127.0.0.1:8765"
+        run: pnpm build
       - name: Set isolated integration capture path
         run: echo "HOOKSTRIDE_E2E_CODE_FILE=$RUNNER_TEMP/hookstride-ci-code.json" >> "$GITHUB_ENV"
       - name: Start local Django integration server
