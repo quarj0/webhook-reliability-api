@@ -47,6 +47,11 @@ test("multi-destination API is documented with truthful event metering", async (
   await expect(page.locator("#guide-send-fanout")).toContainText("Idempotency-Key");
   await expect(page.getByText(/Each recipient gets an independently retried event/))
     .toBeVisible();
+  await expect(page.getByText("Example 1: Same event and payload for all destinations")).toBeVisible();
+  await expect(page.getByText("Example 2: Different event and payload for each destination")).toBeVisible();
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"endpoints"');
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"booking.confirmed"');
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"booking_id"');
   await expect(page.locator("#guide-send-fanout")).toContainText('"deliveries"');
   await expect(page.locator("#guide-send-fanout")).toContainText('"device.alert"');
   await expect(page.locator("#guide-send-fanout")).toContainText('"booking.confirmed"');
