@@ -103,3 +103,25 @@ def test_paystack_public_guidance_explains_dedicated_and_legacy_signatures():
         assert "whsec_" in text, path
         assert "legacy" in text, path
         assert "paystack" in text, path
+
+
+def test_standalone_receiver_examples_bind_metadata_to_signed_event():
+    """The ID/type headers are untrusted until checked against the signed body."""
+    django = (EXAMPLES / "django/views.py").read_text(encoding="utf-8")
+    fastapi = (EXAMPLES / "fastapi/receiver.py").read_text(encoding="utf-8")
+    nextjs = (
+        EXAMPLES / "nextjs/app/api/webhooks/route.ts"
+    ).read_text(encoding="utf-8")
+
+    for source, id_header, type_header in (
+        (django, 'request.headers.get("X-Webhook-Id", "")', 'request.headers.get("X-Webhook-Event", "")'),
+        (fastapi, 'request.headers.get("x-webhook-id", "")', 'request.headers.get("x-webhook-event", "")'),
+        (nextjs, 'request.headers.get("x-webhook-id")', 'request.headers.get("x-webhook-event")'),
+    ):
+        assert id_header in source
+        assert type_header in source
+        assert "hmac" in source or "createHmac" in source
+    assert "str(event_id) != request.headers.get" in django
+    assert "str(event_id) != request.headers.get" in fastapi
+    assert 'event.id !== request.headers.get("x-webhook-id")' in nextjs
+    assert 'event.type !== request.headers.get("x-webhook-event")' in nextjs
