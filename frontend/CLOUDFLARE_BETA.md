@@ -54,40 +54,36 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    - `NEXT_PUBLIC_LEGACY_DASHBOARD_URL`: optional legacy fallback.
    - `HOOKSTRIDE_PUBLIC_API_ORIGIN` and `HOOKSTRIDE_BACKEND_ORIGIN` are
      source-controlled text bindings; do not override them with production values.
-   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`:
-     **required encrypted Worker secrets**. Because both are declared with
-     `bindings.secret()`, the beta deploy intentionally fails if either
-     is missing, even when Google sign-in is not part of a given test.
-     Credentials configured on the Django backend do not automatically
-     become Cloudflare Worker secrets.
-   - Google OAuth derives its callback from the existing
-     `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` Worker binding; an additional
-     `HOOKSTRIDE_GOOGLE_REDIRECT_URI` Worker variable is not required.
-   - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
+   - The beta site is for UI and email/MFA testing. **Google OAuth is
+     disabled on this development Worker**, so
+     `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` are
+     **not needed** there. Their encrypted bindings remain required on
+     production `main` only.
+   - Keep `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` as the non-secret text binding
+     `https://hookstride-dev.quarjoba.workers.dev`. Its exact value helps
+     Google sign-in stay disabled and prevents staging pages from being
+     indexed; do not remove it just to silence a strict-deploy warning.
+   - Any additional variables your backend integration requires; use
+     `frontend/.env.example` as the checklist.
 7. In **Cloudflare Workers & Pages → hookstride-dev → Settings →
-   Variables and Secrets**, verify all three names exist with the **Secret**
-   type: `HOOKSTRIDE_SESSION_SECRET`, `GOOGLE_OAUTH_CLIENT_ID` and
-   `GOOGLE_OAUTH_CLIENT_SECRET`. Add any missing secrets to the existing
-   **development Worker**, save and deploy. Do not put them in Git, Cloudflare
-   Git **Build variables and secrets**, `NEXT_PUBLIC_*` values, or logs.
-   Never use placeholder values to bypass the required-secret check.
-8. Register the exact beta callback URI
-   `https://hookstride-dev.quarjoba.workers.dev/api/auth/google/callback`
-   on the corresponding Google Cloud OAuth web client, with
-   `https://hookstride-dev.quarjoba.workers.dev` as its permitted origin.
-   The **same development OAuth client ID and corresponding secret** must
-   also be configured on the `backend-dev` Coolify service. Do not reuse a
-   production-only client or register the API host as the frontend callback.
-9. Verify the source-controlled dev API origin is reachable before deploying:
-   `https://api-dev.hookstride.com/health/`. The config currently uses
-   `api-dev.hookstride.com`; if your backend is still on
-   `api-dev.hookstride.voteeasy.net`, reconcile the checked-in binding and
-   live Worker settings together **after verifying DNS/TLS**. Never route
-   development authentication or writes to production by accident.
-10. Prefer the Cloudflare Dashboard for updating Worker secrets. Some
-    `cf workers secrets update` versions have had reports of removing other
-    secrets; verify that `HOOKSTRIDE_SESSION_SECRET` remains present and
-    unchanged. No standalone Wrangler installation is needed.
+   Variables and Secrets**, remove the two old **Text** placeholders
+   `GOOGLE_OAUTH_CLIENT_ID` (`somthing`) and
+   `GOOGLE_OAUTH_CLIENT_SECRET` (`n/a`). Do not replace them with fake
+   or production credentials. Leave `HOOKSTRIDE_SESSION_SECRET` unchanged.
+   Confirm `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` exists as **Text** with the
+   exact beta frontend URL above. The source-controlled Worker binding
+   must match the remote Dashboard configuration for a strict deployment.
+8. **No Google OAuth client or callback configuration is required for beta.**
+   Email-code sign-in and MFA remain available through the separate Django
+   development backend. Production retains its existing Google login.
+9. Verify the development API origin before deployment:
+   `https://api-dev.hookstride.com/health/`. If your actual backend still
+   uses `api-dev.hookstride.voteeasy.net`, reconcile the source-controlled
+   binding and remote Dashboard **after verifying DNS/TLS**. Never route
+   development requests to the production API.
+10. Keep Cloudflare strict configuration checks enabled. If a new mismatch
+    appears, resolve the differences in Worker settings rather than forcing
+    deployment. No standalone Wrangler installation is needed.
 11. Confirm the Worker works at its `workers.dev` URL before assigning another
     beta hostname. Retry `pnpm run deploy:dev:vinext` after secret setup.
 12. Keep the Cloudflare Git deployment branch set to **`frontend-dev`**;
