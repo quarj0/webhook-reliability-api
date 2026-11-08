@@ -235,7 +235,7 @@
                 <label><span>Incoming webhook verification secret</span><input type="password" name="signing_secret" autocomplete="off" maxlength="255" placeholder="Stripe whsec_…, Paystack sk_…, or a GitHub webhook secret">
                   <small>Stripe: leave blank initially, create the source, register its URL in Stripe, then add its <code>whsec_</code> secret below. Paystack: requires your full-access <code>sk_</code> key to verify signatures. GitHub: enter the webhook secret you configured. Custom: leave blank to generate a signing secret.</small></label>
                 <details class="routing-advanced"><summary>Which provider keys belong here?</summary>
-                  <p><strong>Do not enter publishable/frontend keys.</strong> Stripe requires its endpoint's <code>whsec_</code> signing secret (not <code>sk_</code>). Paystack signs with its full-access secret API key; using a third-party relay is a sensitive trust decision. PayPal and Didit are not native incoming providers yet. <a href="{% url 'docs' %}#provider-credentials">Full credential guide →</a></p>
+                  <p><strong>Do not enter publishable/frontend keys.</strong> Stripe requires its endpoint's <code>whsec_</code> signing secret (not <code>sk_</code>). For Paystack, prefer its endpoint-scoped signing secret for timestamped webhooks; legacy signature mode may require a full-access API key. Other services work through a backend that verifies incoming events before sending them through Hookstride. <a href="{% url 'docs' %}#provider-credentials">Full credential guide →</a></p>
                 </details>
                 <details class="routing-advanced"><summary>Advanced routing</summary>
                   <label><span>How should events be routed?</span>

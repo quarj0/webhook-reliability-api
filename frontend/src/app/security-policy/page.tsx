@@ -42,8 +42,8 @@ export default function SecurityPolicyPage() {
             when the optional gateway is enabled.
           </li>
           <li>
-            Validation of destination URLs, rate limits and restricted outbound
-            network paths where the backend's proxy isolation is configured.
+            Destination URL validation, rate limits and controls to restrict
+            potentially unsafe outgoing requests.
           </li>
           <li>
             Event-level audit history, retry tracking and operational monitoring

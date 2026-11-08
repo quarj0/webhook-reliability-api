@@ -150,7 +150,8 @@ test("every legal policy has a readable page, date and cross-navigation", async 
   for (const [route, heading] of policies) {
     await page.goto(route);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    await expect(page.getByText("Last updated 3 November 2026")).toBeVisible();
+    const revised = ["/privacy", "/cookies", "/data-processing", "/subprocessors"].includes(route);
+    await expect(page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`)).toBeVisible();
     await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
     await expect(page.locator("main article.page-copy section").first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
@@ -160,8 +161,8 @@ test("every legal policy has a readable page, date and cross-navigation", async 
   await page.goto("/privacy");
   await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
   await page.goto("/cookies");
-  await expect(page.getByText("hookstride_web_session", { exact: false })).toBeVisible();
-  await expect(page.getByText("hookstride_mfa_pending", { exact: false })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign-in and security" })).toBeVisible();
+  await expect(page.getByText(/authentication cookies maintain your signed-in session/i)).toBeVisible();
   await page.goto("/billing-policy");
   await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
 });

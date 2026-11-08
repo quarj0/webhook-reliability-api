@@ -700,24 +700,6 @@ export default async function DocsPage() {
                       credential-sharing risk before enabling it.
                     </td>
                   </tr>
-                  <tr>
-                    <td>PayPal client ID, client secret and webhook ID</td>
-                    <td>
-                      Use the backend for confidential credentials.{" "}
-                      <strong>
-                        PayPal is not a native Hookstride incoming source yet.
-                      </strong>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Didit API key and signing secret</td>
-                    <td>
-                      Keep these in your backend and verified Didit receiver.{" "}
-                      <strong>
-                        Didit is not a native Hookstride incoming source yet.
-                      </strong>
-                    </td>
-                  </tr>
                 </tbody>
               </table>
             </div>
@@ -734,8 +716,9 @@ export default async function DocsPage() {
               </p>
               <p>
                 <strong>
-                  No Stripe, PayPal, Didit or Paystack key is entered into
-                  Hookstride for this outgoing workflow.
+                  Your upstream provider keys stay in your own backend for
+                  this outgoing workflow. Hookstride needs only your project
+                  API key to accept the event.
                 </strong>{" "}
                 See{" "}
                 <a className="guide-link" href="#send-events">
@@ -787,15 +770,16 @@ export default async function DocsPage() {
               </article>
             </div>
             <div className="info-card">
-              <h3>What about PayPal or Didit?</h3>
+              <h3>Connect events from other services</h3>
               <p>
-                Hookstride has native incoming verifiers for Stripe, Paystack,
-                GitHub and custom HMAC only.{" "}
-                <strong>
-                  Do not select Custom to bypass another provider&apos;s
-                  signature verification.
-                </strong>{" "}
-                Receive and verify those webhooks in your own backend first.
+                Hookstride delivers events from any application that can send
+                authenticated requests to its outgoing API. For an upstream
+                webhook, verify that provider&apos;s signature in your backend,
+                then submit the verified event to Hookstride for delivery.
+                If you control the sender, you can instead use a Custom
+                incoming connection by signing its JSON requests with
+                Hookstride&apos;s documented timestamped HMAC format. Custom
+                does not automatically verify another provider&apos;s signature.
               </p>
             </div>
           </section>
@@ -870,8 +854,9 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                Custom HMAC, GitHub, Stripe and Paystack verifiers are
-                available. Other senders require a signed adapter.
+                The gateway accepts its documented signed incoming formats.
+                Other senders can connect through a trusted verifying adapter
+                or your backend and the outgoing API.
               </p>
             </div>
             <div className="info-card">

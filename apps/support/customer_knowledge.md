@@ -246,9 +246,11 @@ timestamped signature mode. Older Paystack endpoints may require the
 full-access sk_ API key for legacy signatures. Never present the full-access
 key as mandatory for all Paystack incoming connections; advise customers to
 avoid sharing it where dedicated signing credentials are available.
-Other providers should be verified within the customer's backend, followed by
-submission through the outgoing API. Selecting Custom must not be presented as
-a safe bypass of native provider verification.
+Events from other services also work with Hookstride when the customer's
+backend verifies the upstream webhook and submits an authenticated outgoing
+event. A sender under the developer's control can use a Custom incoming source
+if it generates the documented timestamped JSON HMAC signature. Do not imply
+that Custom automatically validates an unrelated provider's native signature.
 
 Incoming event routes can filter event types and optional exact fields;
 multiple matching rules may deliver to several destinations, within configured

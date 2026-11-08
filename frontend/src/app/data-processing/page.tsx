@@ -15,6 +15,7 @@ export default function DataProcessingPage() {
     <LegalShell
       title="Data Processing Addendum"
       intro="Responsibilities, safeguards and instructions for personal data carried through Hookstride."
+      lastUpdated="8 November 2026"
     >
       <p>
         This Data Processing Addendum ("DPA") supplements the
@@ -116,16 +117,18 @@ export default function DataProcessingPage() {
       <LegalSection title="7. Subprocessors">
         <p>
           Customers authorize Hookstride to use the service-provider categories
-          and named providers disclosed in the
+          described in the
           <Link href="/subprocessors" className="underline">
             {" "}
             Service Providers and Subprocessors
           </Link>{" "}
-          notice as needed to deliver the Services. We seek appropriate
-          confidentiality, security and processing commitments from providers
-          handling customer personal data. We will update the public notice when
-          material providers or purposes change and offer a channel for
-          reasonable, documented data-protection concerns.
+          notice as needed to deliver the Services. A current list of named
+          subprocessors and relevant processing details is available to
+          authorized customers on request. We seek appropriate confidentiality,
+          security and processing commitments from providers handling customer
+          personal data. We will communicate material processing changes where
+          required by law or agreement and accept documented data-protection
+          concerns through privacy support.
         </p>
         <p>
           Where the customer has an express written requirement for advance

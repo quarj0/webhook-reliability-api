@@ -19,16 +19,16 @@ export default function StatusPage() {
           <span className="eyebrow">SERVICE STATUS</span>
           <h1>Hookstride service status</h1>
           <p className="status-page-lead">
-            A current health check of the Hookstride API and delivery worker.
+            A current check of event acceptance and delivery availability.
             This is not a guarantee that every destination is reachable.
           </p>
           <StatusProbe />
           <section className="status-explainer" aria-labelledby="status-meaning">
             <h2 id="status-meaning">What this check tells you</h2>
             <p>
-              The service reports operational only when the API can reach its
-              dependencies and a recent delivery-worker heartbeat is present.
-              Individual receiving applications may still fail or respond slowly.
+              Operational means the service checks needed for event acceptance
+              and delivery are passing at the time of the probe. Individual
+              receiving applications may still fail or respond slowly.
             </p>
             <p>
               These results are a point-in-time check, refreshed on request and
