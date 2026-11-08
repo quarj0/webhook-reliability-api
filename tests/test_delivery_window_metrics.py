@@ -95,6 +95,25 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertNotIn("private", str(response.data))
         self.assertNotIn("example.com", str(response.data))
 
+    def test_http_200_with_recorded_transport_error_is_not_a_success(self):
+        """A 2xx status with an interrupted response body is retried by the worker."""
+        failed = self.event(status=Event.Status.FAILED, attempts=2)
+        DeliveryAttempt.objects.create(
+            event=failed, attempt_number=1, status_code=200,
+            duration_ms=70, error="Receiver response stream timed out.",
+        )
+        DeliveryAttempt.objects.create(
+            event=failed, attempt_number=2, status_code=200,
+            duration_ms=80, error="Receiver response stream closed.",
+        )
+        response = self.client.get("/api/v1/delivery-metrics/", **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["events"]["failed"], 1)
+        self.assertEqual(response.data["attempts"]["total"], 2)
+        self.assertEqual(response.data["attempts"]["succeeded"], 0)
+        self.assertEqual(response.data["attempts"]["not_succeeded"], 2)
+        self.assertEqual(response.data["events"]["terminal_success_rate"], 0.0)
+
     def test_project_isolation_includes_attempt_aggregates(self):
         mine = self.event(status=Event.Status.DELIVERED, attempts=1)
         theirs = self.event(
