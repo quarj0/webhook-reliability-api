@@ -15,7 +15,10 @@ from django.test import SimpleTestCase
 from apps.ingress.verification import InvalidSignature, verify_signature
 
 NOW = 1_800_000_000
-BODY = (\n    b'{"id":"evt-contract-1","type":"booking.confirmed",'\n    b'"data":{"reference":"ref-42"}}'\n)
+BODY = (
+    b'{"id":"evt-contract-1","type":"booking.confirmed",'
+    b'"data":{"reference":"ref-42"}}'
+)
 OTHER_BODY = BODY.replace(b"confirmed", b"cancelled")
 
 
@@ -121,9 +124,15 @@ class IncomingSignatureContractTests(SimpleTestCase):
         self.assert_verified(source, headers)
         self.assert_rejected(source, headers, OTHER_BODY)
         self.assert_rejected(source, {})
-        self.assert_rejected(source, {\n            "paystack-signature": f"t={stamp},v1={key_id}:" + "0" * 128,\n        })
-        self.assert_rejected(source, {\n            "paystack-signature": f"t={stamp},t={stamp},v1={key_id}:{valid}",\n        })
-        self.assert_rejected(source, {\n            "paystack-signature": f"t={NOW - 301},v1={key_id}:{valid}",\n        })
+        self.assert_rejected(source, {
+            "paystack-signature": f"t={stamp},v1={key_id}:" + "0" * 128,
+        })
+        self.assert_rejected(source, {
+            "paystack-signature": f"t={stamp},t={stamp},v1={key_id}:{valid}",
+        })
+        self.assert_rejected(source, {
+            "paystack-signature": f"t={NOW - 301},v1={key_id}:{valid}",
+        })
         # A whsec_ endpoint must never silently downgrade to legacy sk_ HMAC.
         self.assert_rejected(source, {
             "x-paystack-signature": digest(
