@@ -413,17 +413,19 @@ export default async function DocsPage() {
               {productionExample("guide-send-curl", baseUrl)}
             </CodeBlock>
             <div className="info-card">
-              <h3>One event, multiple destinations (optional)</h3>
+              <h3>Send to multiple destinations (optional)</h3>
               <p>
-                To send the same confirmed business event to several receivers,
-                use <code>POST /api/v1/events/fanout/</code>. Supply two or more
-                distinct, active destination UUIDs in your project and an{" "}
-                <code>Idempotency-Key</code>. Each recipient gets its own
-                independently retried event and consumes one existing event
-                allowance unit. Requests are atomic: an invalid destination or
-                insufficient quota rejects the entire submission.
+                Use <code>POST /api/v1/events/fanout/</code> to notify two or
+                more destinations. Each destination can have its own event type
+                and payload, even when both destinations use the same URL.
+                You can also send the same event to every destination with
+                <code> endpoints</code>, <code>event_type</code> and
+                <code> payload</code>. Supply an <code>Idempotency-Key</code>.
+                Each recipient gets an independently retried event and
+                consumes one existing event allowance unit. Invalid
+                destinations or insufficient quota reject the whole request.
               </p>
-              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
               cURL: task collaboration event{" "}
