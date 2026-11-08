@@ -100,20 +100,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     signing_secret?: string;
   };
   expect(createdDestination.destination?.id).toMatch(/^[a-f0-9-]{36}$/i);
-  // The backend must always return the one-time credential to its caller.
-  // The Next.js dev server may Fast Refresh after POST and discard local UI
-  // state, so stable frontend E2E checks cover the modal itself.
+  // Both the API contract and the production dashboard must present the
+  // generated credential. Compare booleans so test failures never log secrets.
   expect(typeof createdDestination.signing_secret).toBe("string");
   expect(createdDestination.signing_secret?.length ?? 0).toBeGreaterThan(16);
   const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
-  // Give the client a brief chance to render before Fast Refresh replaces it.
-  await destinationSecret.waitFor({ state: "visible", timeout: 2_500 }).catch(() => {});
-  if (await destinationSecret.isVisible()) {
-    await expect(destinationSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
-    await destinationSecret.getByRole("button", { name: "Done" }).click();
-  }
-  // Verify durable backend persistence rather than a transient dev-server
-  // optimistic state during Next.js Fast Refresh.
+  await expect(destinationSecret).toBeVisible({ timeout: 15_000 });
+  const destinationShown = await destinationSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
+  await destinationSecret.getByRole("button", { name: "Done" }).click();
+  // Verify durable backend persistence after a full page reload.
   await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
@@ -121,18 +117,26 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("combobox", { name: "Default destination" })
     .selectOption({ label: "CI Receiver" });
+  const sourceCreated = page.waitForResponse(response =>
+    response.url().endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create incoming source" }).click();
+  const sourceResponse = await sourceCreated;
+  expect(sourceResponse.status(), await sourceResponse.text()).toBe(201);
+  const createdSource = await sourceResponse.json() as { id?: string; signing_secret?: string };
+  expect(createdSource.id).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(typeof createdSource.signing_secret).toBe("string");
+  expect(createdSource.signing_secret?.length ?? 0).toBeGreaterThan(16);
   await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
   ).toContainText("*");
   const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
-  // Give the client a brief chance to render before Fast Refresh replaces it.
-  await connectionSecret.waitFor({ state: "visible", timeout: 2_500 }).catch(() => {});
-  if (await connectionSecret.isVisible()) {
-    await expect(connectionSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
-    await connectionSecret.getByRole("button", { name: "Done" }).click();
-  }
+  await expect(connectionSecret).toBeVisible({ timeout: 15_000 });
+  const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
+  await connectionSecret.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
