@@ -31,3 +31,17 @@ test("storage notice fits mobile viewports", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(3);
   await expect(page.getByRole("heading", { name: "Cookie and Storage Policy" })).toBeVisible();
 });
+
+test("privacy notice discloses recipient categories without a hosting inventory", async ({ page }) => {
+  await page.goto("/subprocessors");
+  await expect(page.getByRole("heading", { name: /Categories of service providers/ })).toBeVisible();
+  const content = page.locator("main");
+  await expect(content).toContainText("Hosting, storage and network security");
+  await expect(content).toContainText("Transactional communications");
+  await expect(content).toContainText("Payment processing");
+  for (const vendor of ["Cloudflare", "Contabo", "Resend"]) {
+    await expect(content.getByText(vendor, { exact: false })).toHaveCount(0);
+  }
+  await expect(page.getByRole("link", { name: /contact privacy support/i }))
+    .toHaveAttribute("href", "/support?topic=privacy#send-message");
+});
