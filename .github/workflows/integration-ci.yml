@@ -1,7 +1,7 @@
 name: Django and Next.js integration
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['**']
     paths:
       - 'apps/**'
       - 'config/**'
@@ -12,19 +12,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   cross-stack:
-    runs-on: ubuntu-latest
+    # No pull_request_target or fork code on the persistent runner.
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     env:
       DJANGO_DEBUG: "1"
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
       DJANGO_ALLOWED_HOSTS: "127.0.0.1,localhost"
       HOOKSTRIDE_E2E_MODE: "1"
-      HOOKSTRIDE_E2E_CODE_FILE: "/tmp/hookstride-ci-code.json"
       WEBHOOK_INGRESS_ENABLED: "1"
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -44,19 +60,21 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install Chromium
         working-directory: frontend
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
+      - name: Set isolated integration capture path
+        run: echo "HOOKSTRIDE_E2E_CODE_FILE=$RUNNER_TEMP/hookstride-ci-code.json" >> "$GITHUB_ENV"
       - name: Start local Django integration server
         run: |
           set -euo pipefail
-          uv run python tests/e2e_devserver.py > /tmp/hookstride-ci-backend.log 2>&1 &
-          echo $! > /tmp/hookstride-ci-backend.pid
+          uv run python tests/e2e_devserver.py > "$RUNNER_TEMP/hookstride-ci-backend.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hookstride-ci-backend.pid"
           for attempt in $(seq 1 45); do
             if curl --silent --fail http://127.0.0.1:8765/health/ >/dev/null; then
               exit 0
             fi
             sleep 1
           done
-          cat /tmp/hookstride-ci-backend.log
+          cat "$RUNNER_TEMP/hookstride-ci-backend.log"
           exit 1
       - name: Cross-stack Chromium test
         working-directory: frontend
@@ -64,14 +82,15 @@ jobs:
       - name: Stop disposable Django test server
         if: always()
         run: |
-          if test -f /tmp/hookstride-ci-backend.pid; then
-            kill "$(cat /tmp/hookstride-ci-backend.pid)" 2>/dev/null || true
+          if test -f "$RUNNER_TEMP/hookstride-ci-backend.pid"; then
+            kill "$(cat "$RUNNER_TEMP/hookstride-ci-backend.pid")" 2>/dev/null || true
           fi
       - name: Print Django integration log on failure
         if: failure()
-        run: tail -n 120 /tmp/hookstride-ci-backend.log || true
+        run: tail -n 120 "$RUNNER_TEMP/hookstride-ci-backend.log" || true
       - name: Upload integration traces on failure
-        if: failure()
+        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
+        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: cross-stack-playwright

@@ -7773,3 +7773,86 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
   }
 }
 
+/* One-time credential reveal: native dialog keeps secrets off the dashboard. */
+.hs-secret-dialog {
+  width: min(540px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: min(85dvh, 760px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  color: var(--ink, #172532);
+  box-shadow: 0 24px 80px rgba(5, 20, 30, 0.3);
+}
+.hs-secret-dialog::backdrop { background: rgba(9, 25, 37, 0.72); }
+.hs-secret-dialog-content {
+  display: grid;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 32px);
+}
+.hs-secret-dialog-label {
+  margin: 0;
+  color: var(--teal, #197f72);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.hs-secret-dialog h2 {
+  margin: 0;
+  font: 700 24px/1.2 "Space Grotesk", system-ui, sans-serif;
+  letter-spacing: -0.035em;
+}
+.hs-secret-dialog-description {
+  margin: 0;
+  color: var(--muted, #647785);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.hs-secret-dialog-value {
+  display: block;
+  max-height: 36dvh;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 10px;
+  background: var(--soft, #eef6f2);
+  color: var(--ink, #172532);
+  font: 600 12px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+.hs-secret-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.hs-secret-dialog-actions button {
+  min-height: 42px;
+  padding: 10px 17px;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+  color: var(--ink, #172532);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hs-secret-dialog-actions button.hs-secret-dialog-copy {
+  background: #172532;
+  border-color: #172532;
+  color: #fff;
+}
+.hs-secret-dialog-actions button:hover { filter: brightness(0.94); }
+.hs-secret-dialog-actions button:focus-visible {
+  outline: 3px solid var(--teal, #197f72);
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .hs-secret-dialog-actions button { flex: 1 1 auto; }
+}
+

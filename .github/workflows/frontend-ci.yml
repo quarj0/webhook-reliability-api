@@ -1,23 +1,40 @@
 name: Next.js frontend CI
 on:
   push:
-    branches: [frontend-dev]
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-ci.yml'
-  pull_request:
+    branches: ['**']
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
-    runs-on: ubuntu-latest
+    # Owner pushes and manual runs on trusted environment branches only.
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     defaults:
       run:
         working-directory: frontend
     steps:
+      - name: Verify separate CI runner user
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -42,6 +59,6 @@ jobs:
       - name: Build Cloudflare Vinext Worker
         run: pnpm run build:vinext
       - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
       - name: Browser smoke tests (desktop and mobile)
         run: pnpm run e2e

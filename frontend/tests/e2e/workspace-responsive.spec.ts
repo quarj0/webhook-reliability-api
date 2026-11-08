@@ -148,6 +148,9 @@ test("destinations panel keeps rounded borders in both themes and at laptop and 
 });
 
 test("public routes do not overflow at intermediate laptop widths", async ({ page }) => {
+  // This checks 32 full navigations; slower self-hosted Chromium needs a
+  // per-test budget rather than the default 30 seconds.
+  test.setTimeout(150_000);
   for (const [width, height] of [
     [360, 850], [768, 850], [900, 850], [1024, 850],
     [1360, 640], [1366, 768], [1440, 850], [1920, 850],

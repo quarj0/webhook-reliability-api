@@ -1,11 +1,8 @@
 name: Hookstride CLI checks
 
 on:
-  pull_request:
-    paths:
-      - "cli/**"
-      - ".github/workflows/hookstride-cli-ci.yml"
   push:
+    branches: ['**']
     paths:
       - "cli/**"
       - ".github/workflows/hookstride-cli-ci.yml"
@@ -13,12 +10,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   cli:
-    # Trusted main pushes use Contabo; PRs and other branches remain GitHub-hosted.
-    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+    # Triggered only by pushes in this repository, never fork PR events.
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -38,3 +49,13 @@ jobs:
           uv run --project cli hookstride --help
           uv run --project cli hookstride console --help
           uv run --project cli hookstride --json config show
+      - name: Build and validate distributable CLI package
+        run: |
+          uv build cli --out-dir dist
+          uvx --from twine twine check dist/*
+          smoke_dir="$RUNNER_TEMP/hookstride-cli-install-$GITHUB_RUN_ID"
+          uv venv "$smoke_dir" --python 3.12
+          uv pip install --python "$smoke_dir/bin/python" dist/*.whl
+          "$smoke_dir/bin/hookstride" --version
+          "$smoke_dir/bin/hookstride" console --help > /dev/null
+          rm -rf -- "$smoke_dir"

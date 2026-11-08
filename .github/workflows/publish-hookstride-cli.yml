@@ -1,10 +1,6 @@
 name: Publish Hookstride CLI
 
 on:
-  pull_request:
-    paths:
-      - "cli/**"
-      - ".github/workflows/publish-hookstride-cli.yml"
   workflow_dispatch:
     inputs:
       release_tag:
@@ -22,16 +18,17 @@ jobs:
     name: Validate and package CLI
     outputs:
       release_sha: ${{ steps.verify_release.outputs.release_sha }}
+    # Only the owner's main-branch dispatches or stable published releases
+    # can build/publish on the trusted release runner.
     if: >-
-      github.event_name == 'pull_request' ||
       (github.event_name == 'workflow_dispatch' &&
-      (inputs.release_tag == '' || github.actor == 'quarj0')) ||
+       github.ref == 'refs/heads/main' &&
+       github.actor == 'quarj0') ||
       (github.event_name == 'release' &&
-      !github.event.release.prerelease &&
-      startsWith(github.event.release.tag_name, 'cli-v') &&
-      github.actor == 'quarj0')
-    # Owner-initiated releases and manual validation use Contabo; PRs stay hosted.
-    runs-on: ${{ github.event_name != 'pull_request' && github.actor == 'quarj0' && 'contabo-hookstride' || 'ubuntu-latest' }}
+       !github.event.release.prerelease &&
+       startsWith(github.event.release.tag_name, 'cli-v') &&
+       github.actor == 'quarj0')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +135,8 @@ jobs:
       ((github.event_name == 'release' &&
       !github.event.release.prerelease &&
       startsWith(github.event.release.tag_name, 'cli-v')) ||
-      (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')) &&
+      (github.event_name == 'workflow_dispatch' &&
+       github.ref == 'refs/heads/main' && inputs.release_tag != '')) &&
       github.actor == 'quarj0'
     needs: build
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
