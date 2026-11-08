@@ -239,8 +239,7 @@ export default async function DocsPage() {
             <p className="muted-caption" id="realtime-boundary">
               Your backend defines and commits each business event. Hookstride
               handles signed delivery and retries; receiving applications verify
-              signatures and safely handle repeated deliveries. For live chat or
-              collaborative editing, use a real-time channel alongside webhooks.
+              signatures and safely handle repeated deliveries.
             </p>
           </section>
           <section className="doc-section" id="quickstart">
