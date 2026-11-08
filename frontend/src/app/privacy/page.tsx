@@ -96,9 +96,9 @@ export default function PrivacyPage() {
           submit a webhook, pay, or contact support; from authorized workspace
           administrators who invite you; from configured sending applications or
           third-party providers; and automatically from browsers, servers and
-          security systems as needed to operate the service. If you elect Google
-          sign-in, identity information may be received from Google to
-          authenticate your session.
+          security systems as needed to operate the service. If you choose
+          an external sign-in provider, we may receive identity information
+          from that provider to authenticate your session.
         </p>
       </LegalSection>
       <LegalSection title="4. Purposes and lawful grounds">
