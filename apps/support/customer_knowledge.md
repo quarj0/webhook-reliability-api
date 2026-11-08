@@ -207,6 +207,14 @@ Under Connections, choose a source and an active destination to route incoming n
 Open the project's Destinations page to add an HTTPS receiver URL and destination name. The receiver should accept signed POST requests and return a successful HTTP response after processing. You can review destinations, update names and URLs, pause/resume delivery, rotate signing secrets, and delete a destination only when it has no delivery history or routing dependencies. Otherwise disable it instead. When a secret is first issued or rotated, copy it from the one-time modal; update the receiving application's verification configuration immediately after rotation because the old secret no longer verifies. The receiver's 401 invalid_signature response usually calls for checking signing configuration and clock skew. Support can guide these steps and propose reviewed CRUD destination changes with explicit approval, but never access secret values or rotate them in chat.
 
 ## Sending events, delivery attempts and activity
+The standard outgoing API sends to one destination. To send one confirmed
+business event to several project destinations, the optional
+`POST /api/v1/events/fanout/` endpoint requires a stable Idempotency-Key,
+checks every destination, and creates independently delivered events. Each
+recipient counts as one accepted event unit, and the entire request is rejected
+if quota or destination validation fails; duplicate requests with the same
+key and contents do not consume additional units. Never send sensitive raw
+payloads or keys to Support for troubleshooting.
 Use the developer documentation to submit a signed request with a project delivery API key to a configured destination. The project overview shows accepted events this month, delivered, failed, monthly allowance and recent activity; updates refresh while the dashboard is visible. Activity lists per-event status, source, destination, attempts and timestamp, with filters and detail pages. Pending or delivering events may eventually become delivered or failed. Open an event's details to inspect attempts and returned HTTP status. Automatic retries may occur for eligible failures. Authorized users can manually replay where that action is available; replay is a new processing action and may use another unit. A failed event does not prove the receiver is offline: inspect the status (401, 403, 5xx, timeout), signing settings and relevant attempts. Support can help with redacted diagnostics, not raw secret payloads or private system logs.
 
 ## CLI installation and event testing
