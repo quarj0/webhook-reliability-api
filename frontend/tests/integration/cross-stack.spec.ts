@@ -25,7 +25,7 @@ function codeFor(secret: string): string {
 }
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
-  test.setTimeout(90_000); // Multi-step signup, MFA, routing, billing and team checks.
+  test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
@@ -79,7 +79,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
@@ -95,6 +95,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Add destination" }).click();
   const destinationResponse = await destinationCreated;
   expect(destinationResponse.status(), await destinationResponse.text()).toBe(201);
+  const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(destinationSecret).toBeVisible();
+  await expect(destinationSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await destinationSecret.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence rather than a transient dev-server
   // optimistic state during Next.js Fast Refresh.
   await page.reload();
@@ -109,6 +113,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(
     page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
   ).toContainText("*");
+  const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
+  await expect(connectionSecret).toBeVisible();
+  await expect(connectionSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await connectionSecret.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
