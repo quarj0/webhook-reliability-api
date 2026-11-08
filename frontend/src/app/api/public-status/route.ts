@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { resolvePublicStatusTarget } from "@/lib/status-origin";
+import { publicStatusFetchOptions, resolvePublicStatusTarget } from "@/lib/status-origin";
 
 type Status = "operational" | "degraded" | "unavailable";
 type FailureCode =
@@ -24,7 +24,7 @@ const responseHeaders = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   // Confirms that a newly deployed Worker contains the updated probe.
-  "X-Hookstride-Status-Route-Version": "3",
+  "X-Hookstride-Status-Route-Version": "4",
 };
 
 function unavailable(reason: FailureCode): Snapshot {
@@ -38,15 +38,17 @@ function unavailable(reason: FailureCode): Snapshot {
 async function inspect(upstreamUrl: string): Promise<Snapshot> {
   let response: Response;
   try {
-    response = await fetch(upstreamUrl, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(4_000),
-    });
+    response = await fetch(upstreamUrl, publicStatusFetchOptions(AbortSignal.timeout(4_000)));
   } catch {
     console.warn("[hookstride] status probe: backend_request_failed");
     return unavailable("backend_request_failed");
+  }
+
+  // Reject redirects without following Location; do not mistake an HTML
+  // login/redirect page for a healthy API response.
+  if (response.status >= 300 && response.status < 400) {
+    console.warn("[hookstride] status probe: unexpected_status", response.status);
+    return unavailable("backend_unexpected_status");
   }
 
   if (!response.headers.get("content-type")?.includes("application/json")) {
