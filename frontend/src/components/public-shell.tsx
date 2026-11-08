@@ -21,6 +21,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/how-it-works">How it works</Link>
             <Link href="/#features">Features</Link>
             <Link href="/#pricing">Pricing</Link>
+            <Link href="/integrations">Integrations</Link>
             <Link href="/docs">Documentation</Link>
             <Link href="/status">Status</Link>
             <Link href="/support">Contact</Link>
@@ -47,6 +48,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </div>
           <nav aria-label="Resources">
             <Link href="/how-it-works">What is Hookstride?</Link>
+            <Link href="/integrations">Integrations &amp; routing</Link>
             <Link href="/docs">Developer docs</Link>
             <Link href="/status">Service status</Link>
             <Link href="/support">Support</Link>
