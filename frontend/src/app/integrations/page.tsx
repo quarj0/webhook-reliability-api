@@ -70,11 +70,11 @@ export default function IntegrationsPage() {
           </div>
 
           <section className="integration-section" aria-labelledby="providers-title">
-            <h2 id="providers-title">Incoming providers supported today</h2>
+            <h2 id="providers-title">Incoming signature verification</h2>
             <p>
-              These are the currently documented native verification options;
-              Hookstride is not a general-purpose webhook connector for every
-              service. Incoming setup must be enabled on your deployment.
+              These are the incoming signature formats Hookstride can verify
+              directly when its optional gateway is enabled. Applications using
+              other providers can still send verified events through the outgoing API.
             </p>
             <div className="integration-table-scroll">
               <table>
@@ -93,9 +93,11 @@ export default function IntegrationsPage() {
               </table>
             </div>
             <p>
-              Using another provider? Verify its native signature in your own
-              backend, then submit an event through Hookstride&apos;s outbound
-              API. Do not select Custom to bypass provider verification.
+              Using another service? Verify its webhook in your backend and
+              submit the trusted event through the outgoing API. If you control
+              the sender, it can also sign JSON using Hookstride&apos;s Custom
+              HMAC contract. Selecting Custom does not verify a different
+              provider&apos;s native signature.
             </p>
           </section>
 
