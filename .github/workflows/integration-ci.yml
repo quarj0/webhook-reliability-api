@@ -27,7 +27,6 @@ jobs:
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
       DJANGO_ALLOWED_HOSTS: "127.0.0.1,localhost"
       HOOKSTRIDE_E2E_MODE: "1"
-      HOOKSTRIDE_E2E_CODE_FILE: "${{ runner.temp }}/hookstride-ci-code.json"
       WEBHOOK_INGRESS_ENABLED: "1"
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:
@@ -62,6 +61,8 @@ jobs:
       - name: Install Chromium
         working-directory: frontend
         run: pnpm exec playwright install chromium
+      - name: Set isolated integration capture path
+        run: echo "HOOKSTRIDE_E2E_CODE_FILE=$RUNNER_TEMP/hookstride-ci-code.json" >> "$GITHUB_ENV"
       - name: Start local Django integration server
         run: |
           set -euo pipefail
