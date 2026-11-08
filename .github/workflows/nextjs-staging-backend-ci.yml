@@ -14,9 +14,22 @@ permissions:
 
 jobs:
   django:
-    runs-on: ubuntu-latest
+    # Integration checks use the restricted CI-only runner, not deploy runners.
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 30
     steps:
+      - name: Verify isolated CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true

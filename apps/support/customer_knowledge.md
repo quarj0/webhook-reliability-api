@@ -210,8 +210,11 @@ Open the project's Destinations page to add an HTTPS receiver URL and destinatio
 The standard outgoing API sends to one destination. To send one confirmed
 business event to several project destinations, the optional
 `POST /api/v1/events/fanout/` endpoint requires a stable Idempotency-Key,
-checks every destination, and creates independently delivered events. Each
-recipient counts as one accepted event unit, and the entire request is rejected
+checks every destination, and creates independently delivered events. Use
+`deliveries` to assign each destination its own event type and payload; distinct
+destination IDs may share one URL. The original common `endpoints`,
+`event_type`, `payload` shape remains supported. Each recipient counts as
+one accepted event unit, and the entire request is rejected
 if quota or destination validation fails; duplicate requests with the same
 key and contents do not consume additional units. Never send sensitive raw
 payloads or keys to Support for troubleshooting.

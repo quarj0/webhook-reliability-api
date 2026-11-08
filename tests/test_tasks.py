@@ -171,6 +171,7 @@ class DeliveryTaskTests(TestCase):
         args, kwargs = stream.call_args
         self.assertEqual(args[0], "POST")
         self.assertEqual(kwargs["headers"]["X-Webhook-Event"], "payment.completed")
+        self.assertEqual(kwargs["headers"]["X-Webhook-Destination"], str(event.endpoint_id))
         self.assertTrue(kwargs["headers"]["X-Webhook-Signature"].startswith("v1="))
 
     @override_settings(WEBHOOK_MAX_RESPONSE_BODY_BYTES=4)

@@ -2,7 +2,8 @@
 
 The normal `POST /api/v1/events/` API continues to send one event to one
 destination. Applications that need to notify several receivers with the same
-business event can use the additive endpoint below.
+business event—or different events for each destination—can use the
+additive endpoint below.
 
 ## Request
 
@@ -19,16 +20,48 @@ Content-Type: application/json
 }
 ```
 
+For **different purposes per destination**, use `deliveries` instead of
+`endpoints` / `event_type` / `payload`:
+
+```json
+{
+  "deliveries": [
+    {
+      "endpoint": "DESTINATION_UUID_1",
+      "event_type": "booking.confirmed",
+      "payload": {"booking_id": "BK-1042"}
+    },
+    {
+      "endpoint": "DESTINATION_UUID_2",
+      "event_type": "device.alert",
+      "payload": {"device_id": "AL-100"}
+    }
+  ]
+}
+```
+
+These are **two different events**, not two values for one `event_type`.
+The destinations may use the **same receiving URL** as long as their
+destination UUIDs are different. Each receives an independently signed,
+retriable event that the receiver can distinguish by its event type. The
+shared-event syntax above continues to work unchanged; do not mix the
+two request shapes. Each destination has its **own signing secret**, even if
+the URL is identical. The `X-Webhook-Destination` request header identifies
+the destination UUID so a shared receiver can select the correct secret,
+then **verify the signature** before trusting that header or event type.
+Never disable signature checking. A change in any destination, event type or payload
+with the same `Idempotency-Key` is a conflict.
+
 The API key must belong to the project owning **every** destination.
 At least two distinct, active destinations are required. The maximum number
 is `WEBHOOK_MAX_FANOUT` (normally 25). A missing, inactive, duplicate or
 cross-project destination rejects the **entire** request; no partial routing.
 
 A successful first submission returns HTTP 201 with `duplicate: false`,
-`routed` and an `events` array containing each destination ID, event UUID
+`routed` and an `events` array containing each destination ID, event UUID, event type
 and initial delivery status. Retries with the same key, recipients and data
 return HTTP 200 with `duplicate: true` and the original event IDs, even if
-their delivery status has since changed. Reusing a key with a changed
+their delivery status has since changed. Reusing a key with any changed
 destination set, type or payload returns HTTP 409.
 
 ## Delivery and usage
