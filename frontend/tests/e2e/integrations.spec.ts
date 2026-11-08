@@ -39,3 +39,14 @@ test("routing and status have discoverable URLs", async ({ request }) => {
   expect(xml).toContain("https://hookstride.com/status");
   expect(xml).toContain("https://hookstride.com/integrations");
 });
+
+test("multi-destination API is documented with truthful event metering", async ({ page }) => {
+  await page.goto("/docs");
+  await expect(page.getByText("One event, multiple destinations (optional)")).toBeVisible();
+  await expect(page.locator("#guide-send-fanout")).toContainText("/api/v1/events/fanout/");
+  await expect(page.locator("#guide-send-fanout")).toContainText("Idempotency-Key");
+  await expect(page.getByText(/Each recipient gets its own independently retried event/))
+    .toBeVisible();
+  await page.goto("/integrations");
+  await expect(page.getByText(/optional outbound fan-out endpoint/)).toBeVisible();
+});
