@@ -1,0 +1,73 @@
+name: Deployed development smoke - read-only
+
+on:
+  push:
+    branches: [frontend-dev]
+    paths:
+      - ".github/workflows/live-dev-smoke.yml"
+      - "frontend/playwright.live.config.ts"
+      - "frontend/tests/live/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-live-smoke
+  cancel-in-progress: true
+
+jobs:
+  live-smoke:
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/frontend-dev') ||
+      (github.event_name == 'workflow_dispatch' &&
+       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/frontend-dev'))
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      HOOKSTRIDE_LIVE_FRONTEND_URL: https://hookstride-dev.quarjoba.workers.dev
+      HOOKSTRIDE_LIVE_BACKEND_URL: https://api-dev.hookstride.com
+    steps:
+      - name: Verify separate CI runner user
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
+      - name: Install locked frontend dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Chromium
+        run: pnpm exec playwright install chromium
+      - name: Validate authenticated local QA runner syntax (no credentials)
+        run: |
+          node --check scripts/live-account-qa.mjs
+          bash -n scripts/run-live-account-qa.sh
+      - name: Test deployed development services (no email)
+        run: pnpm exec playwright test --config=playwright.live.config.ts
+      - name: Attach browser traces on failure
+        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
+        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: deployed-dev-smoke
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 5

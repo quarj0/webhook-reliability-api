@@ -34,7 +34,7 @@ from .diagnostics import (
     diagnostic_summary,
     is_diagnostics_question,
 )
-from .intents import canned_answer
+from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -43,6 +43,7 @@ from .policy import (
     approved_references,
     is_private_question,
     is_safe_answer,
+    normalize,
 )
 from .tasks import enqueue_notifications, new_notification
 
@@ -55,12 +56,16 @@ SECRET_RE = re.compile(
     r"github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{15,}|"
     r"re_[a-z0-9]{20,}|AIza[a-z0-9_-]{20,}|AKIA[A-Z0-9]{16}|"
     r"(?:authorization\s*:\s*)?bearer\s+[^\s]{12,}|"
-    r"\b(?:otp|password|recovery[_ -]?code|secret|api[_ -]?key)\s*[:=]\s*[^\s]{6,})"
+    r"(?<![a-z0-9_])[\x22\x27]?(?:otp|password|passphrase|"
+    r"recovery[_ -]?codes?|secret|token|key|"
+    r"(?:api|client|signing|webhook|access|refresh|control|session|"
+    r"auth|private|origin)[_ -]?(?:secret|key|token))"
+    r"[\x22\x27]?\s*[:=]\s*[\x22\x27]?[^\s\x22\x27,;}\]]{6,})"
 )
 
 
 def safe_text(value):
-    if not isinstance(value, str) or SECRET_RE.search(value):
+    if not isinstance(value, str) or SECRET_RE.search(normalize(value)):
         raise serializers.ValidationError(
             "Please remove credentials, verification codes and other secrets."
         )
@@ -232,16 +237,26 @@ class SupportChatView(APIView):
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
-        intent = (
-            verified_reply(question, earlier_user, project)
+        policy_answer = (
+            usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode else None
         )
-        friendly = None if blocked or intent or summary_mode else canned_answer(question)
+        intent = (
+            verified_reply(question, earlier_user, project)
+            if not blocked and not policy_answer and not summary_mode else None
+        )
+        friendly = (
+            None if blocked or intent or summary_mode
+            else policy_answer or canned_answer(question)
+        )
         safe_diagnostics = (
             not blocked and not intent and not summary_mode
             and is_diagnostics_question(question)
         )
         source_list = (
+            [{"title": "Billing and Refund Policy",
+              "url": "/billing-policy", "excerpt": ""}]
+            if policy_answer else
             [] if blocked or friendly or safe_diagnostics or intent or summary_mode
             else retrieve(question)
         )
@@ -368,7 +383,7 @@ class TicketInput(serializers.Serializer):
     subject = serializers.CharField(min_length=5, max_length=160)
     description = serializers.CharField(min_length=15, max_length=4000)
     category = serializers.ChoiceField(choices=SupportTicket.Category.choices)
-    email = serializers.EmailField(required=False)
+    email = serializers.EmailField(required=False, allow_blank=True)
     project_id = serializers.UUIDField(required=False)
     conversation = serializers.CharField(required=False, max_length=500)
     website = serializers.CharField(required=False, allow_blank=True)
@@ -462,14 +477,28 @@ class StaffTicketsView(APIView):
             tickets = tickets.filter(status=state)
         if category:
             tickets = tickets.filter(category=category)
-        return Response({"tickets": [
-            {
-                "id": str(t.pk), "reference": t.reference, "subject": t.subject,
-                "category": t.category, "priority": t.priority, "status": t.status,
-                "project": str(t.project_id) if t.project_id else None,
-                "created_at": t.created_at.isoformat(),
-            } for t in tickets[:100]
-        ]})
+        if state and state not in SupportTicket.Status.values:
+            raise serializers.ValidationError({"status": "Invalid ticket status."})
+        page = serializers.IntegerField(min_value=1, max_value=100000).run_validation(
+            request.query_params.get("page", "1")
+        )
+        page_size = 100
+        start = (page - 1) * page_size
+        batch = list(tickets[start:start + page_size + 1])
+        response = Response({
+            "tickets": [
+                {
+                    "id": str(t.pk), "reference": t.reference, "subject": t.subject,
+                    "category": t.category, "priority": t.priority,
+                    "status": t.status,
+                    "project": str(t.project_id) if t.project_id else None,
+                    "created_at": t.created_at.isoformat(),
+                } for t in batch[:page_size]
+            ],
+            "next_page": page + 1 if len(batch) > page_size else None,
+        })
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class StaffTicketInput(serializers.Serializer):

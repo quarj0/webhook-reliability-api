@@ -1,0 +1,293 @@
+"use client";
+
+import toast from "react-hot-toast";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+import type { DeliveryEvent, PageResult } from "@/lib/types";
+
+const statuses = ["", "pending", "delivering", "delivered", "failed"] as const;
+type Filters = Record<string, string>;
+
+function queryString(filters: Filters, page: number): string {
+  const query = new URLSearchParams(filters);
+  if (page > 1) query.set("page", String(page));
+  return query.toString();
+}
+
+export function ActivityResults({
+  projectId, initialEvents, initialFilters, initialPage, canExport,
+}: {
+  projectId: string;
+  initialEvents: PageResult<DeliveryEvent>;
+  initialFilters: Filters;
+  initialPage: number;
+  canExport: boolean;
+}) {
+  const [events, setEvents] = useState(initialEvents);
+  const [filters, setFilters] = useState<Filters>(initialFilters);
+  const [page, setPage] = useState(initialPage);
+  const [busy, setBusy] = useState(false);
+
+  const inflight = useRef<AbortController | null>(null);
+  const baseLink = "/dashboard/projects/" + projectId + "/events";
+
+  async function load(nextFilters: Filters, nextPage: number, updateHistory = true) {
+    inflight.current?.abort();
+    const controller = new AbortController();
+    inflight.current = controller;
+    setBusy(true);
+    
+    const query = queryString(nextFilters, nextPage);
+    try {
+      const response = await fetch(
+        "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
+        { signal: controller.signal, cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("Could not refresh activity. Please try again.");
+      const result = (await response.json()) as PageResult<DeliveryEvent>;
+      if (controller.signal.aborted) return;
+      setEvents(result);
+      setFilters(nextFilters);
+      setPage(nextPage);
+      // The search form lives in the server parent and keeps an uncontrolled
+      // defaultValue. Synchronize it so Apply filters never silently resets
+      // the status chosen in these in-place tabs or via browser history.
+      const statusInput = document.querySelector<HTMLSelectElement>(
+        'form.activity-filter-grid select[name="status"]',
+      );
+      if (statusInput) statusInput.value = nextFilters.status ?? "";
+      if (updateHistory) {
+        // This updates the address bar without triggering RSC navigation or scroll-to-top.
+        window.history.pushState(null, "", baseLink + (query ? "?" + query : ""));
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
+      }
+    } finally {
+      if (inflight.current === controller) inflight.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+    const fromLocation = () => {
+      const params = new URLSearchParams(window.location.search);
+      const rawPage = Number(params.get("page") || "1");
+      const nextPage = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 9999
+        ? rawPage : 1;
+      params.delete("page");
+      const supported = new Set([
+        "q", "status", "event_type", "endpoint", "origin", "source_id",
+        "http_status", "from_date", "to_date",
+      ]);
+      const nextFilters = Object.fromEntries(
+        [...params.entries()].filter(([key, value]) =>
+          supported.has(key) && value.length <= 160,
+        ),
+      );
+      return { nextFilters, nextPage };
+    };
+    const onBackForward = () => {
+      const { nextFilters, nextPage } = fromLocation();
+      void load(nextFilters, nextPage, false);
+    };
+    window.addEventListener("popstate", onBackForward);
+
+    // Next.js/Vinext may restore a cached RSC payload after navigating away.
+    // Such payloads can contain older initial filters than the browser URL.
+    // Reconcile on mount, because that transition can occur before our
+    // popstate listener has been registered.
+    const { nextFilters, nextPage } = fromLocation();
+    const sameFilters = [
+      ...new Set([...Object.keys(initialFilters), ...Object.keys(nextFilters)]),
+    ].every((key) => (initialFilters[key] ?? "") === (nextFilters[key] ?? ""));
+    if (nextPage !== initialPage || !sameFilters) {
+      queueMicrotask(() => {
+        if (active) void load(nextFilters, nextPage, false);
+      });
+    }
+    return () => {
+      active = false;
+      window.removeEventListener("popstate", onBackForward);
+      inflight.current?.abort();
+    };
+    // The project and initial server snapshot are fixed for this mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
+
+  // Keep the currently selected activity filters and page updated without
+  // forcing navigation or showing a loading spinner on every refresh.
+  useEffect(() => {
+    let active = true;
+    let pending: AbortController | null = null;
+
+    const refresh = async () => {
+      if (!active || busy || pending || inflight.current || document.visibilityState !== "visible") {
+        return;
+      }
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const query = queryString(filters, page);
+        const response = await fetch(
+          "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (!response.ok) return;
+        const latest = (await response.json()) as PageResult<DeliveryEvent>;
+        if (active && !controller.signal.aborted && Array.isArray(latest.results)) {
+          setEvents(latest);
+        }
+      } catch {
+        // Preserve the last known good list during transient network failures.
+      } finally {
+        if (pending === controller) pending = null;
+      }
+    };
+
+    const interval = window.setInterval(() => { void refresh(); }, 12_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+      pending?.abort();
+    };
+  }, [projectId, filters, page, busy]);
+
+  const selected = filters.status ?? "";
+  const exportQuery = new URLSearchParams(filters);
+  const exportBase = "/api/projects/" + projectId + "/events/export?";
+  const exportLink = (format: string) => {
+    const params = new URLSearchParams(exportQuery);
+    params.set("export_type", format);
+    return exportBase + params.toString();
+  };
+
+  return (
+    <section className="workspace-card" aria-labelledby="activity-results" aria-busy={busy}>
+      <div className="workspace-card-head">
+        <div>
+          <h2 id="activity-results">Delivery activity</h2>
+          <p aria-live="polite">{events.count.toLocaleString()} matching events</p>
+        </div>
+        {canExport && (
+          <div className="activity-export-actions">
+            {events.count > 0 ? (
+              <>
+                <a className="workspace-button workspace-button-alt" href={exportLink("csv")}>
+                  Export CSV
+                </a>
+                <a className="workspace-button workspace-button-alt" href={exportLink("json")}>
+                  Export JSON
+                </a>
+              </>
+            ) : (
+              <span className="workspace-muted">Nothing to export</span>
+            )}
+          </div>
+        )}
+      </div>
+      {canExport && events.count > 200 && (
+        <p className="workspace-muted" role="note">
+          {events.count > 2000
+            ? "Exports are limited to 200 matching events in JSON and 2,000 in CSV."
+            : "JSON exports include at most 200 matching events; CSV includes up to 2,000."}
+          {" "}Narrow your filters to avoid incomplete downloads.
+        </p>
+      )}
+      <nav className="workspace-filter" aria-label="Filter delivery status">
+        {statuses.map((status) => (
+          <button
+            key={status || "all"}
+            type="button"
+            disabled={busy}
+            aria-pressed={selected === status}
+            className={"workspace-filter-link" + (selected === status ? " is-current" : "")}
+            style={{
+              background: selected === status ? "var(--soft)" : "transparent",
+              cursor: busy ? "wait" : "pointer",
+              fontFamily: "inherit",
+            }}
+            onClick={() => {
+              if (status === selected) return;
+              const next = { ...filters };
+              if (status) next.status = status;
+              else delete next.status;
+              void load(next, 1);
+            }}
+          >
+            {status ? status[0].toUpperCase() + status.slice(1) : "All"}
+          </button>
+        ))}
+      </nav>
+      
+      {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
+      {events.results.length ? (
+        <div className="workspace-scroll">
+          <table className="workspace-table activity-table">
+            <thead>
+              <tr>
+                <th>Event</th><th>Origin</th><th>Destination</th>
+                <th>Status</th><th>Attempts</th><th>Created (UTC)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.results.map((event) => (
+                <tr key={event.id}>
+                  <td data-label="Event">
+                    <Link
+                      className="activity-event-link"
+                      href={baseLink + "/" + event.id}
+                      aria-label={"View delivery details for " + event.event_type + ", " + event.id}
+                    >
+                      <strong>{event.event_type}</strong>
+                      <code className="workspace-muted activity-id">{event.id}</code>
+                    </Link>
+                  </td>
+                  <td data-label="Origin">{event.origin}</td>
+                  <td data-label="Destination">{event.destination_name}</td>
+                  <td data-label="Status">
+                    <span className={"activity-status status-" + event.status}>{event.status}</span>
+                  </td>
+                  <td data-label="Attempts">{event.attempt_count}</td>
+                  <td data-label="Created">
+                    {new Date(event.created_at).toLocaleString("en-GB", {
+                      timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+                    })}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="workspace-empty">No deliveries match the selected filters.</div>
+      )}
+      <nav className="workspace-pagination" aria-label="Event pages">
+        {page > 1 ? (
+          <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void load(filters, page - 1)}>
+            ← Previous
+          </button>
+        ) : <span />}
+        <span className="workspace-muted">Page {page} · {events.count} events</span>
+        {events.next ? (
+          <button type="button" className="workspace-button workspace-button-alt"
+            disabled={busy} onClick={() => void load(filters, page + 1)}>
+            Next →
+          </button>
+        ) : <span />}
+      </nav>
+    </section>
+  );
+}

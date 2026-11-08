@@ -27,10 +27,14 @@ def validate_public_webhook_url(value: str, *, resolve_dns: bool = True) -> str:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
     except ValueError as exc:
         raise ValidationError("Webhook URL has an invalid port.") from exc
-    # The isolated dev Celery worker can only send HTTPS through Squid on 443.
-    # Reject unsupported HTTP and custom ports at destination creation time
-    # rather than saving a destination that will always fail to deliver.
-    if settings.WEBHOOK_EGRESS_PROXY and (parsed.scheme != "https" or port != 443):
+    # Development ingress stays HTTPS/443-only. Production can explicitly
+    # preserve existing public HTTP and custom-port receivers through its
+    # filtered proxy, without allowing private/metadata destinations.
+    if (
+        settings.WEBHOOK_EGRESS_PROXY
+        and not settings.WEBHOOK_EGRESS_LEGACY_DESTINATIONS
+        and (parsed.scheme != "https" or port != 443)
+    ):
         raise ValidationError(
             "This environment requires HTTPS destinations on port 443."
         )

@@ -232,6 +232,80 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(verified.status_code, 200, verified.data)
         reconcile.assert_called_once_with(reference)
 
+    def test_new_rules_source_creates_project_scoped_default_route(self):
+        source = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Simple provider",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": str(self.endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(source.status_code, 201, source.data)
+        route = EventRoute.objects.get(source_id=source.data["id"])
+        self.assertEqual(route.endpoint_id, self.endpoint.pk)
+        self.assertEqual(route.event_pattern, "*")
+        self.assertEqual(source.data["default_route"]["id"], str(route.pk))
+
+        before = IncomingSource.objects.count()
+        foreign = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Cross-project source",
+                "provider": "custom",
+                "routing": "rules",
+                "default_destination": str(self.staging_endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(IncomingSource.objects.count(), before)
+
+        invalid = self.client.post(
+            self.url("incoming/sources/"),
+            {
+                "name": "Incorrect routing",
+                "provider": "custom",
+                "routing": "reference",
+                "default_destination": str(self.endpoint.pk),
+            },
+            format="json",
+        )
+        self.assertEqual(invalid.status_code, 400)
+        self.assertEqual(IncomingSource.objects.count(), before)
+
+    def test_rule_source_without_default_forwards_only_matching_events(self):
+        from apps.ingress.routing import resolve_destinations
+
+        response = self.client.post(
+            self.url("incoming/sources/"),
+            {"name": "Filtered events", "provider": "custom", "routing": "rules"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertNotIn("default_route", response.data)
+        source = IncomingSource.objects.get(pk=response.data["id"])
+        self.assertFalse(EventRoute.objects.filter(source=source).exists())
+
+        route = self.client.post(
+            self.url("incoming/routes/"),
+            {
+                "source": str(source.pk),
+                "endpoint": str(self.endpoint.pk),
+                "event_pattern": "invoice.paid",
+            },
+            format="json",
+        )
+        self.assertEqual(route.status_code, 201, route.data)
+        self.assertEqual(
+            resolve_destinations(source, "invoice.paid", {}, ""), {self.endpoint.pk}
+        )
+        self.assertEqual(
+            resolve_destinations(source, "invoice.failed", {}, ""), set()
+        )
+
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(
             self.url("incoming/sources/"),

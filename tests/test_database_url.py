@@ -76,16 +76,28 @@ class DatabaseUrlTests(SimpleTestCase):
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
                 "HOOKSTRIDE_SUPPORT_EMAIL:-",
+                "SUPPORT_EMAIL_FROM:-",
+                "SUPPORT_NOTIFICATION_EMAIL:-",
+                "SUPPORT_AI_API_KEY:-",
+                "SUPPORT_AI_MODEL:-gpt-4.1-mini",
+                "SUPPORT_AI_BASE_URL:-https://api.openai.com/v1",
+                "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com",
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
+                "PAYSTACK_WEBHOOK_SECRET:-",
                 "BILLING_PLANS_JSON:-",
+                "WEBHOOK_INGRESS_ENABLED:-0",
+                "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
             },
         )
         # The redirect policy belongs to Django settings, not Compose.
         self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
-        self.assertIn('WEBHOOK_INGRESS_ENABLED: "0"', compose)
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose
+        )
+        self.assertIn('WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"', compose)
 
     def test_production_settings_use_only_three_coolify_variables(self):
         env = os.environ.copy()

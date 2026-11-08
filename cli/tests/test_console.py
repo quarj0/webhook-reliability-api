@@ -33,6 +33,24 @@ def shell(monkeypatch, tmp_path):
     return console
 
 
+def test_console_banner_matches_installed_package_version(shell, monkeypatch):
+    from hookstride_cli import __version__
+
+    class FakePromptSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        def prompt(self, _prompt):
+            raise EOFError
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    shell.run()
+    output = shell.test_output.getvalue()
+    assert f"HOOKSTRIDE CONSOLE v{__version__}" in output
+    assert __version__ == cli.VERSION
+    assert "CONSOLE v0.2\n" not in output
+
+
 def test_help_is_plain_and_console_returns_to_prompt(shell):
     assert shell.execute_line("help")
     rendered = shell.test_output.getvalue()
@@ -43,13 +61,15 @@ def test_help_is_plain_and_console_returns_to_prompt(shell):
     assert shell.execute_line("exit") is False
 
 
-def test_command_completion_has_read_only_commands(shell):
+def test_command_completion_includes_allowed_management_commands(shell):
     values = set(shell_module.COMMAND_COMPLETIONS)
     assert "auth login" in values
     assert "show projects" in values
     assert "events list --status " in values
     assert "events replay" not in values
     assert "billing pay" not in values
+    assert "projects create --name " in values
+    assert "destinations update " in values
 
 
 def test_history_rejects_secrets_and_arbitrary_input(shell):
@@ -101,6 +121,51 @@ def test_unknown_shell_and_mutating_commands_never_reach_api(shell, monkeypatch)
     assert not called
     assert "Unknown" in shell.test_output.getvalue()
     assert "curl https" not in shell.test_output.getvalue()
+
+
+
+def test_console_allows_only_project_destination_write_commands(shell, monkeypatch, capsys):
+    shell.tokens["dev"] = DEV_TOKEN
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    seen = []
+
+    def fake_request(session, path, **kwargs):
+        seen.append((session.environment, path, kwargs,
+                     os.environ.get("HOOKSTRIDE_CONTROL_TOKEN")))
+        if path.endswith("/destinations/"):
+            return {
+                "destination": {"id": EVENT, "name": "Receiver", "url": "https://example.com/hooks"},
+                "signing_secret": "test_only_one_time_secret",
+            }
+        return {"id": PROJECT, "name": "Updated", "role": "owner"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    assert shell.execute_line('projects update ' + PROJECT + ' --name "Updated"')
+    assert shell.execute_line('destinations create --name Receiver --url https://example.com/hooks')
+    assert shell.execute_line('destinations update ' + EVENT + ' --pause')
+    assert len(seen) == 3
+    assert all(env == "dev" and token == DEV_TOKEN for env, _path, _args, token in seen)
+    assert seen[0][2]["method"] == "PATCH"
+    assert seen[1][2]["method"] == "POST"
+    assert seen[2][2]["json_body"] == {"is_active": False}
+    shell.history.append_string('destinations create --name Receiver --url https://example.com/hooks')
+    assert not list(shell.history.get_strings())
+    assert "test_only_one_time_secret" in capsys.readouterr().out
+    assert DEV_TOKEN not in shell.test_output.getvalue()
+    assert not os.path.exists(os.environ["HOOKSTRIDE_CONFIG_FILE"])
+    assert shell.execute_line('billing pay flex')
+    assert len(seen) == 3
+
+
+def test_console_refuses_writes_without_environment_token(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    requests = []
+    monkeypatch.setattr(cli, "_request", lambda *args, **kw: requests.append(args))
+    assert shell.execute_line('destinations update ' + EVENT + ' --resume')
+    assert not requests
+    assert "No management token" in shell.test_output.getvalue()
 
 
 def test_dev_token_cannot_cross_into_production(shell, monkeypatch):
@@ -333,7 +398,7 @@ def test_invalid_project_token_cannot_be_echoed(shell, monkeypatch):
     monkeypatch.setenv("HOOKSTRIDE_CONTROL_TOKEN", DEV_TOKEN)
     assert shell.execute_line("use " + DEV_TOKEN)
     assert DEV_TOKEN not in shell.test_output.getvalue()
-    assert "Expected a valid project or event UUID" in shell.test_output.getvalue()
+    assert "Expected a valid UUID" in shell.test_output.getvalue()
 
 
 
@@ -374,3 +439,134 @@ def test_console_status_offline_returns_to_prompt_without_duplicate_error(
     assert "Invalid command arguments" not in shell.test_output.getvalue()
     assert "Unable to connect" not in shell.test_output.getvalue()
     assert shell.execute_line("help")
+
+
+def test_events_show_missing_id_keeps_console_authenticated(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+    monkeypatch.setattr(
+        cli, "_request", lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("Missing event ID must not call the API")
+        ),
+    )
+    assert shell.execute_line("events show") is True
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.project == PROJECT
+    assert "Usage: events show EVENT_UUID." in shell.test_output.getvalue()
+    assert "Console closed" not in shell.test_output.getvalue()
+
+
+def test_nested_command_systemexit_does_not_destroy_console_session(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+
+    def usage_exit(*_args, **_kwargs):
+        raise SystemExit(2)
+
+    monkeypatch.setattr(shell.click_command, "main", usage_exit)
+    assert shell.execute_line("events list") is True
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.project == PROJECT
+    assert "Invalid command arguments" in shell.test_output.getvalue()
+    assert "Console closed" not in shell.test_output.getvalue()
+
+
+def test_interactive_console_continues_after_missing_event_id(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+    commands = iter(["events show", "auth status", "exit"])
+    seen = []
+
+    class FakePromptSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        def prompt(self, _prompt):
+            return next(commands)
+
+    def request(_session, path, **_kwargs):
+        seen.append((path, shell._current_token()))
+        return {"user": {"email": "developer@example.test"}}
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    monkeypatch.setattr(cli, "_request", request)
+    shell.run()
+    output = shell.test_output.getvalue()
+    assert "Usage: events show EVENT_UUID." in output
+    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert output.count("Console closed") == 1
+    assert shell.tokens == {}
+
+
+def test_events_send_missing_destination_stays_in_console(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+    monkeypatch.setattr(
+        cli, "_request", lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("Missing destination must never call the API")
+        ),
+    )
+    for command in (
+        "events send",
+        "events send --wait",
+        "events send --type webhook.test",
+        "events send --payload-file demo.json --timeout 10 --wait",
+        "json events send",
+    ):
+        assert shell.execute_line(command) is True
+    output = shell.test_output.getvalue()
+    assert output.count("Usage: events send DESTINATION_UUID [--wait].") == 5
+    assert "Console closed" not in output
+    assert shell._current_token() == DEV_TOKEN
+    assert shell.project == PROJECT
+    assert shell.execute_line("help") is True
+
+
+def test_interactive_console_continues_after_missing_destination_id(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    shell.tokens["dev"] = DEV_TOKEN
+    commands = iter(["events send", "events send --wait", "auth status", "exit"])
+    seen = []
+
+    class FakePromptSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        def prompt(self, _prompt):
+            return next(commands)
+
+    def request(_session, path, **_kwargs):
+        seen.append((path, shell._current_token()))
+        return {"user": {"email": "developer@example.test"}}
+
+    monkeypatch.setattr(shell_module, "PromptSession", FakePromptSession)
+    monkeypatch.setattr(cli, "_request", request)
+    shell.run()
+    output = shell.test_output.getvalue()
+    assert output.count("Usage: events send DESTINATION_UUID [--wait].") == 2
+    assert seen == [("/control/v1/me/", DEV_TOKEN)]
+    assert output.count("Console closed") == 1
+    assert shell.tokens == {}
+
+
+def test_events_send_with_destination_still_reaches_cli(shell, monkeypatch):
+    shell.project = PROJECT
+    shell.session.project = PROJECT
+    monkeypatch.setenv("HOOKSTRIDE_DEV_API_KEY", "whrk_test_project_api_key_not_real")
+    calls = []
+    destination = "091cca81-c714-41da-bf7c-29a56f370c2f"
+
+    def request(_session, path, **kwargs):
+        calls.append((path, kwargs))
+        return {"id": "d2f4e231-4996-4ae9-aba3-a6dbea6fe950", "status": "pending"}
+
+    monkeypatch.setattr(cli, "_request", request)
+    assert shell.execute_line("events send " + destination) is True
+    assert calls and calls[0][0] == "/api/v1/events/"
+    assert calls[0][1]["json_body"]["endpoint"] == destination
+    assert "Console closed" not in shell.test_output.getvalue()

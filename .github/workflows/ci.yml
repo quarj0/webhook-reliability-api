@@ -1,20 +1,37 @@
 name: CI
 
 on:
+  # Only a push to a branch in this repository can schedule code on Contabo.
+  # Fork pull-request code is not executed on the persistent runner.
   push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+    branches: ['**']
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # A dedicated, unprivileged runner handles all repository branch tests.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 30
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
@@ -35,7 +52,7 @@ jobs:
         run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Validate OpenAPI schema
-        run: uv run python manage.py spectacular --file /tmp/schema.yml --validate --fail-on-warn
+        run: uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
 
       - name: Validate production settings
         env:
@@ -72,11 +89,19 @@ jobs:
         run: uv run pytest
 
   docker:
-    runs-on: ubuntu-latest
+    # Production image builds run only after merging into main.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    timeout-minutes: 45
     needs: test
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
-      - name: Build production image
-        run: docker build -t webhook-reliability-api:test .
+      - name: Verify rootless builder script syntax
+        run: bash -n scripts/ci/rootless-docker.sh
+
+      - name: Build production image on isolated Contabo engine
+        run: bash scripts/ci/rootless-docker.sh main

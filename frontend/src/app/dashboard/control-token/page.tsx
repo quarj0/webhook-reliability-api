@@ -1,36 +1,60 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
-export default function ControlTokenPage() {
-  return <div className="workspace-main">
-    <header className="workspace-heading">
-      <div><Link className="workspace-back" href="/dashboard">← Overview</Link>
-        <p className="kicker">SECURITY &amp; INTEGRATIONS</p>
-        <h1>Control API access</h1>
-        <p>Use a management token to automate project administration securely.</p>
-      </div><span className="workspace-badge">MFA protected</span>
-    </header>
-    <section className="workspace-card" style={{maxWidth:790}}>
-      <div className="workspace-card-head"><div><h2>Generate a management token</h2>
-        <p>Only use this token in a trusted backend or secrets manager.</p></div></div>
-      <div className="workspace-note">Each token is shown only once.
-        You must complete MFA in this browser session before generating one.
-        Never put it in frontend JavaScript, client-side code or a mobile app.</div>
-      <p className="inline-error" id="management-token-error" role="alert" aria-live="assertive" hidden></p>
-      <div id="management-token-form" className="workspace-actions">
-        <button type="button" className="workspace-button" data-hs-issue-token="">Generate management token →</button>
+import { ManagementTokenManager } from "@/components/management-token-manager";
+import type { ManagementCredential } from "@/components/management-token-manager";
+import { djangoFetch } from "@/lib/backend";
+import { sessionToken } from "@/lib/session";
+
+export default async function ControlTokenPage() {
+  const token = await sessionToken();
+  if (!token) redirect("/login");
+  let history: { tokens: ManagementCredential[]; has_more: boolean; next_page: number | null };
+  let legacyMode = false;
+  try {
+    const response = await djangoFetch(
+      "/control/v1/security/management-tokens/", {}, token,
+    );
+    if (response.status === 401 || response.status === 403) redirect("/login");
+    if (response.status === 404) {
+      // The frontend may deploy before the matching Django backend.
+      // Preserve existing token issuance while history is unavailable.
+      legacyMode = true;
+      history = { tokens: [], has_more: false, next_page: null };
+    } else {
+      if (!response.ok) throw new Error("Token history unavailable");
+      history = (await response.json()) as typeof history;
+    }
+  } catch (error) {
+    if (error && typeof error === "object" && "digest" in error) throw error;
+    return (
+      <div className="workspace-main">
+        <p role="alert" className="inline-error">
+          Management token history could not be loaded. Try again.
+        </p>
       </div>
-      <section id="management-token-display" aria-label="One-time management token" hidden>
-        <h3>Your new token</h3><p>Copy this secret now. You cannot view it again.</p>
-        <code className="workspace-secret" id="management-token-output"></code>
-        <div className="workspace-actions"><button type="button" className="workspace-button" data-copy="management-token-output">Copy token</button>
-          <Link className="workspace-button workspace-button-alt" href="/dashboard">Done →</Link></div>
-      </section>
-    </section>
-    <section className="workspace-card" style={{maxWidth:790}}>
-      <h2>Security guidance</h2>
-      <p>Keep your management token in a backend secret store, rotate it when team access changes,
-        and avoid using management credentials in frontend applications.</p>
-      <Link className="workspace-back" href="/docs#control">Read API documentation →</Link>
-    </section>
-  </div>;
+    );
+  }
+  return (
+    <div className="workspace-main">
+      <header className="workspace-heading">
+        <div>
+          <Link href="/dashboard" className="workspace-back">← Overview</Link>
+          <p className="kicker">SECURITY &amp; INTEGRATIONS</p>
+          <h1>Control API access</h1>
+          <p>Issue, identify and revoke account-wide management tokens.</p>
+        </div>
+        <span className="workspace-badge">MFA protected</span>
+      </header>
+      <ManagementTokenManager
+        initialTokens={history.tokens}
+        hasMore={history.has_more}
+        nextPage={history.next_page}
+        legacyMode={legacyMode}
+      />
+      <Link className="workspace-back" href="/docs#control">
+        Control API documentation ↗
+      </Link>
+    </div>
+  );
 }

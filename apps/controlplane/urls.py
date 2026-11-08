@@ -52,8 +52,10 @@ from apps.support.assisted_actions import (
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
+    WorkspaceResendInvitationView,
     WorkspaceRevokeInvitationView,
     WorkspaceTeamView,
+    WorkspaceTransferOwnerView,
 )
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
@@ -94,15 +96,11 @@ urlpatterns = [
          name="support-action-preview"),
     path("support/project-actions/confirm/", SupportActionConfirmView.as_view(),
          name="support-action-confirm"),
-
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
-    path(
-        "support/admin/tickets/<uuid:ticket_id>/",
-        StaffTicketDetailView.as_view(),
-        name="staff-ticket-detail",
-    ),
+    path("support/admin/tickets/<uuid:ticket_id>/",
+         StaffTicketDetailView.as_view(), name="staff-ticket-detail"),
     path(
         "security/authenticator/",
         AuthenticatorStatusView.as_view(),
@@ -173,6 +171,16 @@ urlpatterns = [
         "workspaces/<uuid:account_id>/members/<uuid:member_id>/",
         WorkspaceMemberView.as_view(),
         name="control-workspace-member",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/owner/transfer/",
+        WorkspaceTransferOwnerView.as_view(),
+        name="control-workspace-owner-transfer",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/resend/",
+        WorkspaceResendInvitationView.as_view(),
+        name="control-workspace-invite-resend",
     ),
     path(
         "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",

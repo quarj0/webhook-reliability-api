@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only deployment health check for https://hookstride.voteeasy.net.
+# Read-only deployment health check for https://hookstride.com.
 # Never prints your secret API key.
 set -euo pipefail
 

@@ -14,6 +14,7 @@ const guides: DocsSection[] = [
   ["/docs#event-use-cases", "Use cases"],
   ["/docs#realtime-boundary", "When to use Hookstride"],
   ["/docs#quickstart", "Quickstart"],
+  ["/docs#cli-console", "CLI & console"],
   ["/docs#send-events", "Send events"],
   ["/docs#receive-webhooks", "Receive webhooks"],
   ["/docs#provider-credentials", "Optional provider connections"],
@@ -27,18 +28,37 @@ const apiGroups: DocsSection[] = [
   ["/docs#control", "Account Control API"],
 ];
 
-export function DocsShell({ children, reference = false }: { children: ReactNode; reference?: boolean }) {
+export function DocsShell({
+  children,
+  reference = false,
+}: {
+  children: ReactNode;
+  reference?: boolean;
+}) {
   const [navOpen, setNavOpen] = useState(false);
   const { theme } = useHookstrideTheme();
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
-      if (event.key === "/" && reference && !(event.target instanceof HTMLInputElement)
-        && !(event.target instanceof HTMLTextAreaElement)
-        && !(event.target instanceof HTMLElement && event.target.isContentEditable)
-        && !event.altKey && !event.ctrlKey && !event.metaKey) {
-        const search = document.getElementById("endpoint-search") as HTMLInputElement | null;
-        if (search) { event.preventDefault(); search.focus(); }
+      if (
+        event.key === "/" &&
+        reference &&
+        !(event.target instanceof HTMLInputElement) &&
+        !(event.target instanceof HTMLTextAreaElement) &&
+        !(
+          event.target instanceof HTMLElement && event.target.isContentEditable
+        ) &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey
+      ) {
+        const search = document.getElementById(
+          "endpoint-search",
+        ) as HTMLInputElement | null;
+        if (search) {
+          event.preventDefault();
+          search.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -48,7 +68,11 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
   useEffect(() => {
     function expandHash() {
       let id = "";
-      try { id = decodeURIComponent(window.location.hash.slice(1)); } catch { return; }
+      try {
+        id = decodeURIComponent(window.location.hash.slice(1));
+      } catch {
+        return;
+      }
       const target = id ? document.getElementById(id) : null;
       if (target instanceof HTMLDetailsElement) target.open = true;
     }
@@ -63,20 +87,28 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
       const card = tab.closest(".endpoint-card");
       if (!card) return;
       const language = tab.dataset.snippetTab;
-      card.querySelectorAll<HTMLButtonElement>("[data-snippet-tab]").forEach(button => {
-        const active = button === tab;
-        button.classList.toggle("active", active);
-        button.setAttribute("aria-pressed", String(active));
-      });
-      card.querySelectorAll<HTMLElement>("[data-snippet]").forEach(snippet => {
-        snippet.hidden = snippet.dataset.snippet !== language;
-      });
+      card
+        .querySelectorAll<HTMLButtonElement>("[data-snippet-tab]")
+        .forEach((button) => {
+          const active = button === tab;
+          button.classList.toggle("active", active);
+          button.setAttribute("aria-pressed", String(active));
+        });
+      card
+        .querySelectorAll<HTMLElement>("[data-snippet]")
+        .forEach((snippet) => {
+          snippet.hidden = snippet.dataset.snippet !== language;
+        });
       return;
     }
-    const button = target.closest<HTMLButtonElement>("[data-copy-target], [data-copy-snippet]");
+    const button = target.closest<HTMLButtonElement>(
+      "[data-copy-target], [data-copy-snippet]",
+    );
     if (!button) return;
     const source = button.dataset.copySnippet
-      ? button.closest(".endpoint-card")?.querySelector<HTMLElement>("[data-snippet]:not([hidden]) code")
+      ? button
+          .closest(".endpoint-card")
+          ?.querySelector<HTMLElement>("[data-snippet]:not([hidden]) code")
       : document.getElementById(button.dataset.copyTarget || "");
     if (!source) return;
     const label = button.textContent;
@@ -86,74 +118,187 @@ export function DocsShell({ children, reference = false }: { children: ReactNode
     } catch {
       button.textContent = "Copy failed";
     }
-    window.setTimeout(() => { button.textContent = label; }, 1500);
+    window.setTimeout(() => {
+      button.textContent = label;
+    }, 1500);
   }
   function filterEndpoints(event: React.FormEvent<HTMLDivElement>) {
     const input = event.target as HTMLElement;
     if (input.id !== "endpoint-search") return;
     const term = (input as HTMLInputElement).value.toLowerCase().trim();
     let visible = 0;
-    for (const card of document.querySelectorAll<HTMLElement>(".docs-app [data-endpoint-card]")) {
+    for (const card of document.querySelectorAll<HTMLElement>(
+      ".docs-app [data-endpoint-card]",
+    )) {
       card.hidden = !(card.dataset.search || "").includes(term);
       if (!card.hidden) visible++;
     }
-    for (const group of document.querySelectorAll<HTMLElement>(".docs-app [data-endpoint-group]")) {
+    for (const group of document.querySelectorAll<HTMLElement>(
+      ".docs-app [data-endpoint-group]",
+    )) {
       group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
     }
     const count = document.getElementById("endpoint-count");
-    if (count) count.textContent = visible + (visible === 1 ? " endpoint" : " endpoints");
+    if (count)
+      count.textContent =
+        visible + (visible === 1 ? " endpoint" : " endpoints");
     const empty = document.getElementById("no-results");
     if (empty) empty.hidden = visible !== 0;
   }
 
-  return <div className={"docs-app" + (navOpen ? " nav-open" : "")} data-theme={theme} onClickCapture={handleCopy} onInputCapture={filterEndpoints}>
-    <a className="skip-link" href="#main">Skip to main content</a>
-    <div className="app-shell">
-      <aside className="sidebar" id="sidebar" aria-label="Documentation navigation">
-        <button type="button" className="docs-nav-close" data-hs-docs-close="" aria-label="Close documentation menu"
-          onClick={()=>setNavOpen(false)}>×</button>
-        <Link className="brand" href="/docs" onClick={()=>setNavOpen(false)} aria-label="Hookstride documentation">
-          <span className="brand-mark" aria-hidden="true">W<span>.</span></span>
-          <span><strong>HOOKSTRIDE</strong><small>WEBHOOK INFRASTRUCTURE</small></span>
-        </Link>
-        <div className="sidebar-meta"><span className="live-dot" aria-hidden="true" /> Developer documentation
-          <span className="version-pill">{catalog.version}</span></div>
-        <nav className="side-nav" aria-label="Documentation sections">
-          <div className="nav-caption">Start here</div>
-          {guides.map(([href,label])=><Link href={href} key={href} className="nav-link"
-             onClick={()=>setNavOpen(false)}>{label}</Link>)}
-          <div className="nav-caption space-above">API reference</div>
-          {apiGroups.flatMap(([href,label])=>[
-            <Link href={href} key={href} className="nav-link nav-heading"
-              onClick={()=>setNavOpen(false)}>{label}</Link>,
-            ...(reference ? catalog.endpoints.filter(entry=>entry.group===href.split("#")[1]).map(entry=>
-              <a className="nav-endpoint" key={entry.path+entry.method}
-                href={"#endpoint-"+entry.method.toLowerCase()+"-"+entry.path.replace(/[^a-z0-9]+/gi,"-").replace(/^-|-$/g,"").toLowerCase()}
-                onClick={()=>setNavOpen(false)}>
-                <span className={"nav-method "+entry.method.toLowerCase()}>{entry.method}</span>
-                <span>{entry.title}</span>
-              </a>) : []),
-          ])}
-          <div className="nav-caption space-above">Resources</div>
-          <Link className="nav-link" href="/how-it-works" onClick={()=>setNavOpen(false)}>How Hookstride works ↗</Link>
-          <Link className="nav-link" href="/dashboard" onClick={()=>setNavOpen(false)}>Dashboard ↗</Link>
-          <Link className="nav-link" href="/support" onClick={()=>setNavOpen(false)}>Support ↗</Link>
-        </nav>
-        <div className="sidebar-footer"><span className="footer-icon">↗</span><span>Built for reliable<br/><strong>delivery. Durable by design.</strong></span></div>
-      </aside>
-      <div className="content-shell">
-        <header className="topbar">
-          <button className="icon-btn mobile-menu" data-hs-docs-menu="" type="button"
-            aria-controls="sidebar" aria-expanded={navOpen} aria-label="Toggle navigation"
-            onClick={()=>setNavOpen(open=>!open)}>☰</button>
-          <div className="breadcrumbs">Documentation <span>/</span> <strong>{reference ? "API Reference" : "Overview"}</strong></div>
-          <div className="topbar-actions">
-            <Link className="topbar-link" href="/dashboard">Dashboard <span aria-hidden="true">↗</span></Link>
-            <ThemeToggle className="icon-btn" />
+  return (
+    <div
+      className={"docs-app" + (navOpen ? " nav-open" : "")}
+      data-theme={theme}
+      onClickCapture={handleCopy}
+      onInputCapture={filterEndpoints}
+    >
+      <a className="skip-link" href="#main">
+        Skip to main content
+      </a>
+      <div className="app-shell">
+        <aside
+          className="sidebar"
+          id="sidebar"
+          aria-label="Documentation navigation"
+        >
+          <button
+            type="button"
+            className="docs-nav-close"
+            data-hs-docs-close=""
+            aria-label="Close documentation menu"
+            onClick={() => setNavOpen(false)}
+          >
+            ×
+          </button>
+          <Link
+            className="brand"
+            href="/docs"
+            onClick={() => setNavOpen(false)}
+            aria-label="Hookstride documentation"
+          >
+            <span className="brand-mark" aria-hidden="true">
+              W<span>.</span>
+            </span>
+            <span>
+              <strong>HOOKSTRIDE</strong>
+              <small>WEBHOOK INFRASTRUCTURE</small>
+            </span>
+          </Link>
+          <div className="sidebar-meta">
+            <span className="live-dot" aria-hidden="true" /> Developer
+            documentation
+            <span className="version-pill">{catalog.version}</span>
           </div>
-        </header>
-        {children}
+          <nav className="side-nav" aria-label="Documentation sections">
+            <div className="nav-caption">Start here</div>
+            {guides.map(([href, label]) => (
+              <Link
+                href={href}
+                key={href}
+                className="nav-link"
+                onClick={() => setNavOpen(false)}
+              >
+                {label}
+              </Link>
+            ))}
+            <div className="nav-caption space-above">API reference</div>
+            {apiGroups.flatMap(([href, label]) => [
+              <Link
+                href={href}
+                key={href}
+                className="nav-link nav-heading"
+                onClick={() => setNavOpen(false)}
+              >
+                {label}
+              </Link>,
+              ...(reference
+                ? catalog.endpoints
+                    .filter((entry) => entry.group === href.split("#")[1])
+                    .map((entry) => (
+                      <a
+                        className="nav-endpoint"
+                        key={entry.path + entry.method}
+                        href={
+                          "#endpoint-" +
+                          entry.method.toLowerCase() +
+                          "-" +
+                          entry.path
+                            .replace(/[^a-z0-9]+/gi, "-")
+                            .replace(/^-|-$/g, "")
+                            .toLowerCase()
+                        }
+                        onClick={() => setNavOpen(false)}
+                      >
+                        <span
+                          className={"nav-method " + entry.method.toLowerCase()}
+                        >
+                          {entry.method}
+                        </span>
+                        <span>{entry.title}</span>
+                      </a>
+                    ))
+                : []),
+            ])}
+            <div className="nav-caption space-above">Resources</div>
+            <Link
+              className="nav-link"
+              href="/how-it-works"
+              onClick={() => setNavOpen(false)}
+            >
+              How Hookstride works ↗
+            </Link>
+            <Link
+              className="nav-link"
+              href="/dashboard"
+              onClick={() => setNavOpen(false)}
+            >
+              Dashboard ↗
+            </Link>
+            <Link
+              className="nav-link"
+              href="/support"
+              onClick={() => setNavOpen(false)}
+            >
+              Support ↗
+            </Link>
+          </nav>
+          <div className="sidebar-footer">
+            <span className="footer-icon">↗</span>
+            <span>
+              Built for reliable
+              <br />
+              <strong>delivery. Durable by design.</strong>
+            </span>
+          </div>
+        </aside>
+        <div className="content-shell">
+          <header className="topbar">
+            <button
+              className="icon-btn mobile-menu"
+              data-hs-docs-menu=""
+              type="button"
+              aria-controls="sidebar"
+              aria-expanded={navOpen}
+              aria-label="Toggle navigation"
+              onClick={() => setNavOpen((open) => !open)}
+            >
+              ☰
+            </button>
+            <div className="breadcrumbs">
+              Documentation <span>/</span>{" "}
+              <strong>{reference ? "API Reference" : "Overview"}</strong>
+            </div>
+            <div className="topbar-actions">
+              <Link className="topbar-link" href="/dashboard">
+                Dashboard <span aria-hidden="true">↗</span>
+              </Link>
+              <ThemeToggle className="icon-btn" />
+            </div>
+          </header>
+          {children}
+        </div>
       </div>
     </div>
-  </div>;
+  );
 }

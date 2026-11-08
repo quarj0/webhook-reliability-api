@@ -1,5 +1,15 @@
-export type TeamMember = { id: string; user_id: string; email: string; role: string };
-export type TeamInvitation = { id: string; email: string; role: string; expires_at: string };
+export type TeamMember = {
+  id: string;
+  user_id: string;
+  email: string;
+  role: string;
+};
+export type TeamInvitation = {
+  id: string;
+  email: string;
+  role: string;
+  expires_at: string;
+};
 export type TeamResponse = {
   account: { id: string; name: string };
   role: string;
@@ -8,35 +18,75 @@ export type TeamResponse = {
 };
 
 export type Plan = {
-  amount_major: number; currency: string; description: string;
-  billing_kind: string; monthly_event_quota: number | null;
+  amount_major: number;
+  currency: string;
+  description: string;
+  billing_kind: string;
+  monthly_event_quota: number | null;
   credits_per_purchase: number;
 };
 export type BillingRecord = {
-  reference: string; plan_code: string; amount_minor: number;
-  currency: string; status: string; created_at: string;
+  reference: string;
+  plan_code: string;
+  amount_minor: number;
+  currency: string;
+  status: string;
+  created_at: string;
+};
+export type BillingRefund = {
+  id: string;
+  payment_reference: string;
+  refund_reference: string;
+  amount_minor: number;
+  currency: string;
+  status: string;
+  requires_review: boolean;
+  entitlement_adjusted: boolean;
+  updated_at: string;
 };
 export type BillingResponse = {
   subscription: {
-    plan_code: string; provider: string; status: string;
-    current_period_end: string | null; flex_credits: number;
+    plan_code: string;
+    provider: string;
+    status: string;
+    current_period_end: string | null;
+    flex_credits: number;
   };
   plans: Record<string, Plan>;
   records: BillingRecord[];
+  refunds?: BillingRefund[];
 };
 
 export type IncomingSource = {
-  id: string; name: string; provider: string; routing: string;
-  reference_path: string; is_active: boolean; created_at: string;
+  id: string;
+  name: string;
+  provider: string;
+  routing: string;
+  reference_path: string;
+  is_active: boolean;
+  created_at: string;
 };
 export type IncomingRoute = {
-  id: string; source: string; endpoint: string;
-  event_pattern: string; match_path: string; match_value: string; is_active: boolean;
+  id: string;
+  source: string;
+  endpoint: string;
+  event_pattern: string;
+  match_path: string;
+  match_value: string;
+  is_active: boolean;
 };
 export type IncomingBinding = {
-  id: string; source: string; endpoint: string; reference: string;
+  id: string;
+  source: string;
+  endpoint: string;
+  reference: string;
 };
 export type IncomingRegistrationKey = {
-  id: string; source: string; endpoint: string; name: string;
-  masked_key: string; expires_at: string; is_active: boolean;
+  id: string;
+  source: string;
+  endpoint: string;
+  name: string;
+  masked_key: string;
+  expires_at: string;
+  is_active: boolean;
 };

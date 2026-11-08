@@ -1,8 +1,7 @@
-"""Interactive, read-only Hookstride console.
+"""Interactive Hookstride console with allowlisted project and destination writes.
 
-The console intentionally does not execute shell commands. It uses the same
-project-scoped Control API commands as the CLI, keeps tokens only in memory,
-and stores no history on disk.
+The console never executes shell commands, retains tokens only in memory,
+and stores no command history on disk.
 """
 
 from __future__ import annotations
@@ -25,20 +24,20 @@ from typer.main import get_command
 from . import main as cli
 
 # Only these typed commands may execute through the console.
-# Future write actions must be explicitly reviewed, not implicitly unlocked.
-READ_COMMANDS: dict[str, set[str]] = {
+# Write actions are intentionally allowlisted, never automatically unlocked.
+ALLOWED_COMMANDS: dict[str, set[str]] = {
     "auth": {"status"},
-    "projects": {"list", "use"},
-    "destinations": {"list"},
+    "projects": {"list", "use", "create", "update"},
+    "destinations": {"list", "create", "update"},
     "keys": {"list"},
-    "events": {"list", "show"},
+    "events": {"list", "show", "send"},
     "billing": {"status", "history"},
     "incoming": {"sources", "routes", "bindings", "registration-keys"},
     "config": {"show"},
 }
 ROOT_COMMANDS = {"status", "stats"}
 
-# Aliases that feel like a familiar operator console, but remain read-only.
+# Aliases that feel like a familiar operator console.
 SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
     "options": None,
     "projects": ("projects", "list"),
@@ -70,8 +69,10 @@ SAFE_HISTORY_COMMANDS = frozenset(
 COMMAND_COMPLETIONS = sorted(
     {
         *SAFE_HISTORY_COMMANDS,
-        "use ", "projects use ", "events show ", "events list --status ",
+        "use ", "projects use ", "events show ", "events send ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
+        "projects create --name ", "projects update ",
+        "destinations create --name ", "destinations update ",
         "set env ", "json ", "show ", "auth ",
     }
 )
@@ -127,6 +128,27 @@ class SafeMemoryHistory(InMemoryHistory):
     def append_string(self, string: str) -> None:
         if _history_safe(string):
             super().append_string(string)
+
+
+
+def _missing_send_destination(args: list[str]) -> bool:
+    """Check the required send argument before Typer can exit the console."""
+    # We deliberately inspect only known options. Unknown options remain
+    # Click's responsibility, without interpreting their values as a key.
+    index = 2
+    valued = {"--type", "--payload-file", "--timeout"}
+    while index < len(args):
+        token = args[index]
+        if token in {"--help", "-h"}:
+            return False
+        if token in valued:
+            index += 2
+            continue
+        if token in {"--wait", "--no-wait"} or token.startswith("--"):
+            index += 1
+            continue
+        return False  # A positional destination argument was supplied.
+    return True
 
 
 class HookstrideConsole:
@@ -194,6 +216,8 @@ class HookstrideConsole:
             "[bold]help[/bold]                  Show console help\n"
             "[bold]show options[/bold]          Display environment, project and authentication\n"
             "[bold]show projects[/bold]         List accessible projects\n"
+            "[bold]projects create --name N --account UUID[/bold]   Create a project\n"
+            "[bold]projects update UUID --name N[/bold]     Rename a project\n"
             "[bold]use UUID[/bold]              Select a project (also saves preference)\n"
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
@@ -202,9 +226,12 @@ class HookstrideConsole:
             "[bold]auth logout[/bold]           Clear the current environment's session token\n"
             "[bold]auth status[/bold]           Validate current token\n"
             "[bold]show destinations[/bold]     Inspect outgoing webhooks\n"
+            "[bold]destinations create --name N --url HTTPS_URL[/bold]   Add receiver\n"
+            "[bold]destinations update UUID --pause[/bold]   Pause a receiver\n"
             "[bold]show events[/bold]           View recent events\n"
             "[bold]events list --status failed[/bold]   Filter delivery history\n"
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
+            "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
@@ -223,7 +250,6 @@ class HookstrideConsole:
             ["API", self.session.origin],
             ["Project", project],
             ["Authenticated token", "configured" if self._current_token() else "missing"],
-            ["Mode", "read-only"],
         ]
         cli._table(_FakeContext(self.session), "Session options", ["Setting", "Value"], rows)
 
@@ -294,7 +320,7 @@ class HookstrideConsole:
         self._write("[green]✓[/green] Signed out for this console environment.")
 
     def _execute_cli(self, args: list[str], *, json_output: bool = False) -> None:
-        """Invoke existing read-only Click/Typer commands, never a shell."""
+        """Invoke explicitly allowed Click/Typer commands, never a shell."""
         if not _allowed_cli(args):
             raise cli.CLIError("Unknown or unavailable command. Type 'help'.")
         group = args[0]
@@ -303,6 +329,10 @@ class HookstrideConsole:
             raise cli.CLIError("No project selected. Run 'show projects' then 'use UUID'.")
         if _requires_token(group, action) and not self._current_token():
             raise cli.CLIError("No management token for this environment. Run 'auth login'.")
+        if args[:2] == ["events", "show"] and len(args) == 2:
+            raise cli.CLIError("Usage: events show EVENT_UUID.")
+        if args[:2] == ["events", "send"] and _missing_send_destination(args):
+            raise cli.CLIError("Usage: events send DESTINATION_UUID [--wait].")
         options = ["--env", self.environment, "--api-url", self.session.origin]
         if self.project:
             options += ["--project", self.project]
@@ -316,9 +346,17 @@ class HookstrideConsole:
                     standalone_mode=False,
                 )
         except click.exceptions.Exit as exc:
-            # 'status' already displayed a red Offline panel. Do not add an
-            # unrelated error when returning to the interactive prompt.
+            # The nested CLI must never terminate the interactive console.
+            if exc.exit_code == 0:
+                return
+            # 'status' already displayed a red Offline panel.
             if group == "status" and not json_output and exc.exit_code == 1:
+                return
+            raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
+        except SystemExit as exc:
+            # Some Typer/Click error paths raise SystemExit instead of Exit.
+            # Do not let them unwind run() and clear in-memory authentication.
+            if exc.code in (0, None):
                 return
             raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
         except (click.ClickException, click.Abort):
@@ -382,7 +420,7 @@ class HookstrideConsole:
 
     def run(self) -> None:
         self._write(
-            "\n[bold cyan]HOOKSTRIDE[/bold cyan] [dim]CONSOLE v0.2[/dim]\n"
+            f"\n[bold cyan]HOOKSTRIDE[/bold cyan] [dim]CONSOLE v{cli.VERSION}[/dim]\n"
             "[dim]Type 'help' for commands, 'auth login' for a token, "
             "or 'exit' to quit.[/dim]\n"
         )
@@ -431,8 +469,8 @@ def _allowed_cli(parts: list[str]) -> bool:
         return len(parts) == 1
     return (
         len(parts) >= 2
-        and parts[0] in READ_COMMANDS
-        and parts[1] in READ_COMMANDS[parts[0]]
+        and parts[0] in ALLOWED_COMMANDS
+        and parts[1] in ALLOWED_COMMANDS[parts[0]]
     )
 
 
@@ -443,7 +481,8 @@ def _requires_project(group: str, action: str | None) -> bool:
 
 
 def _requires_token(group: str, action: str | None) -> bool:
-    return group != "status" and not (group == "config" and action == "show")
+    return (group != "status" and not (group == "config" and action == "show")
+            and not (group == "events" and action == "send"))
 
 
 def run_console(session: cli.Session) -> None:

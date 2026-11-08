@@ -61,33 +61,19 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotContains(response, "Keep credentials server-side")
         self.assertNotContains(response, "RapidAPI integration")
 
-    def test_home_is_public_landing_page(self):
+    def test_api_root_is_json_not_a_landing_page(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Hookstride")
-        self.assertContains(response, "/docs/")
+        self.assertEqual(response.json()["service"], "Hookstride API")
 
-    def test_how_it_works_explains_the_product_without_auth(self):
+    def test_how_it_works_redirects_to_the_frontend(self):
         response = self.client.get("/how-it-works/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "What is Hookstride?")
-        self.assertContains(response, "Why use it?")
-        self.assertContains(response, "Integrating payments or identity providers?")
-        self.assertContains(response, "confirms a room reservation")
-        self.assertContains(response, "reservations.example")
-        self.assertContains(response, "Chat notification triggers")
-        self.assertContains(response, "message.created")
-        self.assertContains(
-            response,
-            "Choose Hookstride when your services need dependable event delivery.",
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.headers["Location"],
+            "https://hookstride.com/how-it-works/",
         )
-        self.assertContains(response, "Delivery is asynchronous and at least once")
-        self.assertNotContains(response, "WebSockets")
-        self.assertNotContains(response, "VoteEasy")
-        self.assertContains(response, "A confirmed booking, step by step")
-        self.assertContains(response, "not</strong> your homepage")
-        self.assertContains(response, "/docs/#receive-webhooks")
-        self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
+        self.assertEqual(self.client.head("/how-it-works/").status_code, 302)
         self.assertEqual(self.client.post("/how-it-works/").status_code, 405)
 
     def test_docs_include_cli_and_console_quickstart(self):

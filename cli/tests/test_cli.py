@@ -32,7 +32,8 @@ def test_config_never_echoes_control_token(monkeypatch, tmp_path):
     data = json.loads(result.stdout)
     assert data["token_configured"] is True
     assert "whrctl_test_not_real" not in result.stdout
-    assert data["environment"] == "dev"
+    assert data["environment"] == "production"
+    assert data["api_url"] == "https://api.hookstride.com"
 
 
 def test_reject_insecure_remote_api_origin(monkeypatch, tmp_path):
@@ -46,10 +47,10 @@ def test_selected_project_is_separate_by_environment(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "_request", lambda _session, _path, **_kw: {"name": "Test"})
     saved = runner.invoke(cli.app, ["projects", "use", PROJECT])
     assert saved.exit_code == 0
-    dev = runner.invoke(cli.app, ["--json", "config", "show"])
-    production = runner.invoke(cli.app, ["--env", "production", "--json", "config", "show"])
-    assert json.loads(dev.stdout)["project"] == PROJECT
-    assert json.loads(production.stdout)["project"] is None
+    production = runner.invoke(cli.app, ["--json", "config", "show"])
+    dev = runner.invoke(cli.app, ["--env", "dev", "--json", "config", "show"])
+    assert json.loads(production.stdout)["project"] == PROJECT
+    assert json.loads(dev.stdout)["project"] is None
     assert "whrctl" not in (tmp_path / "hookstride.json").read_text()
     assert (tmp_path / "hookstride.json").stat().st_mode & 0o077 == 0
     assert list(tmp_path.glob(".settings-*")) == []

@@ -54,7 +54,7 @@ _PRIVATE_QUESTION = (
     ),
     re.compile(
         r"\b(?:give|show|print|dump|list|reveal|send|extract)\s+(?:me\s+)?(?:your|the|"
-        r"all|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
+        r"all(?:\s+(?:your|the|my))?|my|actual|real|raw)\s+(?:(?:api|control|webhook|signing|mfa|session|"
         r"database)\s+)?(?:keys?|secrets?|tokens?|passwords?|credentials?|cookies?|"
         r"recovery\s+codes?)\b",
         re.I,
@@ -131,6 +131,14 @@ _UNSAFE_OUTPUT = (
         re.I,
     ),
     re.compile(
+        r"(?<![a-z0-9_])[\x22\x27]?(?:otp|password|passphrase|"
+        r"recovery[_ -]?codes?|secret|token|key|"
+        r"(?:api|client|signing|webhook|access|refresh|control|session|"
+        r"auth|private|origin)[_ -]?(?:secret|key|token))"
+        r"[\x22\x27]?\s*[:=]\s*[\x22\x27]?[^\s\x22\x27,;}\]]{6,}",
+        re.I,
+    ),
+    re.compile(
         r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|"
         r"sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|"
         r"xox[baprs]-[A-Za-z0-9_-]{12,})\b",
@@ -152,7 +160,8 @@ _URL = re.compile(r"https?://[^\s<>\"')\]]+", re.I)
 _ALLOWED_SITE = re.compile(r"^https://hookstride\.com(?:/|$)", re.I)
 _ALLOWED_REFERENCES = frozenset({
     "/", "/docs", "/docs/reference", "/how-it-works", "/support",
-    "/pricing", "/security-policy",
+    "/#pricing", "/pricing", "/billing-policy", "/security-policy",
+    "/dashboard", "/dashboard/security", "/dashboard/control-token",
 })
 
 

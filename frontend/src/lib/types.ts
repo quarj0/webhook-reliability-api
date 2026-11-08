@@ -38,7 +38,18 @@ export type ApiKey = {
 };
 
 export type Usage = {
-  current: { accepted_events?: number; event_count?: number; [key: string]: unknown };
+  current: {
+    accepted_events?: number;
+    event_count?: number;
+    events_ingested?: number;
+    events_delivered?: number;
+    events_failed?: number;
+    delivery_attempts?: number;
+    event_quota?: number | null;
+    events_remaining?: number | null;
+    period_start?: string;
+    [key: string]: unknown;
+  };
   history: unknown[];
   subscription: Subscription | null;
 };
@@ -64,6 +75,11 @@ export type DeliveryEvent = {
   endpoint: string;
   replayed_from: string | null;
   event_type: string;
+  destination_name: string;
+  origin: "api" | "incoming" | "replay";
+  api_key_name: string;
+  api_key_identifier: string;
+  client_user_agent: string;
   status: "pending" | "delivering" | "delivered" | "failed";
   attempt_count: number;
   last_error: string;
@@ -76,6 +92,11 @@ export type DeliveryAttempt = {
   attempt_number: number;
   status_code: number | null;
   duration_ms: number | null;
+  request_method: string;
+  request_url: string;
+  request_headers: Record<string, string>;
+  request_body: string;
+  response_headers: Record<string, string>;
   response_body: string;
   error: string;
   created_at: string;
@@ -83,6 +104,14 @@ export type DeliveryAttempt = {
 
 export type DeliveryEventDetail = DeliveryEvent & {
   payload: unknown;
+  endpoint_url: string;
+  inbound: null | {
+    message_id: string;
+    source_name: string;
+    provider: string;
+    received_at: string;
+    route_count: number;
+  };
   attempts: DeliveryAttempt[];
 };
 

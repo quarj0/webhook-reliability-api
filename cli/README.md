@@ -1,166 +1,152 @@
 # Hookstride CLI
 
-A fast, colorful, read-only terminal for the Hookstride Control API. Inspired by the clarity of tools like Nmap, it keeps ordinary REST responses unchanged for apps and integrations.
+Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-## Install
+Version 0.3.2 includes the event-sending capability and fixes console exits on missing destination IDs. Version 0.3.1 added signed test-event sending with an existing project's delivery API key, and optional delivery-status polling. Project and destination management remain available; billing and credential changes, delivery replay, and destructive operations remain unavailable.
 
-Once the first package release is available on PyPI, install with:
+## Installation
+
+
+Requires Python 3.11 or later.
 
 ```bash
 uv tool install hookstride-cli
+```
+
+Alternatively, use `pipx install hookstride-cli`.
+
+```bash
 hookstride --version
+hookstride status
 hookstride console
 ```
 
-Alternative: `pipx install hookstride-cli`. Update with `uv tool upgrade hookstride-cli`.
-Requires Python 3.11 or newer. No checkout or Django backend installation is needed.
+Upgrade an existing installation with `uv tool upgrade hookstride-cli`.
 
 ## Authentication
 
-In the Hookstride dashboard, generate an MFA-verified **Control API / Management token**, beginning with `whrctl_`. Do **not** use a `whrk_` delivery API key, and never paste a token directly into commands or issue comments.
+Authenticated commands require a **Control API token** (`whrctl_`), available from your Hookstride dashboard. Project delivery API keys (`whrk_`) do not grant CLI access.
 
-The CLI reads `HOOKSTRIDE_CONTROL_TOKEN` from your current shell; it **does not persist tokens** on disk. For a Bash/Zsh terminal, paste interactively without writing the token in your command history:
+In an interactive console, run `auth login` and enter the token at the hidden prompt:
 
 ```bash
-printf "Control token: "
-read -rs HOOKSTRIDE_CONTROL_TOKEN
-printf "\\n"
-export HOOKSTRIDE_CONTROL_TOKEN
+hookstride console
+```
 
+For one-off commands, set `HOOKSTRIDE_CONTROL_TOKEN` in your shell without entering it on the command line:
+
+```bash
+read -rs "HOOKSTRIDE_CONTROL_TOKEN?Control token: "
+echo
+export HOOKSTRIDE_CONTROL_TOKEN
 hookstride auth status
 ```
 
-The token may remain in your shell environment until you run `unset HOOKSTRIDE_CONTROL_TOKEN`. Environment values may be inspectable by processes with the appropriate local privileges; use an ephemeral, limited-life management token. Avoid recording terminal sessions while entering secrets.
+The `read` example above works in **zsh**. In Bash, use `read -rs -p "Control token: " HOOKSTRIDE_CONTROL_TOKEN` followed by `echo` and `export HOOKSTRIDE_CONTROL_TOKEN`.
 
-## Explore development
+Tokens entered through `auth login` are retained only for the interactive console session. The CLI does not write tokens to its settings file.
+
+## Commands
 
 ```bash
 hookstride status
 hookstride auth status
 hookstride projects list
-hookstride projects use 00000000-0000-0000-0000-000000000000
+hookstride projects use PROJECT_UUID
+hookstride projects create --account ACCOUNT_UUID --name "Staging" --slug staging
+hookstride projects update PROJECT_UUID --name "Production EU"
 
 hookstride destinations list
+hookstride destinations create --name "Webhook receiver" --url "https://app.example.com/webhooks/hookstride"
+hookstride destinations update DESTINATION_UUID --url "https://api.example.com/webhooks/hookstride"
+hookstride destinations update DESTINATION_UUID --pause
+hookstride destinations update DESTINATION_UUID --resume
 hookstride keys list
+hookstride events list --status failed
+hookstride events show EVENT_UUID
+hookstride events send DESTINATION_UUID --type webhook.test --wait
+hookstride stats
+
 hookstride incoming sources
 hookstride incoming routes
 hookstride incoming bindings
 hookstride incoming registration-keys
-hookstride events list --status failed
-hookstride events show 00000000-0000-0000-0000-000000000000
-hookstride stats
+
 hookstride billing status
 hookstride billing history
 hookstride config show
 ```
 
-Replace the sample UUIDs with your own project/event IDs.
+Replace the example UUIDs with identifiers from your account. Find your workspace's `account_id` with `hookstride --json projects list`; that ID is required for project creation. Project creation and renaming require an admin/owner role. Destination changes require developer access or higher.
 
-The CLI starts on `https://api-dev.hookstride.voteeasy.net`. Use `--env production` (before the command) to target `https://hookstride.voteeasy.net`; configure each environment with its own corresponding Control token. You can also use `--api-url https://your-api-host` for a custom origin, or HTTP on loopback for local testing.
-
-**Project selection is environment-specific.** The only persisted data is a project UUID in `~/.config/hookstride/settings.json`, owner-readable; not your credentials. Override temporarily with `--project PROJECT_UUID`.
-
-## Development checks
-
-When the GitHub Actions runner is unavailable, run the **same** CLI tests locally
-without sending anything to the live Hookstride API:
+Commands that operate on a project use the selected project. You can override the selection for an individual command:
 
 ```bash
-bash cli/scripts/check.sh
+hookstride --project PROJECT_UUID events list
 ```
 
-This checks Python syntax, Ruff, isolated unit tests using mocked HTTP responses,
-and basic commands. A successful local run is not a substitute for a live
-read-only smoke test against the deployed development API.
-
-Tables use compact, borderless columns. Identifiers and long URLs are shortened
-only when necessary to fit the terminal; the actual API response is not changed.
-Use `--json` to copy complete project IDs, payment references and destination URLs.
-
-## Interactive operator console (v0.2)
-
-Start a lightweight, Metasploit-inspired, **read-only** interactive console:
+### Interactive console
 
 ```bash
 hookstride console
 ```
 
-The shell starts on the **development API** by default. Enter `help` for
-available commands, use Tab for completion, Ctrl+C to cancel the current line,
-and Ctrl+D or `exit` to close the console.
+Use `help` to view commands, Tab for completion, and `exit` or Ctrl+D to leave. The console also supports `show projects`, `show events`, `show destinations`, `use PROJECT_UUID`, `back`, and `set env dev|production`. The same `projects create/update`, `destinations create/update`, and `events send` commands work inside the console. Commands with customer-provided names and URLs are not saved to console history.
 
-```text
-HOOKSTRIDE CONSOLE v0.2
-hookstride [dev] > auth login
-Control token (hidden):
-✓ Authenticated as developer@example.com
-hookstride [dev] > show projects
-Projects
-========
-Name        Workspace     Role   Plan    Project ID
-----------  ------------  -----  ------  ------------------------------------
-Production  Beta Testing  owner  flex    ddc21845-d0f1-49af-8d35-2719dc641f69
+### JSON output
 
-hookstride [dev] > use ddc21845-d0f1-49af-8d35-2719dc641f69
-hookstride [dev:ddc21845] > show payments
-hookstride [dev:ddc21845] > events list --status failed
-hookstride [dev:ddc21845] > show destinations
-hookstride [dev:ddc21845] > json events list
-hookstride [dev:ddc21845] > back
-hookstride [dev] > exit
-```
-
-This console accepts the existing read-only CLI commands, plus convenient
-`show` aliases, `set env dev|production`, `use UUID`,
-`back`, `clear`, `history`, and `auth login|logout`.
-`projects use UUID` and `use UUID` persist only the active project's UUID
-in local settings. The console does not support a shell escape, external
-processes, POST/DELETE operations, or purchases.
-
-### Token handling
-
-`auth login` securely prompts for a Control API token via hidden input. Tokens
-are kept **in memory for this console process only**, are discarded at exit,
-are never written to a config or history file, and are never echoed. The
-console stores only a **safe subset** of commands in volatile arrow-key history;
-it never records tokens or arbitrary query/search strings.
-
-You may also provide an existing token through environment variables:
+Use `--json` before a command to retrieve structured data for scripts:
 
 ```bash
-# Use a development token with the default development console
-export HOOKSTRIDE_DEV_CONTROL_TOKEN="…"  # do not put real secrets in shell history
-hookstride console
-
-# To start directly against production, explicitly select it
-hookstride --env production console
-```
-
-For safest handling, prefer `auth login` over typing tokens in shell commands.
-For interactive environment changes, the generic legacy
-`HOOKSTRIDE_CONTROL_TOKEN` is **never forwarded to another environment**.
-Use `auth login` separately after `set env production`, or provide a
-matching `HOOKSTRIDE_PRODUCTION_CONTROL_TOKEN` token. This prevents a dev
-token from accidentally being sent to the production API.
-
-The console requires a real interactive terminal and refuses `--json console`.
-For CI and scripting, use ordinary commands such as
-`hookstride --json events list` instead.
-
-## Output for scripts
-
-Pass `--json` **before** the command:
-
-```bash
-hookstride --json projects list | jq .
-hookstride --json events list --status failed | jq '.results'
+hookstride --json projects list
+hookstride --project PROJECT_UUID --json events list --status failed
 hookstride --env production --json billing history
 ```
 
-The raw structured response is printed to stdout without terminal formatting. Network and HTTP errors go to stderr and cause a nonzero exit status.
+Errors go to standard error; unsuccessful requests return a nonzero exit code. When creating a destination, the server returns a signing secret **once**. Save it securely immediately. Both terminal output and `--json` deliberately include that one-time secret, so avoid piping creation output into logs or public CI artifacts.
 
-## Scope
+### Send a test event
 
-Version 0.2 includes interactive access to project, destination, incoming-source, delivery-stat, activity and billing **reads**. It does not yet create destinations, emit events, replay events, rotate credentials, or trigger payments. Those workflows require additional confirmation and integration tests before exposing them in a CLI. Server-side authorization, project scoping, and response redaction remain enforced by the Control API.
+Use an existing active destination from `hookstride destinations list`.
+The command securely prompts for a project delivery API key (`whrk_`). It cannot use a
+Control API token (`whrctl_`); these credentials have different permissions.
 
-Do not store passwords, signing secrets, private keys, or Paystack keys in Hookstride CLI configuration.
+```bash
+hookstride --env production projects use PROJECT_UUID
+hookstride --env production events send DESTINATION_UUID --wait
+hookstride --env production events show EVENT_UUID
+```
+
+The event type defaults to `webhook.test`, with a harmless JSON payload:
+`{"message":"Hookstride CLI delivery test","source":"cli"}`.
+To send a different JSON object without placing its contents in shell history:
+
+```bash
+hookstride --env production events send DESTINATION_UUID --type demo.delivery --payload-file ./demo-payload.json --wait
+```
+
+To avoid the hidden prompt, set `HOOKSTRIDE_PRODUCTION_API_KEY` or
+`HOOKSTRIDE_DEV_API_KEY` for the matching environment only.
+Never add keys to CLI arguments, commit them to Git, or paste them into a public CI log.
+The CLI does not save delivery keys or their prompts in its configuration or history.
+The `--wait` flag polls for a terminal status and exits nonzero if delivery fails.
+A non-delivered event can be examined using `events show` with the usual Control token.
+
+## Environments and local settings
+
+The CLI connects to the production API by default: `https://api.hookstride.com`.
+A new release must be published to PyPI before existing installations receive this change.
+
+To inspect the development API explicitly, select it:
+
+```bash
+hookstride --env dev console
+```
+
+Development requests use `https://api-dev.hookstride.com`. Use a Control API token issued for the selected environment. A custom HTTPS API origin can be supplied with `--api-url`.
+
+Project selections are stored separately by environment in `~/.config/hookstride/settings.json`. This file contains project identifiers, **not authentication tokens**. Console tokens and command history remain in memory and are discarded at exit.
+
+## Documentation
+
+Documentation: https://hookstride.com

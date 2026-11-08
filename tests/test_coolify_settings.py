@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
@@ -84,15 +85,36 @@ class OptionalEnvironmentTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DJANGO_DEBUG must be a boolean value", result.stderr)
 
+    def test_production_compose_does_not_force_disable_incoming_webhooks(self):
+        compose = (
+            Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml"
+        ).read_text()
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"', compose
+        )
+        self.assertIn(
+            'WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"',
+            compose,
+        )
+        self.assertIn('WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"', compose)
+        self.assertIn('WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"', compose)
+        self.assertIn("dockerfile: deploy/egress/Dockerfile.production", compose)
+        self.assertIn("internal: true", compose)
+        self.assertIn("ipv4_address: 10.240.242.2", compose)
+        # Production still uses the configured external DB and existing Redis volume.
+        self.assertIn("DATABASE_URL: ${DATABASE_URL:?}", compose)
+        self.assertIn("redis_data:", compose)
+        self.assertNotIn("\n  postgres:\n", compose)
+
     @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
     def test_blank_throttle_uses_default(self):
         self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")
 
     def test_ssl_redirect_defaults_to_https_for_production_hosts(self):
         for hosts, expected_redirect in (
-            ("hookstride.voteeasy.net", True),
+            ("hookstride.com", True),
             ("api.example.com", True),
-            ("hookstride.voteeasy.net,api.example.com", True),
+            ("hookstride.com,api.example.com", True),
         ):
             with self.subTest(hosts=hosts):
                 environment = os.environ.copy()
@@ -131,7 +153,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
             {
                 "PYTHON_DOTENV_DISABLED": "1",
                 "DJANGO_DEBUG": "0",
-                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.com",
                 "DJANGO_SECRET_KEY": "x" * 64,
                 "DATABASE_URL": (
                     "postgresql://user:password@db.example.com/webhooks"
@@ -171,7 +193,7 @@ class OptionalEnvironmentTests(unittest.TestCase):
             {
                 "PYTHON_DOTENV_DISABLED": "1",
                 "DJANGO_DEBUG": "0",
-                "DJANGO_ALLOWED_HOSTS": "hookstride.voteeasy.net",
+                "DJANGO_ALLOWED_HOSTS": "hookstride.com",
                 "DJANGO_SECRET_KEY": "x" * 64,
                 "DATABASE_URL": (
                     "postgresql://user:password@db.example.com/webhooks"

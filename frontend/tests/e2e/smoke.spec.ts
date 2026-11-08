@@ -1,5 +1,41 @@
 import { expect, test } from "@playwright/test";
 
+test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
+  for (const path of ["/", "/docs", "/docs/reference"]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);
+
+    const html = await response.text();
+    const robotsTag = html.match(/<meta\b[^>]*\bname="robots"[^>]*>/i)?.[0] ?? "";
+    const canonicalTag = html.match(/<link\b[^>]*\brel="canonical"[^>]*>/i)?.[0] ?? "";
+    expect(robotsTag, path).not.toMatch(/\bnoindex\b/i);
+    const expectedCanonical = path === "/" ? "https://hookstride.com" : `https://hookstride.com${path}`;
+    expect(canonicalTag, path).toContain(`href="${expectedCanonical}"`);
+    expect(canonicalTag, path).not.toContain("voteeasy.net");
+  }
+});
+
+test("security headers and cross-origin request protection", async ({ request }) => {
+  const home = await request.get("/");
+  expect(home.status()).toBe(200);
+  const csp = home.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  expect(csp).toContain("script-src-attr 'none'");
+  expect(home.headers()["x-frame-options"]).toBe("DENY");
+  expect(home.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(home.headers()["referrer-policy"]).toBe("no-referrer");
+  const login = await request.get("/login");
+  expect(login.headers()["cache-control"]).toContain("no-store");
+  const crossSite = await request.post("/api/auth/logout", {
+    headers: { Origin: "https://malicious.example", "Sec-Fetch-Site": "cross-site" },
+  });
+  expect(crossSite.status()).toBe(403);
+  expect(crossSite.headers()["cache-control"]).toContain("no-store");
+});
+
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();
@@ -57,13 +93,24 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Authenticator enrollment QR code" })).toBeVisible();
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
+  const secretDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(secretDialog).toBeVisible();
+  await expect(secretDialog.locator("code")).toContainText("0123456789abcdef");
+  await expect(secretDialog.locator("code")).toContainText("abcdef0123456789");
+  await page.keyboard.press("Escape");
+  await expect(secretDialog).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  expect(overflow, "recovery modal should not overflow mobile screens").toBeLessThanOrEqual(3);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download recovery codes" }).click();
+  await secretDialog.getByRole("button", { name: "Download codes" }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe("hookstride-recovery-codes.txt");
+  await secretDialog.getByRole("button", { name: "Done" }).click();
+  await expect(secretDialog).toHaveCount(0);
 });
 
 test("authentication errors are visible and do not reveal raw access tokens", async ({ page }) => {
@@ -89,11 +136,34 @@ test("native documentation pages are available without a session", async ({ page
   await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
-test("public terms and privacy pages are accessible", async ({ page }) => {
+test("every legal policy has a readable page, date and cross-navigation", async ({ page }) => {
+  const policies = [
+    ["/terms", "Terms of Service"],
+    ["/privacy", "Privacy Policy"],
+    ["/billing-policy", "Billing and Refund Policy"],
+    ["/acceptable-use", "Acceptable Use Policy"],
+    ["/cookies", "Cookie and Storage Policy"],
+    ["/data-processing", "Data Processing Addendum"],
+    ["/subprocessors", "Service Providers and Subprocessors"],
+    ["/security-policy", "Security and Vulnerability Reporting"],
+  ] as const;
+  for (const [route, heading] of policies) {
+    await page.goto(route);
+    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(page.getByText("Last updated 3 November 2026")).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
+    await expect(page.locator("main article.page-copy section").first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
+  }
   await page.goto("/terms");
-  await expect(page.getByRole("heading", { name: "Terms of Service" })).toBeVisible();
+  await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
   await page.goto("/privacy");
-  await expect(page.getByRole("heading", { name: "Privacy Policy" })).toBeVisible();
+  await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
+  await page.goto("/cookies");
+  await expect(page.getByText("hookstride_web_session", { exact: false })).toBeVisible();
+  await expect(page.getByText("hookstride_mfa_pending", { exact: false })).toBeVisible();
+  await page.goto("/billing-policy");
+  await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
 });
 
 test("full API reference includes both credential families", async ({ page }) => {
@@ -140,7 +210,7 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
 
 
 test("production routes do not overflow the viewport on desktop or phones", async ({ page }) => {
-  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms"]) {
+  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"]) {
     await page.goto(route);
     const overflow = await page.evaluate(() =>
       Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
@@ -202,6 +272,9 @@ test("Django parity: passwordless screen reproduces content and registration flo
   await expect(page.getByRole("heading", { name: "Start sending webhooks" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Workspace name" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Workspace name" })).toHaveAttribute("required", "");
+  await expect(page.getByRole("link", { name: "Terms of Service" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Acceptable Use Policy" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Privacy Policy" })).toBeVisible();
 });
 
 test("Django parity: full documentation and original quickstart appear on one page", async ({ page }) => {
@@ -217,11 +290,14 @@ test("Django parity: full documentation and original quickstart appear on one pa
 
 
 test("Django parity: Google OAuth is available on both registration and login", async ({ page }) => {
-  for (const url of ["/login", "/login?signup=1"]) {
+  for (const [url, label, target] of [
+    ["/login", "Continue with Google", "/api/auth/google/start"],
+    ["/login?signup=1", "Create account with Google", "/api/auth/google/start?intent=signup"],
+  ]) {
     await page.goto(url);
-    const google = page.getByRole("link", { name: "Continue with Google" });
+    const google = page.getByRole("link", { name: label });
     await expect(google).toBeVisible();
-    await expect(google).toHaveAttribute("href", "/api/auth/google/start");
+    await expect(google).toHaveAttribute("href", target);
     await expect(page.locator(".auth-card .auth-divider")).toContainText("or");
   }
 });
@@ -244,7 +320,13 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
       await page.goto(route);
       const card = page.locator(".auth-card");
       await expect(card).toBeVisible();
-      await expect(card.getByRole("link", { name: "Continue with Google" })).toBeVisible();
+      await expect(
+        card.getByRole("link", {
+          name: route.includes("signup")
+            ? "Create account with Google"
+            : "Continue with Google",
+        }),
+      ).toBeVisible();
       const box = await card.boundingBox();
       expect(box, route + " should have a visible form card").not.toBeNull();
       // Main's passwordless.html includes the visible logo above the form.
@@ -471,4 +553,69 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
   ]) {
     expect(await contrastFor(selector), selector + " needs >= 4.5:1 contrast").toBeGreaterThanOrEqual(4.5);
   }
+});
+
+
+test("mobile workspace shell fits viewport and the navigation can expand", async ({ page }) => {
+  await page.goto("/login");
+  const viewportMeta = await page.locator('meta[name="viewport"]').first().getAttribute("content");
+  expect(viewportMeta).toContain("width=device-width");
+  // Authenticated dashboard HTML is rendered here to check its actual shipped CSS
+  // without inventing a session or requiring the Django backend in frontend CI.
+  for (const width of [320, 360, 390, 430, 768, 1024]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(() => {
+      document.body.innerHTML = [
+        '<div class="console-shell">',
+        '<aside class="console-sidebar">',
+        '<a class="console-brand" href="/dashboard"><strong>HOOKSTRIDE</strong></a>',
+        '<button class="console-mobile-menu" type="button">Menu</button>',
+        '<nav class="console-nav is-open">',
+        '<a href="/dashboard">Overview</a><a href="/events">Activity</a>',
+        '<a href="/billing">Billing</a><a href="/incoming">Connections</a>',
+        '</nav></aside>',
+        '<div class="console-content">',
+        '<header class="console-topbar"><strong>Production</strong></header>',
+        '<main class="console-main"><div class="workspace-main">',
+        '<h1>Incoming webhooks</h1>',
+        '<section class="incoming-setup-flow">',
+        '<a href="#">Connect a sender</a><a href="#">Choose a destination</a>',
+        '<a href="#">Configure routing</a><a href="#">Test the webhook</a>',
+        '</section>',
+        '<section class="workspace-card"><h2>Connect a sender</h2>',
+        '<form class="workspace-form-grid">',
+        '<label class="workspace-field">Source name<input value="Device telemetry" /></label>',
+        '<label class="workspace-field">Provider<select><option>custom</option></select></label>',
+        '</form><pre>{"large":"'+ "x".repeat(1000) +'"}</pre>',
+        '</section></div></main></div></div>',
+      ].join("");
+    });
+    const info = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - innerWidth,
+      sidebar: document.querySelector(".console-sidebar")!.getBoundingClientRect().width,
+      first: document.querySelector(".console-sidebar")!.getBoundingClientRect().left,
+      menuDisplay: getComputedStyle(document.querySelector(".console-mobile-menu")!).display,
+      navDisplay: getComputedStyle(document.querySelector(".console-nav")!).display,
+    }));
+    expect(info.overflow, "workspace horizontal overflow at " + width).toBeLessThanOrEqual(3);
+    if (width <= 900) {
+      expect(info.sidebar, "sidebar should span mobile viewport").toBeGreaterThanOrEqual(width - 3);
+      expect(info.first).toBeGreaterThanOrEqual(-1);
+      expect(info.navDisplay).toBe("grid");
+      expect(info.menuDisplay).not.toBe("none");
+    }
+  }
+});
+
+
+test("live delivery overview rejects unauthenticated and invalid projects", async ({ request }) => {
+  const invalid = await request.get("/api/projects/not-a-uuid/overview");
+  expect(invalid.status()).toBe(400);
+  expect(invalid.headers()["cache-control"]).toContain("no-store");
+
+  const unauthenticated = await request.get(
+    "/api/projects/11111111-1111-4111-8111-111111111111/overview",
+  );
+  expect(unauthenticated.status()).toBe(401);
+  expect(unauthenticated.headers()["cache-control"]).toContain("no-store");
 });

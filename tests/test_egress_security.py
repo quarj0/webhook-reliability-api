@@ -53,7 +53,10 @@ class SquidDestinationChecks(SimpleTestCase):
         with self.assertRaises(ValidationError):
             validate_public_webhook_url("https://example.com/hook")
 
-    @override_settings(WEBHOOK_EGRESS_PROXY="http://egress-proxy:3128")
+    @override_settings(
+        WEBHOOK_EGRESS_PROXY="http://egress-proxy:3128",
+        WEBHOOK_EGRESS_LEGACY_DESTINATIONS=False,
+    )
     @patch("apps.webhooks.security.socket.getaddrinfo")
     def test_proxied_destinations_require_https_and_standard_port(self, lookup):
         for url in (
@@ -70,3 +73,45 @@ class SquidDestinationChecks(SimpleTestCase):
             "https://example.com:443/hook",
         )
         lookup.assert_not_called()
+
+    @override_settings(
+        WEBHOOK_EGRESS_PROXY="http://egress-proxy:3128",
+        WEBHOOK_EGRESS_LEGACY_DESTINATIONS=True,
+    )
+    @patch("apps.webhooks.security.socket.getaddrinfo")
+    def test_legacy_public_http_and_custom_port_receivers_remain_valid(self, lookup):
+        for url in (
+            "http://example.com/legacy",
+            "http://example.com:8080/receiver",
+            "https://example.com:8443/receiver",
+            "https://example.com:443/receiver",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(
+                    validate_public_webhook_url(url, resolve_dns=False), url
+                )
+        for url in (
+            "http://127.0.0.1/",
+            "http://169.254.169.254/",
+            "https://10.0.0.5:8443/",
+            "http://[::1]:8080/",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValidationError):
+                validate_public_webhook_url(url, resolve_dns=False)
+        lookup.assert_not_called()
+
+    def test_production_egress_proxy_preserves_public_legacy_ports(self):
+        from pathlib import Path
+
+        path = (
+            Path(__file__).resolve().parents[1]
+            / "deploy/egress/squid.production.conf"
+        )
+        config = path.read_text()
+        self.assertIn("acl TLS_ports port 443 1024-65535", config)
+        self.assertIn("acl HTTP_ports port 80 1024-65535", config)
+        self.assertIn("http_access deny !CONNECT !webhook_post", config)
+        self.assertIn("http_access deny CONNECT !TLS_ports", config)
+        self.assertIn("http_access deny blocked_dest", config)
+        self.assertIn("http_access deny blocked_names", config)
+        self.assertIn("http_access deny !hookstride_worker", config)

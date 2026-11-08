@@ -7,28 +7,53 @@ const uuid = "[a-f0-9-]{36}";
 const allowed = [
   /^projects\/$/,
   /^security\/management-token\/$/,
-  new RegExp("^projects/" + uuid + "/destinations/" + uuid + "/delivery/$", "i"),
+  new RegExp("^security/management-tokens/" + uuid + "/revoke/$", "i"),
+  /^security\/authenticator\/recovery-codes\/rotate\/$/,
+  new RegExp(
+    "^projects/" + uuid + "/destinations/" + uuid + "/delivery/$",
+    "i",
+  ),
   new RegExp("^workspaces/" + uuid + "/team/$", "i"),
   new RegExp("^workspaces/" + uuid + "/members/" + uuid + "/$", "i"),
+  new RegExp("^workspaces/" + uuid + "/owner/transfer/$", "i"),
+  new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/resend/$", "i"),
   new RegExp("^workspaces/" + uuid + "/invitations/" + uuid + "/revoke/$", "i"),
   /^workspaces\/invitations\/accept\/$/,
   new RegExp("^projects/" + uuid + "/billing/(checkout|verify)/$", "i"),
-  new RegExp("^projects/" + uuid + "/incoming/(sources|routes|bindings|registration-keys)/$", "i"),
-  new RegExp("^projects/" + uuid + "/incoming/sources/" + uuid + "/secret/$", "i"),
-  new RegExp("^projects/" + uuid + "/incoming/registration-keys/" + uuid + "/revoke/$", "i"),
+  new RegExp(
+    "^projects/" +
+      uuid +
+      "/incoming/(sources|routes|bindings|registration-keys)/$",
+    "i",
+  ),
+  new RegExp(
+    "^projects/" + uuid + "/incoming/sources/" + uuid + "/secret/$",
+    "i",
+  ),
+  new RegExp(
+    "^projects/" + uuid + "/incoming/registration-keys/" + uuid + "/revoke/$",
+    "i",
+  ),
 ];
 
-export async function POST(request: NextRequest, context: { params: Promise<{ parts: string[] }> }) {
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
   if (!validRequestOrigin(request)) {
     return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
   }
   const { parts } = await context.params;
   const route = parts.join("/") + "/";
-  if (!allowed.some(pattern => pattern.test(route))) {
-    return NextResponse.json({ detail: "Unsupported operation." }, { status: 404 });
+  if (!allowed.some((pattern) => pattern.test(route))) {
+    return NextResponse.json(
+      { detail: "Unsupported operation." },
+      { status: 404 },
+    );
   }
   const token = await sessionToken();
-  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  if (!token)
+    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   let payload: unknown;
   try {
     payload = await request.json();
@@ -39,14 +64,22 @@ export async function POST(request: NextRequest, context: { params: Promise<{ pa
     return NextResponse.json({ detail: "Invalid payload." }, { status: 400 });
   }
   try {
-    const response = await djangoFetch("/control/v1/" + route, {
-      method: "POST", body: JSON.stringify(payload),
-    }, token);
+    const response = await djangoFetch(
+      "/control/v1/" + route,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      token,
+    );
     return NextResponse.json(await readResponse(response), {
       status: response.status === 204 ? 200 : response.status,
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Operation unavailable." },
+      { status: 503 },
+    );
   }
 }

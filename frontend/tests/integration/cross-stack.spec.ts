@@ -25,9 +25,11 @@ function codeFor(secret: string): string {
 }
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
+  test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const email = "integration.owner." + randomUUID() + "@example.test";
-  await page.goto("/login");
+  await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("Integration Workspace");
   const start = page.waitForResponse(response => response.url().includes("/api/auth/start"));
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
   const startResponse = await start;
@@ -48,7 +50,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }, { timeout: 15_000 }).toBe(8);
   await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
   await page.getByRole("button", { name: /Verify and continue/i }).click();
-  await expect(page).toHaveURL(/\/mfa/);
+  await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
 
   const key = page.locator("code");
@@ -56,38 +58,104 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const secret = (await key.innerText()).trim();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
-  await page.getByRole("button", { name: "I have saved these" }).click();
+  const recoveryDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(recoveryDialog).toBeVisible();
+  await expect(recoveryDialog.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("heading", { name: /Make every event count/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
+
+  const browserSession = (await page.context().cookies()).find(
+    (cookie) => cookie.name === "hookstride_web_session",
+  );
+  expect(browserSession).toBeDefined();
+  expect(browserSession?.httpOnly).toBe(true);
+  expect(browserSession?.sameSite).toBe("Lax");
+  expect(browserSession?.value).not.toContain("whrctl_");
+  expect(browserSession!.expires).toBeGreaterThan(Date.now() / 1000);
+  expect(browserSession!.expires).toBeLessThan(
+    Date.now() / 1000 + 12 * 60 * 60 + 60,
+  );
 
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
   );
+  const destinationCreated = page.waitForResponse(response =>
+    response.url().includes("/api/projects/") &&
+    response.url().endsWith("/destinations") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Add destination" }).click();
+  const destinationResponse = await destinationCreated;
+  expect(destinationResponse.status(), await destinationResponse.text()).toBe(201);
+  const createdDestination = await destinationResponse.json() as {
+    destination?: { id?: string };
+    signing_secret?: string;
+  };
+  expect(createdDestination.destination?.id).toMatch(/^[a-f0-9-]{36}$/i);
+  // Both the API contract and the production dashboard must present the
+  // generated credential. Compare booleans so test failures never log secrets.
+  expect(typeof createdDestination.signing_secret).toBe("string");
+  expect(createdDestination.signing_secret?.length ?? 0).toBeGreaterThan(16);
+  const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(destinationSecret).toBeVisible({ timeout: 15_000 });
+  const destinationShown = await destinationSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
+  await destinationSecret.getByRole("button", { name: "Done" }).click();
+  // Verify durable backend persistence after a full page reload.
+  await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
-  await page.getByRole("link", { name: "Incoming webhooks" }).click();
+  await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("combobox", { name: "Default destination" })
+    .selectOption({ label: "CI Receiver" });
+  const sourceCreated = page.waitForResponse(response =>
+    response.url().endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create incoming source" }).click();
-  await expect(page.getByText("CI inbound", { exact: true })).toBeVisible();
+  const sourceResponse = await sourceCreated;
+  expect(sourceResponse.status(), await sourceResponse.text()).toBe(201);
+  const createdSource = await sourceResponse.json() as { id?: string; signing_secret?: string };
+  expect(createdSource.id).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(typeof createdSource.signing_secret).toBe("string");
+  expect(createdSource.signing_secret?.length ?? 0).toBeGreaterThan(16);
+  await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
+  ).toContainText("*");
+  const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
+  await expect(connectionSecret).toBeVisible({ timeout: 15_000 });
+  const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
+  await connectionSecret.getByRole("button", { name: "Done" }).click();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Team", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();
+
+  // Even an authenticated, existing cookie must fail when its ciphertext
+  // has been modified. The server must not accept the raw or tampered value.
+  const midpoint = Math.floor(browserSession!.value.length / 2);
+  const forgedValue =
+    browserSession!.value.slice(0, midpoint) +
+    (browserSession!.value[midpoint] === "A" ? "B" : "A") +
+    browserSession!.value.slice(midpoint + 1);
+  await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("cross-origin browser mutations remain forbidden", async ({ request }) => {

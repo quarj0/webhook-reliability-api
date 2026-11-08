@@ -38,7 +38,7 @@ class DockerPostgresIsolationTests(TestCase):
                 "HOOKSTRIDE_API_DEV": "1",
                 "DJANGO_DEBUG": "0",
                 "DJANGO_SECRET_KEY": "x" * 64,
-                "DJANGO_ALLOWED_HOSTS": "api-dev.hookstride.voteeasy.net",
+                "DJANGO_ALLOWED_HOSTS": "api-dev.hookstride.com",
                 "POSTGRES_HOST": "postgres",
                 "POSTGRES_PASSWORD": "a-secure-docker-only-testing-secret",
                 "POSTGRES_CONN_MAX_AGE": "60",

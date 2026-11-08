@@ -2,6 +2,7 @@ import uuid
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from apps.webhooks.models import Account, Project
 
@@ -98,6 +99,10 @@ class SupportEmailOutbox(models.Model):
     subject = models.CharField(max_length=180)
     body = models.TextField()
     sent_at = models.DateTimeField(null=True, blank=True)
+    # Retry only eligible unsent notices; poison recipients cannot block the queue.
+    attempt_count = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    failed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

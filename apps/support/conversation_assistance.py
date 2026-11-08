@@ -48,12 +48,16 @@ def _project_required(project):
 def _normalize_product_words(value):
     return (value.casefold()
             .replace("deestination", "destination")
-            .replace("destionation", "destination"))
+            .replace("destionation", "destination")
+            .replace("recieving", "receiving"))
 
 
 def _topic(question):
     question = _normalize_product_words(question)
-    if re.search(r"\b(?:destinations?|receivers?|webhook endpoints?)\b", question, re.I):
+    if re.search(
+        r"\b(?:destinations?|receivers?|(?:receiving|receiver|webhook)\s+"
+        r"endpoints?|endpoints?)\b", question, re.I,
+    ):
         return "destination"
     if re.search(r"\b(?:incoming|connection|source|routing|route)\b", question, re.I):
         return "connection"
@@ -63,7 +67,8 @@ def _topic(question):
 def _is_action_request(question):
     return bool(re.search(
         r"\b(?:add|create|set\s*up|configure|change|edit|update|delete|"
-        r"remove|disable|enable|pause|resume|connect|manage)\b", question, re.I,
+        r"remove|disable|enable|pause|resume|connect|manage|"
+        r"replace|switch|correct|fix|modify)\b", question, re.I,
     ))
 
 
@@ -80,6 +85,19 @@ def verified_reply(question, previous_user_question, project):
         return (
             "Of course. I can help you send this conversation to our support "
             "team. Review the issue summary and submit the ticket when you're ready.",
+            "ticket",
+        )
+
+    if re.search(
+        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
+    ) and re.search(
+        r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
+        r"get|start|how)\b", text,
+    ):
+        return (
+            "I can help you submit a refund or payment dispute ticket for "
+            "human review. Review the details before sending. I cannot issue "
+            "refunds or change billing from this chat.",
             "ticket",
         )
 
@@ -175,6 +193,16 @@ def verified_reply(question, previous_user_question, project):
                 "your dashboard. I cannot make account changes from a chat "
                 "instruction alone.",
                 "select_project",
+            )
+        if topic == "destination" and re.search(
+            r"\b(?:edit|update|change|replace|switch|correct|fix|modify)\b", text,
+        ):
+            return (
+                f"Yes. I can help edit the receiving endpoint in "
+                f"{project_context(project)}. Select the destination, review "
+                "its existing and proposed HTTPS URLs, and confirm the change. "
+                "Nothing is changed until you approve.",
+                "destination_edit",
             )
         if (topic == "destination" and re.search(
             r"\b(?:add|create|set\s*up|configure)\b", text,

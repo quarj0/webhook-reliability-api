@@ -412,6 +412,7 @@ if SUPPORT_AI_API_KEY and (
 GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
 
 
 RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
@@ -465,6 +466,11 @@ WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
 )
 WEBHOOK_INGRESS_ENCRYPTION_KEY = os.getenv("WEBHOOK_INGRESS_ENCRYPTION_KEY", "")
 WEBHOOK_EGRESS_PROXY = os.getenv("WEBHOOK_EGRESS_PROXY", "").strip()
+# Explicit opt-in for existing public HTTP and nonstandard-port destinations.
+# The production proxy still blocks non-public IPs and metadata addresses.
+WEBHOOK_EGRESS_LEGACY_DESTINATIONS = env_optional_bool(
+    "WEBHOOK_EGRESS_LEGACY_DESTINATIONS", False
+)
 if WEBHOOK_INGRESS_ENABLED and not DEBUG and not WEBHOOK_EGRESS_PROXY:
     raise ImproperlyConfigured(
         "WEBHOOK_EGRESS_PROXY is required for production inbound gateway; "
