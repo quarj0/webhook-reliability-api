@@ -33,14 +33,9 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "device.alert")
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertContains(response, "Stripe webhook signing secret")
-        self.assertIn(
-            "PayPal is not a native Hookstride incoming source yet",
-            _visible_text(response),
-        )
-        self.assertIn(
-            "Didit is not a native Hookstride incoming source yet",
-            _visible_text(response),
-        )
+        self.assertIn("Connect events from other services", _visible_text(response))
+        self.assertIn("verify its native signature in your backend", _visible_text(response))
+        self.assertNotIn("What about PayPal or Didit?", _visible_text(response))
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
         self.assertContains(response, "Build the destination that gets the webhook")
