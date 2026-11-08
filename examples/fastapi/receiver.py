@@ -1,6 +1,7 @@
 """FastAPI receiving endpoint for Hookstride outbound deliveries.
 
 Install FastAPI in your application and register this router or copy the route.
+This example supports standard Hookstride JSON envelopes only.
 Set WEBHOOK_DESTINATION_SECRET on the server, never in client code.
 Implement apply_business_event() with an atomic UNIQUE event ID receipt and the
 business operation in the same transaction before returning HTTP 200.
@@ -54,6 +55,12 @@ async def receive_hookstride(request: Request):
         data = message["data"]
         if not isinstance(event_type, str) or not isinstance(data, dict):
             raise ValueError("Malformed event")
+        # Check unsigned delivery metadata against fields from the signed body.
+        if (
+            str(event_id) != request.headers.get("x-webhook-id", "")
+            or event_type != request.headers.get("x-webhook-event", "")
+        ):
+            raise ValueError("Header does not match signed event")
     except (KeyError, TypeError, ValueError, UnicodeDecodeError):
         raise HTTPException(status_code=400, detail="Malformed event") from None
 
