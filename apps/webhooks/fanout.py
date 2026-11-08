@@ -150,7 +150,10 @@ class EventFanoutView(APIView):
                     )
                 ):
                     return Response({
-                        "detail": "Idempotency-Key was used with different data or destinations.",
+                        "detail": (
+                            "Idempotency-Key was used with different data "
+                            "or destinations."
+                        ),
                         "code": "IDEMPOTENCY_KEY_CONFLICT",
                     }, status=status.HTTP_409_CONFLICT)
                 events = existing
