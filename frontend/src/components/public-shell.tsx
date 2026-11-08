@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { CookieNotice } from "@/components/cookie-notice";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -63,6 +64,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </nav>
         </div>
       </footer>
+      <CookieNotice />
     </div>
   );
 }
