@@ -13,6 +13,9 @@ test("public integration guide accurately presents available providers and limit
   await expect(providerTable.getByRole("row", { name: /Paystack/ }))
     .toContainText("Legacy");
   await expect(page.getByText(/when the gateway is enabled/i)).toBeVisible();
+  await expect(page.getByText(/verify its webhook in your backend/i)).toBeVisible();
+  await expect(page.getByText(/Selecting Custom does not verify/i)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Incoming signature verification/ })).toBeVisible();
   await expect(page.getByText(/not supported/i)).toBeVisible();
   await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
   await expect(page.getByRole("link", { name: /Request an integration/ }))
