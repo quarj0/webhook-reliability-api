@@ -1,6 +1,7 @@
 // Next.js App Router example (Node.js runtime).
 // Set WEBHOOK_DESTINATION_SECRET in your server-only environment.
 // Implement processBusinessEvent() with your application's real DB transaction.
+// Expects a standard Hookstride JSON envelope, not a raw/custom delivery body.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -42,7 +43,12 @@ export async function POST(request: NextRequest) {
     event = JSON.parse(body.toString("utf8"));
     if (!event || typeof event.id !== "string" ||
         typeof event.type !== "string" || typeof event.data !== "object" ||
-        !event.data || Array.isArray(event.data)) throw new Error("Invalid");
+        !event.data || Array.isArray(event.data) ||
+        // Headers are not signed; compare them with the verified envelope.
+        event.id !== request.headers.get("x-webhook-id") ||
+        event.type !== request.headers.get("x-webhook-event")) {
+      throw new Error("Invalid");
+    }
   } catch {
     return NextResponse.json({ error: "Invalid event" }, { status: 400 });
   }
