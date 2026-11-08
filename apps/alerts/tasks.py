@@ -1,0 +1,285 @@
+"""Opt-in, project-scoped terminal delivery failure notifications.
+
+No raw webhook bodies, receiver URLs, secrets, response previews or API keys
+appear in email, outbox rows or logs. Automatic retries do not generate alerts.
+"""
+
+import logging
+import uuid
+from datetime import timedelta
+
+import httpx
+from celery import shared_task
+from django.conf import settings
+from django.db import transaction
+from django.db.models import F, Q
+from django.utils import timezone
+
+from apps.controlplane.models import AccountMembership
+from apps.webhooks.models import DeliveryAttempt, Event
+
+from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
+
+logger = logging.getLogger(__name__)
+MAX_PER_PROJECT_HOUR = 5
+MAX_SEND_ATTEMPTS = 5
+SEND_LEASE_SECONDS = 60
+MAX_BATCH = 20
+
+
+def owner_is_verified(preference):
+    """Only the active workspace owner may receive notifications."""
+    owner = preference.owner
+    email = (owner.email or "").strip()
+    if (not owner.is_active or not preference.project.is_active or not email
+            or email.casefold() != owner.username.casefold()):
+        return False
+    return AccountMembership.objects.filter(
+        user=owner, account_id=preference.project.account_id,
+        role=AccountMembership.Role.OWNER, is_active=True,
+        account__is_active=True,
+    ).exists()
+
+
+def queue_failure(event_id):
+    """Reserve a bounded hourly slot once per terminal failed event."""
+    with transaction.atomic():
+        event = Event.objects.select_related("endpoint__project").get(pk=event_id)
+        if event.status != Event.Status.FAILED:
+            return False
+        if FailureAlertOutbox.objects.filter(event=event).exists():
+            return False
+        preference = (
+            FailureAlertPreference.objects.select_for_update()
+            .select_related("owner", "project__account")
+            .filter(project_id=event.endpoint.project_id, enabled=True)
+            .first()
+        )
+        if preference is None or not owner_is_verified(preference):
+            return False
+        now = timezone.now()
+        window_start = now.replace(minute=0, second=0, microsecond=0)
+        counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
+            project_id=event.endpoint.project_id, window_start=window_start,
+            defaults={"reserved_count": 0},
+        )
+        suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+        outbox, created = FailureAlertOutbox.objects.get_or_create(
+            event=event,
+            defaults={
+                "project_id": event.endpoint.project_id,
+                "owner": preference.owner,
+                "recipient_email": preference.owner.email.strip(),
+                "status": (
+                    FailureAlertOutbox.Status.SUPPRESSED
+                    if suppressed else FailureAlertOutbox.Status.PENDING
+                ),
+            },
+        )
+        if created and not suppressed:
+            counter.reserved_count += 1
+            counter.save(update_fields=["reserved_count"])
+        return created
+
+
+@shared_task(ignore_result=True)
+def enqueue_terminal_failure(event_id):
+    try:
+        queue_failure(event_id)
+    except Event.DoesNotExist:
+        return
+
+
+def _safe_message(outbox):
+    origin = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+    if not origin.startswith("https://") or "@" in origin or "?" in origin:
+        origin = "https://hookstride.com"
+    url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{outbox.event_id}"
+    return {
+        "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
+        "to": [outbox.recipient_email],
+        "subject": "Hookstride: a webhook delivery failed",
+        "text": (
+            "A webhook event reached terminal failed status in your Hookstride project.\n\n"
+            f"Event ID: {outbox.event_id}\n"
+            f"Review the delivery attempts: {url}\n\n"
+            "This notification does not include webhook contents or receiver responses.\n"
+            f"To pause alerts, open: {origin}/dashboard/projects/{outbox.project_id}/alerts\n"
+        ),
+    }
+
+
+def _send_email(outbox):
+    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+        raise RuntimeError("email_not_configured")
+    response = httpx.post(
+        "https://api.resend.com/emails",
+        headers={
+            "Authorization": "Bearer " + settings.RESEND_API_KEY,
+            "Idempotency-Key": "hookstride-terminal-failure-" + str(outbox.id),
+        },
+        json=_safe_message(outbox),
+        timeout=10,
+    )
+    response.raise_for_status()
+
+
+@shared_task(ignore_result=True)
+def deliver_failure_alerts():
+    """Recover expired claims; never hold a DB lock across network I/O."""
+    now = timezone.now()
+    due = Q(status=FailureAlertOutbox.Status.PENDING) & (
+        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
+    )
+    stale = Q(status=FailureAlertOutbox.Status.SENDING) & (
+        Q(lease_until__isnull=True) | Q(lease_until__lte=now)
+    )
+    ids = list(
+        FailureAlertOutbox.objects.filter(due | stale)
+        .order_by("created_at").values_list("id", flat=True)[:MAX_BATCH]
+    )
+    for outbox_id in ids:
+        with transaction.atomic():
+            outbox = (
+                FailureAlertOutbox.objects.select_for_update()
+                .select_related("owner", "project__account")
+                .get(pk=outbox_id)
+            )
+            if outbox.status not in (
+                FailureAlertOutbox.Status.PENDING, FailureAlertOutbox.Status.SENDING
+            ):
+                continue
+            if (
+                outbox.status == FailureAlertOutbox.Status.SENDING
+                and outbox.lease_until is not None
+                and outbox.lease_until > timezone.now()
+            ):
+                continue
+            if outbox.next_attempt_at and outbox.next_attempt_at > timezone.now():
+                continue
+            pref = (
+                FailureAlertPreference.objects.select_related("owner", "project__account")
+                .filter(project=outbox.project, enabled=True, owner=outbox.owner)
+                .first()
+            )
+            if (
+                pref is None or not owner_is_verified(pref)
+                or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
+            ):
+                outbox.status = FailureAlertOutbox.Status.SUPPRESSED
+                outbox.lease_id = None
+                outbox.lease_until = None
+                outbox.save(update_fields=["status", "lease_id", "lease_until"])
+                continue
+            claim = uuid.uuid4()
+            outbox.status = FailureAlertOutbox.Status.SENDING
+            outbox.lease_id = claim
+            outbox.lease_until = timezone.now() + timedelta(seconds=SEND_LEASE_SECONDS)
+            outbox.attempts += 1
+            outbox.save(update_fields=["status", "lease_id", "lease_until", "attempts"])
+        # A pause may have invalidated the claim while the DB lock was released.
+        if not FailureAlertOutbox.objects.filter(
+            pk=outbox_id, status=FailureAlertOutbox.Status.SENDING, lease_id=claim
+        ).exists():
+            continue
+        try:
+            _send_email(outbox)
+            accepted = True
+        except (httpx.HTTPError, RuntimeError) as exc:
+            accepted = False
+            logger.warning("Delivery alert email deferred (%s)", type(exc).__name__)
+        with transaction.atomic():
+            current = FailureAlertOutbox.objects.select_for_update().get(pk=outbox_id)
+            if current.lease_id != claim:
+                continue
+            current.lease_id = None
+            current.lease_until = None
+            if accepted:
+                current.status = FailureAlertOutbox.Status.SENT
+                current.sent_at = timezone.now()
+                current.next_attempt_at = None
+            elif current.attempts >= MAX_SEND_ATTEMPTS:
+                current.status = FailureAlertOutbox.Status.EXHAUSTED
+                current.next_attempt_at = None
+            else:
+                current.status = FailureAlertOutbox.Status.PENDING
+                delay = (30, 120, 600, 3600)[min(current.attempts - 1, 3)]
+                current.next_attempt_at = timezone.now() + timedelta(seconds=delay)
+            current.save(update_fields=[
+                "status", "lease_id", "lease_until", "sent_at", "next_attempt_at"
+            ])
+
+
+@shared_task(ignore_result=True)
+def reconcile_failure_alerts():
+    """Recover failed events when a task publication after commit was lost."""
+    eligible = "endpoint__project__failure_alert_preference"
+    cutoff = F(eligible + "__updated_at")
+    events = (
+        Event.objects.filter(
+            status=Event.Status.FAILED,
+            endpoint__project__failure_alert_preference__enabled=True,
+            created_at__gte=timezone.now() - timedelta(days=30),
+            failure_alert__isnull=True,
+        )
+        .filter(
+            Q(attempts__created_at__gte=cutoff)
+            | Q(attempts__isnull=True, created_at__gte=cutoff)
+        )
+        .distinct()
+        .order_by("created_at")
+        .values_list("id", flat=True)[:200]
+    )
+    for event_id in list(events):
+        event = Event.objects.filter(pk=event_id).select_related("endpoint").first()
+        if event is None:
+            continue
+        pref = FailureAlertPreference.objects.filter(
+            project_id=event.endpoint.project_id, enabled=True
+        ).first()
+        if pref is None:
+            continue
+        latest_attempt = DeliveryAttempt.objects.filter(
+            event_id=event_id
+        ).order_by("-created_at").first()
+        failed_after_opt_in = (
+            latest_attempt.created_at if latest_attempt else event.created_at
+        )
+        if failed_after_opt_in >= pref.updated_at:
+            queue_failure(event_id)
+
+@shared_task(ignore_result=True)
+def send_test_failure_alert(project_id, owner_id):
+    """User-requested test, one per project per hour; never an event failure."""
+    preference = (
+        FailureAlertPreference.objects.select_related("owner", "project__account")
+        .filter(project_id=project_id, owner_id=owner_id, enabled=True)
+        .first()
+    )
+    if preference is None or not owner_is_verified(preference):
+        return
+    if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
+        return
+    hour = timezone.now().strftime("%Y%m%d%H")
+    try:
+        response = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": "Bearer " + settings.RESEND_API_KEY,
+                "Idempotency-Key": f"hookstride-alert-test-{project_id}-{hour}",
+            },
+            json={
+                "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
+                "to": [preference.owner.email.strip()],
+                "subject": "Hookstride delivery alerts: test notification",
+                "text": (
+                    "This is a test of your opt-in delivery failure alerts. "
+                    "No webhook failed and no event data was included.\n"
+                    "Manage alerts from your project dashboard."
+                ),
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    except httpx.HTTPError as exc:
+        logger.warning("Delivery alert test deferred (%s)", type(exc).__name__)
