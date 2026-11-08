@@ -240,9 +240,12 @@ The Integrations page at https://hookstride.com/integrations explains the two
 workflows: send events from a backend through the outgoing API, or use the
 optional incoming gateway when enabled. Native incoming verification currently
 supports Stripe, GitHub, Paystack and signed custom JSON. Stripe uses its
-endpoint-specific signing secret; GitHub uses its webhook secret. Paystack
-native verification requires its sensitive full-access API secret key, so
-customers should assess that risk before connecting a production account.
+endpoint-specific signing secret; GitHub uses its webhook secret. For Paystack,
+prefer the provider's dedicated whsec_ webhook signing secret when using its
+timestamped signature mode. Older Paystack endpoints may require the
+full-access sk_ API key for legacy signatures. Never present the full-access
+key as mandatory for all Paystack incoming connections; advise customers to
+avoid sharing it where dedicated signing credentials are available.
 Other providers should be verified within the customer's backend, followed by
 submission through the outgoing API. Selecting Custom must not be presented as
 a safe bypass of native provider verification.
