@@ -8,6 +8,7 @@ const publicPaths = [
   "/how-it-works",
   "/support",
   "/status",
+  "/integrations",
   "/terms",
   "/privacy",
   "/acceptable-use",
