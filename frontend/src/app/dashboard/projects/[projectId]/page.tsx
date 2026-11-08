@@ -120,6 +120,21 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
+      {activityResponse?.ok && activity.length === 0 && (
+        <p className="muted">
+          New project? Start by{" "}
+          <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
+            adding a receiving endpoint
+          </Link>
+          . Next,{" "}
+          <Link href="/docs#send-events">send an event from your backend</Link>.
+          If inbound routing is enabled for your deployment, you can also{" "}
+          <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
+            connect a webhook provider
+          </Link>.
+          Your first delivery will appear in Activity.
+        </p>
+      )}
       <section
         className="dashboard-two-col"
         aria-label="Project integration management"

@@ -81,6 +81,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
@@ -95,12 +96,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Add destination" }).click();
   const destinationResponse = await destinationCreated;
   expect(destinationResponse.status(), await destinationResponse.text()).toBe(201);
+  const createdDestination = await destinationResponse.json() as {
+    destination?: { id?: string };
+    signing_secret?: string;
+  };
+  expect(createdDestination.destination?.id).toMatch(/^[a-f0-9-]{36}$/i);
+  // Both the API contract and the production dashboard must present the
+  // generated credential. Compare booleans so test failures never log secrets.
+  expect(typeof createdDestination.signing_secret).toBe("string");
+  expect(createdDestination.signing_secret?.length ?? 0).toBeGreaterThan(16);
   const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
-  await expect(destinationSecret).toBeVisible();
-  await expect(destinationSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await expect(destinationSecret).toBeVisible({ timeout: 15_000 });
+  const destinationShown = await destinationSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
   await destinationSecret.getByRole("button", { name: "Done" }).click();
-  // Verify durable backend persistence rather than a transient dev-server
-  // optimistic state during Next.js Fast Refresh.
+  // Verify durable backend persistence after a full page reload.
   await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
@@ -108,14 +118,25 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("combobox", { name: "Default destination" })
     .selectOption({ label: "CI Receiver" });
+  const sourceCreated = page.waitForResponse(response =>
+    response.url().endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create incoming source" }).click();
+  const sourceResponse = await sourceCreated;
+  expect(sourceResponse.status(), await sourceResponse.text()).toBe(201);
+  const createdSource = await sourceResponse.json() as { id?: string; signing_secret?: string };
+  expect(createdSource.id).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(typeof createdSource.signing_secret).toBe("string");
+  expect(createdSource.signing_secret?.length ?? 0).toBeGreaterThan(16);
   await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
   await expect(
     page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
   ).toContainText("*");
   const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
-  await expect(connectionSecret).toBeVisible();
-  await expect(connectionSecret.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await expect(connectionSecret).toBeVisible({ timeout: 15_000 });
+  const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
   await connectionSecret.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
