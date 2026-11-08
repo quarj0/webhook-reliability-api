@@ -83,7 +83,11 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    development requests to the production API.
 10. Keep Cloudflare strict configuration checks enabled. If a new mismatch
     appears, resolve the differences in Worker settings rather than forcing
-    deployment. No standalone Wrangler installation is needed.
+    deployment. A `required secrets have not been set: GOOGLE_OAUTH_*` error
+    indicates the deploy did not use the isolated dev mode or an older build
+    was used; check the dev command for `--env dev` and the selected Git SHA.
+    Never set fake Google secrets to get a green deploy. No standalone Wrangler
+    installation is needed.
 11. Confirm the Worker works at its `workers.dev` URL before assigning another
     beta hostname. Retry `pnpm run deploy:dev:vinext` after secret setup.
 12. Keep the Cloudflare Git deployment branch set to **`frontend-dev`**;
