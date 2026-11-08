@@ -24,8 +24,8 @@ const providers = [
   },
   {
     name: "Paystack",
-    verification: "Paystack signature",
-    guidance: "Native verification uses the Paystack full-access secret key. Assess this credential-sharing risk before connecting a production account.",
+    verification: "Webhook signing secret (or legacy API key)",
+    guidance: "Prefer the endpoint's whsec_ signing secret for timestamped Paystack webhooks. Legacy X-Paystack-Signature endpoints use a full-access sk_ API key; assess the credential risk before using that compatibility mode.",
   },
   {
     name: "Custom HMAC",
