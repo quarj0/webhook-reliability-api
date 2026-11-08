@@ -6,7 +6,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? "github" : "list",
   use: {
-    baseURL: "https://localhost:3213",
+    baseURL: "https://127.0.0.1:3213",
     ignoreHTTPSErrors: true,
     trace: "retain-on-failure",
   },
@@ -18,14 +18,14 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       env: {
-        HOOKSTRIDE_BACKEND_ORIGIN: "https://localhost:8766",
+        HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:8766",
         HOOKSTRIDE_SESSION_SECRET: "test-only-cookie-encryption-secret-longer-than-32-characters",
-        NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "https://localhost:8766",
+        NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "https://127.0.0.1:8766",
       },
     },
     {
       command: "node scripts/https-loopback-proxy.mjs 3213 3212",
-      url: "https://localhost:3213",
+      url: "https://127.0.0.1:3213",
       ignoreHTTPSErrors: true,
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
