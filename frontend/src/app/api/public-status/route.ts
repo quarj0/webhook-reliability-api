@@ -92,7 +92,7 @@ export async function GET(request: Request) {
     configuredSiteOrigin: process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN,
     configuredBackendOrigin: process.env.HOOKSTRIDE_BACKEND_ORIGIN,
   });
-  if (!target.url) {
+  if (target.url === null) {
     console.warn("[hookstride] status probe:", target.code);
     return NextResponse.json(unavailable(target.code), {
       headers: responseHeaders,
