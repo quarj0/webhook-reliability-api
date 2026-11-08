@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference
 from apps.alerts.tasks import (
     MAX_PER_PROJECT_HOUR, _safe_message, deliver_failure_alerts,
-    owner_is_verified, queue_failure,
+    owner_is_verified, queue_failure, reconcile_failure_alerts,
 )
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Event, Project
@@ -174,6 +174,20 @@ class FailureAlertTests(TestCase):
             FailureAlertOutbox.objects.get().status,
             FailureAlertOutbox.Status.SUPPRESSED,
         )
+
+    def test_reconcile_skips_pre_opt_in_history_before_batch_limit(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled", "updated_at"])
+        previous = [
+            self.failed_event(suffix=f".old{i}").pk for i in range(205)
+        ]
+        Event.objects.filter(pk__in=previous).update(
+            created_at=timezone.now() - timedelta(days=2)
+        )
+        current = self.failed_event(suffix=".new")
+        with patch("apps.alerts.tasks.queue_failure") as enqueue:
+            reconcile_failure_alerts()
+        enqueue.assert_called_once_with(current.pk)
 
     @patch("apps.alerts.tasks._send_email")
     def test_send_success_has_single_provider_attempt(self, sender):
