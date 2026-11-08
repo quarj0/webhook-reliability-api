@@ -1,5 +1,6 @@
 from django.urls import include, path
 
+from .fanout import EventFanoutView
 from .views import (
     DeliveryStatsView,
     DeliveryWindowMetricsView,
@@ -25,6 +26,7 @@ urlpatterns = [
         name="endpoint-rotate-secret",
     ),
     path("events/", EventListView.as_view(), name="event-list-create"),
+    path("events/fanout/", EventFanoutView.as_view(), name="event-fanout"),
     path("events/<uuid:id>/", EventDetailView.as_view(), name="event-detail"),
     path("events/<uuid:id>/replay/", EventReplayView.as_view(), name="event-replay"),
     path("stats/", DeliveryStatsView.as_view(), name="delivery-stats"),
