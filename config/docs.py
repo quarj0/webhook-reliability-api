@@ -9,7 +9,9 @@ from django.shortcuts import render
 from django.utils.text import slugify
 from django.views.decorators.http import require_safe
 
-CATALOG_PATH = Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
+CATALOG_PATH = (
+    Path(__file__).resolve().parent.parent / "apps" / "webhooks" / "docs_catalog.json"
+)
 
 AUTH_VARIABLES = {
     "control": "CONTROL_TOKEN",
@@ -72,13 +74,15 @@ def _examples(endpoint, base_url):
             js_header_lines.append(f"    Authorization: `Bearer ${{{variable}}}`,")
         else:
             js_header_lines.append(f"    {json.dumps(name)}: {json.dumps(value)},")
-    js_lines.extend([
-        f"const response = await fetch({json.dumps(url)}, {{",
-        f"  method: {json.dumps(method)},",
-        "  headers: {",
-        *js_header_lines,
-        "  },",
-    ])
+    js_lines.extend(
+        [
+            f"const response = await fetch({json.dumps(url)}, {{",
+            f"  method: {json.dumps(method)},",
+            "  headers: {",
+            *js_header_lines,
+            "  },",
+        ]
+    )
     if body is not None:
         js_lines.append(f"  body: JSON.stringify({json.dumps(body, indent=2)}),")
     js_lines.append("});")
@@ -91,12 +95,14 @@ def _examples(endpoint, base_url):
     if auth != "none":
         variable = AUTH_VARIABLES[auth]
         py_lines.extend([f"{variable} = 'YOUR_TOKEN'", ""])
-    py_lines.extend([
-        "response = requests.request(",
-        f"    {json.dumps(method)},",
-        f"    {json.dumps(url)},",
-        "    headers={",
-    ])
+    py_lines.extend(
+        [
+            "response = requests.request(",
+            f"    {json.dumps(method)},",
+            f"    {json.dumps(url)},",
+            "    headers={",
+        ]
+    )
     for name, value in headers.items():
         if name == "Authorization":
             variable = AUTH_VARIABLES[auth]
@@ -106,12 +112,14 @@ def _examples(endpoint, base_url):
     py_lines.append("    },")
     if body is not None:
         py_lines.append(f"    json={repr(body)},")
-    py_lines.extend([
-        ")",
-        "print(response.status_code)",
-        "if response.content:",
-        "    print(response.json())",
-    ])
+    py_lines.extend(
+        [
+            ")",
+            "print(response.status_code)",
+            "if response.content:",
+            "    print(response.json())",
+        ]
+    )
     return {
         "curl": curl_code,
         "javascript": "\n".join(js_lines),
@@ -148,7 +156,8 @@ def documentation(request):
         {
             "endpoints": endpoints,
             "groups": [
-                group for group in catalog["groups"]
+                group
+                for group in catalog["groups"]
                 if group["id"] != "ingress" or settings.WEBHOOK_INGRESS_ENABLED
             ],
             "ingress_enabled": settings.WEBHOOK_INGRESS_ENABLED,

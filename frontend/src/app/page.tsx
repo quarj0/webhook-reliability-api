@@ -1,4 +1,12 @@
+import type { Metadata } from "next";
 import { PublicShell } from "@/components/public-shell";
+
+export const metadata: Metadata = {
+  title: "Webhook Routing, Retries, and Delivery Tracking",
+  description:
+    "Receive and route verified webhooks from supported providers, or send custom events from your backend. Track signed deliveries, retries, and failures in Hookstride.",
+  alternates: { canonical: "/" },
+};
 
 export default function HomePage() {
   return (
@@ -17,11 +25,10 @@ export default function HomePage() {
                 <em>Delivered reliably.</em>
               </h1>
               <p>
-                Hookstride delivers signed HTTP webhooks between your
-                applications and services. Send an event when a task, device,
-                message, order, or workflow changes. Hookstride handles
-                asynchronous delivery, retries for eligible failures, and
-                tracking.
+                Route verified webhooks from supported providers to your apps,
+                or send events directly from your backend. Hookstride handles
+                signed delivery, automatic retries for eligible failures, and
+                delivery tracking.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -81,6 +88,44 @@ export default function HomePage() {
                 Illustrative delivery sequence. Actual attempts and timings
                 vary.
               </p>
+            </div>
+          </div>
+        </section>
+        <section className="section" id="getting-started">
+          <div className="container">
+            <div className="section-intro">
+              <span className="eyebrow">TWO WAYS TO START</span>
+              <h2>Route incoming webhooks or send your own.</h2>
+              <p>
+                Send events from your backend, or connect a provider when
+                inbound routing is enabled. Both workflows share delivery
+                history, retries, and destination management.
+              </p>
+            </div>
+            <div className="intro-cards">
+              <article>
+                <span className="eyebrow">FROM A SERVICE YOU USE</span>
+                <h3>Connect a source</h3>
+                <p>
+                  When the inbound gateway is enabled, connect a supported
+                  webhook sender and route verified events to your receiving
+                  applications.
+                </p>
+                <a className="text-link" href="/docs#inbound-routing">
+                  Set up incoming webhooks →
+                </a>
+              </article>
+              <article>
+                <span className="eyebrow">FROM YOUR OWN BACKEND</span>
+                <h3>Send an event</h3>
+                <p>
+                  Register a destination and submit an event with the API.
+                  Hookstride signs each delivery and records attempts.
+                </p>
+                <a className="text-link" href="/docs#quickstart">
+                  Send your first event →
+                </a>
+              </article>
             </div>
           </div>
         </section>

@@ -4,7 +4,8 @@ import { djangoFetch, readResponse } from "@/lib/backend";
 import {
   cookieOptions,
   MFA_COOKIE,
-  sealToken,
+  sealPendingMfaProof,
+  sealSessionToken,
   SESSION_COOKIE,
   validRequestOrigin,
 } from "@/lib/session";
@@ -57,12 +58,10 @@ export async function POST(request: NextRequest) {
       });
       result.cookies.set(
         MFA_COOKIE,
-        sealToken(
-          JSON.stringify({
-            challenge: data.challenge,
-            enrollmentRequired: Boolean(data.enrollment_required),
-          }),
-        ),
+        sealPendingMfaProof({
+          challenge: data.challenge,
+          enrollmentRequired: Boolean(data.enrollment_required),
+        }),
         cookieOptions(new Date(Date.now() + 600_000).toISOString()),
       );
       return result;
@@ -73,10 +72,13 @@ export async function POST(request: NextRequest) {
         { status: 502 },
       );
     }
-    const result = NextResponse.json({ user: data.user });
+    const result = NextResponse.json(
+      { user: data.user },
+      { headers: { "Cache-Control": "no-store" } },
+    );
     result.cookies.set(
       SESSION_COOKIE,
-      sealToken(data.token),
+      sealSessionToken(data.token, data.expires_at),
       cookieOptions(data.expires_at),
     );
     return result;

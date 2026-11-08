@@ -28,7 +28,9 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
         api_keys = APIKey.objects.filter(project=project).order_by("-created_at")
         return Response(ControlAPIKeySerializer(api_keys, many=True).data)
 
-    @extend_schema(request=APIKeyIssueSerializer, responses={201: APIKeyIssuedResponseSerializer})
+    @extend_schema(
+        request=APIKeyIssueSerializer, responses={201: APIKeyIssuedResponseSerializer}
+    )
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
@@ -72,15 +74,22 @@ class RotationSerializer(serializers.Serializer):
 
 def _audit_key(*, project, actor, api_key, action):
     WorkspaceAuditEvent.objects.create(
-        account=project.account, actor=actor, action=action,
+        account=project.account,
+        actor=actor,
+        action=action,
         subject=str(api_key.pk),
-        metadata={"project_id": str(project.pk), "name": api_key.name,
-                  "masked_key": api_key.masked_key},
+        metadata={
+            "project_id": str(project.pk),
+            "name": api_key.name,
+            "masked_key": api_key.masked_key,
+        },
     )
 
 
 class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
-    @extend_schema(request=RotationSerializer, responses={201: APIKeyIssuedResponseSerializer})
+    @extend_schema(
+        request=RotationSerializer, responses={201: APIKeyIssuedResponseSerializer}
+    )
     def post(self, request, project_id, key_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
@@ -88,7 +97,9 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
             old = get_object_or_404(
-                APIKey.objects.select_for_update(), pk=key_id, project=project,
+                APIKey.objects.select_for_update(),
+                pk=key_id,
+                project=project,
             )
             if not old.is_usable():
                 return Response(
@@ -102,8 +113,18 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
             )
             new.save(update_fields=["expires_at"])
             old.revoke()
-            _audit_key(project=project, actor=request.user, api_key=old, action="api_key.rotated")
-            _audit_key(project=project, actor=request.user, api_key=new, action="api_key.created")
+            _audit_key(
+                project=project,
+                actor=request.user,
+                api_key=old,
+                action="api_key.rotated",
+            )
+            _audit_key(
+                project=project,
+                actor=request.user,
+                api_key=new,
+                action="api_key.created",
+            )
         return Response(
             {"api_key": ControlAPIKeySerializer(new).data, "key": raw},
             status=status.HTTP_201_CREATED,
@@ -120,7 +141,10 @@ class ProjectAPIKeyDeleteView(ControlPlaneAuthenticatedView):
                 APIKey.objects.select_for_update(), pk=key_id, project=project
             )
             _audit_key(
-                project=project, actor=request.user, api_key=api_key, action="api_key.deleted"
+                project=project,
+                actor=request.user,
+                api_key=api_key,
+                action="api_key.deleted",
             )
             api_key.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

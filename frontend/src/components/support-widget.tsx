@@ -10,10 +10,12 @@ import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 
 type Reference = { title: string; url: string };
-type SupportAction = "destination" | "project_actions" | "ticket" | "select_project";
+type SupportAction = "destination" | "destination_edit" |
+  "project_actions" | "ticket" | "select_project";
 
 function isSupportAction(value: unknown): value is SupportAction {
-  return value === "destination" || value === "project_actions" ||
+  return value === "destination" || value === "destination_edit" ||
+    value === "project_actions" ||
     value === "ticket" || value === "select_project";
 }
 type Message = {
@@ -73,6 +75,8 @@ export function SupportWidget() {
   const [showTicket, setShowTicket] = useState(false);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
+  const [projectAction, setProjectAction] = useState<"destination.update" | undefined>();
+  const [suggestNetFromCom, setSuggestNetFromCom] = useState(false);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
   const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -132,7 +136,10 @@ export function SupportWidget() {
     setShowNudge(false);
   }
 
-  async function openProjectActions() {
+  async function openProjectActions(
+    initialAction?: "destination.update",
+    suggestion = false,
+  ) {
     if (!projectId || busy || ticketBusy || actionOpening) return;
     setActionOpening(true);
     try {
@@ -150,6 +157,8 @@ export function SupportWidget() {
       }
       setShowTicket(false);
       setShowDestination(false);
+      setProjectAction(initialAction);
+      setSuggestNetFromCom(suggestion);
       setShowActions(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
@@ -179,11 +188,17 @@ export function SupportWidget() {
     setShowDestination(true);
   }
 
-  function openSuggestedAction(action: SupportAction) {
+  function openSuggestedAction(action: SupportAction, requestText = "") {
     if (action === "select_project") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
+    if (action === "destination_edit") {
+      const suggestsNet = /\.net\b/i.test(requestText) &&
+        /\.com\b/i.test(requestText) &&
+        /\b(?:instead|insted|replace|change|switch|use)\b/i.test(requestText);
+      void openProjectActions("destination.update", suggestsNet);
+    }
   }
 
   function startNewChat() {
@@ -324,6 +339,10 @@ export function SupportWidget() {
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
+    // Authenticated members use their verified email when this field is blank.
+    const replyEmail = String(fields.email || "").trim();
+    if (replyEmail) fields.email = replyEmail;
+    else delete fields.email;
     try {
       const response = await fetch("/api/support/tickets", {
         method: "POST",
@@ -396,6 +415,7 @@ export function SupportWidget() {
             />
           ) : showActions && projectId ? (
             <SupportProjectActions projectId={projectId}
+              initialAction={projectAction} suggestNetFromCom={suggestNetFromCom}
               onBack={() => setShowActions(false)} />
           ) : showDestination && projectId ? (
             <SupportDestinationSetup projectId={projectId}
@@ -453,7 +473,7 @@ export function SupportWidget() {
                     <p className="hs-support-private-note">Never share API keys, signing secrets or recovery codes.</p>
                   </div>
                 )}
-                {messages.map((message) => (
+                {messages.map((message, index) => (
                   <div key={message.id} className={"hs-support-message hs-support-" + message.role}>
                     <span>{message.role === "assistant" ? "Support" : "You"}</span>
                     {message.role === "assistant" ? (
@@ -466,9 +486,14 @@ export function SupportWidget() {
                     {message.role === "assistant" && message.action && (
                       <div className="hs-support-quick-actions">
                         <button type="button" className="hs-support-primary"
-                          onClick={() => openSuggestedAction(message.action!)}
+                          onClick={() => openSuggestedAction(
+                            message.action!,
+                            messages.slice(0, index).reverse()
+                              .find(item => item.role === "user")?.content || "",
+                          )}
                           disabled={busy || ticketBusy || actionOpening}>
                           {message.action === "destination" ? "Review destination setup →"
+                            : message.action === "destination_edit" ? "Edit receiving endpoint →"
                             : message.action === "project_actions" ? "Open project assistance →"
                             : message.action === "select_project" ? "Choose a project →"
                             : "Contact a person →"}

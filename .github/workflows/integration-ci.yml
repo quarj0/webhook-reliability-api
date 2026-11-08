@@ -1,7 +1,7 @@
 name: Django and Next.js integration
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: ['**']
     paths:
       - 'apps/**'
       - 'config/**'
@@ -12,19 +12,35 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   cross-stack:
-    runs-on: ubuntu-latest
+    # No pull_request_target or fork code on the persistent runner.
+    # Repository pushes use a separate CI-only runner (never the deploy runner).
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     env:
       DJANGO_DEBUG: "1"
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
       DJANGO_ALLOWED_HOSTS: "127.0.0.1,localhost"
       HOOKSTRIDE_E2E_MODE: "1"
-      HOOKSTRIDE_E2E_CODE_FILE: "/tmp/hookstride-ci-code.json"
       WEBHOOK_INGRESS_ENABLED: "1"
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
@@ -35,41 +51,78 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
       - name: Install locked frontend dependencies
         working-directory: frontend
-        run: npm ci --no-audit --no-fund
+        run: pnpm install --frozen-lockfile
       - name: Install Chromium
         working-directory: frontend
-        run: npx playwright install --with-deps chromium
+        run: pnpm exec playwright install chromium
+      - name: Generate short-lived loopback TLS certificate
+        run: |
+          set -euo pipefail
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout "$RUNNER_TEMP/hookstride-loopback.key" \
+            -out "$RUNNER_TEMP/hookstride-loopback.crt" \
+            -subj "/CN=localhost" \
+            -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+            -addext "basicConstraints=critical,CA:TRUE" >/dev/null 2>&1
+          chmod 600 "$RUNNER_TEMP/hookstride-loopback.key"
+          echo "HOOKSTRIDE_CI_TLS_CERT=$RUNNER_TEMP/hookstride-loopback.crt" >> "$GITHUB_ENV"
+          echo "HOOKSTRIDE_CI_TLS_KEY=$RUNNER_TEMP/hookstride-loopback.key" >> "$GITHUB_ENV"
+          echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hookstride-loopback.crt" >> "$GITHUB_ENV"
+      - name: Build Next.js for production-mode integration
+        working-directory: frontend
+        env:
+          HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:8766"
+          HOOKSTRIDE_SESSION_SECRET: "test-only-cookie-encryption-secret-longer-than-32-characters"
+          NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: "https://127.0.0.1:8766"
+        run: pnpm build
+      - name: Set isolated integration capture path
+        run: echo "HOOKSTRIDE_E2E_CODE_FILE=$RUNNER_TEMP/hookstride-ci-code.json" >> "$GITHUB_ENV"
       - name: Start local Django integration server
         run: |
           set -euo pipefail
-          uv run python tests/e2e_devserver.py > /tmp/hookstride-ci-backend.log 2>&1 &
-          echo $! > /tmp/hookstride-ci-backend.pid
+          uv run python tests/e2e_devserver.py > "$RUNNER_TEMP/hookstride-ci-backend.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/hookstride-ci-backend.pid"
           for attempt in $(seq 1 45); do
             if curl --silent --fail http://127.0.0.1:8765/health/ >/dev/null; then
-              exit 0
+              node frontend/scripts/https-loopback-proxy.mjs 8766 8765 > "$RUNNER_TEMP/hookstride-ci-tls.log" 2>&1 &
+              echo $! > "$RUNNER_TEMP/hookstride-ci-tls.pid"
+              for tls_attempt in $(seq 1 20); do
+                if curl --silent --fail --cacert "$HOOKSTRIDE_CI_TLS_CERT" https://127.0.0.1:8766/health/ >/dev/null; then
+                  exit 0
+                fi
+                sleep 1
+              done
+              cat "$RUNNER_TEMP/hookstride-ci-tls.log"
+              exit 1
             fi
             sleep 1
           done
-          cat /tmp/hookstride-ci-backend.log
+          cat "$RUNNER_TEMP/hookstride-ci-backend.log"
           exit 1
       - name: Cross-stack Chromium test
         working-directory: frontend
-        run: npm run e2e:integration
-      - name: Stop disposable Django test server
+        run: pnpm run e2e:integration
+      - name: Stop disposable integration services
         if: always()
         run: |
-          if test -f /tmp/hookstride-ci-backend.pid; then
-            kill "$(cat /tmp/hookstride-ci-backend.pid)" 2>/dev/null || true
+          if test -f "$RUNNER_TEMP/hookstride-ci-tls.pid"; then
+            kill "$(cat "$RUNNER_TEMP/hookstride-ci-tls.pid")" 2>/dev/null || true
+          fi
+          if test -f "$RUNNER_TEMP/hookstride-ci-backend.pid"; then
+            kill "$(cat "$RUNNER_TEMP/hookstride-ci-backend.pid")" 2>/dev/null || true
           fi
       - name: Print Django integration log on failure
         if: failure()
-        run: tail -n 120 /tmp/hookstride-ci-backend.log || true
+        run: tail -n 120 "$RUNNER_TEMP/hookstride-ci-backend.log" || true
       - name: Upload integration traces on failure
-        if: failure()
+        # Artifact uploads are opt-in while GitHub Actions storage is exhausted.
+        if: ${{ failure() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: cross-stack-playwright

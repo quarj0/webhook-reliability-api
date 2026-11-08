@@ -67,6 +67,7 @@ export function ActivityResults({
         toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
       }
     } finally {
+      if (inflight.current === controller) inflight.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -118,6 +119,51 @@ export function ActivityResults({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
 
+  // Keep the currently selected activity filters and page updated without
+  // forcing navigation or showing a loading spinner on every refresh.
+  useEffect(() => {
+    let active = true;
+    let pending: AbortController | null = null;
+
+    const refresh = async () => {
+      if (!active || busy || pending || inflight.current || document.visibilityState !== "visible") {
+        return;
+      }
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const query = queryString(filters, page);
+        const response = await fetch(
+          "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
+          { cache: "no-store", signal: controller.signal },
+        );
+        if (!response.ok) return;
+        const latest = (await response.json()) as PageResult<DeliveryEvent>;
+        if (active && !controller.signal.aborted && Array.isArray(latest.results)) {
+          setEvents(latest);
+        }
+      } catch {
+        // Preserve the last known good list during transient network failures.
+      } finally {
+        if (pending === controller) pending = null;
+      }
+    };
+
+    const interval = window.setInterval(() => { void refresh(); }, 12_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
+      pending?.abort();
+    };
+  }, [projectId, filters, page, busy]);
+
   const selected = filters.status ?? "";
   const exportQuery = new URLSearchParams(filters);
   const exportBase = "/api/projects/" + projectId + "/events/export?";
@@ -151,6 +197,14 @@ export function ActivityResults({
           </div>
         )}
       </div>
+      {canExport && events.count > 200 && (
+        <p className="workspace-muted" role="note">
+          {events.count > 2000
+            ? "Exports are limited to 200 matching events in JSON and 2,000 in CSV."
+            : "JSON exports include at most 200 matching events; CSV includes up to 2,000."}
+          {" "}Narrow your filters to avoid incomplete downloads.
+        </p>
+      )}
       <nav className="workspace-filter" aria-label="Filter delivery status">
         {statuses.map((status) => (
           <button
@@ -184,15 +238,21 @@ export function ActivityResults({
             <thead>
               <tr>
                 <th>Event</th><th>Origin</th><th>Destination</th>
-                <th>Status</th><th>Attempts</th><th>Created (UTC)</th><th>Details</th>
+                <th>Status</th><th>Attempts</th><th>Created (UTC)</th>
               </tr>
             </thead>
             <tbody>
               {events.results.map((event) => (
                 <tr key={event.id}>
                   <td data-label="Event">
-                    <strong>{event.event_type}</strong>
-                    <code className="workspace-muted activity-id">{event.id}</code>
+                    <Link
+                      className="activity-event-link"
+                      href={baseLink + "/" + event.id}
+                      aria-label={"View delivery details for " + event.event_type + ", " + event.id}
+                    >
+                      <strong>{event.event_type}</strong>
+                      <code className="workspace-muted activity-id">{event.id}</code>
+                    </Link>
                   </td>
                   <td data-label="Origin">{event.origin}</td>
                   <td data-label="Destination">{event.destination_name}</td>
@@ -204,11 +264,6 @@ export function ActivityResults({
                     {new Date(event.created_at).toLocaleString("en-GB", {
                       timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
                     })}
-                  </td>
-                  <td data-label="Details">
-                    <Link className="workspace-back" href={baseLink + "/" + event.id}>
-                      Inspect →
-                    </Link>
                   </td>
                 </tr>
               ))}

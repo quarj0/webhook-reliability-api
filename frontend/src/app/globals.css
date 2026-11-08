@@ -2078,6 +2078,78 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {
 
 
 /* Activity explorer: native responsive tables, restrained neutral controls, readable JSON. */
+/* Delivery details use simple text and dividers instead of nested tiles. */
+.console-shell .activity-explorer .activity-overview {
+  box-shadow: none;
+}
+.console-shell .activity-explorer .activity-facts {
+  gap: 0 24px;
+  margin: 12px 0 20px;
+}
+.console-shell .activity-explorer .activity-facts > div,
+html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div {
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 13px 0;
+}
+.console-shell .activity-explorer .activity-facts dt {
+  font-size: 11px;
+}
+.console-shell .activity-explorer .activity-facts dd {
+  margin-top: 5px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.console-shell .activity-table .activity-event-link {
+  display: block;
+  border-radius: 3px;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.console-shell .activity-table .activity-event-link:hover strong {
+  color: var(--teal);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.console-shell .activity-table .activity-event-link:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+.console-shell .activity-table td[data-label="Status"] {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.console-shell .activity-explorer .activity-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: max-content;
+  white-space: nowrap;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.console-shell .activity-table .activity-status {
+  padding: 5px 9px;
+}
+@media (max-width: 900px) {
+  .console-shell .activity-explorer .activity-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .console-shell .activity-explorer .activity-facts {
+    grid-template-columns: 1fr;
+  }
+}
+
+
 .console-shell .activity-explorer .workspace-card {
   max-width: 100%;
   min-width: 0;
@@ -2107,7 +2179,7 @@ html[data-theme="dark"] .console-shell .incoming-routing-controls {
   overflow-wrap: anywhere;
   font-size: 10px;
 }
-.console-shell .activity-table { min-width: 740px; }
+.console-shell .activity-table { min-width: 620px; }
 .console-shell .activity-table td { overflow-wrap: anywhere; }
 .console-shell .activity-table td:first-child { max-width: 250px; }
 .console-shell .activity-facts dd { overflow-wrap: anywhere; }
@@ -2574,4 +2646,428 @@ html[data-theme="dark"] .console-shell .management-token-status-expired {
   .console-shell .management-token-history .workspace-card-head h2 {
     overflow-wrap: normal;
   }
+}
+
+
+/* Billing plans are compact rows, not large nested cards. */
+.console-shell .billing-plan-options {
+  display: block;
+  border-top: 1px solid var(--line);
+}
+.console-shell .billing-plan-options .billing-plan-row,
+html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px 28px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 18px 0;
+  min-width: 0;
+}
+.console-shell .billing-plan-options .billing-plan-copy { min-width: 0; }
+.console-shell .billing-plan-options .billing-plan-copy h3 {
+  font-size: 17px;
+  line-height: 1.3;
+  margin: 4px 0 7px;
+}
+.console-shell .billing-plan-options .billing-plan-copy p {
+  margin: 5px 0;
+  overflow-wrap: anywhere;
+}
+.console-shell .billing-plan-options .billing-plan-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+.console-shell .billing-plan-options .billing-plan-controls strong {
+  font-size: 17px;
+  white-space: nowrap;
+}
+.console-shell .billing-plan-options .billing-plan-controls .workspace-button {
+  white-space: nowrap;
+  width: auto;
+}
+.console-shell .billing-refund-table :is(td, th) { overflow-wrap: anywhere; }
+.console-shell .billing-refund-table .billing-status { white-space: nowrap; }
+@media (max-width: 700px) {
+  .console-shell .billing-plan-options .billing-plan-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 15px 0;
+  }
+  .console-shell .billing-plan-options .billing-plan-controls {
+    justify-content: space-between;
+  }
+  .console-shell .billing-plan-options .billing-plan-controls strong {
+    font-size: 16px;
+  }
+  .console-shell .billing-history-table,
+  .console-shell .billing-history-table tbody,
+  .console-shell .billing-history-table tr {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .console-shell .billing-history-table thead { display: none; }
+  .console-shell .billing-history-table tr {
+    border-bottom: 1px solid var(--line);
+    padding: 12px 0;
+  }
+  .console-shell .billing-history-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    text-align: right;
+    gap: 12px;
+    padding: 7px 0;
+    border: 0;
+  }
+  .console-shell .billing-history-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-weight: 600;
+    text-align: left;
+    flex-shrink: 0;
+  }
+  .console-shell .billing-history-table td code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+
+/* Destinations: rounded, outlined panel with plain table rows and no shadow. */
+.console-shell .destination-list-section,
+html[data-theme="dark"] .console-shell .destination-list-section {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: none;
+  padding: 22px 24px;
+  overflow: hidden;
+}
+@media (max-width: 650px) {
+  .console-shell .destination-list-section,
+  html[data-theme="dark"] .console-shell .destination-list-section {
+    border-radius: 12px;
+    padding: 18px 15px;
+  }
+}
+.console-shell .destination-list-section .workspace-card-head {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 15px;
+}
+.console-shell .destination-table {
+  min-width: 0;
+  table-layout: fixed;
+}
+.console-shell .destination-table th:nth-child(1) { width: 23%; }
+.console-shell .destination-table th:nth-child(2) { width: 32%; }
+.console-shell .destination-table th:nth-child(3) { width: 11%; }
+.console-shell .destination-table th:nth-child(4) { width: 34%; }
+.console-shell .destination-table td,
+.console-shell .destination-table th {
+  padding: 15px 10px;
+  overflow-wrap: anywhere;
+}
+.console-shell .destination-table td:first-child,
+.console-shell .destination-table th:first-child {
+  padding-left: 0;
+}
+.console-shell .destination-table td:last-child,
+.console-shell .destination-table th:last-child {
+  padding-right: 0;
+}
+.console-shell .destination-table td code {
+  display: inline-block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.console-shell .destination-table .destination-status-badge {
+  display: inline-flex;
+  min-width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.console-shell .workspace-actions.destination-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  margin: 0;
+}
+.console-shell .destination-actions .destination-action {
+  display: inline-flex;
+  width: auto;
+  min-height: 28px;
+  flex: 0 0 auto;
+  align-items: center;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  color: var(--teal);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.console-shell .destination-actions .destination-action:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.console-shell .destination-actions .destination-action:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+.console-shell .destination-actions .destination-action:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.console-shell .destination-actions .destination-action-danger {
+  color: #bd4a3f;
+}
+html[data-theme="dark"] .console-shell .destination-actions .destination-action {
+  color: #8edbc6;
+}
+html[data-theme="dark"] .console-shell .destination-actions .destination-action-danger {
+  color: #ffa69d;
+}
+@media (max-width: 1100px) {
+  .console-shell .destination-table,
+  .console-shell .destination-table tbody,
+  .console-shell .destination-table tr {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .console-shell .destination-table thead { display: none; }
+  .console-shell .destination-table tr {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .console-shell .destination-table tr:last-child { border-bottom: 0; }
+  .console-shell .destination-table td {
+    display: grid;
+    grid-template-columns: 108px minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+    border: 0;
+    padding: 5px 0;
+    text-align: left;
+  }
+  .console-shell .destination-table td::before {
+    content: attr(data-label);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+}
+@media (max-width: 480px) {
+  .console-shell .destination-table td {
+    display: block;
+    padding: 8px 0;
+  }
+  .console-shell .destination-table td::before {
+    display: block;
+    margin-bottom: 5px;
+  }
+  .console-shell .destination-actions {
+    gap: 8px 15px;
+  }
+}
+
+
+/* The overview's destination table needs more room than a 50/50 split.
+   On laptop and tablet widths, stack destinations and keys rather than
+   squeezing four table columns into a half-width card. */
+.console-shell .dashboard-two-col {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+.console-shell .dashboard-two-col > *,
+.console-shell .dashboard-destinations .workspace-panels,
+.console-shell .dashboard-destinations .workspace-scroll,
+.console-shell .hs-project-keys .item-list {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (min-width: 1760px) {
+  .console-shell .dashboard-two-col {
+    grid-template-columns: minmax(0, 1.85fr) minmax(420px, 1fr);
+  }
+}
+.console-shell .hs-project-keys .key-management-item {
+  align-items: center;
+  gap: 12px;
+}
+.console-shell .hs-project-keys .key-management-item .item-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.console-shell .hs-project-keys .key-row-actions {
+  justify-content: flex-start;
+}
+
+/* A short laptop screen should still expose every workspace navigation
+   item without hiding the account controls or overlapping the page. */
+@media (min-width: 901px) and (max-height: 720px) {
+  .console-shell .console-brand {
+    padding: 14px 18px;
+  }
+  .console-shell .side-label {
+    padding: 14px 18px 8px;
+  }
+  .console-shell .sidebar-workspace {
+    margin: 0 10px 14px;
+    padding: 8px;
+  }
+  .console-shell .console-nav a {
+    min-height: 36px;
+    padding: 7px 11px;
+    font-size: 12px;
+  }
+  .console-shell .console-sidebar-bottom {
+    padding: 10px 17px;
+  }
+  .console-shell .console-main {
+    padding-top: 24px;
+  }
+}
+
+/* Inline destination editing uses the same card layout on desktop and mobile. */
+.console-shell .destination-table .destination-edit-row td {
+  padding: 14px 0 20px;
+  text-align: left;
+}
+.console-shell .destination-table .destination-edit-row td::before {
+  content: none;
+  display: none;
+}
+.console-shell .destination-edit-row .destination-edit-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.console-shell .destination-edit-form .workspace-field {
+  min-width: 0;
+}
+.console-shell .destination-edit-form .workspace-field input {
+  min-width: 0;
+  max-width: 100%;
+}
+.console-shell .destination-edit-form .destination-edit-help {
+  margin: 0;
+  font-size: 12px;
+}
+@media (max-width: 1100px) {
+  .console-shell .destination-table .destination-edit-row td {
+    display: block;
+    width: 100%;
+  }
+}
+@media (max-width: 650px) {
+  .console-shell .destination-edit-row .destination-edit-form {
+    grid-template-columns: 1fr;
+    padding: 14px;
+  }
+}
+
+/* One-time credential reveal: native dialog keeps secrets off the dashboard. */
+.hs-secret-dialog {
+  width: min(540px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: min(85dvh, 760px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 16px;
+  background: var(--surface, #fff);
+  color: var(--ink, #172532);
+  box-shadow: 0 24px 80px rgba(5, 20, 30, 0.3);
+}
+.hs-secret-dialog::backdrop { background: rgba(9, 25, 37, 0.72); }
+.hs-secret-dialog-content {
+  display: grid;
+  gap: 16px;
+  padding: clamp(20px, 4vw, 32px);
+}
+.hs-secret-dialog-label {
+  margin: 0;
+  color: var(--teal, #197f72);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.hs-secret-dialog h2 {
+  margin: 0;
+  font: 700 24px/1.2 "Space Grotesk", system-ui, sans-serif;
+  letter-spacing: -0.035em;
+}
+.hs-secret-dialog-description {
+  margin: 0;
+  color: var(--muted, #647785);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.hs-secret-dialog-value {
+  display: block;
+  max-height: 36dvh;
+  overflow: auto;
+  padding: 18px;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 10px;
+  background: var(--soft, #eef6f2);
+  color: var(--ink, #172532);
+  font: 600 12px/1.8 ui-monospace, SFMono-Regular, Consolas, monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}
+.hs-secret-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.hs-secret-dialog-actions button {
+  min-height: 42px;
+  padding: 10px 17px;
+  border: 1px solid var(--line, #d6e1e4);
+  border-radius: 9px;
+  background: var(--surface, #fff);
+  color: var(--ink, #172532);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hs-secret-dialog-actions button.hs-secret-dialog-copy {
+  background: #172532;
+  border-color: #172532;
+  color: #fff;
+}
+.hs-secret-dialog-actions button:hover { filter: brightness(0.94); }
+.hs-secret-dialog-actions button:focus-visible {
+  outline: 3px solid var(--teal, #197f72);
+  outline-offset: 2px;
+}
+@media (max-width: 480px) {
+  .hs-secret-dialog-actions button { flex: 1 1 auto; }
 }

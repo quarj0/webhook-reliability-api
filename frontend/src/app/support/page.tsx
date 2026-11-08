@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Contact Hookstride — Developer Support",
   description:
     "Contact Hookstride about webhook integrations, account access, billing, security and privacy.",
+  alternates: { canonical: "/support" },
 };
 type SupportPageProps = { searchParams: Promise<{ topic?: string }> };
 

@@ -38,15 +38,19 @@ export async function GET(
         status: response.status, headers: { "Cache-Control": "no-store" },
       });
     }
-    return new Response(response.body, {
-      status: 200,
-      headers: {
-        "Content-Type": fmt === "csv" ? "text/csv; charset=utf-8" : "application/json",
-        "Content-Disposition": "attachment; filename=hookstride-activity." + fmt,
-        "Cache-Control": "private, no-store",
-        "X-Content-Type-Options": "nosniff",
-      },
+    const headers = new Headers({
+      "Content-Type": fmt === "csv" ? "text/csv; charset=utf-8" : "application/json",
+      "Content-Disposition": "attachment; filename=hookstride-activity." + fmt,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
     });
+    // Preserve the backend's bounded-export indicator: a 2,000-row CSV
+    // must not appear to be a complete delivery-history export.
+    const truncated = response.headers.get("X-Hookstride-Export-Truncated");
+    if (fmt === "csv" && (truncated === "true" || truncated === "false")) {
+      headers.set("X-Hookstride-Export-Truncated", truncated);
+    }
+    return new Response(response.body, { status: 200, headers });
   } catch {
     return NextResponse.json({ detail: "Export service unavailable." }, { status: 503 });
   }

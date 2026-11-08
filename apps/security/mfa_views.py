@@ -27,10 +27,16 @@ class CodeForm(forms.Form):
 
 
 def _page(request, *, heading, form=None, error="", enrollment=False):
-    return render(request, "dashboard/mfa.html", {
-        "heading": heading, "form": form or CodeForm(),
-        "error": error, "enrollment": enrollment,
-    })
+    return render(
+        request,
+        "dashboard/mfa.html",
+        {
+            "heading": heading,
+            "form": form or CodeForm(),
+            "error": error,
+            "enrollment": enrollment,
+        },
+    )
 
 
 @never_cache
@@ -61,11 +67,14 @@ def mfa_challenge(request):
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
         mark_session_mfa_verified(request, user)
         from apps.security.auth_views import _pending_invitation
+
         _pending_invitation(request, user)
         return redirect("console")
     except ValidationError as exc:
         return _page(
-            request, heading="Complete two-step verification", form=form,
+            request,
+            heading="Complete two-step verification",
+            form=form,
             error=str(exc.detail),
         )
 
@@ -77,7 +86,9 @@ def mfa_setup(request):
     try:
         require_secure_transport(request)
     except ValidationError as exc:
-        return _page(request, heading="Set up your authenticator", error=str(exc.detail))
+        return _page(
+            request, heading="Set up your authenticator", error=str(exc.detail)
+        )
     if has_mfa(request.user):
         from apps.console.views import _select_project
 

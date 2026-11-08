@@ -6,6 +6,8 @@ import json
 import re
 import time
 
+from apps.billing.signatures import verify_paystack_signature
+
 from .models import IncomingSource
 
 
@@ -26,9 +28,11 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
     secret = source.get_signing_secret()
     provider = source.provider
     if provider == IncomingSource.Provider.PAYSTACK:
-        supplied = headers.get("x-paystack-signature", "")
-        expected = _digest(secret, body, hashlib.sha512)
-        valid = hmac.compare_digest(expected, supplied)
+        valid = verify_paystack_signature(
+            body, headers,
+            webhook_secret=secret if secret.startswith("whsec_") else "",
+            legacy_secret=secret if not secret.startswith("whsec_") else "",
+        )
     elif provider == IncomingSource.Provider.GITHUB:
         supplied = headers.get("x-hub-signature-256", "")
         expected = "sha256=" + _digest(secret, body, hashlib.sha256)
@@ -37,8 +41,12 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
         # Timestamp-bound authentication prevents indefinite reuse of captured bodies.
         stamp = headers.get("x-webhook-timestamp", "")
         try:
-            ts = int(stamp) if stamp.isascii() and stamp.isdecimal() and len(stamp) <= 12 else 0
-        except (ValueError, AttributeError, TypeError):
+            ts = (
+                int(stamp)
+                if stamp.isascii() and stamp.isdecimal() and len(stamp) <= 12
+                else 0
+            )
+        except ValueError, AttributeError, TypeError:
             ts = 0
         supplied = headers.get("x-webhook-signature", "")
         expected = "sha256=" + _digest(
@@ -47,24 +55,31 @@ def verify_signature(source: IncomingSource, headers, body: bytes) -> None:
         valid = abs(time.time() - ts) <= 300 and hmac.compare_digest(expected, supplied)
     elif provider == IncomingSource.Provider.STRIPE:
         header = headers.get("stripe-signature", "")
-        parts = [part.strip().split("=", 1) for part in header.split(",") if "=" in part]
+        parts = [
+            part.strip().split("=", 1) for part in header.split(",") if "=" in part
+        ]
         timestamp = next((value for key, value in parts if key == "t"), "")
         signatures = [value for key, value in parts if key == "v1"]
         try:
             integer_timestamp = (
                 int(timestamp)
-                if timestamp.isascii() and timestamp.isdecimal() and len(timestamp) <= 12
+                if timestamp.isascii()
+                and timestamp.isdecimal()
+                and len(timestamp) <= 12
                 else 0
             )
-        except (ValueError, AttributeError, TypeError):
+        except ValueError, AttributeError, TypeError:
             integer_timestamp = 0
         # The Stripe signing scheme binds the body to a recent timestamp.
         within_window = abs(time.time() - integer_timestamp) <= 300
         expected = _digest(
-            secret, timestamp.encode("ascii", errors="replace") + b"." + body, hashlib.sha256
+            secret,
+            timestamp.encode("ascii", errors="replace") + b"." + body,
+            hashlib.sha256,
         )
         valid = bool(
-            within_window and any(hmac.compare_digest(expected, value) for value in signatures)
+            within_window
+            and any(hmac.compare_digest(expected, value) for value in signatures)
         )
     else:
         valid = False
@@ -143,7 +158,9 @@ def parse_message(source: IncomingSource, headers, body: bytes):
 def event_pattern_matches(pattern: str, event_type: str) -> bool:
     # A trailing wildcard is the only special character allowed in a route.
     return pattern == "*" or (
-        event_type.startswith(pattern[:-1]) if pattern.endswith("*") else event_type == pattern
+        event_type.startswith(pattern[:-1])
+        if pattern.endswith("*")
+        else event_type == pattern
     )
 
 
@@ -152,7 +169,9 @@ def valid_event_pattern(pattern: str) -> bool:
 
 
 def valid_match_path(path: str) -> bool:
-    return bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", path))
+    return bool(
+        re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*", path)
+    )
 
 
 def matches_route(route, data: dict, event_type: str) -> bool:

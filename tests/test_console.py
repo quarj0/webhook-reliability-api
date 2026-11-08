@@ -10,7 +10,11 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from apps.controlplane.mfa import _totp
-from apps.controlplane.models import AccountMembership, EmailChallenge, ProjectSubscription
+from apps.controlplane.models import (
+    AccountMembership,
+    EmailChallenge,
+    ProjectSubscription,
+)
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 
 User = get_user_model()
@@ -28,9 +32,7 @@ class ConsoleOnboardingTests(TestCase):
             response = self.client.post(reverse(url), payload, secure=True)
         self.assertEqual(response.status_code, 302)
         challenge = EmailChallenge.objects.filter(email=email).latest("created_at")
-        code = re.search(
-            r"code is ([A-Z2-9]{8})", mail.call_args.args[2]
-        ).group(1)
+        code = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2]).group(1)
         return challenge, code
 
     def _verify_code(self, challenge, code):
@@ -52,7 +54,9 @@ class ConsoleOnboardingTests(TestCase):
         start = self.client.post("/app/mfa/setup/start/", secure=True)
         self.assertEqual(start.status_code, 200)
         code = _totp(start.json()["secret"], int(time.time()) // 30)
-        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        result = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
         self.assertEqual(result.status_code, 200)
         self.recovery_codes = result.json()["recovery_codes"]
         return response
@@ -134,9 +138,7 @@ class ConsoleOnboardingTests(TestCase):
 
         # The selector uses ?project=..., but subsequent sidebar navigation
         # returns to /app/ without that query parameter.
-        switched = self.client.get(
-            reverse("console"), {"project": str(selected.id)}
-        )
+        switched = self.client.get(reverse("console"), {"project": str(selected.id)})
         self.assertContains(switched, "Development project")
         self.assertContains(switched, 'name="project"')
         self.assertEqual(
@@ -151,9 +153,7 @@ class ConsoleOnboardingTests(TestCase):
 
         # Returning to the automatically created project also persists.
         self.client.get(reverse("console"), {"project": str(original.id)})
-        self.assertContains(
-            self.client.get(reverse("console")), "Production project"
-        )
+        self.assertContains(self.client.get(reverse("console")), "Production project")
 
     def test_stale_session_project_falls_back_to_accessible_project(self):
         self.register()
@@ -195,17 +195,13 @@ class ConsoleOnboardingTests(TestCase):
             404,
         )
         self.assertEqual(
-            self.client.get(
-                reverse("console"), {"project": "invalid-id"}
-            ).status_code,
+            self.client.get(reverse("console"), {"project": "invalid-id"}).status_code,
             404,
         )
         self.assertEqual(
             self.client.session["console_selected_project_id"], str(selected.id)
         )
-        self.assertContains(
-            self.client.get(reverse("console")), "Production project"
-        )
+        self.assertContains(self.client.get(reverse("console")), "Production project")
 
     def test_create_key_shows_secret_once_and_stores_hash(self):
         self.register()
@@ -241,7 +237,9 @@ class ConsoleOnboardingTests(TestCase):
         self.assertEqual(endpoint.project_id, project.id)
         self.assertContains(response, endpoint.signing_secret)
         validate_url.assert_called_once()
-        self.assertNotContains(self.client.get(reverse("console")), endpoint.signing_secret)
+        self.assertNotContains(
+            self.client.get(reverse("console")), endpoint.signing_secret
+        )
 
         with (
             patch("apps.controlplane.dashboard.deliver_event.delay") as deliver,
@@ -276,7 +274,9 @@ class ConsoleOnboardingTests(TestCase):
         )
         self.client.force_login(other)
         self.assertEqual(
-            self.client.get(reverse("console"), {"project": str(project.id)}).status_code,
+            self.client.get(
+                reverse("console"), {"project": str(project.id)}
+            ).status_code,
             404,
         )
         self.assertEqual(

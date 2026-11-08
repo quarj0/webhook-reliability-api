@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { sealToken } from "@/lib/session";
+import { googleRedirectUri } from "@/lib/google-redirect";
 
 const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 export const runtime = "nodejs";
@@ -16,9 +17,15 @@ export async function GET(request: NextRequest) {
     );
     return NextResponse.redirect(redirect);
   }
-  const redirectUri =
-    process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI ||
-    new URL("/api/auth/google/callback", request.url).href;
+  // Cloudflare already binds HOOKSTRIDE_PUBLIC_SITE_ORIGIN per environment.
+  // Prefer that canonical origin over the request host, so www and the apex
+  // share one registered Google callback without another Worker binding.
+  // An explicit redirect URI is still supported for local/test deployments.
+  const redirectUri = googleRedirectUri({
+    explicitUri: process.env.HOOKSTRIDE_GOOGLE_REDIRECT_URI,
+    siteOrigin: process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN,
+    requestUrl: request.url,
+  });
   const callback = new URL(redirectUri);
   if (
     callback.pathname !== "/api/auth/google/callback" ||

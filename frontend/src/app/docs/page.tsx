@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Developer documentation",
   description:
     "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
+  alternates: { canonical: "/docs" },
 };
 
 const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
@@ -372,7 +373,7 @@ export default async function DocsPage() {
                 a webhook API key. The CLI defaults to development;{" "}
                 <code>--env production</code> selects production. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Install from PyPI after the first CLI package release.
+                <code>[production:project-id]</code>. Install from PyPI using the command above.
               </p>
             </div>
           </section>

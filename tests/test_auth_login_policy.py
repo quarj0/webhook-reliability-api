@@ -1,4 +1,5 @@
 """Regression tests: login cannot register an account or enroll MFA."""
+
 import re
 from unittest.mock import patch
 
@@ -48,7 +49,9 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.passwordless._mail")
     def test_legacy_login_for_unknown_email_never_delivers_or_creates(self, mail):
         response = self.client.post(
-            "/app/login/", {"email": "missing@example.com"}, secure=True,
+            "/app/login/",
+            {"email": "missing@example.com"},
+            secure=True,
         )
         self.assertEqual(response.status_code, 302)
         self.assertIn("/app/verify/?challenge=", response["Location"])
@@ -112,8 +115,11 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
         send_invitation(
-            account=account, email="invitee@example.com", role="developer",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         mail.reset_mock()
@@ -139,9 +145,11 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(verified.status_code, 302)
         self.assertEqual(Account.objects.count(), 1)
         new_user = get_user_model().objects.get(email="invitee@example.com")
-        self.assertTrue(AccountMembership.objects.filter(
-            account=account, user=new_user, is_active=True, role="developer"
-        ).exists())
+        self.assertTrue(
+            AccountMembership.objects.filter(
+                account=account, user=new_user, is_active=True, role="developer"
+            ).exists()
+        )
         invite = WorkspaceInvitation.objects.get(email="invitee@example.com")
         self.assertIsNotNone(invite.accepted_at)
 
@@ -153,8 +161,11 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
         send_invitation(
-            account=account, email="invitee@example.com", role="developer",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         mail.reset_mock()
@@ -178,8 +189,11 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
         send_invitation(
-            account=account, email="invitee@example.com", role="developer",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         WorkspaceInvitation.objects.filter(email="invitee@example.com").update(
@@ -206,8 +220,11 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
         send_invitation(
-            account=account, email="invitee@example.com", role="developer",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         mail.reset_mock()
@@ -219,8 +236,7 @@ class AuthenticationIntentTests(TestCase):
             revoked_at=timezone.now()
         )
         denied = self.client.post(
-            "/app/verify/",
-            {"challenge": str(challenge.pk), "code": code}, secure=True
+            "/app/verify/", {"challenge": str(challenge.pk), "code": code}, secure=True
         )
         self.assertEqual(denied.status_code, 200)
         self.assertContains(denied, "Invalid or expired code.")
@@ -261,7 +277,9 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.passwordless._mail")
     @patch("apps.security.auth_views.finish_google")
     def test_new_invitee_can_google_signin_into_invited_workspace(
-        self, finish_google, mail,
+        self,
+        finish_google,
+        mail,
     ):
         from apps.controlplane.models import AccountMembership, WorkspaceInvitation
         from apps.security.passwordless import send_invitation
@@ -270,8 +288,11 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         account = Account.objects.get()
         send_invitation(
-            account=account, email="invitee@example.com", role="developer",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         entry = self.client.get(
@@ -287,9 +308,11 @@ class AuthenticationIntentTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Account.objects.count(), 1)
         member = get_user_model().objects.get(email="invitee@example.com")
-        self.assertTrue(AccountMembership.objects.filter(
-            user=member, account=account, is_active=True, role="developer"
-        ).exists())
+        self.assertTrue(
+            AccountMembership.objects.filter(
+                user=member, account=account, is_active=True, role="developer"
+            ).exists()
+        )
         invite = WorkspaceInvitation.objects.get(email=member.email)
         self.assertIsNotNone(invite.accepted_at)
         self.assertNotIn("workspace_invite_token", self.client.session)
@@ -297,20 +320,26 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.passwordless._mail")
     @patch("apps.security.auth_views.finish_google")
     def test_mismatched_google_email_cannot_accept_invitation(
-        self, finish_google, mail,
+        self,
+        finish_google,
+        mail,
     ):
         from apps.security.passwordless import send_invitation
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         send_invitation(
-            account=Account.objects.get(), email="invitee@example.com",
-            role="developer", invited_by=owner, base_url="https://example.com",
+            account=Account.objects.get(),
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
         finish_google.return_value = {
-            "email": "wrong@example.com", "sub": "attacker-google-subject",
+            "email": "wrong@example.com",
+            "sub": "attacker-google-subject",
         }
         response = self.client.get("/app/google/callback/", secure=True)
         self.assertContains(response, "associated with a Hookstride account")
@@ -321,7 +350,9 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.passwordless._mail")
     @patch("apps.security.auth_views.finish_google")
     def test_revoked_google_invite_cannot_provision(
-        self, finish_google, mail,
+        self,
+        finish_google,
+        mail,
     ):
         from apps.controlplane.models import WorkspaceInvitation
         from apps.security.passwordless import send_invitation
@@ -329,8 +360,11 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         send_invitation(
-            account=Account.objects.get(), email="invitee@example.com",
-            role="developer", invited_by=owner, base_url="https://example.com",
+            account=Account.objects.get(),
+            email="invitee@example.com",
+            role="developer",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
@@ -338,7 +372,8 @@ class AuthenticationIntentTests(TestCase):
             revoked_at=timezone.now()
         )
         finish_google.return_value = {
-            "email": "invitee@example.com", "sub": "revoked-subject",
+            "email": "invitee@example.com",
+            "sub": "revoked-subject",
         }
         response = self.client.get("/app/google/callback/", secure=True)
         self.assertEqual(response.status_code, 200)
@@ -349,7 +384,9 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.passwordless._mail")
     @patch("apps.security.auth_views.finish_google")
     def test_existing_mfa_member_defers_invitation_until_mfa(
-        self, finish_google, mail,
+        self,
+        finish_google,
+        mail,
     ):
         from apps.controlplane.models import AccountMembership, WorkspaceInvitation
         from apps.security.passwordless import send_invitation
@@ -358,17 +395,22 @@ class AuthenticationIntentTests(TestCase):
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         account = Account.objects.get()
         user = verified_user(
-            email="member@example.com", google_subject="linked-google-sub",
+            email="member@example.com",
+            google_subject="linked-google-sub",
             google_name="Existing member",
         )
         send_invitation(
-            account=account, email=user.email, role="admin",
-            invited_by=owner, base_url="https://example.com",
+            account=account,
+            email=user.email,
+            role="admin",
+            invited_by=owner,
+            base_url="https://example.com",
         )
         token = mail.call_args.args[2].split("token=", 1)[1].split()[0]
         self.client.get("/app/invitations/accept/", {"token": token}, secure=True)
         finish_google.return_value = {
-            "email": user.email, "sub": "linked-google-sub",
+            "email": user.email,
+            "sub": "linked-google-sub",
         }
         with (
             patch("apps.security.auth_views.has_mfa", return_value=True),
@@ -387,12 +429,15 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.google_api.verify_id_token")
     def test_unregistered_google_signin_rejected_without_mfa_or_user(self, verify):
         verify.return_value = {
-            "sub": "google-new", "email": "unknown@gmail.com", "name": "Nobody",
+            "sub": "google-new",
+            "email": "unknown@gmail.com",
+            "name": "Nobody",
         }
         response = self.client.post(
             "/control/v1/auth/google/verify/",
             {"id_token": "x" * 150, "nonce": "a" * 44},
-            content_type="application/json", secure=True,
+            content_type="application/json",
+            secure=True,
         )
         self.assertEqual(response.status_code, 400, response.content)
         self.assertIn("isn't associated", response.content.decode())
@@ -402,12 +447,15 @@ class AuthenticationIntentTests(TestCase):
     @patch("apps.security.google_api.verify_id_token")
     def test_explicit_google_signup_can_provision_and_then_enroll_mfa(self, verify):
         verify.return_value = {
-            "sub": "google-new", "email": "unknown@gmail.com", "name": "Member",
+            "sub": "google-new",
+            "email": "unknown@gmail.com",
+            "name": "Member",
         }
         response = self.client.post(
             "/control/v1/auth/google/verify/",
             {"id_token": "x" * 150, "nonce": "a" * 44, "signup": True},
-            content_type="application/json", secure=True,
+            content_type="application/json",
+            secure=True,
         )
         self.assertEqual(response.status_code, 202, response.content)
         self.assertTrue(response.json()["requires_mfa"])

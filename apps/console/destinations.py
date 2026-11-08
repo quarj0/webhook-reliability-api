@@ -40,7 +40,10 @@ def create_endpoint(request):
             )
         endpoint = serializer.save(project=project)
         return _render_console(
-            request, project, membership, projects,
+            request,
+            project,
+            membership,
+            projects,
             secret={
                 "title": "Webhook signing secret",
                 "value": endpoint.signing_secret,
@@ -59,7 +62,9 @@ def update_endpoint(request):
 
     def action(project, membership, projects):
         endpoint = get_object_or_404(
-            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project
+            Endpoint,
+            pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            project=project,
         )
         serializer = EndpointSerializer(
             endpoint,
@@ -75,7 +80,10 @@ def update_endpoint(request):
                 for field, values in serializer.errors.items()
             )
             return _render_console(
-                request, project, membership, projects,
+                request,
+                project,
+                membership,
+                projects,
                 error=errors[:300] or "Invalid destination.",
             )
         serializer.save()
@@ -96,7 +104,9 @@ def set_endpoint_status(request):
         if state not in ("active", "paused"):
             return HttpResponseForbidden("Invalid destination state.")
         endpoint = get_object_or_404(
-            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project
+            Endpoint,
+            pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            project=project,
         )
         endpoint.is_active = state == "active"
         endpoint.save(update_fields=["is_active", "updated_at"])
@@ -119,7 +129,8 @@ def delete_endpoint(request):
         with transaction.atomic():
             endpoint = get_object_or_404(
                 Endpoint.objects.select_for_update(),
-                pk=_incoming_uuid(request.POST.get("endpoint_id")), project=project,
+                pk=_incoming_uuid(request.POST.get("endpoint_id")),
+                project=project,
             )
             try:
                 endpoint.delete()
@@ -146,19 +157,25 @@ def configure_destination_delivery(request):
 
     def action(project, membership, projects):
         endpoint_id = _incoming_uuid(request.POST.get("endpoint_id"))
-        endpoint = get_object_or_404(
-            Endpoint, pk=endpoint_id, project=project
-        )
+        endpoint = get_object_or_404(Endpoint, pk=endpoint_id, project=project)
         raw_mapping = request.POST.get("field_map", "{}").strip() or "{}"
         if len(raw_mapping) > 4096:
             return _render_console(
-                request, project, membership, projects, error="Field mapping is too large."
+                request,
+                project,
+                membership,
+                projects,
+                error="Field mapping is too large.",
             )
         try:
             mapping = json.loads(raw_mapping)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return _render_console(
-                request, project, membership, projects, error="Enter a valid JSON mapping."
+                request,
+                project,
+                membership,
+                projects,
+                error="Enter a valid JSON mapping.",
             )
         data = {
             "payload_format": request.POST.get("payload_format", "envelope"),
@@ -170,7 +187,9 @@ def configure_destination_delivery(request):
         with transaction.atomic():
             # Serialize concurrent updates and ensure this tenant owns the destination.
             endpoint = Endpoint.objects.select_for_update().get(pk=endpoint.id)
-            contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
+            contract = EndpointDeliveryContract.objects.filter(
+                endpoint=endpoint
+            ).first()
             serializer = EndpointDeliveryContractSerializer(
                 instance=contract, data=data, partial=True
             )
@@ -180,7 +199,10 @@ def configure_destination_delivery(request):
                     for name, values in serializer.errors.items()
                 )
                 return _render_console(
-                    request, project, membership, projects,
+                    request,
+                    project,
+                    membership,
+                    projects,
                     error=errors[:300] or "Invalid destination settings.",
                 )
             serializer.save(endpoint=endpoint)

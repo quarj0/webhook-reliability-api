@@ -69,7 +69,9 @@ class Migration(migrations.Migration):
             name="signing_secret",
             field=models.CharField(max_length=1024),
         ),
-        migrations.RunPython(encrypt_legacy_source_credentials, migrations.RunPython.noop),
+        migrations.RunPython(
+            encrypt_legacy_source_credentials, migrations.RunPython.noop
+        ),
         migrations.AddIndex(
             model_name="incomingmessage",
             index=models.Index(fields=["created_at"], name="ing_msg_created"),
@@ -77,19 +79,28 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="IncomingReceipt",
             fields=[
-                ("id", models.UUIDField(
-                    primary_key=True, default=uuid.uuid4, editable=False, serialize=False
-                )),
+                (
+                    "id",
+                    models.UUIDField(
+                        primary_key=True,
+                        default=uuid.uuid4,
+                        editable=False,
+                        serialize=False,
+                    ),
+                ),
                 ("external_id", models.CharField(max_length=255)),
                 ("content_hash", models.CharField(max_length=64)),
                 ("original_message_id", models.UUIDField()),
                 ("route_count", models.PositiveIntegerField(default=0)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("source", models.ForeignKey(
-                    to="ingress.incomingsource",
-                    related_name="receipts",
-                    on_delete=django.db.models.deletion.PROTECT,
-                )),
+                (
+                    "source",
+                    models.ForeignKey(
+                        to="ingress.incomingsource",
+                        related_name="receipts",
+                        on_delete=django.db.models.deletion.PROTECT,
+                    ),
+                ),
             ],
         ),
         migrations.AddConstraint(
@@ -100,7 +111,9 @@ class Migration(migrations.Migration):
         ),
         migrations.AddIndex(
             model_name="incomingreceipt",
-            index=models.Index(fields=["source", "created_at"], name="ing_rcpt_src_created"),
+            index=models.Index(
+                fields=["source", "created_at"], name="ing_rcpt_src_created"
+            ),
         ),
         migrations.AddIndex(
             model_name="incomingreceipt",
@@ -112,19 +125,32 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="IncomingRouteReceipt",
             fields=[
-                ("id", models.BigAutoField(
-                    auto_created=True, primary_key=True, serialize=False,
-                    verbose_name="ID",
-                )),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("message", models.ForeignKey(
-                    to="ingress.incomingmessage", related_name="route_receipts",
-                    on_delete=django.db.models.deletion.CASCADE,
-                )),
-                ("endpoint", models.ForeignKey(
-                    to="webhooks.endpoint", related_name="incoming_route_receipts",
-                    on_delete=django.db.models.deletion.PROTECT,
-                )),
+                (
+                    "message",
+                    models.ForeignKey(
+                        to="ingress.incomingmessage",
+                        related_name="route_receipts",
+                        on_delete=django.db.models.deletion.CASCADE,
+                    ),
+                ),
+                (
+                    "endpoint",
+                    models.ForeignKey(
+                        to="webhooks.endpoint",
+                        related_name="incoming_route_receipts",
+                        on_delete=django.db.models.deletion.PROTECT,
+                    ),
+                ),
             ],
         ),
         migrations.AddConstraint(
@@ -133,5 +159,7 @@ class Migration(migrations.Migration):
                 fields=("message", "endpoint"), name="uniq_ing_msg_endpoint"
             ),
         ),
-        migrations.RunPython(backfill_existing_delivery_receipts, migrations.RunPython.noop),
+        migrations.RunPython(
+            backfill_existing_delivery_receipts, migrations.RunPython.noop
+        ),
     ]

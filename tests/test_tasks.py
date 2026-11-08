@@ -3,6 +3,7 @@ from datetime import timedelta
 from unittest.mock import Mock, call, patch
 
 from celery.exceptions import Retry
+from django.conf import settings
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -163,7 +164,9 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_delivered, 1)
         self.assertEqual(usage.events_failed, 0)
-        validate_url.assert_called_once_with(event.endpoint.url)
+        validate_url.assert_called_once_with(
+            event.endpoint.url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
+        )
 
         args, kwargs = stream.call_args
         self.assertEqual(args[0], "POST")

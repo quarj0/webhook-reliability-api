@@ -1,6 +1,8 @@
-# Hookstride beta frontend on Cloudflare Workers
+# Hookstride frontend on Cloudflare Workers
 
-This is for the **`frontend-dev` branch only**, never production `main`. The Cloudflare Worker should have a **distinct name**, for example `hookstride-dev`. The existing Django production host `hookstride.voteeasy.net` must remain unchanged.
+Use the isolated `frontend-dev` instructions for beta, or the explicit
+production target below for `main`. The production Worker is
+`webhook-reliability-api`; the beta Worker is `hookstride-dev`.
 
 ## What is already committed
 
@@ -15,8 +17,10 @@ This beta frontend follows the working Marketlift `dev` build configuration (the
 - `packageManager: "pnpm@11.28.7"` and a committed `pnpm-lock.yaml`.
 - `pnpm run build:vinext` builds Cloudflare Worker output with Vite.
 - `pnpm run deploy:dev:vinext` calls `vinext-cloudflare deploy` through the isolated `hookstride-dev` worker configuration.
+- `pnpm run deploy:prod:vinext` calls `vinext-cloudflare deploy` through the production Worker configuration.
 - Uses the current Vinext Cloudflare integration (as tested on Marketlift), with **no separate Wrangler install step**.
-- Keep the deployment Worker and backend environment separate from production.
+- A plain `pnpm deploy:vinext` targets production. Beta deployments must use
+  the explicit `pnpm run deploy:dev:vinext` script.
 
 From `frontend/`:
 
@@ -33,15 +37,16 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
 
 ## Cloudflare Workers Builds (Git-connected)
 
-**Existing deployments:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
+**Beta deployment:** After renaming `dev` to `frontend-dev`, update the connected Git build branch in Cloudflare Workers & Pages to `frontend-dev`. Otherwise future frontend commits will not deploy automatically. The Worker name and URL remain unchanged.
 
 1. In Cloudflare, create **a new Worker** with Git integration; choose the private GitHub repository `quarj0/webhook-reliability-api`.
 2. Set the **deployment branch to `frontend-dev`** (not `main`). For a monorepo, set the root directory to **`frontend`**.
 3. Build command: `pnpm run build:vinext`.
-4. Deploy command: `pnpm run deploy:dev:vinext` (same deployment pattern as Marketlift's `dev` branch).
+4. Deploy command: `pnpm run deploy:dev:vinext`. Do not use `pnpm run dev:vinext` here; that starts a local Vite development server and is not a deployment command.
 5. Use your **new beta Worker name**, not the production Django Worker or existing production hostname.
 6. The nonsecret API origin bindings are defined in `cloudflare.config.ts`,
    and automatically point to `https://api-dev.hookstride.com`.
+   Verify that hostname is routed to the **development** API before testing.
    In the **beta Worker** configure these runtime secrets and optional values:
    - `HOOKSTRIDE_SESSION_SECRET`: **required** secret, at least 32 random characters.
      The Worker explicitly declares it with `bindings.secret()`; keep its value
@@ -49,10 +54,15 @@ Never commit local secrets (`.env.local`, `.dev.vars`) or point the beta deploym
    - `NEXT_PUBLIC_LEGACY_DASHBOARD_URL`: optional legacy fallback.
    - `HOOKSTRIDE_PUBLIC_API_ORIGIN` and `HOOKSTRIDE_BACKEND_ORIGIN` are
      source-controlled text bindings; do not override them with production values.
-   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth).
-   - `HOOKSTRIDE_GOOGLE_REDIRECT_URI`: the beta Worker's exact `https://...` origin + `/api/auth/google/callback`.
+   - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET` (if testing Google OAuth):
+     stored as encrypted Worker secrets; both are declared in the Worker config.
+   - Google OAuth derives its callback from the existing
+     `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` Worker binding; an additional
+     `HOOKSTRIDE_GOOGLE_REDIRECT_URI` Worker variable is not required.
    - Any additional variables your backend integration requires; use `frontend/.env.example` as the checklist.
-7. Register the beta callback URI with Google Cloud and configure Django trusted origins/hosts and redirect/security settings for that beta frontend.
+7. Register only the beta frontend callback URI in Google Cloud; configure the
+   same OAuth client ID in Django for ID-token audience verification. Do not
+   register a callback on the API hostname for the frontend flow.
 8. Confirm the Worker works at its generated `workers.dev` URL **before** optionally assigning a distinct beta hostname.
 9. Once configured, subsequent commits to **`frontend-dev`** deploy through Cloudflare's connected Git branch; production `main` is not updated.
 
@@ -68,7 +78,39 @@ pnpm run build:vinext
 pnpm run deploy:dev:vinext
 ```
 
-The **beta Worker name and account** in your local `cloudflare.config.ts` must be verified before running the deploy command.
+The beta Worker name and account in your local Cloudflare settings must match this target before deployment.
+
+## Production deployment from `main`
+
+For the production frontend Worker, configure its Cloudflare Workers Git
+integration with branch **`main`** and root directory **`frontend`**:
+
+1. Build command: `pnpm run build:vinext`.
+2. Deploy command: `pnpm deploy:vinext` (or `pnpm run deploy:prod:vinext`; never `pnpm run dev:vinext`).
+3. The script explicitly targets Worker `webhook-reliability-api`; the config
+   rejects a different Worker name and binds backend/API traffic to
+   `https://api.hookstride.com`. It also keeps `workers_dev` and
+   preview URLs disabled and uses the existing Worker compatibility date.
+   Both `www.hookstride.com` and `hookstride.com` are declared in the same
+   order as the existing remote Worker routes for strict config matching. Set a
+   Cloudflare 301 Redirect Rule for `www` to the apex hostname.
+4. Configure `HOOKSTRIDE_SESSION_SECRET` (32+ random characters),
+   `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as encrypted
+   Cloudflare Worker secrets. The Google callback derives from the production
+   `HOOKSTRIDE_PUBLIC_SITE_ORIGIN` and becomes
+   `https://hookstride.com/api/auth/google/callback`; register this exact URI
+   with Google Cloud. Never commit credentials. Configure legal details and
+   other required values separately for this production Worker.
+5. Keep Cloudflare's strict config check enabled. If it reports a remote/local
+   config mismatch, reconcile the Worker's Dashboard settings with
+   `cloudflare.config.ts` and review any new bindings (including the static
+   assets binding) before retrying; do not bypass the check without reviewing
+   every difference.
+6. Confirm the production hostname, backend allowlists, OAuth callback, and
+   required release/security checks before enabling the Git deployment.
+
+This deploys the frontend Worker only; it does not deploy or alter the Django
+backend or enable inbound webhook processing.
 
 ## Diagnosing HTTP 503 on email signup
 

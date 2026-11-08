@@ -17,7 +17,7 @@ from apps.controlplane.models import (
     ControlToken,
     ProjectSubscription,
 )
-from apps.webhooks.models import APIKey, Project
+from apps.webhooks.models import Account, APIKey, Project
 
 User = get_user_model()
 
@@ -39,9 +39,7 @@ class ControlPlaneTests(APITestCase):
             )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["expires_in"], 600)
-        code_match = re.search(
-            r"code is ([A-Z2-9]{8})", mail.call_args.args[2]
-        )
+        code_match = re.search(r"code is ([A-Z2-9]{8})", mail.call_args.args[2])
         self.assertIsNotNone(code_match)
         return response.data["challenge"], code_match.group(1)
 
@@ -69,7 +67,9 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(start.status_code, 200)
         self.assertIn("otpauth://", start.json()["uri"])
         code = _totp(start.json()["secret"], int(time.time()) // 30)
-        result = self.client.post("/app/mfa/setup/confirm/", {"code": code}, secure=True)
+        result = self.client.post(
+            "/app/mfa/setup/confirm/", {"code": code}, secure=True
+        )
         self.assertEqual(result.status_code, 200)
         self.recovery_codes = result.json()["recovery_codes"]
         self.assertEqual(len(self.recovery_codes), 10)
@@ -233,6 +233,80 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual(User.objects.count(), 0)
         self.assertFalse(Project.objects.exists())
+
+    def test_owner_can_update_project_name_and_slug_without_changing_tenancy(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        old_account = project.account_id
+        old_quota = project.monthly_event_quota
+        response = self.client.patch(
+            f"/control/v1/projects/{project.id}/",
+            {"name": "New Production", "slug": "new-production"},
+            format="json", **auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "New Production")
+        self.assertEqual(project.slug, "new-production")
+        self.assertEqual(project.account_id, old_account)
+        self.assertEqual(project.monthly_event_quota, old_quota)
+        self.assertEqual(response.data["role"], "owner")
+        self.assertNotIn("signing_secret", response.data)
+
+    def test_project_update_rejects_conflicting_slug_and_restricted_fields(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        Project.objects.create(
+            account=project.account, name="Staging", slug="staging"
+        )
+        url = f"/control/v1/projects/{project.id}/"
+        for payload in (
+            {"slug": "staging"},
+            {"is_active": False},
+            {"monthly_event_quota": 999999999},
+            {"account_id": str(project.account_id)},
+            {},
+            {"name": " "},
+        ):
+            response = self.client.patch(url, payload, format="json", **auth)
+            self.assertEqual(response.status_code, 400, response.data)
+        project.refresh_from_db()
+        self.assertEqual(project.name, "Production")
+        self.assertTrue(project.is_active)
+
+    def test_project_update_requires_admin_role_and_cannot_cross_workspaces(self):
+        owner, auth = self.authorize_owner()
+        project = Project.objects.get()
+        viewer = User.objects.create_user(
+            username="readonly@example.com", email="readonly@example.com"
+        )
+        AccountMembership.objects.create(
+            account=project.account, user=viewer,
+            role=AccountMembership.Role.VIEWER,
+        )
+        _, raw = ControlToken.issue(
+            user=viewer, name="Viewer test",
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        url = f"/control/v1/projects/{project.id}/"
+        denied = self.client.patch(
+            url, {"name": "Not allowed"}, format="json",
+            HTTP_AUTHORIZATION=f"Bearer {raw}",
+        )
+        self.assertEqual(denied.status_code, 403)
+        other_account = Account.objects.create(name="Other", slug="other-workspace")
+        outsider = Project.objects.create(
+            account=other_account, name="Outside", slug="outside"
+        )
+        outside = self.client.patch(
+            f"/control/v1/projects/{outsider.id}/",
+            {"name": "Cross tenant"}, format="json", **auth,
+        )
+        self.assertEqual(outside.status_code, 404)
+        project.refresh_from_db()
+        outsider.refresh_from_db()
+        self.assertEqual(project.name, "Production")
+        self.assertEqual(outsider.name, "Outside")
 
     def test_project_slug_integrity_race_returns_validation_error(self):
         _, auth = self.authorize_owner()

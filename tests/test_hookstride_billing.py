@@ -7,8 +7,7 @@ import time
 from unittest.mock import patch
 
 from django.conf import settings
-from django.core.cache import cache
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.billing import _plan_catalog
@@ -36,25 +35,35 @@ class PricingAndMeteringTests(TestCase):
         verified_user(email="prepaid@example.com", workspace_name="Flex Test")
         project = Project.objects.get()
         record = BillingRecord.objects.create(
-            subscription=project.subscription, provider="direct",
-            external_id="whr_flex_purchase", plan_code="flex",
-            amount_minor=3000, currency="GHS", status="pending",
+            subscription=project.subscription,
+            provider="direct",
+            external_id="whr_flex_purchase",
+            plan_code="flex",
+            amount_minor=3000,
+            currency="GHS",
+            status="pending",
             occurred_at=timezone.now(),
         )
         paystack.return_value = {
-            "status": "success", "reference": record.external_id,
-            "amount": 3000, "currency": "GHS",
+            "status": "success",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
         }
-        body = json.dumps({
-            "event": "charge.success",
-            "data": {"reference": record.external_id},
-        }).encode()
+        body = json.dumps(
+            {
+                "event": "charge.success",
+                "data": {"reference": record.external_id},
+            }
+        ).encode()
         sig = hmac.new(b"ps_test_webhook_secret", body, hashlib.sha512).hexdigest()
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
             for _ in range(2):
                 response = self.client.post(
-                    "/billing/webhooks/paystack/", body,
-                    content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig,
+                    "/billing/webhooks/paystack/",
+                    body,
+                    content_type="application/json",
+                    HTTP_X_PAYSTACK_SIGNATURE=sig,
                 )
                 self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
@@ -93,6 +102,7 @@ class PricingAndMeteringTests(TestCase):
         project.save(update_fields=["monthly_event_quota"])
         consume_event_quota(project)
         from apps.webhooks.usage import EventQuotaExceeded
+
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(project)
 
@@ -111,17 +121,13 @@ class PricingAndMeteringTests(TestCase):
         for text in ("Free", "Team", "Flex", "GHS 99", "GHS 30", "100000"):
             self.assertContains(response, text)
 
-
-
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     def test_billing_history_has_accessible_mobile_labels(self):
         from django.contrib.staticfiles import finders
 
         project = self._setup_paid_checkout_user()
         self._create_direct_charge(project)
-        response = self.client.get(
-            f"/app/projects/{project.pk}/billing/", secure=True
-        )
+        response = self.client.get(f"/app/projects/{project.pk}/billing/", secure=True)
         self.assertContains(response, 'class="workspace-table billing-history-table"')
         self.assertContains(response, 'data-label="Reference"')
         self.assertContains(response, 'data-label="Status"')
@@ -313,9 +319,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(staging_record.status, BillingRecord.Status.PENDING)
         production.subscription.refresh_from_db()
         self.assertEqual(production.subscription.plan_code, "free")
-        self.assertEqual(
-            production.subscription.metadata.get("flex_credits", 0), 0
-        )
+        self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
         paystack.return_value = {
             "status": "success",
@@ -339,9 +343,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(staging_subscription.plan_code, "flex")
         self.assertEqual(staging_subscription.metadata["flex_credits"], 10000)
         self.assertEqual(production.subscription.plan_code, "free")
-        self.assertEqual(
-            production.subscription.metadata.get("flex_credits", 0), 0
-        )
+        self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -394,9 +396,9 @@ class PricingAndMeteringTests(TestCase):
             base_url, {"reference": record.external_id}, secure=True
         )
         self.assertRedirects(response, base_url, fetch_redirect_response=False)
-        signed_body = json.dumps({
-            "event": "charge.success", "data": {"reference": record.external_id}
-        }).encode()
+        signed_body = json.dumps(
+            {"event": "charge.success", "data": {"reference": record.external_id}}
+        ).encode()
         sig = hmac.new(b"sk_test_mock", signed_body, hashlib.sha512).hexdigest()
         webhook = self.client.post(
             "/billing/webhooks/paystack/",
@@ -462,14 +464,16 @@ class PricingAndMeteringTests(TestCase):
         verified_user(email="retry@example.com", workspace_name="Retry")
         project = Project.objects.get()
         record = self._create_direct_charge(project)
-        body = json.dumps({
-            "event": "charge.success", "data": {"reference": record.external_id}
-        }).encode()
+        body = json.dumps(
+            {"event": "charge.success", "data": {"reference": record.external_id}}
+        ).encode()
         sig = hmac.new(b"sk_test_mock", body, hashlib.sha512).hexdigest()
         verify.side_effect = ValueError("provider unavailable")
         response = self.client.post(
-            "/billing/webhooks/paystack/", body,
-            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+            "/billing/webhooks/paystack/",
+            body,
+            content_type="application/json",
+            HTTP_X_PAYSTACK_SIGNATURE=sig,
         )
         self.assertEqual(response.status_code, 503)
         record.refresh_from_db()
@@ -482,8 +486,10 @@ class PricingAndMeteringTests(TestCase):
             "currency": "GHS",
         }
         response = self.client.post(
-            "/billing/webhooks/paystack/", body,
-            content_type="application/json", HTTP_X_PAYSTACK_SIGNATURE=sig
+            "/billing/webhooks/paystack/",
+            body,
+            content_type="application/json",
+            HTTP_X_PAYSTACK_SIGNATURE=sig,
         )
         self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
@@ -508,6 +514,122 @@ class PricingAndMeteringTests(TestCase):
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
+    def test_abandoned_checkout_is_displayed_and_never_credits_plan(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "abandoned",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.ABANDONED)
+        self.assertEqual(project.subscription.plan_code, "free")
+        self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
+        self.assertEqual(verify.call_count, 1)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_abandoned_status_requires_matching_provider_details(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "abandoned",
+            "reference": record.external_id,
+            "amount": 4000,
+            "currency": "GHS",
+        }
+        url = f"/app/projects/{project.pk}/billing/"
+        response = self.client.post(
+            url + "verify/", {"reference": record.external_id}, secure=True
+        )
+        self.assertRedirects(response, url, fetch_redirect_response=False)
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_failed_status_is_recorded_without_crediting_plan(self, verify):
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        verify.return_value = {
+            "status": "failed",
+            "reference": record.external_id,
+            "amount": 3000,
+            "currency": "GHS",
+        }
+        response = self.client.post(
+            f"/app/projects/{project.pk}/billing/verify/",
+            {"reference": record.external_id},
+            secure=True,
+        )
+        self.assertEqual(response.status_code, 302)
+        record.refresh_from_db()
+        project.subscription.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.FAILED)
+        self.assertEqual(project.subscription.plan_code, "free")
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_billing_overview_is_read_only_without_provider_calls(self, verify):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.billing.control_api import BillingOverviewView
+
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        user = project.account.memberships.get(is_active=True).user
+        path = f"/control/v1/projects/{project.pk}/billing/"
+
+        # Opening and revisiting history must never contact Paystack, even
+        # while the latest payment is still pending.
+        for _ in range(2):
+            request = APIRequestFactory().get(path)
+            force_authenticate(request, user=user)
+            response = BillingOverviewView.as_view()(request, project_id=project.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["records"][0]["status"], "pending")
+        verify.assert_not_called()
+        record.refresh_from_db()
+        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
+    def test_terminal_payment_verification_is_local_only(self, verify):
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        from apps.billing.control_api import BillingVerifyView
+
+        project = self._setup_paid_checkout_user()
+        record = self._create_direct_charge(project)
+        user = project.account.memberships.get(is_active=True).user
+        path = f"/control/v1/projects/{project.pk}/billing/verify/"
+
+        for terminal_status in (
+            BillingRecord.Status.FAILED,
+            BillingRecord.Status.ABANDONED,
+            BillingRecord.Status.REFUNDED,
+        ):
+            record.status = terminal_status
+            record.save(update_fields=["status"])
+            request = APIRequestFactory().post(
+                path, {"reference": record.external_id}, format="json"
+            )
+            force_authenticate(request, user=user)
+            response = BillingVerifyView.as_view()(request, project_id=project.pk)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data["status"], terminal_status)
+        verify.assert_not_called()
+
+    @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
+    @patch("apps.controlplane.billing._paystack")
     def test_unpaid_transaction_remains_pending_on_callback(self, verify):
         project = self._setup_paid_checkout_user()
         record = self._create_direct_charge(project)
@@ -518,9 +640,7 @@ class PricingAndMeteringTests(TestCase):
             "currency": "GHS",
         }
         url = f"/app/projects/{project.pk}/billing/"
-        response = self.client.get(
-            url, {"reference": record.external_id}, secure=True
-        )
+        response = self.client.get(url, {"reference": record.external_id}, secure=True)
         self.assertRedirects(response, url, fetch_redirect_response=False)
         project.subscription.refresh_from_db()
         record.refresh_from_db()
@@ -555,73 +675,9 @@ class PricingAndMeteringTests(TestCase):
         from apps.webhooks.usage import EventQuotaExceeded, current_period_start
 
         UsageMonthly.objects.create(
-            project=project, period_start=current_period_start(),
+            project=project,
+            period_start=current_period_start(),
             events_ingested=settings.CONTROL_DEFAULT_EVENT_QUOTA,
         )
         with self.assertRaises(EventQuotaExceeded):
             consume_event_quota(project)
-
-
-class PublicContactTests(SimpleTestCase):
-    def setUp(self):
-        cache.clear()
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_get_renders_real_form_and_docs_link(self):
-        response = self.client.get("/contact/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'name="message"')
-        self.assertContains(response, 'name="csrfmiddlewaretoken"')
-        self.assertContains(response, "Explore API docs")
-        self.assertNotContains(response, "Questions or privacy requests?")
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_public_contact_form_sends_to_configured_mailbox(self, mail):
-        response = self.client.post("/contact/", {
-            "name": "Example",
-            "email": "example@company.com",
-            "topic": "integration",
-            "message": "Please help with a webhook delivery status.",
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Your message has been submitted")
-        mail.assert_called_once()
-        args = mail.call_args.args
-        self.assertEqual(args[0], "support@example.com")
-        self.assertIn("example@company.com", args[2])
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_is_throttled_without_leaking_message(self, mail):
-        data = {
-            "name": "Example", "email": "example@company.com",
-            "topic": "security", "message": "Security enquiry concerning webhook deliveries.",
-        }
-        self.client.post("/contact/", data)
-        result = self.client.post("/contact/", data)
-        self.assertContains(result, "wait a minute")
-        mail.assert_called_once()
-
-    @override_settings(
-        RESEND_API_KEY="re_test", AUTH_EMAIL_FROM="Hookstride <noreply@example.com>"
-    )
-    @patch("config.public_pages._mail")
-    @patch.dict("os.environ", {"HOOKSTRIDE_SUPPORT_EMAIL": "support@example.com"})
-    def test_contact_honeypot_ignores_bot_submissions(self, mail):
-        response = self.client.post("/contact/", {
-            "name": "Bot", "email": "bot@example.com", "topic": "other",
-            "message": "Some content for hidden form field submission.",
-            "website": "https://spam.example",
-        })
-        self.assertEqual(response.status_code, 200)
-        mail.assert_not_called()

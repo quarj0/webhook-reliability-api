@@ -7,6 +7,7 @@ that previously contained accounts; compare Neon project/branch/DB identity
 first (the current environment reported 0 users, 0 accounts and 0 projects).
 
 ## Expected experience
+
 - Sign up with email + workspace name, then a random **8-character one-use**
   code emailed by Resend. Paste/enter all eight characters to submit.
 - Return users sign in using email + code, never a password.
@@ -22,20 +23,25 @@ first (the current environment reported 0 users, 0 accounts and 0 projects).
   via member-management POST. Team and billing links are in the dashboard.
 
 ## Coolify / HTTPS prerequisites
-`https://hookstride.voteeasy.net` must have a **trusted HTTPS** certificate
-and point to the Coolify **api** service (internal port 8000). Set
-`DJANGO_ALLOWED_HOSTS=hookstride.voteeasy.net`. Compose pins `DJANGO_DEBUG=0`,
+
+`https://api.hookstride.com` must have a **trusted HTTPS** certificate
+and point to the Coolify **api** service (internal port 8000). The apex
+`https://hookstride.com` belongs to the Cloudflare frontend. Set
+`DJANGO_ALLOWED_HOSTS=api.hookstride.com`. Compose pins `DJANGO_DEBUG=0`,
 enables HTTPS redirects and secure cookies, and trusts the Coolify proxy.
 Do not use HTTP for authentication, billing or webhook requests.
 
 Add only real credentials through Coolify's environment UI; Compose forwards:
+
 - `RESEND_API_KEY`: backend-only API key from Resend.
 - `AUTH_EMAIL_FROM`: verified sender, e.g. `Hookstride <auth@yourdomain>`.
 - `GOOGLE_OAUTH_CLIENT_ID` and `GOOGLE_OAUTH_CLIENT_SECRET`: Google OAuth
-  web application credentials. Register exact authorized redirect URI:
-  `https://hookstride.voteeasy.net/app/google/callback/`. Do not use wildcard URIs.
+  web application credentials. The frontend performs the authorization-code
+  exchange and sends the ID token to Django for verification. Register the
+  exact frontend callback `https://hookstride.com/api/auth/google/callback`;
+  do not register the API hostname as this callback or use wildcard URIs.
 - `PAYSTACK_SECRET_KEY`: backend-only Paystack secret (test key in staging).
-  Configure `https://hookstride.voteeasy.net/billing/webhooks/paystack/` as Paystack
+  Configure `https://api.hookstride.com/billing/webhooks/paystack/` as Paystack
   webhook in its dashboard. Check the Paystack business/payment account
   supports the chosen currency and recurring needs.
 - `BILLING_PLANS_JSON`: server-controlled optional pricing catalog. Example:
@@ -49,6 +55,7 @@ encrypted MFA seeds. Changing it requires a carefully coordinated secret
 rotation; old encrypted MFA seeds otherwise cannot be decrypted.
 
 ## Billing design
+
 - Direct payment channel: Paystack hosted checkout; server-calculated amount,
   local pending record, raw-body HMAC-SHA512 webhook verification, independent
   Paystack transaction verification, idempotent local settlement and quota
@@ -66,6 +73,7 @@ rotation; old encrypted MFA seeds otherwise cannot be decrypted.
   no double charging or unverified claims.
 
 ## Release gates (do not merge automatically)
+
 1. `uv lock --check && uv sync --frozen --all-groups`
 2. `uv run ruff check . && uv run ruff format --check .`
 3. `uv run python manage.py check`

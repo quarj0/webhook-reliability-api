@@ -1,0 +1,148 @@
+"""Human-friendly, deterministic support replies grounded in actual product capabilities.
+
+Answers here cannot inspect systems, mutate accounts or reveal operational details.
+"""
+import re
+
+INTRO = (
+    "Hi! I'm **Hookstride Support**. I can help you configure destinations, "
+    "set up incoming connections and routing, send events, read delivery logs, "
+    "use the CLI, and understand your dashboard.\n\n"
+    "I also know how to use API keys, Control API tokens, MFA and recovery "
+    "codes, team permissions, subscriptions, payments, usage allowances, "
+    "and refund policies. I can explain those secure self-service steps "
+    "but cannot perform sensitive changes or ask for your credentials.\n\n"
+    "For destinations and connections, I can inspect permitted project "
+    "details and prepare reviewed changes for your confirmation. "
+    "I can also help you create a support ticket for a human review. "
+    "What would you like help with?"
+)
+CLI_HELP = (
+    "Yes! Hookstride has an official command-line interface. Install it with "
+    "`uv tool install hookstride-cli` (Python 3.11+). Check your version with "
+    "`hookstride --version` and available commands with `hookstride --help`.\n\n"
+    "For a production account, open the interactive console with "
+    "`hookstride --env production console`. The CLI defaults to development, "
+    "so use `--env production` on account commands with a production-issued "
+    "**Control API token**. Enter the token inside the console with "
+    "`auth login`, never in support chat.\n\n"
+    "You can inspect projects, destinations, events, delivery activity, "
+    "incoming connections, usage and billing. For example, run "
+    "`hookstride --env production projects list` or "
+    "`hookstride --env production events list --status failed`. "
+    "Available create and update commands depend on the installed release. "
+    "Use `--env dev` only with development account credentials."
+)
+ACTION_HELP = (
+    "Yes. I can help prepare a destination or connection change in the selected "
+    "project. Open a project dashboard, then ask me what you want to configure. "
+    "I'll open a reviewable form, and you'll confirm before anything changes."
+)
+
+
+
+# Published Billing and Refund Policy, section 3. Keep this answer
+# deterministic: accepted events count regardless of delivery outcome.
+_USAGE_POLICY_REPLY = (
+    "Hookstride's **Billing and Refund Policy (section 3)** counts **newly "
+    "accepted events**, not only successful deliveries. An event that is accepted "
+    "and later fails delivery still uses **one unit** of your allowance. "
+    "Automatic retries and valid idempotent duplicate requests do **not** use "
+    "another unit. Manual replays may use an additional unit. Requests rejected "
+    "before acceptance do not consume allowance. For incoming webhooks, one "
+    "distinct provider notification counts once even if routed to multiple "
+    "destinations. Paid plans are prepaid: there is no automatic overage "
+    "billing, and event intake is restricted when the applicable allowance or "
+    "credits are exhausted. Details: [Billing and Refund Policy, section 3]"
+    "(https://hookstride.com/billing-policy)."
+)
+
+
+def _asks_about_event_metering(value):
+    text = value.casefold()
+    unit = re.search(
+        r"\b(?:allowance|quotas?|metering|billable|overages?|"
+        r"(?:event\s+)?credits?|usage)\b", text,
+    )
+    event_context = re.search(
+        r"\b(?:events?|deliver(?:y|ies|ed)?|success(?:ful|fully)?|"
+        r"fail(?:ed|ure|ures)?|accepted|count(?:ed|s|ing)?|"
+        r"consum(?:e|es|ed|ption)|bill(?:ed|ing)?|"
+        r"charg(?:e|es|ed|ing)|policy|remain(?:ing)?|"
+        r"limit(?:s|ed)?|use[d]?)\b", text,
+    )
+    billing_rule = re.search(
+        r"\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\b"
+        r".{0,70}\b(?:events?|deliver(?:y|ies|ed)?|success|fail|"
+        r"allowance|quota|usage|overage|count)\b|"
+        r"\b(?:events?|deliver(?:y|ies|ed)?|success|fail|"
+        r"allowance|quota|usage|overage|count)\b"
+        r".{0,70}\b(?:bill(?:ing|ed)?|charg(?:e|es|ed|ing))\b",
+        text,
+    )
+    return bool((unit and event_context) or billing_rule)
+
+
+def usage_policy_answer(question, previous_user_question=""):
+    """Ground event-metering questions and short follow-ups in the public policy."""
+    text = question.casefold().strip()
+    direct = _asks_about_event_metering(text)
+    followup = (
+        _asks_about_event_metering(previous_user_question)
+        and bool(re.search(
+            r"\b(?:so|then|right|correct|does that mean|"
+            r"is that|there is no|are you sure|really|but)\b", text,
+        ))
+        and bool(re.search(
+            r"\b(?:that|this|it|right|correct|only|same|"
+            r"polic(?:y|ies)|plociy|true|sure|means?|thta)\b", text,
+        ))
+        and len(text) <= 175
+    )
+    if not direct and not followup:
+        return None
+    if re.search(r"\bonly\b.{0,55}\bsuccess(?:ful|fully)?\b|"
+                 r"\bsuccess(?:ful|fully)?\b.{0,55}\bonly\b", text):
+        return "No—billing is **not limited to successful deliveries**. " + _USAGE_POLICY_REPLY
+    if followup and re.search(r"\b(?:no|not|isn.t|doesn.t)\b", text):
+        return (
+            "Correct: there is **no policy that counts only successful "
+            "deliveries**. " + _USAGE_POLICY_REPLY
+        )
+    return _USAGE_POLICY_REPLY
+
+
+def canned_answer(question):
+    text = question.casefold().strip().rstrip("?! .")
+    if re.fullmatch(
+        r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
+        r"help me|can you help me|how can you help(?: me)?|"
+        r"what can you do|what do you do|what are your capabilities|"
+        r"what can i ask(?: you)?|who are you)",
+        text,
+    ):
+        return INTRO
+    if re.search(
+        r"\bcli\b|command[- ]line|terminal|hookstride\s+console",
+        text,
+    ):
+        return CLI_HELP
+    if re.search(r"\b(?:create|add|set up|configure)\b", text) and re.search(
+        r"\b(?:destination|webhook endpoint|receiver)\b", text
+    ) and re.search(r"\b(?:for me|on my behalf|in my account|can you)\b", text):
+        return ACTION_HELP
+    if re.search(
+        r"\b(?:what|how)\b.{0,25}\b(?:can|could) you help(?: me)?(?: do)?\b",
+        text,
+    ):
+        return INTRO
+    if re.search(
+        r"\b(?:you (?:can'?t|cannot|don't) help|"
+        r"can'?t you help|can you help (?:at all|with anything)|"
+        r"so (?:you )?(?:cannot|can't) help|"
+        r"what (?:else|more) can you do|"
+        r"how are you able to help)\b",
+        text,
+    ):
+        return INTRO
+    return None

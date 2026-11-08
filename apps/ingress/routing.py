@@ -4,7 +4,9 @@ from .models import EventRoute, IncomingSource, ReferenceBinding
 from .verification import matches_route
 
 
-def resolve_destinations(source: IncomingSource, event_type: str, payload: dict, reference: str):
+def resolve_destinations(
+    source: IncomingSource, event_type: str, payload: dict, reference: str
+):
     """Return distinct, active endpoints belonging to the source's project."""
     if source.routing == IncomingSource.Routing.REFERENCE:
         if not reference:

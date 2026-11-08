@@ -1,4 +1,5 @@
 """Security and correctness regression coverage for customer activity logs."""
+
 import json
 from datetime import timedelta
 from unittest.mock import Mock, patch
@@ -18,7 +19,14 @@ from apps.webhooks.log_redaction import (
     safe_url,
     safe_value,
 )
-from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import (
+    Account,
+    APIKey,
+    DeliveryAttempt,
+    Endpoint,
+    Event,
+    Project,
+)
 from apps.webhooks.tasks import deliver_event
 
 
@@ -27,7 +35,10 @@ class LogRedactionTests(TestCase):
         data = {
             "order_id": "ord_123",
             "accessToken": "dont-log",
-            "credentials": {"password": "dont-log", "items": [{"email": "private@x.com"}]},
+            "credentials": {
+                "password": "dont-log",
+                "items": [{"email": "private@x.com"}],
+            },
             "status": "approved",
         }
         result = safe_value(data)
@@ -94,17 +105,22 @@ class LogRedactionTests(TestCase):
         self.assertTrue(value.endswith("[TRUNCATED]"))
 
 
-
 class SecureActivityAPITests(TestCase):
     def setUp(self):
         user = get_user_model()
         self.owner = user.objects.create_user(username="dev@x.com", email="dev@x.com")
-        self.viewer = user.objects.create_user(username="viewer@x.com", email="viewer@x.com")
+        self.viewer = user.objects.create_user(
+            username="viewer@x.com", email="viewer@x.com"
+        )
         account = Account.objects.create(name="Main", slug="activity-main")
         separate = Account.objects.create(name="Separate", slug="activity-separate")
         self.project = Project.objects.create(account=account, name="Dev", slug="dev")
-        self.staging = Project.objects.create(account=account, name="Staging", slug="staging")
-        self.foreign = Project.objects.create(account=separate, name="Foreign", slug="foreign")
+        self.staging = Project.objects.create(
+            account=account, name="Staging", slug="staging"
+        )
+        self.foreign = Project.objects.create(
+            account=separate, name="Foreign", slug="foreign"
+        )
         AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.DEVELOPER
         )
@@ -112,19 +128,26 @@ class SecureActivityAPITests(TestCase):
             account=account, user=self.viewer, role=AccountMembership.Role.VIEWER
         )
         self.endpoint = Endpoint.objects.create(
-            project=self.project, name="Payments", url="https://example.com/hook?token=TOPSECRET"
+            project=self.project,
+            name="Payments",
+            url="https://example.com/hook?token=TOPSECRET",
         )
         self.foreign_endpoint = Endpoint.objects.create(
             project=self.foreign, name="Foreign", url="https://example.com/private"
         )
         self.event = Event.objects.create(
-            endpoint=self.endpoint, event_type="payment.completed",
+            endpoint=self.endpoint,
+            event_type="payment.completed",
             payload={"order_id": "p123", "access_token": "TOPSECRET"},
-            api_key_name="Production key", api_key_prefix="a1b2c3d4",
-            client_user_agent="test-client/1.0", status=Event.Status.FAILED,
+            api_key_name="Production key",
+            api_key_prefix="a1b2c3d4",
+            client_user_agent="test-client/1.0",
+            status=Event.Status.FAILED,
         )
         DeliveryAttempt.objects.create(
-            event=self.event, attempt_number=1, status_code=503,
+            event=self.event,
+            attempt_number=1,
+            status_code=503,
             response_body='{"token":"TOPSECRET","status":"error"}',
             request_body='{"password":"TOPSECRET","ok":true}',
             request_url="https://example.com/hook?token=TOPSECRET",
@@ -132,11 +155,16 @@ class SecureActivityAPITests(TestCase):
                 "Authorization": "Bearer TOPSECRET",
                 "Content-Type": "application/json",
             },
-            response_headers={"Set-Cookie": "TOPSECRET", "Content-Type": "application/json"},
+            response_headers={
+                "Set-Cookie": "TOPSECRET",
+                "Content-Type": "application/json",
+            },
             error="Remote server error",
         )
         Event.objects.create(
-            endpoint=self.foreign_endpoint, event_type="private.event", payload={},
+            endpoint=self.foreign_endpoint,
+            event_type="private.event",
+            payload={},
         )
         self.client = APIClient()
         self.authorize(self.owner)
@@ -165,26 +193,47 @@ class SecureActivityAPITests(TestCase):
         self.assertEqual(response.data["api_key_identifier"], "whrk_a1b2c3d4_…")
 
     def test_filters_are_scoped_and_validate_inputs(self):
-        self.assertEqual(self.client.get(self.path(), {"http_status": "503"}).data["count"], 1)
-        self.assertEqual(self.client.get(self.path(), {"http_status": "200"}).data["count"], 0)
-        self.assertEqual(self.client.get(self.path(), {"origin": "api"}).data["count"], 1)
-        self.assertEqual(self.client.get(self.path(), {"origin": "incoming"}).data["count"], 0)
-        self.assertEqual(self.client.get(self.path(), {"q": str(self.event.pk)}).data["count"], 1)
-        self.assertEqual(self.client.get(self.path(), {"q": "payment"}).data["count"], 1)
         self.assertEqual(
-            self.client.get(self.path(), {"endpoint": str(self.endpoint.pk)}).data["count"],
+            self.client.get(self.path(), {"http_status": "503"}).data["count"], 1
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"http_status": "200"}).data["count"], 0
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"origin": "api"}).data["count"], 1
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"origin": "incoming"}).data["count"], 0
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"q": str(self.event.pk)}).data["count"], 1
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"q": "payment"}).data["count"], 1
+        )
+        self.assertEqual(
+            self.client.get(self.path(), {"endpoint": str(self.endpoint.pk)}).data[
+                "count"
+            ],
             1,
         )
-        self.assertEqual(self.client.get(self.path(), {"from_date": "2099-01-01"}).data["count"], 0)
-        for query in ({"http_status": "bad"}, {"origin": "unknown"}, {"from_date": "bad"},
-                      {"source_id": "nope"}):
+        self.assertEqual(
+            self.client.get(self.path(), {"from_date": "2099-01-01"}).data["count"], 0
+        )
+        for query in (
+            {"http_status": "bad"},
+            {"origin": "unknown"},
+            {"from_date": "bad"},
+            {"source_id": "nope"},
+        ):
             self.assertEqual(self.client.get(self.path(), query).status_code, 400)
 
     def test_export_respects_project_and_roles_and_never_exposes_secrets(self):
         for fmt in ("csv", "json"):
             response = self.client.get(self.path("export/"), {"export_type": fmt})
             self.assertEqual(
-                response.status_code, 200,
+                response.status_code,
+                200,
                 getattr(response, "data", response.content[:500]),
             )
             self.assertIn("attachment;", response["Content-Disposition"])
@@ -195,9 +244,37 @@ class SecureActivityAPITests(TestCase):
         self.assertEqual(self.client.get(self.path("export/")).status_code, 403)
         # Viewer can still inspect only their workspace's redacted logs.
         self.assertEqual(self.client.get(self.path()).status_code, 200)
-        self.assertEqual(self.client.get(
-            "/control/v1/projects/" + str(self.foreign.pk) + "/events/"
-        ).status_code, 404)
+        self.assertEqual(
+            self.client.get(
+                "/control/v1/projects/" + str(self.foreign.pk) + "/events/"
+            ).status_code,
+            404,
+        )
+
+    def test_export_empty_result_is_not_a_download_for_csv_or_json(self):
+        for fmt in ("csv", "json"):
+            for filters in (
+                {"status": Event.Status.DELIVERED},
+                {"from_date": "2099-01-01"},
+            ):
+                response = self.client.get(
+                    self.path("export/"),
+                    {**filters, "export_type": fmt},
+                )
+                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.data["code"], "NO_EVENTS_TO_EXPORT")
+                self.assertNotIn("Content-Disposition", response)
+                self.assertEqual(response["Cache-Control"], "private, no-store")
+
+            empty_project_url = (
+                "/control/v1/projects/" + str(self.staging.pk) + "/events/export/"
+            )
+            response = self.client.get(
+                empty_project_url, {"export_type": fmt}
+            )
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(response.data["code"], "NO_EVENTS_TO_EXPORT")
+            self.assertNotIn("Content-Disposition", response)
 
     def test_csv_export_prevents_spreadsheet_formula_injection(self):
         Event.objects.create(
@@ -216,8 +293,11 @@ class SecureActivityAPITests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(
                 "/api/v1/events/",
-                {"endpoint": str(self.endpoint.pk), "event_type": "test.sent",
-                 "payload": {"foo": "bar"}},
+                {
+                    "endpoint": str(self.endpoint.pk),
+                    "event_type": "test.sent",
+                    "payload": {"foo": "bar"},
+                },
                 format="json",
                 HTTP_USER_AGENT="worker/2.0",
             )
@@ -237,11 +317,13 @@ class SecureDeliveryPersistenceTests(TestCase):
         account = Account.objects.create(name="Worker", slug="activity-worker")
         project = Project.objects.create(account=account, name="Test", slug="test")
         endpoint = Endpoint.objects.create(
-            project=project, name="Receiver",
-            url="https://example.com/webhook?authorization=TOPSECRET"
+            project=project,
+            name="Receiver",
+            url="https://example.com/webhook?authorization=TOPSECRET",
         )
         event = Event.objects.create(
-            endpoint=endpoint, event_type="payment.succeeded",
+            endpoint=endpoint,
+            event_type="payment.succeeded",
             payload={"payment_id": "123", "password": "TOPSECRET"},
         )
         response = Mock(
@@ -257,8 +339,16 @@ class SecureDeliveryPersistenceTests(TestCase):
         self.assertEqual(attempt.request_headers["X-Webhook-Signature"], REDACTED)
         self.assertEqual(json.loads(attempt.request_body)["data"]["password"], REDACTED)
         self.assertEqual(json.loads(attempt.response_body)["token"], REDACTED)
-        self.assertNotIn("TOPSECRET", str({
-            "url": attempt.request_url, "request_headers": attempt.request_headers,
-            "response_headers": attempt.response_headers, "request_body": attempt.request_body,
-            "response_body": attempt.response_body, "error": attempt.error,
-        }))
+        self.assertNotIn(
+            "TOPSECRET",
+            str(
+                {
+                    "url": attempt.request_url,
+                    "request_headers": attempt.request_headers,
+                    "response_headers": attempt.response_headers,
+                    "request_body": attempt.request_body,
+                    "response_body": attempt.response_body,
+                    "error": attempt.error,
+                }
+            ),
+        )

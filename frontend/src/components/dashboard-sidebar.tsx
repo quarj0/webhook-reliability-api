@@ -59,9 +59,9 @@ export function DashboardSidebar({
           { label: "Activity", icon: "◴", href: projectBase + "/events" },
         ]
       : []),
+    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
     { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
     { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
-    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
     ...(projectBase && ["owner", "admin"].includes(role)
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
       : []),

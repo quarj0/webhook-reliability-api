@@ -28,6 +28,7 @@ from apps.webhooks.usage import get_current_usage
 SELECTED_PROJECT_SESSION_KEY = "console_selected_project_id"
 KEY_EXPIRY_DAYS = {0, 7, 30, 90, 180, 365, 730, 1095}
 
+
 def _projects(user):
     return (
         Project.objects.select_related("account")
@@ -86,26 +87,34 @@ def _may_write(membership):
 
 
 def _render_console(request, project, membership, projects, *, secret=None, error=""):
-    endpoints = list(Endpoint.objects.filter(project=project).order_by("-created_at")[:40])
+    endpoints = list(
+        Endpoint.objects.filter(project=project).order_by("-created_at")[:40]
+    )
     if settings.WEBHOOK_INGRESS_ENABLED:
         contracts = {
             item.endpoint_id: item
-            for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)
+            for item in EndpointDeliveryContract.objects.filter(
+                endpoint__project=project
+            )
         }
         for endpoint in endpoints:
             endpoint.ui_delivery_contract = contracts.get(endpoint.id)
-            endpoint.ui_mapping_json = json.dumps(
-                contracts[endpoint.id].field_map, indent=2
-            ) if endpoint.id in contracts else "{}"
+            endpoint.ui_mapping_json = (
+                json.dumps(contracts[endpoint.id].field_map, indent=2)
+                if endpoint.id in contracts
+                else "{}"
+            )
     keys = list(APIKey.objects.filter(project=project).order_by("-created_at")[:20])
     events = list(
         Event.objects.select_related("endpoint")
         .filter(endpoint__project=project)
         .order_by("-created_at")[:15]
     )
-    active_keys = APIKey.objects.filter(
-        project=project, is_active=True, revoked_at__isnull=True
-    ).filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())).count()
+    active_keys = (
+        APIKey.objects.filter(project=project, is_active=True, revoked_at__isnull=True)
+        .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
+        .count()
+    )
     ready_endpoints = [endpoint for endpoint in endpoints if endpoint.is_active]
     usage = get_current_usage(project)
     base_url = request.build_absolute_uri("/").rstrip("/")
@@ -127,26 +136,38 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             f"  -d '{payload}'"
         )
     sources = (
-        list(IncomingSource.objects.filter(project=project).order_by("-created_at")[:30])
-        if settings.WEBHOOK_INGRESS_ENABLED else []
+        list(
+            IncomingSource.objects.filter(project=project).order_by("-created_at")[:30]
+        )
+        if settings.WEBHOOK_INGRESS_ENABLED
+        else []
     )
     rules = (
-        list(EventRoute.objects.select_related("source", "endpoint").filter(
-            source__project=project
-        ).order_by("-created_at")[:40])
-        if settings.WEBHOOK_INGRESS_ENABLED else []
+        list(
+            EventRoute.objects.select_related("source", "endpoint")
+            .filter(source__project=project)
+            .order_by("-created_at")[:40]
+        )
+        if settings.WEBHOOK_INGRESS_ENABLED
+        else []
     )
     bindings = (
-        list(ReferenceBinding.objects.select_related("source", "endpoint").filter(
-            source__project=project
-        ).order_by("-created_at")[:40])
-        if settings.WEBHOOK_INGRESS_ENABLED else []
+        list(
+            ReferenceBinding.objects.select_related("source", "endpoint")
+            .filter(source__project=project)
+            .order_by("-created_at")[:40]
+        )
+        if settings.WEBHOOK_INGRESS_ENABLED
+        else []
     )
     reference_keys = (
-        list(ReferenceRegistrationKey.objects.select_related("source", "endpoint").filter(
-            source__project=project
-        ).order_by("-created_at")[:30])
-        if settings.WEBHOOK_INGRESS_ENABLED else []
+        list(
+            ReferenceRegistrationKey.objects.select_related("source", "endpoint")
+            .filter(source__project=project)
+            .order_by("-created_at")[:30]
+        )
+        if settings.WEBHOOK_INGRESS_ENABLED
+        else []
     )
     return render(
         request,
@@ -157,7 +178,8 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
             "membership": membership,
             "can_write": _may_write(membership),
             "can_send_test": (
-                ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.CONTRIBUTOR]
+                ROLE_LEVEL[membership.role]
+                >= ROLE_LEVEL[AccountMembership.Role.CONTRIBUTOR]
             ),
             "can_manage_projects": (
                 ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
@@ -190,9 +212,7 @@ def console(request):
     return _render_console(request, project, membership, projects)
 
 
-def _console_action(
-    request, *, action, minimum_role=AccountMembership.Role.DEVELOPER
-):
+def _console_action(request, *, action, minimum_role=AccountMembership.Role.DEVELOPER):
     project, membership, projects = _select_project(request)
     if ROLE_LEVEL[membership.role] < ROLE_LEVEL[minimum_role]:
         return HttpResponseForbidden("Insufficient permissions.")
@@ -206,7 +226,7 @@ def _key_expiry(request, *, default=None):
     else:
         try:
             days = int(submitted if submitted is not None else 90)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             raise ValueError("Choose a valid key lifetime.") from None
     if days not in KEY_EXPIRY_DAYS:
         raise ValueError("Choose a valid key lifetime.")
@@ -219,8 +239,11 @@ def _key_audit(project, user, key, action):
         actor=user,
         action=action,
         subject=str(key.pk),
-        metadata={"project_id": str(project.pk), "name": key.name,
-                  "masked_key": key.masked_key},
+        metadata={
+            "project_id": str(project.pk),
+            "name": key.name,
+            "masked_key": key.masked_key,
+        },
     )
 
 

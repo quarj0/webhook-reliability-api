@@ -1,6 +1,7 @@
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
-# domain https://hookstride.voteeasy.net to 'api' (internal port 8000).
+# API domain https://api.hookstride.com to 'api' (internal port 8000).
+# The apex https://hookstride.com belongs to the Cloudflare frontend.
 # Do NOT use Raw deployment.
 #
 # All secrets are supplied via Coolify Environment Variables. No local
@@ -13,6 +14,7 @@ x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback
@@ -22,12 +24,23 @@ x-app-env: &app-env
   RESEND_API_KEY: "${RESEND_API_KEY:-}"
   AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
   HOOKSTRIDE_SUPPORT_EMAIL: "${HOOKSTRIDE_SUPPORT_EMAIL:-}"
+  SUPPORT_NOTIFICATION_EMAIL: "${SUPPORT_NOTIFICATION_EMAIL:-}"
+  SUPPORT_EMAIL_FROM: "${SUPPORT_EMAIL_FROM:-}"
   GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
   GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
+  PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
   BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
-  # Keep inbound disabled until its encryption key and egress controls exist.
-  WEBHOOK_INGRESS_ENABLED: "0"
+  # Explicit Coolify opt-in; leave disabled until the encryption key and proxy are ready.
+  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
+  WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # Production Squid listens only on this private egress-network address.
+  # Use its fixed IP to avoid ambiguous service-name resolution across networks.
+  # This must be available to Django at startup, including the migrate service.
+  WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"
+  # Explicitly preserve public legacy receivers during the production migration.
+  # Keep the dev worker strict; Squid still blocks private/metadata targets.
+  WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
   RAPIDAPI_ENABLED: "0"
 
 x-app: &app
@@ -63,7 +76,24 @@ services:
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
-    command: ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:8000", "--workers", "3", "--timeout", "30", "--access-logfile", "-", "--error-logfile", "-"]
+      SUPPORT_AI_API_KEY: "${SUPPORT_AI_API_KEY:-}"
+      SUPPORT_AI_MODEL: "${SUPPORT_AI_MODEL:-gpt-4.1-mini}"
+      SUPPORT_AI_BASE_URL: "${SUPPORT_AI_BASE_URL:-https://api.openai.com/v1}"
+    command:
+      [
+        "gunicorn",
+        "config.wsgi:application",
+        "--bind",
+        "0.0.0.0:8000",
+        "--workers",
+        "3",
+        "--timeout",
+        "30",
+        "--access-logfile",
+        "-",
+        "--error-logfile",
+        "-",
+      ]
     expose:
       - "8000"
     depends_on:
@@ -84,21 +114,89 @@ services:
 
   worker:
     <<: *app
-    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+    environment:
+      <<: *app-env
+      # Outbound support email uses the already restricted egress gateway.
+      HTTPS_PROXY: "http://10.240.242.3:3128"
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-P",
+        "gevent",
+        "-c",
+        "100",
+        "--prefetch-multiplier",
+        "1",
+        "-l",
+        "info",
+      ]
+    # Production uses an external DATABASE_URL, so retain its default network.
+    # The extra internal network connects the worker to a restricted Squid proxy.
+    networks:
+      default: {}
+      egress:
+        ipv4_address: 10.240.242.2
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
+
+  beat:
+    <<: *app
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "beat",
+        "-l",
+        "info",
+        "--schedule",
+        "/tmp/webhook-celerybeat-schedule",
+      ]
     depends_on:
       redis:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
-  beat:
-    <<: *app
-    command: ["celery", "-A", "config", "beat", "-l", "info", "--schedule", "/tmp/webhook-celerybeat-schedule"]
-    depends_on:
-      redis:
-        condition: service_healthy
-      migrate:
-        condition: service_completed_successfully
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.production
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # No host port: only the worker's fixed internal IP is permitted.
+    # A separate uplink keeps the proxy reachable only via the egress
+    # interface from the worker. Do not attach it to the worker default network.
+    networks:
+      proxy_uplink: {}
+      egress:
+        ipv4_address: 10.240.242.3
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+networks:
+  default:
+    driver: bridge
+  proxy_uplink:
+    driver: bridge
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.242.0/29
 
 volumes:
   redis_data:

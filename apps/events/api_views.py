@@ -60,7 +60,9 @@ def _filtered_events(request, project):
         if origin == "replay":
             query = query.filter(replayed_from__isnull=False)
         elif origin == "incoming":
-            query = query.filter(replayed_from__isnull=True, idempotency_key__startswith="inbound:")
+            query = query.filter(
+                replayed_from__isnull=True, idempotency_key__startswith="inbound:"
+            )
         else:
             query = query.filter(replayed_from__isnull=True).exclude(
                 idempotency_key__startswith="inbound:"
@@ -75,7 +77,9 @@ def _filtered_events(request, project):
     code = request.query_params.get("http_status", "")
     if code:
         if not code.isascii() or not code.isdecimal() or not 100 <= int(code) <= 599:
-            raise ValidationError({"http_status": "Use an HTTP status between 100 and 599."})
+            raise ValidationError(
+                {"http_status": "Use an HTTP status between 100 and 599."}
+            )
         query = query.filter(attempts__status_code=int(code)).distinct()
     q = request.query_params.get("q", "").strip()
     if q:
@@ -105,9 +109,18 @@ def _filtered_events(request, project):
 class ProjectEventsView(ControlPlaneAuthenticatedView):
     @extend_schema(
         parameters=[
-            OpenApiParameter(key, str, required=False) for key in (
-                "status", "event_type", "endpoint", "origin", "source_id",
-                "http_status", "q", "from_date", "to_date", "page",
+            OpenApiParameter(key, str, required=False)
+            for key in (
+                "status",
+                "event_type",
+                "endpoint",
+                "origin",
+                "source_id",
+                "http_status",
+                "q",
+                "from_date",
+                "to_date",
+                "page",
             )
         ],
         responses=SafeEventListSerializer(many=True),
@@ -128,7 +141,8 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
         project, _ = get_project_membership(request.user, project_id)
         event = get_object_or_404(
             Event.objects.select_related(
-                "endpoint", "inbound_delivery__message__source",
+                "endpoint",
+                "inbound_delivery__message__source",
             ).prefetch_related("attempts"),
             pk=event_id,
             endpoint__project=project,
@@ -158,28 +172,56 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
                 "inbound_delivery__message__source",
             ).prefetch_related("attempts")
         records = list(queryset[: limit + 1])
+        if not records:
+            response = Response(
+                {
+                    "detail": "No events match the selected filters. Nothing to export.",
+                    "code": "NO_EVENTS_TO_EXPORT",
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+            response["Cache-Control"] = "private, no-store"
+            return response
         truncated = len(records) > limit
         records = records[:limit]
         if fmt == "json":
-            response = JsonResponse({
-                "results": SafeEventDetailSerializer(records, many=True).data,
-                "truncated": truncated, "limit": limit,
-            })
+            response = JsonResponse(
+                {
+                    "results": SafeEventDetailSerializer(records, many=True).data,
+                    "truncated": truncated,
+                    "limit": limit,
+                }
+            )
         else:
             response = HttpResponse(content_type="text/csv; charset=utf-8")
             writer = csv.writer(response)
-            writer.writerow([
-                "event_id", "event_type", "origin", "destination",
-                "status", "attempts", "api_key", "created_at", "last_error",
-            ])
+            writer.writerow(
+                [
+                    "event_id",
+                    "event_type",
+                    "origin",
+                    "destination",
+                    "status",
+                    "attempts",
+                    "api_key",
+                    "created_at",
+                    "last_error",
+                ]
+            )
             for event in SafeEventListSerializer(records, many=True).data:
-                writer.writerow([
-                    _csv_safe(event["id"]), _csv_safe(event["event_type"]),
-                    event["origin"], _csv_safe(event["destination_name"]),
-                    event["status"], event["attempt_count"],
-                    _csv_safe(event["api_key_identifier"]),
-                    event["created_at"], _csv_safe(event["last_error"]),
-                ])
+                writer.writerow(
+                    [
+                        _csv_safe(event["id"]),
+                        _csv_safe(event["event_type"]),
+                        event["origin"],
+                        _csv_safe(event["destination_name"]),
+                        event["status"],
+                        event["attempt_count"],
+                        _csv_safe(event["api_key_identifier"]),
+                        event["created_at"],
+                        _csv_safe(event["last_error"]),
+                    ]
+                )
             response["X-Hookstride-Export-Truncated"] = str(truncated).lower()
         response["Cache-Control"] = "private, no-store"
         response["X-Content-Type-Options"] = "nosniff"
@@ -188,27 +230,36 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
         )
         return response
 
+
 class ProjectEventReplayView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={201: EventSerializer})
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
         source = get_object_or_404(
-            Event.objects.select_related("endpoint"), pk=event_id, endpoint__project=project
+            Event.objects.select_related("endpoint"),
+            pk=event_id,
+            endpoint__project=project,
         )
         if source.status not in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return Response(
-                {"detail": "Only delivered or failed events can be replayed.",
-                 "code": "EVENT_NOT_REPLAYABLE"},
+                {
+                    "detail": "Only delivered or failed events can be replayed.",
+                    "code": "EVENT_NOT_REPLAYABLE",
+                },
                 status=status.HTTP_409_CONFLICT,
             )
         with transaction.atomic():
             consume_event_quota(project)
             replay = Event.objects.create(
-                endpoint=source.endpoint, replayed_from=source,
-                event_type=source.event_type, payload=source.payload,
+                endpoint=source.endpoint,
+                replayed_from=source,
+                event_type=source.event_type,
+                payload=source.payload,
             )
-            transaction.on_commit(lambda: deliver_event.delay(str(replay.id)), robust=True)
+            transaction.on_commit(
+                lambda: deliver_event.delay(str(replay.id)), robust=True
+            )
         return Response(EventSerializer(replay).data, status=status.HTTP_201_CREATED)
 
 
@@ -220,10 +271,18 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
         total = events.count()
         delivered = events.filter(status=Event.Status.DELIVERED).count()
         failed = events.filter(status=Event.Status.FAILED).count()
-        pending = events.filter(status__in=[Event.Status.PENDING, Event.Status.DELIVERING]).count()
+        pending = events.filter(
+            status__in=[Event.Status.PENDING, Event.Status.DELIVERING]
+        ).count()
         return Response(
-            {"project": str(project.pk),
-             "events": {"total": total, "delivered": delivered,
-                        "failed": failed, "pending": pending,
-                        "success_rate": round(delivered / total * 100, 2) if total else 0.0}}
+            {
+                "project": str(project.pk),
+                "events": {
+                    "total": total,
+                    "delivered": delivered,
+                    "failed": failed,
+                    "pending": pending,
+                    "success_rate": round(delivered / total * 100, 2) if total else 0.0,
+                },
+            }
         )

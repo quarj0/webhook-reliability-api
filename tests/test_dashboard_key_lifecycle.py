@@ -34,11 +34,15 @@ class DashboardKeyLifecycleTests(TestCase):
         self.assertNotContains(response, 'class="key-rotate-details"')
         self.assertContains(response, "HOOKSTRIDE")
 
-        result = self.client.post("/app/keys/create/", {
-            "project_id": str(self.project.pk),
-            "name": "Worker one",
-            "expires_days": "7",
-        }, secure=True)
+        result = self.client.post(
+            "/app/keys/create/",
+            {
+                "project_id": str(self.project.pk),
+                "name": "Worker one",
+                "expires_days": "7",
+            },
+            secure=True,
+        )
         self.assertEqual(result.status_code, 200)
         key = APIKey.objects.get(project=self.project)
         self.assertTrue(key.is_usable())
@@ -53,21 +57,29 @@ class DashboardKeyLifecycleTests(TestCase):
         )
 
     def test_explicit_never_expire_is_allowed_but_not_implicit(self):
-        result = self.client.post("/app/keys/create/", {
-            "project_id": str(self.project.pk),
-            "name": "No expiration",
-            "expires_days": "0",
-        }, secure=True)
+        result = self.client.post(
+            "/app/keys/create/",
+            {
+                "project_id": str(self.project.pk),
+                "name": "No expiration",
+                "expires_days": "0",
+            },
+            secure=True,
+        )
         self.assertEqual(result.status_code, 200)
         self.assertIsNone(APIKey.objects.get(name="No expiration").expires_at)
 
     def test_invalid_expiry_is_rejected_without_creating_key(self):
         for bad in ("malformed", "-10", "99999"):
-            response = self.client.post("/app/keys/create/", {
-                "project_id": str(self.project.pk),
-                "name": "Do not issue",
-                "expires_days": bad,
-            }, secure=True)
+            response = self.client.post(
+                "/app/keys/create/",
+                {
+                    "project_id": str(self.project.pk),
+                    "name": "Do not issue",
+                    "expires_days": bad,
+                },
+                secure=True,
+            )
             self.assertEqual(response.status_code, 200)
             self.assertContains(response, "Choose a valid key lifetime.")
             self.assertEqual(APIKey.objects.count(), 0)
@@ -76,11 +88,15 @@ class DashboardKeyLifecycleTests(TestCase):
         key, original = APIKey.issue(project=self.project, name="Production")
         key.expires_at = timezone.now() + timedelta(days=20)
         key.save(update_fields=["expires_at"])
-        response = self.client.post("/app/keys/rotate/", {
-            "project_id": str(self.project.pk),
-            "key_id": str(key.pk),
-            "expires_days": "30",
-        }, secure=True)
+        response = self.client.post(
+            "/app/keys/rotate/",
+            {
+                "project_id": str(self.project.pk),
+                "key_id": str(key.pk),
+                "expires_days": "30",
+            },
+            secure=True,
+        )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Replacement API key")
         key.refresh_from_db()
@@ -89,19 +105,30 @@ class DashboardKeyLifecycleTests(TestCase):
         replacement = APIKey.objects.exclude(pk=key.pk).get()
         self.assertTrue(replacement.is_usable())
         self.assertNotEqual(key.key_hash, replacement.key_hash)
-        self.assertLessEqual(replacement.expires_at, timezone.now() + timedelta(days=31))
-        self.assertTrue(WorkspaceAuditEvent.objects.filter(action="api_key.rotated").exists())
+        self.assertLessEqual(
+            replacement.expires_at, timezone.now() + timedelta(days=31)
+        )
+        self.assertTrue(
+            WorkspaceAuditEvent.objects.filter(action="api_key.rotated").exists()
+        )
         # The replacement secret cannot be retrieved through a later GET.
-        self.assertNotContains(self.client.get("/app/", secure=True), replacement.key_hash)
+        self.assertNotContains(
+            self.client.get("/app/", secure=True), replacement.key_hash
+        )
 
     def test_permanent_delete_removes_key_and_writes_audit_event(self):
         key, token = APIKey.issue(project=self.project, name="Retired")
-        response = self.client.post("/app/keys/delete/", {
-            "project_id": str(self.project.pk),
-            "key_id": str(key.pk),
-        }, secure=True)
+        response = self.client.post(
+            "/app/keys/delete/",
+            {
+                "project_id": str(self.project.pk),
+                "key_id": str(key.pk),
+            },
+            secure=True,
+        )
         self.assertRedirects(
-            response, f"/app/?project={self.project.pk}#keys",
+            response,
+            f"/app/?project={self.project.pk}#keys",
             fetch_redirect_response=False,
         )
         self.assertFalse(APIKey.objects.filter(pk=key.pk).exists())
@@ -114,11 +141,15 @@ class DashboardKeyLifecycleTests(TestCase):
         other = Project.objects.get(account__name="Other")
         key, _ = APIKey.issue(project=other, name="Other app")
         for endpoint in ("rotate", "delete"):
-            response = self.client.post(f"/app/keys/{endpoint}/", {
-                "project_id": str(self.project.pk),
-                "key_id": str(key.pk),
-                "expires_days": "30",
-            }, secure=True)
+            response = self.client.post(
+                f"/app/keys/{endpoint}/",
+                {
+                    "project_id": str(self.project.pk),
+                    "key_id": str(key.pk),
+                    "expires_days": "30",
+                },
+                secure=True,
+            )
             self.assertEqual(response.status_code, 404)
             self.assertTrue(key.is_usable())
 
@@ -128,11 +159,15 @@ class DashboardKeyLifecycleTests(TestCase):
         )
         key, _ = APIKey.issue(project=self.project, name="Restricted")
         for endpoint in ("rotate", "delete"):
-            response = self.client.post(f"/app/keys/{endpoint}/", {
-                "project_id": str(self.project.pk),
-                "key_id": str(key.pk),
-                "expires_days": "30",
-            }, secure=True)
+            response = self.client.post(
+                f"/app/keys/{endpoint}/",
+                {
+                    "project_id": str(self.project.pk),
+                    "key_id": str(key.pk),
+                    "expires_days": "30",
+                },
+                secure=True,
+            )
             self.assertEqual(response.status_code, 403)
         key.refresh_from_db()
         self.assertTrue(key.is_active)

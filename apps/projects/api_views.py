@@ -15,6 +15,7 @@ from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
     ProjectSubscriptionSerializer,
+    ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
 from apps.webhooks.models import Project, UsageMonthly
@@ -44,7 +45,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
             ).data
         )
 
-    @extend_schema(request=ProjectCreateSerializer, responses={201: ControlProjectSerializer})
+    @extend_schema(
+        request=ProjectCreateSerializer, responses={201: ControlProjectSerializer}
+    )
     def post(self, request):
         serializer = ProjectCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -58,7 +61,9 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         )
         require_role(membership, AccountMembership.Role.ADMIN)
 
-        if Project.objects.filter(account=membership.account, slug=data["slug"]).exists():
+        if Project.objects.filter(
+            account=membership.account, slug=data["slug"]
+        ).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
         with transaction.atomic():
@@ -103,19 +108,53 @@ class ProjectDetailView(ControlPlaneAuthenticatedView):
         )
 
 
+    @extend_schema(request=ProjectUpdateSerializer, responses=ControlProjectSerializer)
+    def patch(self, request, project_id):
+        project, membership = get_project_membership(request.user, project_id)
+        require_role(membership, AccountMembership.Role.ADMIN)
+        serializer = ProjectUpdateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        changes = serializer.validated_data
+
+        if "slug" in changes and Project.objects.filter(
+            account=project.account, slug=changes["slug"]
+        ).exclude(pk=project.pk).exists():
+            raise ValidationError({"slug": "A project with this slug already exists."})
+
+        for field, value in changes.items():
+            setattr(project, field, value)
+        try:
+            with transaction.atomic():
+                project.save(update_fields=[*changes, "updated_at"])
+        except IntegrityError as exc:
+            raise ValidationError(
+                {"slug": "A project with this slug already exists."}
+            ) from exc
+
+        return Response(
+            ControlProjectSerializer(
+                project, context={"role_map": {str(project.account_id): membership.role}}
+            ).data
+        )
+
+
 class ProjectUsageView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=ProjectUsageResponseSerializer)
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
         current = get_current_usage(project)
-        history = UsageMonthly.objects.filter(project=project).order_by("-period_start")[:12]
+        history = UsageMonthly.objects.filter(project=project).order_by(
+            "-period_start"
+        )[:12]
         subscription = getattr(project, "subscription", None)
         return Response(
             {
                 "current": UsageMonthlySerializer(current).data,
                 "history": UsageMonthlySerializer(history, many=True).data,
                 "subscription": (
-                    ProjectSubscriptionSerializer(subscription).data if subscription else None
+                    ProjectSubscriptionSerializer(subscription).data
+                    if subscription
+                    else None
                 ),
             }
         )

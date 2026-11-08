@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   title: "Billing and Refund Policy",
   description:
     "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and project isolation at Hookstride.",
+  alternates: { canonical: "/billing-policy" },
 };
 
 export default function BillingPolicyPage() {

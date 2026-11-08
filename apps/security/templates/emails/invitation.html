@@ -1,0 +1,15 @@
+{% extends "emails/base.html" %}
+{% block title %}You're invited to {{ workspace_name }} on Hookstride{% endblock %}
+{% block preheader %}Join {{ workspace_name }} on Hookstride. This invitation expires in 7 days.{% endblock %}
+{% block heading %}You're invited to join a workspace{% endblock %}
+{% block content %}
+  <p class="email-body" style="font-size:15px;line-height:1.7;color:#4f6470;margin:0 0 24px;">You've been invited to <strong>{{ workspace_name }}</strong> on Hookstride as a <strong>{{ role }}</strong>.</p>
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+    <tr><td align="center" bgcolor="#198579" style="border-radius:8px;background-color:#198579;">
+      <a href="{{ invitation_url }}" style="display:inline-block;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:20px;font-weight:700;color:#ffffff;text-decoration:none;padding:14px 24px;border-radius:8px;">Accept invitation</a>
+    </td></tr>
+  </table>
+  <p class="email-body" style="font-size:14px;line-height:1.7;color:#4f6470;margin:22px 0 0;">This invitation expires in <strong>7 days</strong>. Sign in using the email address that received this invitation.</p>
+  <p class="email-muted" style="font-size:12px;line-height:1.65;color:#718491;margin:16px 0 0;">If the button doesn't work, copy this link into your browser:<br><a href="{{ invitation_url }}" style="color:#198579;word-break:break-all;overflow-wrap:anywhere;">{{ invitation_url }}</a></p>
+  <p class="email-muted" style="font-size:13px;line-height:1.65;color:#718491;margin:16px 0 0;">If you weren't expecting an invitation, you can ignore this email.</p>
+{% endblock %}

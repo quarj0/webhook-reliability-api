@@ -15,8 +15,12 @@ class PrivilegedMFAMiddleware:
     def __call__(self, request):
         path = request.path
         exempt = (
-            "/app/login/", "/app/register/", "/app/verify/",
-            "/app/google/", "/app/mfa/", "/app/security/pending/",
+            "/app/login/",
+            "/app/register/",
+            "/app/verify/",
+            "/app/google/",
+            "/app/mfa/",
+            "/app/security/pending/",
             "/app/invitations/accept/",
             "/app/logout/",
         )
@@ -25,7 +29,8 @@ class PrivilegedMFAMiddleware:
             and not any(path.startswith(prefix) for prefix in exempt)
             and request.user.is_authenticated
             and AccountMembership.objects.filter(
-                user=request.user, is_active=True,
+                user=request.user,
+                is_active=True,
                 role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
             ).exists()
         ):

@@ -40,21 +40,28 @@ def create_incoming_source(request):
         name = request.POST.get("name", "").strip()
         secret = request.POST.get("signing_secret", "")
         reference_path = request.POST.get("reference_path", "").strip()
-        if (provider not in IncomingSource.Provider.values
-                or routing not in IncomingSource.Routing.values
-                or not 1 <= len(name) <= 120 or len(secret) > 255
-                or len(reference_path) > 160
-                or (reference_path and not valid_match_path(reference_path))):
+        if (
+            provider not in IncomingSource.Provider.values
+            or routing not in IncomingSource.Routing.values
+            or not 1 <= len(name) <= 120
+            or len(secret) > 255
+            or len(reference_path) > 160
+            or (reference_path and not valid_match_path(reference_path))
+        ):
             return _render_console(
                 request, project, membership, projects, error="Invalid source settings."
             )
         if (
-            provider not in {IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE}
+            provider
+            not in {IncomingSource.Provider.CUSTOM, IncomingSource.Provider.STRIPE}
             and not secret
         ):
             return _render_console(
-                request, project, membership, projects,
-                error="Enter the signing secret from the provider."
+                request,
+                project,
+                membership,
+                projects,
+                error="Enter the signing secret from the provider.",
             )
         if (
             provider == IncomingSource.Provider.STRIPE
@@ -62,39 +69,60 @@ def create_incoming_source(request):
             and not secret.startswith("whsec_")
         ):
             return _render_console(
-                request, project, membership, projects,
+                request,
+                project,
+                membership,
+                projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
         destination_id = request.POST.get("default_destination", "").strip()
         destination = None
         if destination_id:
             destination = get_object_or_404(
-                Endpoint, id=_incoming_uuid(destination_id), project=project, is_active=True
+                Endpoint,
+                id=_incoming_uuid(destination_id),
+                project=project,
+                is_active=True,
             )
         with transaction.atomic():
             source = IncomingSource.objects.create(
-                project=project, name=name, provider=provider, routing=routing,
+                project=project,
+                name=name,
+                provider=provider,
+                routing=routing,
                 signing_secret=secret or new_source_secret(),
                 reference_path=reference_path,
                 # Stripe supplies whsec_ only after the generated URL is known.
-                is_active=not (provider == IncomingSource.Provider.STRIPE and not secret),
+                is_active=not (
+                    provider == IncomingSource.Provider.STRIPE and not secret
+                ),
             )
             if destination and routing == IncomingSource.Routing.RULES:
                 EventRoute.objects.create(
                     source=source, endpoint=destination, event_pattern="*"
                 )
-        message = ("Stripe source created but inactive. Copy its URL into Stripe, "
-                   "then paste the whsec_ signing secret here to activate it.") if (
-                       provider == IncomingSource.Provider.STRIPE and not secret
-                   ) else "Connected. Your sender can now use its gateway URL."
+        message = (
+            (
+                "Stripe source created but inactive. Copy its URL into Stripe, "
+                "then paste the whsec_ signing secret here to activate it."
+            )
+            if (provider == IncomingSource.Provider.STRIPE and not secret)
+            else "Connected. Your sender can now use its gateway URL."
+        )
         if provider == IncomingSource.Provider.CUSTOM:
             return _render_console(
-                request, project, membership, projects,
-                secret={"title": "Custom source signing secret",
-                        "value": source.get_signing_secret()},
+                request,
+                project,
+                membership,
+                projects,
+                secret={
+                    "title": "Custom source signing secret",
+                    "value": source.get_signing_secret(),
+                },
             )
         messages.success(request, message)
         return redirect(f"/app/?project={project.id}#connections")
+
     return _console_action(request, action=action)
 
 
@@ -115,16 +143,26 @@ def configure_incoming_source_secret(request):
             project=project,
         )
         secret = request.POST.get("signing_secret", "")
-        if (source.provider == IncomingSource.Provider.CUSTOM
-                or not secret or len(secret) > 255):
+        if (
+            source.provider == IncomingSource.Provider.CUSTOM
+            or not secret
+            or len(secret) > 255
+        ):
             return _render_console(
-                request, project, membership, projects,
+                request,
+                project,
+                membership,
+                projects,
                 error="Enter the provider's webhook verification secret.",
             )
-        if (source.provider == IncomingSource.Provider.STRIPE
-                and not secret.startswith("whsec_")):
+        if source.provider == IncomingSource.Provider.STRIPE and not secret.startswith(
+            "whsec_"
+        ):
             return _render_console(
-                request, project, membership, projects,
+                request,
+                project,
+                membership,
+                projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
         source.signing_secret = secret
@@ -142,39 +180,54 @@ def configure_incoming_source_secret(request):
 def create_incoming_route(request):
     if not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
+
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource, project=project,
+            IncomingSource,
+            project=project,
             pk=_incoming_uuid(request.POST.get("source_id")),
             routing=IncomingSource.Routing.RULES,
         )
         endpoint = get_object_or_404(
-            Endpoint, project=project,
+            Endpoint,
+            project=project,
             pk=_incoming_uuid(request.POST.get("endpoint_id")),
             is_active=True,
         )
         pattern = request.POST.get("event_pattern", "*").strip() or "*"
         path = request.POST.get("match_path", "").strip()
         value = request.POST.get("match_value", "").strip()
-        if (len(pattern) > 160 or not valid_event_pattern(pattern)
-                or len(path) > 160 or len(value) > 255
-                or bool(path) != bool(value)
-                or (path and not valid_match_path(path))):
+        if (
+            len(pattern) > 160
+            or not valid_event_pattern(pattern)
+            or len(path) > 160
+            or len(value) > 255
+            or bool(path) != bool(value)
+            or (path and not valid_match_path(path))
+        ):
             return _render_console(
                 request, project, membership, projects, error="Invalid routing rule."
             )
         try:
             with transaction.atomic():
                 EventRoute.objects.create(
-                    source=source, endpoint=endpoint, event_pattern=pattern,
-                    match_path=path, match_value=value,
+                    source=source,
+                    endpoint=endpoint,
+                    event_pattern=pattern,
+                    match_path=path,
+                    match_value=value,
                 )
         except IntegrityError:
             return _render_console(
-                request, project, membership, projects, error="This rule already exists."
+                request,
+                project,
+                membership,
+                projects,
+                error="This rule already exists.",
             )
         messages.success(request, "Routing rule added.")
         return redirect(f"/app/?project={project.id}#connections")
+
     return _console_action(request, action=action)
 
 
@@ -184,33 +237,46 @@ def create_incoming_route(request):
 def create_incoming_binding(request):
     if not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
+
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource, project=project, pk=request.POST.get("source_id"),
+            IncomingSource,
+            project=project,
+            pk=request.POST.get("source_id"),
             routing=IncomingSource.Routing.REFERENCE,
         )
         endpoint = get_object_or_404(
-            Endpoint, project=project, pk=request.POST.get("endpoint_id"),
+            Endpoint,
+            project=project,
+            pk=request.POST.get("endpoint_id"),
             is_active=True,
         )
         reference = request.POST.get("reference", "").strip()
         if not 1 <= len(reference) <= 255:
             return _render_console(
-                request, project, membership, projects,
-                error="Enter an event reference up to 255 characters."
+                request,
+                project,
+                membership,
+                projects,
+                error="Enter an event reference up to 255 characters.",
             )
         with transaction.atomic():
             binding, created = ReferenceBinding.objects.get_or_create(
-                source=source, reference=reference,
+                source=source,
+                reference=reference,
                 defaults={"endpoint": endpoint},
             )
             if binding.endpoint_id != endpoint.id:
                 return _render_console(
-                    request, project, membership, projects,
-                    error="This reference is assigned to a different destination."
+                    request,
+                    project,
+                    membership,
+                    projects,
+                    error="This reference is assigned to a different destination.",
                 )
         messages.success(request, "Reference assigned.")
         return redirect(f"/app/?project={project.id}#connections")
+
     return _console_action(request, action=action)
 
 
@@ -223,25 +289,38 @@ def create_registration_key(request):
 
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource, pk=_incoming_uuid(request.POST.get("source_id")),
-            project=project, is_active=True, routing=IncomingSource.Routing.REFERENCE,
+            IncomingSource,
+            pk=_incoming_uuid(request.POST.get("source_id")),
+            project=project,
+            is_active=True,
+            routing=IncomingSource.Routing.REFERENCE,
         )
         endpoint = get_object_or_404(
-            Endpoint, pk=_incoming_uuid(request.POST.get("endpoint_id")),
-            project=project, is_active=True,
+            Endpoint,
+            pk=_incoming_uuid(request.POST.get("endpoint_id")),
+            project=project,
+            is_active=True,
         )
         label = request.POST.get("name", "").strip()
         if not 1 <= len(label) <= 120:
             return _render_console(
-                request, project, membership, projects,
-                error="Name this integration key."
+                request,
+                project,
+                membership,
+                projects,
+                error="Name this integration key.",
             )
         _, raw = ReferenceRegistrationKey.issue(
-            source=source, endpoint=endpoint, name=label,
+            source=source,
+            endpoint=endpoint,
+            name=label,
             expires_at=timezone.now() + timedelta(days=90),
         )
         return _render_console(
-            request, project, membership, projects,
+            request,
+            project,
+            membership,
+            projects,
             secret={
                 "title": "Destination registration key",
                 "value": raw,
@@ -251,6 +330,7 @@ def create_registration_key(request):
                 ),
             },
         )
+
     return _console_action(request, action=action)
 
 
@@ -271,4 +351,5 @@ def revoke_registration_key(request):
         key.save(update_fields=["is_active"])
         messages.success(request, "Application registration key revoked.")
         return redirect(f"/app/?project={project.id}#connections")
+
     return _console_action(request, action=action)

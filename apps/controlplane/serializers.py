@@ -41,7 +41,9 @@ class RegistrationSerializer(serializers.Serializer):
     def validate_email(self, value: str) -> str:
         email = User.objects.normalize_email(value).lower()
         if User.objects.filter(username__iexact=email).exists():
-            raise serializers.ValidationError("An account with this email already exists.")
+            raise serializers.ValidationError(
+                "An account with this email already exists."
+            )
         return email
 
     def validate(self, attrs):
@@ -98,7 +100,14 @@ class ControlTokenSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ControlToken
-        fields = ["id", "name", "masked_token", "expires_at", "last_used_at", "created_at"]
+        fields = [
+            "id",
+            "name",
+            "masked_token",
+            "expires_at",
+            "last_used_at",
+            "created_at",
+        ]
 
 
 class AuthTokenResponseSerializer(serializers.Serializer):
@@ -159,6 +168,26 @@ class ProjectCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         requested_slug = attrs.get("slug", "").strip()
         attrs["slug"] = requested_slug or slugify(attrs["name"])[:80] or "project"
+        return attrs
+
+
+
+class ProjectUpdateSerializer(serializers.Serializer):
+    """Allow renaming a project and changing its slug, never its tenancy or quota."""
+
+    name = serializers.CharField(max_length=120, required=False, allow_blank=False)
+    slug = serializers.SlugField(max_length=80, required=False, allow_blank=False)
+
+    def validate(self, attrs):
+        if not isinstance(self.initial_data, dict):
+            raise serializers.ValidationError("Expected a JSON object.")
+        unknown = set(self.initial_data) - {"name", "slug"}
+        if unknown:
+            raise serializers.ValidationError(
+                {field: "This field cannot be updated." for field in sorted(unknown)}
+            )
+        if not attrs:
+            raise serializers.ValidationError("Specify --name and/or --slug.")
         return attrs
 
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useMemo, useState } from "react";
+import { FormEvent, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
 import type { TicketSummary } from "@/app/dashboard/support/page";
@@ -21,40 +21,98 @@ const categoryNames: Record<string, string> = {
   dispute: "Dispute", security: "Security", account: "Account", other: "Other",
 };
 
-export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) {
+export function SupportTicketManager({ tickets, initialNextPage }: {
+  tickets: TicketSummary[]; initialNextPage: number | null;
+}) {
   const router = useRouter();
   const [filter, setFilter] = useState("all");
+  const [items, setItems] = useState<TicketSummary[]>(tickets);
+  const [nextPage, setNextPage] = useState<number | null>(initialNextPage);
+  const [listLoading, setListLoading] = useState(false);
+  const listVersion = useRef(0);
   const [selected, setSelected] = useState<string>("");
   const [detail, setDetail] = useState<TicketDetail | null>(null);
+  const [detailFor, setDetailFor] = useState("");
+  const latestRequest = useRef(0);
   const [status, setStatus] = useState("open");
   const [note, setNote] = useState("");
   const [reply, setReply] = useState(false);
   const [busy, setBusy] = useState(false);
   const visible = useMemo(
-    () => filter === "all" ? tickets : tickets.filter((ticket) => ticket.status === filter),
-    [filter, tickets],
+    () => filter === "all" ? items : items.filter(ticket => ticket.status === filter),
+    [filter, items],
   );
 
+  async function loadTickets(state: string, page: number, replace: boolean) {
+    const version = replace ? ++listVersion.current : listVersion.current;
+    setListLoading(true);
+    try {
+      const query = new URLSearchParams({ page: String(page) });
+      if (state !== "all") query.set("status", state);
+      const response = await fetch("/api/support/admin/tickets?" + query.toString(), {
+        cache: "no-store",
+      });
+      const body = await response.json() as {
+        tickets?: TicketSummary[];
+        next_page?: number | null;
+        detail?: string;
+      };
+      if (!response.ok) throw new Error(body.detail || "Could not load tickets.");
+      if (version !== listVersion.current) return;
+      setItems(previous => replace
+        ? (body.tickets ?? [])
+        : [...previous, ...(body.tickets ?? []).filter(
+            ticket => !previous.some(existing => existing.id === ticket.id),
+          )]);
+      setNextPage(body.next_page ?? null);
+    } catch (error) {
+      if (version === listVersion.current) {
+        toast.error(error instanceof Error ? error.message : "Could not load tickets.");
+      }
+    } finally {
+      if (version === listVersion.current) setListLoading(false);
+    }
+  }
+
+  function selectFilter(value: string) {
+    if (value === filter) return;
+    setFilter(value);
+    setItems([]);
+    setNextPage(null);
+    setSelected("");
+    setDetail(null);
+    setDetailFor("");
+    latestRequest.current++;
+    void loadTickets(value, 1, true);
+  }
+
   async function inspect(ticketId: string) {
+    const version = ++latestRequest.current;
     setSelected(ticketId);
     setDetail(null);
+    setDetailFor("");
     try {
       const response = await fetch("/api/support/admin/tickets/" + ticketId, { cache: "no-store" });
       const body = await response.json() as TicketDetail & { detail?: string };
       if (!response.ok) throw new Error(body.detail || "Could not load ticket.");
+      if (version !== latestRequest.current) return;
       setDetail(body);
+      setDetailFor(ticketId);
       setStatus(body.status);
       setNote("");
       setReply(false);
     } catch (error) {
+      if (version !== latestRequest.current) return;
       setSelected("");
+      setDetailFor("");
       toast.error(error instanceof Error ? error.message : "Could not load ticket.");
     }
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected || busy || !detail) return;
+    if (!selected || busy || !detail || selected !== detailFor) return;
+    const listVersionAtSave = listVersion.current;
     setBusy(true);
     try {
       const response = await fetch("/api/support/admin/tickets/" + selected, {
@@ -66,7 +124,14 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
       if (!response.ok) throw new Error(data.detail || "Could not save ticket.");
       toast.success("Ticket updated");
       setNote("");
-      await inspect(selected);
+      // Do not overwrite a newer filter selection or another ticket with the
+      // older save response. The selected filter starts its own list request.
+      if (listVersionAtSave === listVersion.current) {
+        await inspect(selected);
+        if (listVersionAtSave === listVersion.current) {
+          await loadTickets(filter, 1, true);
+        }
+      }
       router.refresh();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not save ticket.");
@@ -79,17 +144,17 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
     <div className="support-inbox">
       <div className="support-inbox-toolbar">
         <label>Filter status{" "}
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <select value={filter} onChange={(e) => selectFilter(e.target.value)}>
             <option value="all">All tickets</option>
             {Object.entries(statusNames).map(([code, label]) =>
               <option key={code} value={code}>{label}</option>)}
           </select>
         </label>
-        <span>{visible.length} ticket{visible.length === 1 ? "" : "s"}</span>
+        <span>{visible.length} loaded ticket{visible.length === 1 ? "" : "s"}</span>
       </div>
       <div className="support-inbox-main">
         <div className="support-inbox-list" role="list" aria-label="Support tickets">
-          {!visible.length && <p>No tickets in this view.</p>}
+          {!visible.length && <p>{listLoading ? "Loading tickets…" : "No tickets in this view."}</p>}
           {visible.map((ticket) => (
             <button type="button" role="listitem" className={"support-inbox-item" + (selected === ticket.id ? " active" : "")}
               onClick={() => inspect(ticket.id)} key={ticket.id}>
@@ -98,11 +163,17 @@ export function SupportTicketManager({ tickets }: { tickets: TicketSummary[] }) 
               <small>{categoryNames[ticket.category] ?? ticket.category} · {ticket.priority}</small>
             </button>
           ))}
+          {nextPage !== null && (
+            <button type="button" disabled={listLoading}
+              onClick={() => void loadTickets(filter, nextPage, false)}>
+              {listLoading ? "Loading…" : "Load more tickets"}
+            </button>
+          )}
         </div>
         <div className="support-inbox-detail">
           {!selected && <p>Select a ticket to inspect its history and respond.</p>}
-          {selected && !detail && <p>Loading ticket…</p>}
-          {detail && (
+          {selected && (!detail || selected !== detailFor) && <p>Loading ticket…</p>}
+          {detail && selected === detailFor && (
             <>
               <div className="support-inbox-detail-title">
                 <span>{detail.reference}</span>

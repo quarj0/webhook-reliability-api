@@ -4,6 +4,7 @@ Connect this view to a dedicated URL in your app. Set WEBHOOK_DESTINATION_SECRET
 to the *destination* signing secret (not the upstream provider secret).
 Implement apply_business_event with your application's actual business logic.
 """
+
 import hashlib
 import hmac
 import json
@@ -21,7 +22,9 @@ from .models import ReceivedWebhook
 
 def apply_business_event(event_type: str, data: dict) -> None:
     """Replace with VoteEasy, Marketlift, Idovra, or any app's own handlers."""
-    raise NotImplementedError("Implement app-specific event handling before going live.")
+    raise NotImplementedError(
+        "Implement app-specific event handling before going live."
+    )
 
 
 @csrf_exempt  # This endpoint authenticates each request with HMAC instead of CSRF.
@@ -34,14 +37,17 @@ def receive_webhook(request):
 
     try:
         seconds = int(timestamp) if timestamp.isascii() and timestamp.isdecimal() else 0
-    except (AttributeError, TypeError, ValueError):
+    except AttributeError, TypeError, ValueError:
         seconds = 0
     if abs(time.time() - seconds) > 300:
         return HttpResponse(status=401)
 
-    expected = "v1=" + hmac.new(
-        secret, timestamp.encode("ascii") + b"." + raw, hashlib.sha256
-    ).hexdigest()
+    expected = (
+        "v1="
+        + hmac.new(
+            secret, timestamp.encode("ascii") + b"." + raw, hashlib.sha256
+        ).hexdigest()
+    )
     if not hmac.compare_digest(expected, supplied):
         return HttpResponse(status=401)
 
@@ -52,7 +58,7 @@ def receive_webhook(request):
         data = event["data"]
         if not isinstance(event_type, str) or not isinstance(data, dict):
             return HttpResponse(status=400)
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return HttpResponse(status=400)
 
     # Durable receipt and business transaction are committed together.

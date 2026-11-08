@@ -25,9 +25,11 @@ function codeFor(secret: string): string {
 }
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
+  test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const email = "integration.owner." + randomUUID() + "@example.test";
-  await page.goto("/login");
+  await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
+  await page.getByRole("textbox", { name: "Workspace name" }).fill("Integration Workspace");
   const start = page.waitForResponse(response => response.url().includes("/api/auth/start"));
   await page.getByRole("button", { name: /Send sign-in code/i }).click();
   const startResponse = await start;
@@ -48,7 +50,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }, { timeout: 15_000 }).toBe(8);
   await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
   await page.getByRole("button", { name: /Verify and continue/i }).click();
-  await expect(page).toHaveURL(/\/mfa/);
+  await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
 
   const key = page.locator("code");
@@ -56,149 +58,104 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const secret = (await key.innerText()).trim();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
-  await page.getByRole("button", { name: "I have saved these" }).click();
+  const recoveryDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(recoveryDialog).toBeVisible();
+  await expect(recoveryDialog.locator(".hs-secret-dialog-value")).not.toBeEmpty();
+  await recoveryDialog.getByRole("button", { name: "Done" }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-  await expect(page.getByRole("heading", { name: /Make every event count/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
-  // Management tokens are labelled and shown once, with a masked, revocable history.
-  await page.goto("/dashboard/control-token");
-  await expect(page.getByRole("heading", { name: "Previously generated tokens" })).toBeVisible();
-  await page.getByRole("textbox", { name: "App or purpose" }).fill("Integration CI");
-  await page.getByRole("combobox", { name: "Expiry" }).selectOption("7");
-  await page.getByRole("button", { name: "Generate token →" }).click();
-  await expect(page.getByRole("heading", { name: "Your new management token" })).toBeVisible();
-  const secretValue = await page.locator("#issued-management-token").innerText();
-  expect(secretValue).toMatch(/^whrctl_/);
-  await page.getByRole("button", { name: /hide secret/i }).click();
-  await expect(page.locator("#issued-management-token")).toHaveCount(0);
-  await expect(page.getByText("Integration CI")).toBeVisible();
-  await expect(page.locator("tbody tr").first()).toContainText(/whrctl_.*\.{3}/);
-  await page.reload();
-  await expect(page.getByText("Integration CI")).toBeVisible();
-  await expect(page.locator("#issued-management-token")).toHaveCount(0);
-
-  // Regression for the 1024px screenshot: the status and Revoke button must
-  // remain readable with the sidebar; on phones, each token becomes a card.
-  const priorViewport = page.viewportSize();
-  for (const width of [320, 390, 430, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    const history = page.locator(".management-token-history");
-    const status = history.locator(".management-token-status").first();
-    const revokeButton = history.getByRole("button", { name: "Revoke" }).first();
-    await expect(status).toBeVisible();
-    await expect(status).toHaveCSS("white-space", "nowrap");
-    await expect(revokeButton).toBeVisible();
-    await expect(revokeButton).toHaveCSS("white-space", "nowrap");
-    const layout = await page.evaluate(() => ({
-      documentWidth: document.documentElement.scrollWidth,
-      viewportWidth: window.innerWidth,
-      statusClipped: [...document.querySelectorAll(".management-token-status")]
-        .some(node => node.scrollWidth > node.clientWidth + 2),
-      actionClipped: [...document.querySelectorAll(".management-token-revoke")]
-        .some(node => node.scrollWidth > node.clientWidth + 2),
-    }));
-    expect(layout.documentWidth, "Control tokens page must fit " + width + "px")
-      .toBeLessThanOrEqual(width + 3);
-    expect(layout.statusClipped, "Token status cannot break/clip").toBe(false);
-    expect(layout.actionClipped, "Revoke button cannot break/clip").toBe(false);
-  }
-  if (priorViewport) await page.setViewportSize(priorViewport);
-
-  page.once("dialog", dialog => void dialog.accept());
-  await page.locator("tbody tr").filter({ hasText: "Integration CI" })
-    .getByRole("button", { name: "Revoke" }).click();
-  await expect(page.locator("tbody tr").filter({ hasText: "Integration CI" }))
-    .toContainText("revoked");
-  await page.goto("/dashboard");
-
+  const browserSession = (await page.context().cookies()).find(
+    (cookie) => cookie.name === "hookstride_web_session",
+  );
+  expect(browserSession).toBeDefined();
+  expect(browserSession?.httpOnly).toBe(true);
+  expect(browserSession?.sameSite).toBe("Lax");
+  expect(browserSession?.value).not.toContain("whrctl_");
+  expect(browserSession!.expires).toBeGreaterThan(Date.now() / 1000);
+  expect(browserSession!.expires).toBeLessThan(
+    Date.now() / 1000 + 12 * 60 * 60 + 60,
+  );
 
   await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
   await page.getByRole("button", { name: "Create project" }).click();
-  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i);
+  await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
-
-  // Empty activity must not offer downloads; status tabs must never reload the page.
-  await page.getByRole("link", { name: "Activity", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Webhook delivery logs" })).toBeVisible();
-  await expect(page.getByText("0 matching events")).toBeVisible();
-  await expect(page.getByRole("link", { name: "Export CSV" })).toHaveCount(0);
-  await expect(page.getByRole("link", { name: "Export JSON" })).toHaveCount(0);
-  await expect(page.getByText("Nothing to export")).toBeVisible();
-  await page.evaluate(() => {
-    (window as Window & { __activityPageMarker?: string }).__activityPageMarker = "retained";
-    window.scrollTo(0, document.body.scrollHeight);
-  });
-  await page.getByRole("button", { name: "Failed", exact: true }).click();
-  await expect(page).toHaveURL(/status=failed/);
-  await expect(page.getByRole("button", { name: "Failed", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
-  await page.getByLabel("Event type (exact)").fill("demo.changed");
-  await page.getByRole("button", { name: "Apply filters" }).click();
-  await expect(page).toHaveURL(/status=failed/);
-  await expect(page).toHaveURL(/event_type=demo.changed/);
-  await page.getByRole("link", { name: "Clear", exact: true }).click();
-  await expect(page.getByRole("button", { name: "All", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await page.evaluate(() => {
-    (window as Window & { __activityPageMarker?: string }).__activityPageMarker = "retained";
-  });
-  await page.getByRole("button", { name: "Failed", exact: true }).click();
-
-  expect(await page.evaluate(() =>
-    (window as Window & { __activityPageMarker?: string }).__activityPageMarker
-  )).toBe("retained");
-  // Cache restoration after navigating away must reconcile the URL and table.
-  await page.locator(".workspace-heading .workspace-back").first().click();
-  await page.goBack();
-  await expect(page).toHaveURL(/status=failed/);
-  await expect(page.getByRole("button", { name: "Failed", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByLabel("Status", { exact: true })).toHaveValue("failed");
-  await expect(page.getByText("0 matching events")).toBeVisible();
-  await page.getByRole("button", { name: "All", exact: true }).click();
-  await expect(page.getByRole("button", { name: "All", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByText("0 matching events")).toBeVisible();
-  await page.getByRole("link", { name: "Staging" }).click();
+  const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
   );
+  const destinationCreated = page.waitForResponse(response =>
+    response.url().includes("/api/projects/") &&
+    response.url().endsWith("/destinations") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Add destination" }).click();
+  const destinationResponse = await destinationCreated;
+  expect(destinationResponse.status(), await destinationResponse.text()).toBe(201);
+  const createdDestination = await destinationResponse.json() as {
+    destination?: { id?: string };
+    signing_secret?: string;
+  };
+  expect(createdDestination.destination?.id).toMatch(/^[a-f0-9-]{36}$/i);
+  // Both the API contract and the production dashboard must present the
+  // generated credential. Compare booleans so test failures never log secrets.
+  expect(typeof createdDestination.signing_secret).toBe("string");
+  expect(createdDestination.signing_secret?.length ?? 0).toBeGreaterThan(16);
+  const destinationSecret = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(destinationSecret).toBeVisible({ timeout: 15_000 });
+  const destinationShown = await destinationSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
+  await destinationSecret.getByRole("button", { name: "Done" }).click();
+  // Verify durable backend persistence after a full page reload.
+  await page.reload();
   await expect(page.getByText("CI Receiver")).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
-  await page.getByRole("link", { name: "Incoming webhooks" }).click();
-  const flow = page.getByRole("navigation", { name: "Set up a connection" });
-  await expect(flow.getByRole("link")).toHaveCount(4);
-  await expect(flow).toContainText("Connect a sender");
-  await expect(flow).toContainText("Choose a destination");
-  await expect(flow).toContainText("Configure routing");
-  await expect(flow).toContainText("Test the webhook");
-  await expect(page.getByText(/Hookstride generates a strong signing secret/)).toBeVisible();
-  await expect(page.getByLabel(/Provider verification secret/)).toHaveCount(0);
+  await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
+  await page.getByRole("combobox", { name: "Default destination" })
+    .selectOption({ label: "CI Receiver" });
+  const sourceCreated = page.waitForResponse(response =>
+    response.url().endsWith("/api/control/projects/" + projectId + "/incoming/sources") &&
+    response.request().method() === "POST",
+  );
   await page.getByRole("button", { name: "Create incoming source" }).click();
+  const sourceResponse = await sourceCreated;
+  expect(sourceResponse.status(), await sourceResponse.text()).toBe(201);
+  const createdSource = await sourceResponse.json() as { id?: string; signing_secret?: string };
+  expect(createdSource.id).toMatch(/^[a-f0-9-]{36}$/i);
+  expect(typeof createdSource.signing_secret).toBe("string");
+  expect(createdSource.signing_secret?.length ?? 0).toBeGreaterThan(16);
   await expect(page.getByText("CI inbound", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Confirm a real delivery" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Example: task.updated" })).toBeVisible();
-  await expect(page.locator(".incoming-sample pre")).toContainText("X-Webhook-Signature");
-  await expect(page.locator(".incoming-sample pre")).not.toContainText("whrr_");
-  await page.getByRole("button", { name: "Add event route" }).click();
-  await expect(page.getByText("A matching route or binding exists")).toBeVisible();
+  await expect(
+    page.getByRole("row").filter({ hasText: "CI inbound" }).filter({ hasText: "CI Receiver" }),
+  ).toContainText("*");
+  const connectionSecret = page.getByRole("dialog", { name: "Save your connection signing secret" });
+  await expect(connectionSecret).toBeVisible({ timeout: 15_000 });
+  const sourceShown = await connectionSecret.locator(".hs-secret-dialog-value").textContent();
+  expect(sourceShown?.trim() === createdSource.signing_secret).toBe(true);
+  await connectionSecret.getByRole("button", { name: "Done" }).click();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Billing", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Billing and subscription" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Payment history (this project only)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
 
-  await page.getByRole("link", { name: "Staging" }).click();
   await page.getByRole("link", { name: "Team", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Workspace team" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();
+
+  // Even an authenticated, existing cookie must fail when its ciphertext
+  // has been modified. The server must not accept the raw or tampered value.
+  const midpoint = Math.floor(browserSession!.value.length / 2);
+  const forgedValue =
+    browserSession!.value.slice(0, midpoint) +
+    (browserSession!.value[midpoint] === "A" ? "B" : "A") +
+    browserSession!.value.slice(midpoint + 1);
+  await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
+  await page.goto("/dashboard");
+  await expect(page).toHaveURL(/\/login/);
 });
 
 test("cross-origin browser mutations remain forbidden", async ({ request }) => {

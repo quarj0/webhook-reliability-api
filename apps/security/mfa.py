@@ -35,16 +35,18 @@ def _encrypt(secret):
 
 def _decrypt(value):
     raw = base64.urlsafe_b64decode(value.encode())
-    return AESGCM(_encryption_key()).decrypt(
-        raw[:12], raw[12:], b"webhook-mfa-v1"
-    ).decode()
+    return (
+        AESGCM(_encryption_key())
+        .decrypt(raw[:12], raw[12:], b"webhook-mfa-v1")
+        .decode()
+    )
 
 
 def _totp(secret, counter):
     key = base64.b32decode(secret, casefold=True)
     mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
     offset = mac[-1] & 15
-    number = struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7fffffff
+    number = struct.unpack(">I", mac[offset : offset + 4])[0] & 0x7FFFFFFF
     return f"{number % 1000000:06d}"
 
 
@@ -54,8 +56,12 @@ def start_enrollment(user):
     secret = base64.b32encode(os.urandom(20)).decode().rstrip("=")
     device, _ = UserMFA.objects.update_or_create(
         user=user,
-        defaults={"encrypted_secret": _encrypt(secret), "confirmed_at": None,
-                  "last_counter": -1, "recovery_digests": []},
+        defaults={
+            "encrypted_secret": _encrypt(secret),
+            "confirmed_at": None,
+            "last_counter": -1,
+            "recovery_digests": [],
+        },
     )
     label = quote(f"Hookstride:{user.email}", safe="")
     issuer = quote("Hookstride", safe="")
@@ -91,10 +97,12 @@ def check_code(user, code, *, enrolling=False):
             if enrolling:
                 device.confirmed_at = timezone.now()
                 recovery = [secrets.token_hex(8) for _ in range(10)]
-                device.recovery_digests = [digest(f"mfa-recovery:{c}") for c in recovery]
-                device.save(update_fields=[
-                    "confirmed_at", "last_counter", "recovery_digests"
-                ])
+                device.recovery_digests = [
+                    digest(f"mfa-recovery:{c}") for c in recovery
+                ]
+                device.save(
+                    update_fields=["confirmed_at", "last_counter", "recovery_digests"]
+                )
                 return recovery
             device.save(update_fields=["last_counter"])
             return True
@@ -110,15 +118,34 @@ def _consume_recovery(device, token):
     return True
 
 
+@transaction.atomic
+def rotate_recovery_codes(user, current_code):
+    """Replace every existing recovery code after verifying a fresh MFA factor.
+
+    A successful rotation revokes all previous codes immediately; no old
+    code can be used after this transaction commits.
+    """
+    check_code(user, current_code)
+    device = UserMFA.objects.select_for_update().get(
+        user=user, confirmed_at__isnull=False
+    )
+    codes = [secrets.token_hex(8) for _ in range(10)]
+    device.recovery_digests = [digest(f"mfa-recovery:{code}") for code in codes]
+    device.save(update_fields=["recovery_digests"])
+    return codes
+
+
 def has_mfa(user):
     return UserMFA.objects.filter(user=user, confirmed_at__isnull=False).exists()
 
 
 def mark_session_mfa_verified(request, user):
     """Bind successful MFA to this browser session and enrollment generation."""
-    confirmed_at = UserMFA.objects.filter(
-        user=user, confirmed_at__isnull=False
-    ).values_list("confirmed_at", flat=True).first()
+    confirmed_at = (
+        UserMFA.objects.filter(user=user, confirmed_at__isnull=False)
+        .values_list("confirmed_at", flat=True)
+        .first()
+    )
     if confirmed_at is None:
         raise ValidationError("MFA must be enrolled before confirming the session.")
     request.session["auth_mfa_verified_user_id"] = str(user.pk)
@@ -132,9 +159,11 @@ def session_mfa_verified(request):
         return False
     if request.session.get("auth_mfa_verified_user_id") != str(user.pk):
         return False
-    confirmed_at = UserMFA.objects.filter(
-        user=user, confirmed_at__isnull=False
-    ).values_list("confirmed_at", flat=True).first()
+    confirmed_at = (
+        UserMFA.objects.filter(user=user, confirmed_at__isnull=False)
+        .values_list("confirmed_at", flat=True)
+        .first()
+    )
     return confirmed_at is not None and (
         request.session.get("auth_mfa_verified_enrollment") == confirmed_at.isoformat()
     )
@@ -144,4 +173,3 @@ def start_session_mfa_challenge(request, user):
     """Require a verified second factor for an already authenticated session."""
     request.session["auth_mfa_pending_id"] = user.pk
     request.session["auth_mfa_pending_at"] = time.time()
-

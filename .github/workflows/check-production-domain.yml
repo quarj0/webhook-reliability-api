@@ -1,0 +1,44 @@
+name: Verify Hookstride production domains
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - "frontend/cloudflare.config.ts"
+      - "frontend/src/app/layout.tsx"
+      - "frontend/src/app/robots.ts"
+      - "frontend/src/app/sitemap.ts"
+      - ".env.production.example"
+      - "docker-compose.coolify.yml"
+      - "cli/**"
+      - "scripts/check-production-domain.sh"
+      - ".github/workflows/check-production-domain.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  public-domain-check:
+    # Run checks on the separate CI-only account for every repository push.
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 5
+    steps:
+      - name: Verify separate CI runner user
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo "::error::CI runner cannot have sudo or Docker-group privileges."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public frontend and API URLs (read-only)
+        run: bash scripts/check-production-domain.sh

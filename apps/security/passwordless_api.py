@@ -4,6 +4,7 @@ from django.core.exceptions import ImproperlyConfigured
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -101,14 +102,17 @@ class EmailCodeVerifyView(APIView):
         else:
             user = registered_user(challenge.email)
             if user is None:
-                from rest_framework.exceptions import ValidationError
                 raise ValidationError("Invalid or expired code.")
         # Never bypass privileged MFA by issuing a long-lived API token from
         # proof of email alone. Privileged members must enroll/verify in browser.
-        privileged = has_mfa(user) or AccountMembership.objects.filter(
-            user=user, is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists()
+        privileged = (
+            has_mfa(user)
+            or AccountMembership.objects.filter(
+                user=user,
+                is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+            ).exists()
+        )
         if privileged:
             # Preserve the legacy 403 contract for existing API clients.
             # The Next.js client explicitly opts into a bounded MFA challenge.

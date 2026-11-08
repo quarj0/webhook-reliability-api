@@ -56,7 +56,7 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     except ValueError:
         try:
             retry_at = parsedate_to_datetime(value)
-        except (TypeError, ValueError, OverflowError):
+        except TypeError, ValueError, OverflowError:
             return None
         if retry_at.tzinfo is None:
             retry_at = retry_at.replace(tzinfo=UTC)
@@ -67,7 +67,9 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
-def _response_preview(response: httpx.Response, *, deadline: float | None = None) -> str:
+def _response_preview(
+    response: httpx.Response, *, deadline: float | None = None
+) -> str:
     limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
     if limit <= 0:
         return ""
@@ -206,20 +208,27 @@ def deliver_event(self, event_id: str) -> None:
             try:
                 body = (
                     render_body(event, snapshot.payload_format, snapshot.field_map)
-                    if snapshot is not None else _event_body(event)
+                    if snapshot is not None
+                    else _event_body(event)
                 )
                 credential = ""
                 if snapshot and snapshot.auth_mode != "signed":
-                    credential = contract.get_credential() if contract is not None else ""
+                    credential = (
+                        contract.get_credential() if contract is not None else ""
+                    )
                     if not credential:
-                        raise InvalidDeliveryContract("Destination authentication is missing.")
-            except (InvalidDeliveryContract, ValueError, UnicodeError):
-                _fail_without_delivery(event, "Destination delivery contract is invalid.")
+                        raise InvalidDeliveryContract(
+                            "Destination authentication is missing."
+                        )
+            except InvalidDeliveryContract, ValueError, UnicodeError:
+                _fail_without_delivery(
+                    event, "Destination delivery contract is invalid."
+                )
                 return
             timestamp = str(int(time.time()))
             headers = {
                 "Content-Type": "application/json",
-                "User-Agent": "WebhookReliability/0.3",
+                "User-Agent": "Hookstride/0.3",
                 "X-Webhook-Id": str(event.id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
@@ -238,7 +247,9 @@ def deliver_event(self, event_id: str) -> None:
             event.status = Event.Status.DELIVERING
             event.next_attempt_at = None
             event.delivery_lease_id = lease_id
-            event.delivery_lease_until = now + timedelta(seconds=_delivery_lease_seconds())
+            event.delivery_lease_until = now + timedelta(
+                seconds=_delivery_lease_seconds()
+            )
             event.save(
                 update_fields=[
                     "status",
@@ -265,7 +276,11 @@ def deliver_event(self, event_id: str) -> None:
     retry_after = None
 
     try:
-        validate_public_webhook_url(endpoint_url)
+        # The isolated worker may not have external DNS. The hardened Squid
+        # proxy resolves and filters the actual connection destination.
+        validate_public_webhook_url(
+            endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
+        )
         with httpx.stream(
             "POST",
             endpoint_url,
@@ -414,7 +429,9 @@ def record_worker_heartbeat() -> None:
     """Prove Beat can publish a job and a worker can execute it."""
     from django.core.cache import cache
 
-    cache.set("webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180)
+    cache.set(
+        "webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180
+    )
 
 
 @shared_task(ignore_result=True)

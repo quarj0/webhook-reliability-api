@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import toast from "react-hot-toast";
 import { useState } from "react";
 
 export function LogoutButton() {
@@ -13,10 +14,23 @@ export function LogoutButton() {
       onClick={async () => {
         setBusy(true);
         try {
-          await fetch("/api/auth/logout", { method: "POST" });
-        } finally {
+          const response = await fetch("/api/auth/logout", { method: "POST" });
+          if (!response.ok) {
+            toast.error("Sign-out could not be completed. Please retry.");
+            setBusy(false);
+            return;
+          }
+          const result = await response.json() as {
+            revocation_unconfirmed?: boolean;
+          };
+          if (result.revocation_unconfirmed) {
+            toast.error("Signed out locally; server session revocation could not be confirmed.");
+          }
           router.replace("/login");
           router.refresh();
+        } catch {
+          toast.error("Sign-out could not be completed. Please retry.");
+          setBusy(false);
         }
       }}
     >

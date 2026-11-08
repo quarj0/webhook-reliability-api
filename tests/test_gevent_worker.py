@@ -11,7 +11,9 @@ class GeventWorkerDatabaseTests(TransactionTestCase):
 
     def setUp(self):
         account = Account.objects.create(name="Gevent", slug="gevent")
-        project = Project.objects.create(account=account, name="Production", slug="production")
+        project = Project.objects.create(
+            account=account, name="Production", slug="production"
+        )
         endpoint = Endpoint.objects.create(
             project=project,
             name="Receiver",

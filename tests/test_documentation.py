@@ -34,10 +34,12 @@ class DocumentationTests(SimpleTestCase):
         self.assertContains(response, "Delivery is asynchronous and at least once")
         self.assertContains(response, "Stripe webhook signing secret")
         self.assertIn(
-            "PayPal is not a native Hookstride incoming source yet", _visible_text(response)
+            "PayPal is not a native Hookstride incoming source yet",
+            _visible_text(response),
         )
         self.assertIn(
-            "Didit is not a native Hookstride incoming source yet", _visible_text(response)
+            "Didit is not a native Hookstride incoming source yet",
+            _visible_text(response),
         )
         self.assertContains(response, "What is Hookstride, and when should you use it?")
         self.assertContains(response, "Send an event from your backend")
@@ -59,33 +61,34 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotContains(response, "Keep credentials server-side")
         self.assertNotContains(response, "RapidAPI integration")
 
-    def test_home_is_public_landing_page(self):
+    def test_api_root_is_json_not_a_landing_page(self):
         response = self.client.get("/")
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Hookstride")
-        self.assertContains(response, "/docs/")
+        self.assertEqual(response.json()["service"], "Hookstride API")
 
-    def test_how_it_works_explains_the_product_without_auth(self):
+    def test_how_it_works_redirects_to_the_frontend(self):
         response = self.client.get("/how-it-works/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "What is Hookstride?")
-        self.assertContains(response, "Why use it?")
-        self.assertContains(response, "Integrating payments or identity providers?")
-        self.assertContains(response, "confirms a room reservation")
-        self.assertContains(response, "reservations.example")
-        self.assertContains(response, "Chat notification triggers")
-        self.assertContains(response, "message.created")
-        self.assertContains(
-            response, "Choose Hookstride when your services need dependable event delivery."
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.headers["Location"],
+            "https://hookstride.com/how-it-works/",
         )
-        self.assertContains(response, "Delivery is asynchronous and at least once")
-        self.assertNotContains(response, "WebSockets")
-        self.assertNotContains(response, "VoteEasy")
-        self.assertContains(response, "A confirmed booking, step by step")
-        self.assertContains(response, "not</strong> your homepage")
-        self.assertContains(response, "/docs/#receive-webhooks")
-        self.assertEqual(self.client.head("/how-it-works/").status_code, 200)
+        self.assertEqual(self.client.head("/how-it-works/").status_code, 302)
         self.assertEqual(self.client.post("/how-it-works/").status_code, 405)
+
+    def test_docs_include_cli_and_console_quickstart(self):
+        response = self.client.get("/docs/")
+        self.assertContains(response, 'id="cli-console"')
+        self.assertContains(response, 'href="#cli-console"')
+        self.assertContains(response, 'id="guide-cli-install"')
+        self.assertContains(response, 'id="guide-cli-commands"')
+        self.assertContains(response, 'id="guide-console-commands"')
+        self.assertContains(response, "uv tool install hookstride-cli")
+        self.assertNotContains(response, "git+https://github.com/")
+        self.assertNotContains(response, "backend-dev#subdirectory=cli")
+        self.assertContains(response, "hookstride --env production projects list")
+        self.assertContains(response, "hookstride --env production console")
+        self.assertContains(response, "Control API token")
 
     def test_quickstart_uses_neutral_booking_event(self):
         response = self.client.get("/docs/")
@@ -98,7 +101,7 @@ class DocumentationTests(SimpleTestCase):
         response = self.client.get("/docs/")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'envelope.get("id") != event_id')
-        self.assertContains(response, 'envelope.id !== eventId')
+        self.assertContains(response, "envelope.id !== eventId")
         self.assertContains(response, "$envelope['id'] !== $eventId")
         self.assertContains(response, "deduplicate by the verified JSON ID")
 
@@ -112,14 +115,18 @@ class DocumentationTests(SimpleTestCase):
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_provider_guide_explains_two_stage_stripe_setup(self):
         response = self.client.get("/docs/")
-        self.assertContains(response, "create the incoming source with the signing secret blank")
+        self.assertContains(
+            response, "create the incoming source with the signing secret blank"
+        )
         self.assertIn("Save secret & activate", _visible_text(response))
         self.assertContains(response, "whsec_")
         self.assertContains(response, "high-trust integration")
         self.assertContains(response, "Create an HTTPS destination")
         self.assertContains(response, "/api/v1/endpoints/")
         self.assertContains(response, "/api/v1/routes/")
-        self.assertContains(response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"')
+        self.assertContains(
+            response, '"source":"SOURCE_UUID","endpoint":"DESTINATION_UUID"'
+        )
         self.assertContains(response, "routed: 0")
         self.assertContains(response, "Activate only after the destination, route")
 
@@ -167,15 +174,20 @@ class DocumentationTests(SimpleTestCase):
         # The fail-on-warn schema check requires disambiguated provider choices.
         from django.conf import settings
 
-        from apps.controlplane.models import ExternalConsumerIdentity, ProjectSubscription
+        from apps.controlplane.models import (
+            ExternalConsumerIdentity,
+            ProjectSubscription,
+        )
         from apps.ingress.models import IncomingSource
 
         overrides = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
         self.assertEqual(
-            overrides["IncomingSourceProviderEnum"], list(IncomingSource.Provider.choices)
+            overrides["IncomingSourceProviderEnum"],
+            list(IncomingSource.Provider.choices),
         )
         self.assertEqual(
-            overrides["SubscriptionProviderEnum"], list(ProjectSubscription.Provider.choices)
+            overrides["SubscriptionProviderEnum"],
+            list(ProjectSubscription.Provider.choices),
         )
         self.assertEqual(
             overrides["ExternalConsumerProviderEnum"],

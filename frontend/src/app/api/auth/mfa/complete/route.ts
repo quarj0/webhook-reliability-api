@@ -5,7 +5,7 @@ import {
   cookieOptions,
   MFA_COOKIE,
   pendingMfaProof,
-  sealToken,
+  sealSessionToken,
   SESSION_COOKIE,
   validRequestOrigin,
 } from "@/lib/session";
@@ -61,7 +61,7 @@ export async function POST(request: NextRequest) {
     );
     result.cookies.set(
       SESSION_COOKIE,
-      sealToken(data.token),
+      sealSessionToken(data.token, data.expires_at),
       cookieOptions(data.expires_at),
     );
     result.cookies.set(MFA_COOKIE, "", { path: "/", maxAge: 0 });

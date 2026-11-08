@@ -4,6 +4,7 @@ Next.js performs an OAuth authorization-code + PKCE flow and sends the Google
 ID token plus its one-time nonce to this backend. The token is verified with
 Google's pinned JWKS, exact audience and nonce before any account is accessed.
 """
+
 from django.conf import settings
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
@@ -19,11 +20,17 @@ from apps.controlplane.models import AccountMembership
 from apps.security.google_oidc import verify_id_token
 from apps.security.mfa import has_mfa
 from apps.security.mfa_api import issue_api_challenge
-from apps.security.passwordless import registered_user, require_secure_transport, verified_user
+from apps.security.passwordless import (
+    registered_user,
+    require_secure_transport,
+    verified_user,
+)
 
 
 class GoogleTokenSerializer(serializers.Serializer):
-    id_token = serializers.CharField(min_length=100, max_length=16000, trim_whitespace=False)
+    id_token = serializers.CharField(
+        min_length=100, max_length=16000, trim_whitespace=False
+    )
     nonce = serializers.CharField(min_length=32, max_length=128)
     signup = serializers.BooleanField(default=False, required=False)
 
@@ -55,12 +62,14 @@ class GoogleTokenView(APIView):
         )
         signup = serializer.validated_data["signup"]
         if not signup and registered_user(claims["email"]) is None:
-            raise ValidationError({
-                "detail": (
-                    "This email isn't associated with a Hookstride account. "
-                    "Create an account first."
-                )
-            })
+            raise ValidationError(
+                {
+                    "detail": (
+                        "This email isn't associated with a Hookstride account. "
+                        "Create an account first."
+                    )
+                }
+            )
         with transaction.atomic():
             user = verified_user(
                 email=claims["email"],
@@ -68,10 +77,14 @@ class GoogleTokenView(APIView):
                 google_name=claims.get("name", ""),
                 create_workspace=signup,
             )
-        privileged = has_mfa(user) or AccountMembership.objects.filter(
-            user=user, is_active=True,
-            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
-        ).exists()
+        privileged = (
+            has_mfa(user)
+            or AccountMembership.objects.filter(
+                user=user,
+                is_active=True,
+                role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+            ).exists()
+        )
         if privileged:
             return Response(
                 {

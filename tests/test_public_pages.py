@@ -1,82 +1,46 @@
-"""Public site regression coverage without database dependencies."""
+"""The API host serves no public-page HTML."""
 
-from django.contrib.staticfiles import finders
-from django.test import SimpleTestCase
-from django.urls import reverse
-from django.utils.html import escape
+from django.test import SimpleTestCase, override_settings
 
 
-class PublicSiteTests(SimpleTestCase):
-    def test_landing_page_is_public_and_links_to_docs(self):
+@override_settings(
+    DEBUG=False,
+    HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+)
+class PublicPageRoutingTests(SimpleTestCase):
+    def test_api_root_returns_json(self):
         response = self.client.get("/")
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Hookstride")
-        self.assertContains(response, "signed webhooks")
-        self.assertContains(response, "New to Hookstride? Start here.")
-        self.assertContains(response, "Any application. Any meaningful event.")
-        self.assertContains(response, "message.created")
-        self.assertContains(response, "booking.confirmed")
-        self.assertContains(response, "When should you use Hookstride?")
-        self.assertNotContains(response, "WebSockets")
-        self.assertContains(response, reverse("how-it-works"))
-        self.assertContains(response, reverse("docs"))
-        self.assertContains(response, reverse("privacy"))
-        self.assertContains(response, reverse("terms"))
-        self.assertContains(response, reverse("contact"))
 
-    def test_how_it_works_is_public_and_describes_receiver_responsibilities(self):
-        response = self.client.get(reverse("how-it-works"))
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "What is Hookstride?")
-        self.assertContains(response, "Build or choose a receiver")
-        self.assertContains(response, "at least once")
-        self.assertContains(response, reverse("docs"))
+        self.assertEqual(response.json()["service"], "Hookstride API")
+        self.assertEqual(response.headers["Content-Type"], "application/json")
 
-    def test_public_information_pages(self):
-        for name, title in (
-            ("privacy", "Privacy Policy"),
-            ("terms", "Terms of Service"),
-            ("support", "Contact & Support"),
+    def test_public_pages_redirect_to_the_frontend(self):
+        for path in (
+            "/how-it-works/",
+            "/privacy/",
+            "/terms/",
+            "/support/?topic=account",
         ):
-            with self.subTest(name=name):
-                response = self.client.get(reverse(name))
-                self.assertEqual(response.status_code, 200)
-                if name == "support":
-                    self.assertContains(response, "Contact Hookstride")
-                    self.assertNotContains(response, "Updated 31 October 2026")
-                    self.assertNotContains(response, "ON THIS PAGE")
-                else:
-                    self.assertContains(response, escape(title))
-                self.assertContains(response, "Hookstride")
-                self.assertEqual(self.client.head(reverse(name)).status_code, 200)
-                if name != "support":
-                    self.assertEqual(self.client.post(reverse(name)).status_code, 405)
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(
+                    response.headers["Location"],
+                    f"https://hookstride.com{path}",
+                )
 
-    def test_support_email_is_optional_and_escaped(self):
-        import os
-        from unittest.mock import patch
+    def test_contact_alias_redirects_to_frontend_support_page(self):
+        response = self.client.get("/contact/?topic=account")
 
-        with patch.dict(os.environ, {"HOOKSTRIDE_SUPPORT_EMAIL": "help@example.com"}):
-            response = self.client.get("/support/")
-            self.assertContains(response, "mailto:help@example.com")
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response.headers["Location"],
+            "https://hookstride.com/support/?topic=account",
+        )
 
-    def test_assets_are_discoverable(self):
-        self.assertIsNotNone(finders.find("site/site.css"))
-        self.assertIsNotNone(finders.find("site/mark.svg"))
+    def test_public_pages_do_not_accept_posted_html_forms(self):
+        response = self.client.post("/contact/")
 
-    def test_contact_alias_and_policy_without_draft_warning(self):
-        self.assertEqual(self.client.get("/contact/").status_code, 200)
-        response = self.client.get("/contact/")
-        self.assertContains(response, "How can we help?")
-        self.assertContains(response, "Send us a message")
-        self.assertNotContains(response, "Updated 31 October 2026")
-        for name in ("privacy", "terms"):
-            response = self.client.get(reverse(name))
-            self.assertNotContains(response, "product policy draft")
-            self.assertContains(response, "Contact &amp; Support")
-
-    def test_public_pricing_is_visible(self):
-        response = self.client.get("/")
-        self.assertContains(response, "GHS 99")
-        self.assertContains(response, "GHS 30")
-        self.assertContains(response, "1,000 accepted events")
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(response.headers["Allow"], "GET, HEAD")

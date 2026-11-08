@@ -32,6 +32,8 @@ export default async function IncomingPage({
   ]);
   if (responses.some((r) => r.status === 401)) redirect("/login");
   if (responses[0].status === 404) notFound();
+  const gatewayUnavailable = responses[0].ok && responses[1].ok &&
+    responses.slice(2).every((response) => response.status === 404);
   if (responses.some((r) => !r.ok))
     return (
       <div className="workspace-main">
@@ -44,20 +46,20 @@ export default async function IncomingPage({
               ← Overview
             </Link>
             <p className="kicker">INCOMING CONNECTIONS</p>
-            <h1>Could not load incoming connections</h1>
+            <h1>{gatewayUnavailable ? "Incoming webhooks are unavailable" : "Could not load incoming connections"}</h1>
             <p>
-              The source and routing information could not be retrieved. This
-              may be temporary, or the incoming gateway may be disabled for this
-              environment. Existing outgoing destinations are unaffected.
+              {gatewayUnavailable
+                ? "Incoming connections are not available right now. Your existing outgoing destinations and deliveries are unaffected."
+                : "We couldn’t load your incoming connections. Try again or contact support if the problem continues."}
             </p>
           </div>
         </header>
         <section className="workspace-card">
-          <h2>Try again or continue with outgoing events</h2>
+          <h2>{gatewayUnavailable ? "Outgoing webhooks are still available" : "Try again"}</h2>
           <p>
-            Reload this page to try again. If the problem continues, contact
-            support with your project name and the time of the error. Do not
-            include credentials.
+            {gatewayUnavailable
+              ? "You can continue managing destinations while incoming connections are unavailable."
+              : "If the problem continues, contact support with the time of the error. Never include API tokens or signing secrets."}
           </p>
           <Link
             className="workspace-button"

@@ -54,7 +54,10 @@ class Migration(migrations.Migration):
                 ),
                 ("event_type", models.CharField(db_index=True, max_length=160)),
                 ("payload", models.JSONField()),
-                ("idempotency_key", models.CharField(blank=True, max_length=255, null=True)),
+                (
+                    "idempotency_key",
+                    models.CharField(blank=True, max_length=255, null=True),
+                ),
                 (
                     "status",
                     models.CharField(
@@ -110,7 +113,10 @@ class Migration(migrations.Migration):
                     ),
                 ),
                 ("attempt_number", models.PositiveIntegerField()),
-                ("status_code", models.PositiveSmallIntegerField(blank=True, null=True)),
+                (
+                    "status_code",
+                    models.PositiveSmallIntegerField(blank=True, null=True),
+                ),
                 ("duration_ms", models.PositiveIntegerField(blank=True, null=True)),
                 ("response_body", models.TextField(blank=True)),
                 ("error", models.TextField(blank=True)),

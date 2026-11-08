@@ -2,7 +2,7 @@
 
 from celery import shared_task
 from django.conf import settings
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 
 from apps.controlplane.models import ProjectSubscription
@@ -21,10 +21,15 @@ def expire_direct_billing_periods():
     count = 0
     for pk in expired:
         with transaction.atomic():
-            subscription = ProjectSubscription.objects.select_for_update().select_related(
-                "project"
-            ).get(pk=pk)
-            if subscription.current_period_end and subscription.current_period_end <= now:
+            subscription = (
+                ProjectSubscription.objects.select_for_update()
+                .select_related("project")
+                .get(pk=pk)
+            )
+            if (
+                subscription.current_period_end
+                and subscription.current_period_end <= now
+            ):
                 subscription.status = ProjectSubscription.Status.PAST_DUE
                 subscription.save(update_fields=["status"])
                 project = subscription.project
@@ -32,3 +37,25 @@ def expire_direct_billing_periods():
                 project.save(update_fields=["monthly_event_quota"])
                 count += 1
     return count
+
+
+@shared_task(
+    bind=True,
+    name="apps.billing.tasks.process_paystack_refund",
+    autoretry_for=(ValueError, OperationalError),
+    retry_backoff=True,
+    retry_jitter=True,
+    retry_kwargs={"max_retries": 8},
+)
+def process_paystack_refund(
+    self, reference, refund_reference, amount_minor, currency
+):
+    """Verify refunds asynchronously, without processing sensitive webhook bodies in workers."""
+    from apps.billing.refunds import reconcile_paystack_refund
+
+    return reconcile_paystack_refund(
+        reference=reference,
+        refund_reference=refund_reference,
+        amount_minor=amount_minor,
+        currency=currency,
+    )

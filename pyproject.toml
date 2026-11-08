@@ -16,6 +16,7 @@ dependencies = [
     "psycopg[binary]>=3.2,<4",
     "python-dotenv>=1.1,<2",
     "whitenoise>=6.9,<7",
+    "black>=26.10.1",
 ]
 
 [dependency-groups]
@@ -27,6 +28,7 @@ dev = [
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "config.settings"
+testpaths = ["tests"]
 python_files = ["test_*.py", "*_test.py"]
 
 [tool.ruff]

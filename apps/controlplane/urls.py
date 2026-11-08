@@ -1,7 +1,11 @@
 from django.urls import path
 
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
-from apps.billing.control_api import BillingCheckoutView, BillingOverviewView, BillingVerifyView
+from apps.billing.control_api import (
+    BillingCheckoutView,
+    BillingOverviewView,
+    BillingVerifyView,
+)
 from apps.destinations.api_views import (
     DestinationDeliveryContractView,
     DestinationDetailView,
@@ -28,14 +32,30 @@ from apps.security.account_security_api import (
     ManagementTokenIssueView,
     ManagementTokenListView,
     ManagementTokenRevokeView,
+    RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
+from apps.security.support_api import SupportContactView
+from apps.support.api import (
+    StaffTicketDetailView,
+    StaffTicketsView,
+    SupportChatView,
+    SupportFeedbackView,
+    SupportTicketView,
+)
+from apps.support.assisted_actions import (
+    SupportActionConfirmView,
+    SupportActionPreviewView,
+    SupportProjectActionView,
+)
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
+    WorkspaceResendInvitationView,
     WorkspaceRevokeInvitationView,
     WorkspaceTeamView,
+    WorkspaceTransferOwnerView,
 )
 
 from .passwordless_api import EmailCodeStartView, EmailCodeVerifyView
@@ -54,65 +74,179 @@ urlpatterns = [
     path("auth/register/", EmailCodeStartView.as_view(), name="control-register"),
     path("auth/login/", EmailCodeStartView.as_view(), name="control-login"),
     path("auth/email/start/", EmailCodeStartView.as_view(), name="control-email-start"),
-    path("auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"),
-    path("auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"),
+    path(
+        "auth/email/verify/", EmailCodeVerifyView.as_view(), name="control-email-verify"
+    ),
+    path(
+        "auth/google/verify/", GoogleTokenView.as_view(), name="control-google-verify"
+    ),
     path("auth/logout/", LogoutView.as_view(), name="control-logout"),
-    path("auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"),
+    path(
+        "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
+    ),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
     path("me/", MeView.as_view(), name="control-me"),
-    path("security/authenticator/", AuthenticatorStatusView.as_view(),
-         name="control-authenticator-status"),
-    path("security/management-token/", ManagementTokenIssueView.as_view(),
-         name="control-management-token"),
-    path("security/management-tokens/", ManagementTokenListView.as_view(),
-         name="control-management-tokens"),
-    path("security/management-tokens/<uuid:token_id>/revoke/",
-         ManagementTokenRevokeView.as_view(), name="control-management-token-revoke"),
+    path(
+        "support/contact/", SupportContactView.as_view(), name="control-support-contact"
+    ),
+    path("support/ai/", SupportChatView.as_view(), name="support-chat"),
+    path("support/project-actions/", SupportProjectActionView.as_view(),
+         name="support-project-actions"),
+    path("support/project-actions/preview/", SupportActionPreviewView.as_view(),
+         name="support-action-preview"),
+    path("support/project-actions/confirm/", SupportActionConfirmView.as_view(),
+         name="support-action-confirm"),
+    path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
+    path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
+    path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
+    path("support/admin/tickets/<uuid:ticket_id>/",
+         StaffTicketDetailView.as_view(), name="staff-ticket-detail"),
+    path(
+        "security/authenticator/",
+        AuthenticatorStatusView.as_view(),
+        name="control-authenticator-status",
+    ),
+    path(
+        "security/management-token/",
+        ManagementTokenIssueView.as_view(),
+        name="control-management-token",
+    ),
+    path(
+        "security/management-tokens/",
+        ManagementTokenListView.as_view(),
+        name="control-management-tokens",
+    ),
+    path(
+        "security/management-tokens/<uuid:token_id>/revoke/",
+        ManagementTokenRevokeView.as_view(),
+        name="control-management-token-revoke",
+    ),
+    path(
+        "security/authenticator/recovery-codes/rotate/",
+        RecoveryCodeRotationView.as_view(),
+        name="control-recovery-codes-rotate",
+    ),
     path("projects/", ProjectListCreateView.as_view(), name="control-projects"),
-    path("projects/<uuid:project_id>/incoming/sources/", IncomingSourcesView.as_view(),
-         name="control-incoming-sources"),
-    path("projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
-         IncomingSourceSecretView.as_view(), name="control-incoming-source-secret"),
-    path("projects/<uuid:project_id>/incoming/routes/", IncomingRoutesView.as_view(),
-         name="control-incoming-routes"),
-    path("projects/<uuid:project_id>/incoming/bindings/", IncomingBindingsView.as_view(),
-         name="control-incoming-bindings"),
-    path("projects/<uuid:project_id>/incoming/registration-keys/",
-         IncomingRegistrationKeysView.as_view(), name="control-incoming-registration-keys"),
-    path("projects/<uuid:project_id>/incoming/registration-keys/<uuid:key_id>/revoke/",
-         IncomingRegistrationRevokeView.as_view(), name="control-incoming-registration-revoke"),
-    path("workspaces/invitations/accept/", WorkspaceAcceptInvitationView.as_view(),
-         name="control-workspace-accept"),
-    path("workspaces/<uuid:account_id>/team/", WorkspaceTeamView.as_view(),
-         name="control-workspace-team"),
-    path("workspaces/<uuid:account_id>/members/<uuid:member_id>/",
-         WorkspaceMemberView.as_view(), name="control-workspace-member"),
-    path("workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
-         WorkspaceRevokeInvitationView.as_view(), name="control-workspace-revoke"),
-    path("projects/<uuid:project_id>/billing/", BillingOverviewView.as_view(),
-         name="control-billing-overview"),
-    path("projects/<uuid:project_id>/billing/checkout/", BillingCheckoutView.as_view(),
-         name="control-billing-checkout"),
-    path("projects/<uuid:project_id>/billing/verify/", BillingVerifyView.as_view(),
-         name="control-billing-verify"),
-    path("projects/<uuid:project_id>/destinations/", DestinationListView.as_view(),
-         name="control-destination-list"),
-    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
-         DestinationDetailView.as_view(), name="control-destination-detail"),
-    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",
-         DestinationRotateSecretView.as_view(), name="control-destination-rotate"),
-    path("projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
-         DestinationDeliveryContractView.as_view(), name="control-destination-delivery"),
-    path("projects/<uuid:project_id>/events/export/", ProjectEventExportView.as_view(),
-         name="control-project-event-export"),
-    path("projects/<uuid:project_id>/events/", ProjectEventsView.as_view(),
-         name="control-project-events"),
-    path("projects/<uuid:project_id>/events/<uuid:event_id>/",
-         ProjectEventDetailView.as_view(), name="control-project-event-detail"),
-    path("projects/<uuid:project_id>/events/<uuid:event_id>/replay/",
-         ProjectEventReplayView.as_view(), name="control-project-event-replay"),
-    path("projects/<uuid:project_id>/delivery-stats/", ProjectDeliveryStatsView.as_view(),
-         name="control-project-delivery-stats"),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/",
+        IncomingSourcesView.as_view(),
+        name="control-incoming-sources",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/sources/<uuid:source_id>/secret/",
+        IncomingSourceSecretView.as_view(),
+        name="control-incoming-source-secret",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/routes/",
+        IncomingRoutesView.as_view(),
+        name="control-incoming-routes",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/bindings/",
+        IncomingBindingsView.as_view(),
+        name="control-incoming-bindings",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/registration-keys/",
+        IncomingRegistrationKeysView.as_view(),
+        name="control-incoming-registration-keys",
+    ),
+    path(
+        "projects/<uuid:project_id>/incoming/registration-keys/<uuid:key_id>/revoke/",
+        IncomingRegistrationRevokeView.as_view(),
+        name="control-incoming-registration-revoke",
+    ),
+    path(
+        "workspaces/invitations/accept/",
+        WorkspaceAcceptInvitationView.as_view(),
+        name="control-workspace-accept",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/team/",
+        WorkspaceTeamView.as_view(),
+        name="control-workspace-team",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/members/<uuid:member_id>/",
+        WorkspaceMemberView.as_view(),
+        name="control-workspace-member",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/owner/transfer/",
+        WorkspaceTransferOwnerView.as_view(),
+        name="control-workspace-owner-transfer",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/resend/",
+        WorkspaceResendInvitationView.as_view(),
+        name="control-workspace-invite-resend",
+    ),
+    path(
+        "workspaces/<uuid:account_id>/invitations/<uuid:invite_id>/revoke/",
+        WorkspaceRevokeInvitationView.as_view(),
+        name="control-workspace-revoke",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/",
+        BillingOverviewView.as_view(),
+        name="control-billing-overview",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/checkout/",
+        BillingCheckoutView.as_view(),
+        name="control-billing-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/verify/",
+        BillingVerifyView.as_view(),
+        name="control-billing-verify",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/",
+        DestinationListView.as_view(),
+        name="control-destination-list",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",
+        DestinationDetailView.as_view(),
+        name="control-destination-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/rotate-secret/",
+        DestinationRotateSecretView.as_view(),
+        name="control-destination-rotate",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",
+        DestinationDeliveryContractView.as_view(),
+        name="control-destination-delivery",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/export/",
+        ProjectEventExportView.as_view(),
+        name="control-project-event-export",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/",
+        ProjectEventsView.as_view(),
+        name="control-project-events",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/<uuid:event_id>/",
+        ProjectEventDetailView.as_view(),
+        name="control-project-event-detail",
+    ),
+    path(
+        "projects/<uuid:project_id>/events/<uuid:event_id>/replay/",
+        ProjectEventReplayView.as_view(),
+        name="control-project-event-replay",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-stats/",
+        ProjectDeliveryStatsView.as_view(),
+        name="control-project-delivery-stats",
+    ),
     path(
         "projects/<uuid:project_id>/",
         ProjectDetailView.as_view(),

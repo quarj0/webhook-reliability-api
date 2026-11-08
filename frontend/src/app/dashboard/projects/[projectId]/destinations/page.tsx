@@ -61,7 +61,7 @@ export default async function DestinationsPage({
           <h1>Webhook destinations</h1>
         </div>
         <span className="workspace-badge">
-          {destinations.results.length} destinations
+          {destinations.results.length} {destinations.results.length === 1 ? "destination" : "destinations"}
         </span>
       </header>
       <DestinationManager

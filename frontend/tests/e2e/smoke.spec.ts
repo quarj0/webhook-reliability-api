@@ -1,5 +1,41 @@
 import { expect, test } from "@playwright/test";
 
+test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
+  for (const path of ["/", "/docs", "/docs/reference"]) {
+    const response = await request.get(path);
+    expect(response.status(), path).toBe(200);
+    expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);
+
+    const html = await response.text();
+    const robotsTag = html.match(/<meta\b[^>]*\bname="robots"[^>]*>/i)?.[0] ?? "";
+    const canonicalTag = html.match(/<link\b[^>]*\brel="canonical"[^>]*>/i)?.[0] ?? "";
+    expect(robotsTag, path).not.toMatch(/\bnoindex\b/i);
+    const expectedCanonical = path === "/" ? "https://hookstride.com" : `https://hookstride.com${path}`;
+    expect(canonicalTag, path).toContain(`href="${expectedCanonical}"`);
+    expect(canonicalTag, path).not.toContain("voteeasy.net");
+  }
+});
+
+test("security headers and cross-origin request protection", async ({ request }) => {
+  const home = await request.get("/");
+  expect(home.status()).toBe(200);
+  const csp = home.headers()["content-security-policy"] ?? "";
+  expect(csp).toContain("frame-ancestors 'none'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'self'");
+  expect(csp).toContain("script-src-attr 'none'");
+  expect(home.headers()["x-frame-options"]).toBe("DENY");
+  expect(home.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(home.headers()["referrer-policy"]).toBe("no-referrer");
+  const login = await request.get("/login");
+  expect(login.headers()["cache-control"]).toContain("no-store");
+  const crossSite = await request.post("/api/auth/logout", {
+    headers: { Origin: "https://malicious.example", "Sec-Fetch-Site": "cross-site" },
+  });
+  expect(crossSite.status()).toBe(403);
+  expect(crossSite.headers()["cache-control"]).toContain("no-store");
+});
+
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();
@@ -57,23 +93,24 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Authenticator enrollment QR code" })).toBeVisible();
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
   await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
   await page.getByRole("button", { name: "Verify and continue" }).click();
-  await expect(page.getByRole("heading", { name: "Save your recovery codes" })).toBeVisible();
-  const recoveryList = page.getByRole("list", { name: "Recovery codes" });
-  await expect(recoveryList.locator("li")).toHaveCount(2);
-  // The dark code box must not inherit the panel's navy foreground in either theme.
-  await expect(recoveryList).toHaveCSS("background-color", "rgb(15, 23, 42)");
-  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
-  await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await expect(recoveryList.locator("li").first()).toHaveCSS("color", "rgb(248, 250, 252)");
+  const secretDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  await expect(secretDialog).toBeVisible();
+  await expect(secretDialog.locator("code")).toContainText("0123456789abcdef");
+  await expect(secretDialog.locator("code")).toContainText("abcdef0123456789");
+  await page.keyboard.press("Escape");
+  await expect(secretDialog).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
-  expect(overflow, "recovery codes should not overflow mobile screens").toBeLessThanOrEqual(3);
+  expect(overflow, "recovery modal should not overflow mobile screens").toBeLessThanOrEqual(3);
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download recovery codes" }).click();
+  await secretDialog.getByRole("button", { name: "Download codes" }).click();
   const file = await download;
   expect(file.suggestedFilename()).toBe("hookstride-recovery-codes.txt");
+  await secretDialog.getByRole("button", { name: "Done" }).click();
+  await expect(secretDialog).toHaveCount(0);
 });
 
 test("authentication errors are visible and do not reveal raw access tokens", async ({ page }) => {
@@ -568,4 +605,17 @@ test("mobile workspace shell fits viewport and the navigation can expand", async
       expect(info.menuDisplay).not.toBe("none");
     }
   }
+});
+
+
+test("live delivery overview rejects unauthenticated and invalid projects", async ({ request }) => {
+  const invalid = await request.get("/api/projects/not-a-uuid/overview");
+  expect(invalid.status()).toBe(400);
+  expect(invalid.headers()["cache-control"]).toContain("no-store");
+
+  const unauthenticated = await request.get(
+    "/api/projects/11111111-1111-4111-8111-111111111111/overview",
+  );
+  expect(unauthenticated.status()).toBe(401);
+  expect(unauthenticated.headers()["cache-control"]).toContain("no-store");
 });

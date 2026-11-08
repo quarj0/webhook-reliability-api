@@ -6,7 +6,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema, extend_schema_view
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
-from rest_framework.generics import ListCreateAPIView, RetrieveAPIView, RetrieveUpdateAPIView
+from rest_framework.generics import (
+    ListCreateAPIView,
+    RetrieveAPIView,
+    RetrieveUpdateAPIView,
+)
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -94,7 +98,9 @@ class EndpointRotateSecretView(APIView):
     get=extend_schema(
         parameters=[
             OpenApiParameter("status", str, description="Filter by event status."),
-            OpenApiParameter("event_type", str, description="Filter by exact event type."),
+            OpenApiParameter(
+                "event_type", str, description="Filter by exact event type."
+            ),
             OpenApiParameter(
                 "endpoint",
                 OpenApiTypes.UUID,
@@ -194,7 +200,9 @@ class EventListView(ListCreateAPIView):
                     **validated,
                     api_key_name=getattr(request.auth, "name", ""),
                     api_key_prefix=getattr(request.auth, "prefix", ""),
-                    client_user_agent=safe_text(request.headers.get("User-Agent", ""), limit=240),
+                    client_user_agent=safe_text(
+                        request.headers.get("User-Agent", ""), limit=240
+                    ),
                 )
                 created = True
 

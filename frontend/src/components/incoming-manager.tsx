@@ -6,6 +6,7 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
+import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 import type {
   IncomingBinding,
@@ -22,6 +23,7 @@ type Reply = {
   signing_secret?: string;
   key?: string;
   created?: boolean;
+  default_route?: IncomingRoute;
 };
 function responseError(body: Reply): string {
   if (typeof body.detail === "string") return body.detail;
@@ -58,9 +60,9 @@ export function IncomingManager({
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
   const activeDestinations = destinations.filter((d) => d.is_active);
-  const [destinationId, setDestinationId] = useState(
-    activeDestinations.length === 1 ? activeDestinations[0].id : "",
-  );
+  const preferredDestination = activeDestinations.length === 1 ? activeDestinations[0].id : "";
+  const [destinationId, setDestinationId] = useState(preferredDestination);
+  const [defaultDestinationId, setDefaultDestinationId] = useState(preferredDestination);
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
@@ -68,6 +70,7 @@ export function IncomingManager({
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
   const [newCredential, setNewCredential] = useState("");
+  const [credentialKind, setCredentialKind] = useState<"source" | "registration">("source");
 
 
   const [busy, setBusy] = useState(false);
@@ -104,6 +107,7 @@ export function IncomingManager({
         routing,
         signing_secret: secret,
         reference_path: referencePath,
+        ...(routing === "rules" && defaultDestinationId ? { default_destination: defaultDestinationId } : {}),
       };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
@@ -119,7 +123,9 @@ export function IncomingManager({
         },
         ...old,
       ]);
+      setCredentialKind("source");
       setNewCredential(response.signing_secret ?? "");
+      if (response.default_route) setRoutes(old => [response.default_route!, ...old]);
       setSourceId(response.id);
       setSourceName("");
       setSecret("");
@@ -241,6 +247,7 @@ export function IncomingManager({
       });
       if (!result.id || !result.key)
         throw new Error("No credential was returned.");
+      setCredentialKind("registration");
       setNewCredential(result.key);
       setKeys((old) => [
         ...old,
@@ -347,21 +354,15 @@ export function IncomingManager({
       
       
       {newCredential && (
-        <div role="status" className="workspace-note">
-          <strong>Save this secret now; it will not be shown again.</strong>
-          <div className="mt-3 flex flex-wrap gap-3">
-            <code className="workspace-secret" id="issued-incoming-secret">
-              {newCredential}
-            </code>
-            <button
-              type="button"
-              className="workspace-button workspace-button-alt"
-              data-copy="issued-incoming-secret"
-            >
-              Copy
-            </button>
-          </div>
-        </div>
+        <OneTimeSecretModal
+          secret={newCredential}
+          title={credentialKind === "source" ? "Save your connection signing secret" : "Save your registration key"}
+          description={credentialKind === "source"
+            ? "This secret is shown only once. Store it with your sender's credentials."
+            : "This registration key is shown only once. Store it securely."}
+          copyLabel={credentialKind === "source" ? "Copy secret" : "Copy key"}
+          onDone={() => setNewCredential("")}
+        />
       )}
       <section className="workspace-card" id="incoming-source">
         <p className="incoming-section-label">STEP 01 · RECEIVE EVENTS</p>
@@ -410,6 +411,29 @@ export function IncomingManager({
                 <option value="reference">Reference binding</option>
               </select>
             </label>
+            {routing === "rules" && (
+              <label>
+                <span className="mb-2 block text-sm">Default destination (optional)</span>
+                <select
+                  className="field"
+                  value={defaultDestinationId}
+                  onChange={e => setDefaultDestinationId(e.target.value)}
+                >
+                  <option value="">No default — only events matching your rules</option>
+                  {activeDestinations.map(destination => (
+                    <option value={destination.id} key={destination.id}>{destination.name}</option>
+                  ))}
+                </select>
+                <span className="workspace-muted text-sm">
+                  Leave empty to forward only matching events. Add your event rules below after creating the source.
+                </span>
+                {!activeDestinations.length && (
+                  <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">
+                    Add a destination first →
+                  </Link>
+                )}
+              </label>
+            )}
             {provider !== "custom" && (
               <label>
                 <span className="mb-2 block text-sm">

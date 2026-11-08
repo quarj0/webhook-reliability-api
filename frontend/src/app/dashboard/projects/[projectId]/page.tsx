@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
+import { DeliveryOverview } from "@/components/delivery-overview";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -74,11 +75,6 @@ export default async function ProjectPage({
           '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
       ].join("\n")
     : "";
-  const current = usage.current;
-  const total = Number(current.events_ingested ?? 0);
-  const delivered = Number(current.events_delivered ?? 0);
-  const failed = Number(current.events_failed ?? 0);
-
   return (
     <div>
       <section className="console-hero">
@@ -124,6 +120,21 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
+      {activityResponse?.ok && activity.length === 0 && (
+        <p className="muted">
+          New project? Start by{" "}
+          <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
+            adding a receiving endpoint
+          </Link>
+          . Next,{" "}
+          <Link href="/docs#send-events">send an event from your backend</Link>.
+          If inbound routing is enabled for your deployment, you can also{" "}
+          <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
+            connect a webhook provider
+          </Link>.
+          Your first delivery will appear in Activity.
+        </p>
+      )}
       <section
         className="dashboard-two-col"
         aria-label="Project integration management"
@@ -203,75 +214,14 @@ export default async function ProjectPage({
           Manage incoming connections ↗
         </Link>
       </section>
-      <section className="stats-row" aria-label="Delivery usage">
-        <div>
-          <span>EVENTS THIS MONTH</span>
-          <strong>{total.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>DELIVERED</span>
-          <strong>{delivered.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>FAILED</span>
-          <strong>{failed.toLocaleString()}</strong>
-        </div>
-        <div>
-          <span>MONTHLY ALLOWANCE</span>
-          <strong>
-            {project.monthly_event_quota?.toLocaleString() ?? "Unlimited"}
-          </strong>
-        </div>
-      </section>
-      <section id="activity" className="content-card activity-card">
-        <div className="card-head">
-          <div>
-            <span className="kicker">DELIVERY LOG</span>
-            <h2>Recent activity</h2>
-          </div>
-          <Link
-            className="step-link"
-            href={"/dashboard/projects/" + projectId + "/events"}
-          >
-            View all activity ↗
-          </Link>
-        </div>
-        <div className="activity-list">
-          {activity.map((event) => (
-            <Link
-              className="activity-row"
-              key={event.id}
-              href={"/dashboard/projects/" + projectId + "/events/" + event.id}
-            >
-              <span className={"activity-status status-" + event.status}>
-                {event.status}
-              </span>
-              <div className="activity-title">
-                <strong>{event.event_type}</strong>
-                <small>{event.id}</small>
-              </div>
-              <span className="activity-date">
-                {new Date(event.created_at).toLocaleString("en-GB", {
-                  day: "numeric",
-                  month: "short",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                  timeZone: "UTC",
-                })}{" "}
-                UTC
-              </span>
-              <span className="activity-arrow" aria-hidden="true">
-                ↗
-              </span>
-            </Link>
-          ))}
-          {activity.length === 0 && (
-            <div className="empty-state">
-              Your first event will appear here.
-            </div>
-          )}
-        </div>
-      </section>
+      <DeliveryOverview
+        key={projectId}
+        projectId={projectId}
+        initialUsage={usage}
+        initialEvents={activity}
+        monthlyEventQuota={project.monthly_event_quota}
+        planCode={project.subscription?.plan_code}
+      />
     </div>
   );
 }

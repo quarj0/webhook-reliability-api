@@ -11,6 +11,7 @@ export const metadata: Metadata = {
   title: "Privacy Policy",
   description:
     "How Hookstride collects, uses, shares, retains and protects account, billing, technical and webhook information, and how to exercise privacy rights.",
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPage() {

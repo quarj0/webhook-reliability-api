@@ -1,6 +1,12 @@
 from django.contrib import admin
 
-from .models import EventRoute, IncomingDelivery, IncomingMessage, IncomingSource, ReferenceBinding
+from .models import (
+    EventRoute,
+    IncomingDelivery,
+    IncomingMessage,
+    IncomingSource,
+    ReferenceBinding,
+)
 
 
 @admin.register(IncomingSource)
@@ -30,8 +36,13 @@ class ReferenceBindingAdmin(admin.ModelAdmin):
 class IncomingMessageAdmin(admin.ModelAdmin):
     list_display = ("source", "event_type", "external_id", "route_count", "created_at")
     readonly_fields = (
-        "source", "external_id", "event_type", "reference",
-        "content_hash", "route_count", "created_at",
+        "source",
+        "external_id",
+        "event_type",
+        "reference",
+        "content_hash",
+        "route_count",
+        "created_at",
     )
     exclude = ("payload",)
 
