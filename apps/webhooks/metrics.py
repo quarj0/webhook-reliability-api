@@ -12,7 +12,6 @@ from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
 
-
 ALLOWED_METRIC_WINDOWS = {"1", "7", "30"}
 
 
