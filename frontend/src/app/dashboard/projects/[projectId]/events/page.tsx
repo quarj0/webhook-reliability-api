@@ -16,7 +16,15 @@ import type {
 type FilterKey =
   | "q" | "status" | "event_type" | "endpoint" | "origin"
   | "source_id" | "http_status" | "from_date" | "to_date";
-type Query = Partial<Record<FilterKey | "page", string>>;
+type Query = Partial<Record<FilterKey | "page" | "metrics_days", string>>;
+type DeliveryWindowMetrics = {
+  window: { days: number; start: string; end: string };
+  events: {
+    total: number; delivered: number; failed: number; pending: number;
+    recovered_after_retry: number; terminal_success_rate: number | null;
+  };
+  attempts: { total: number; succeeded: number; mean_duration_ms: number | null };
+};
 const filterKeys: FilterKey[] = [
   "q", "status", "event_type", "endpoint", "origin",
   "source_id", "http_status", "from_date", "to_date",
@@ -46,15 +54,19 @@ export default async function EventsPage({
   }
   const search = new URLSearchParams(filters);
   search.set("page", page);
+  const metricsDays = ["1", "7", "30"].includes(query.metrics_days ?? "")
+    ? query.metrics_days!
+    : "7";
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  const [projectResponse, eventResponse, statsResponse, destinationsResponse, sourcesResponse] =
+  const [projectResponse, eventResponse, statsResponse, destinationsResponse, sourcesResponse, metricsResponse] =
     await Promise.all([
       djangoFetch(base, {}, token),
       djangoFetch(base + "events/?" + search.toString(), {}, token),
       djangoFetch(base + "delivery-stats/", {}, token),
       djangoFetch(base + "destinations/", {}, token).catch(() => null),
       djangoFetch(base + "incoming/sources/", {}, token).catch(() => null),
+      djangoFetch(base + "delivery-metrics/?days=" + metricsDays, {}, token).catch(() => null),
     ]);
   if ([projectResponse, eventResponse, statsResponse].some((r) => r.status === 401))
     redirect("/login");
@@ -81,6 +93,9 @@ export default async function EventsPage({
   const sources: IncomingSource[] = sourcesResponse?.ok
     ? ((await sourcesResponse.json()) as { sources: IncomingSource[] }).sources ?? []
     : [];
+  const metrics: DeliveryWindowMetrics | null = metricsResponse?.ok
+    ? await metricsResponse.json() as DeliveryWindowMetrics
+    : null;
   const canExport = ["owner", "admin", "developer"].includes(project.role ?? "");
 
   return (
@@ -107,6 +122,43 @@ export default async function EventsPage({
           <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
         ))}
       </section>
+
+      {metrics && (
+        <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
+          <div className="workspace-card-head">
+            <div>
+              <h2>Delivery performance</h2>
+              <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
+            </div>
+            <nav aria-label="Metric reporting window" className="workspace-actions">
+              {(["1", "7", "30"] as const).map((days) => {
+                const args = new URLSearchParams(search);
+                args.set("metrics_days", days);
+                return (
+                  <Link key={days} href={baseLink + "?" + args.toString()}
+                    aria-current={metricsDays === days ? "page" : undefined}
+                    className="text-link">
+                    {days}d
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+          <p>
+            <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
+            <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
+            <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
+            <strong>{metrics.events.terminal_success_rate === null
+              ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
+            <strong>{metrics.attempts.mean_duration_ms === null
+              ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
+          </p>
+          <p className="workspace-muted">
+            Terminal success excludes pending events; attempts include retries.
+            This is not service uptime or billable-event usage.
+          </p>
+        </section>
+      )}
 
       <section className="workspace-card activity-filters" aria-label="Search activity">
         <div className="workspace-card-head">
