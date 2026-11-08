@@ -103,7 +103,7 @@
         <tr><td>Stripe secret API key <code>sk_...</code></td><td>Your application's server environment or secret manager, never Hookstride's outgoing API</td></tr>
         <tr><td>Stripe webhook signing secret <code>whsec_...</code></td><td>Hookstride <strong>Connections → Incoming sources → Stripe → Signing secret</strong>, only when the inbound gateway is enabled; otherwise your own Stripe webhook receiver</td></tr>
         <tr><td>Paystack public key <code>pk_...</code></td><td>Your application's checkout frontend</td></tr>
-        <tr><td>Paystack secret key <code>sk_...</code></td><td>Your application's server. Paystack also uses this <em>full-access API key</em> to sign webhooks, so Hookstride's optional Paystack source would need it to verify events. Treat that as a high-trust integration.</td></tr>
+        <tr><td>Paystack secret key <code>sk_...</code></td><td>Keep the API key in your backend. Prefer a dedicated endpoint signing secret for timestamped webhook verification. Legacy signatures may require the <em>full-access API key</em>; review the risk before sharing it with a relay.</td></tr>
         <tr><td>Hookstride project API key</td><td>Your sending backend environment; create in <strong>Dashboard → API keys</strong></td></tr>
         <tr><td>Hookstride destination signing secret</td><td>Your receiving backend environment; supplied once when creating a destination in Hookstride</td></tr>
       </tbody>
