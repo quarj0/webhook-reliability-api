@@ -1,11 +1,21 @@
 import { expect, test } from "@playwright/test";
 import {
+  publicStatusFetchOptions,
   publicStatusUrlForHostname,
   resolvePublicStatusTarget,
 } from "../../src/lib/status-origin";
 
 const DEV = "https://hookstride-dev.quarjoba.workers.dev";
 const DEV_API = "https://api-dev.hookstride.com";
+
+test("public status fetch options support Cloudflare Workers without following redirects", () => {
+  const signal = AbortSignal.timeout(4_000);
+  const options = publicStatusFetchOptions(signal);
+  expect(options.redirect).toBe("manual");
+  expect(options.cache).toBe("no-store");
+  expect(options.signal).toBe(signal);
+  expect(new Headers(options.headers).get("Accept")).toBe("application/json");
+});
 
 test("public status selects dev backend for the real frontend host", () => {
   expect(publicStatusUrlForHostname("hookstride-dev.quarjoba.workers.dev"))
@@ -96,7 +106,7 @@ test("unknown hosts and conflicting environment bindings fail closed", () => {
 test("public status returns a versioned, sanitized response", async ({ request }) => {
   const response = await request.get("/api/public-status");
   expect(response.status()).toBe(200);
-  expect(response.headers()["x-hookstride-status-route-version"]).toBe("3");
+  expect(response.headers()["x-hookstride-status-route-version"]).toBe("4");
   const result = await response.json() as {
     status: string;
     checked_at: string;
