@@ -32,13 +32,6 @@ export default function StatusPage() {
               and delivery are passing at the time of the probe. Individual
               receiving applications may still fail or respond slowly.
             </p>
-            <p>
-              These results are a point-in-time check, refreshed on request and
-              briefly cached to protect the API. Independently recorded
-              history is displayed separately when available and complete
-              enough to support an observed-availability percentage. We do
-              not calculate availability from browser visits or claim an SLA.
-            </p>
           </section>
           <div className="status-page-links">
             <Link href="/docs">Developer documentation →</Link>
