@@ -126,11 +126,12 @@ export default async function ProjectPage({
           <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
             adding a receiving endpoint
           </Link>
-          . Then{" "}
+          . Next,{" "}
+          <Link href="/docs#send-events">send an event from your backend</Link>.
+          If inbound routing is enabled for your deployment, you can also{" "}
           <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
             connect a webhook provider
-          </Link>{" "}
-          or <Link href="/docs#send-events">send an event from your backend</Link>.
+          </Link>.
           Your first delivery will appear in Activity.
         </p>
       )}
