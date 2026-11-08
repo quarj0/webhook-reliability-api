@@ -38,7 +38,7 @@ function sanitize(value: unknown) {
   if (!value || typeof value !== "object") return null;
   const data = value as Record<string, unknown>;
   if (data.schema_version !== 1 || data.probe_type !== "external" ||
-      !validInstant(data.generated_at)) return null;
+      data.window_days !== 30 || !validInstant(data.generated_at)) return null;
   const generatedAt = Date.parse(data.generated_at);
   const delta = Date.now() - generatedAt;
   // Stale, missing or future-dated evidence must never imply uptime.
@@ -102,8 +102,29 @@ export async function GET() {
     });
     if (!response.ok || !response.headers.get("content-type")?.includes("json"))
       return unavailable();
-    const raw = await response.text();
-    if (raw.length > 100_000) return unavailable();
+    // Read no more than 100 KiB even if the remote monitor is compromised.
+    // Content-Length alone is insufficient because it can be absent or false.
+    if (!response.body) return unavailable();
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > 100_000) {
+        await reader.cancel();
+        return unavailable();
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(received);
+    let cursor = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, cursor);
+      cursor += chunk.byteLength;
+    }
+    const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const output = sanitize(JSON.parse(raw));
     if (!output) return unavailable();
     return NextResponse.json(output, { headers: noStore });
