@@ -87,3 +87,19 @@ def test_public_receiver_snippets_do_not_ack_before_durable_storage():
     assert 'raise HTTPException(status_code=503' in frontend
     assert 'res.status(503)' in frontend
     assert 'abort(503)' in frontend
+
+
+def test_paystack_public_guidance_explains_dedicated_and_legacy_signatures():
+    docs = [
+        EXAMPLES.parent / "docs/universal-ingress.md",
+        EXAMPLES.parent / "frontend/src/app/docs/page.tsx",
+        EXAMPLES.parent / "frontend/src/app/integrations/page.tsx",
+        EXAMPLES.parent / "frontend/src/components/incoming-manager.tsx",
+        EXAMPLES.parent / "apps/webhooks/templates/docs/index.html",
+        EXAMPLES.parent / "apps/support/customer_knowledge.md",
+    ]
+    for path in docs:
+        text = path.read_text(encoding="utf-8").lower()
+        assert "whsec_" in text, path
+        assert "legacy" in text, path
+        assert "paystack" in text, path
