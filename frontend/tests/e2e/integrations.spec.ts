@@ -8,6 +8,10 @@ test("public integration guide accurately presents available providers and limit
   for (const name of ["Stripe", "GitHub", "Paystack", "Custom HMAC"]) {
     await expect(providerTable.getByRole("rowheader", { name })).toBeVisible();
   }
+  await expect(providerTable.getByRole("row", { name: /Paystack/ }))
+    .toContainText("whsec_");
+  await expect(providerTable.getByRole("row", { name: /Paystack/ }))
+    .toContainText("Legacy");
   await expect(page.getByText(/when the gateway is enabled/i)).toBeVisible();
   await expect(page.getByText(/not supported/i)).toBeVisible();
   await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
