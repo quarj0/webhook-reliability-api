@@ -12,7 +12,6 @@ const guides: DocsSection[] = [
   ["/docs#overview", "Overview"],
   ["/docs#concepts", "What & why"],
   ["/docs#event-use-cases", "Use cases"],
-  ["/docs#realtime-boundary", "When to use Hookstride"],
   ["/docs#quickstart", "Quickstart"],
   ["/docs#cli-console", "CLI & console"],
   ["/docs#send-events", "Send events"],

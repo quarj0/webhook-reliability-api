@@ -6,6 +6,7 @@ The request is atomic; it never silently accepts a subset of recipients.
 """
 
 import hashlib
+import json
 
 from django.conf import settings
 from django.db import transaction
@@ -23,31 +24,70 @@ from .tasks import deliver_event
 from .usage import consume_event_quota
 
 
-class EventFanoutSerializer(serializers.Serializer):
-    endpoints = serializers.ListField(
-        child=serializers.UUIDField(), min_length=2, allow_empty=False
-    )
+def _validate_payload_size(payload):
+    raw = json.dumps(
+        payload, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+    if len(raw) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
+        raise serializers.ValidationError("Event payload is too large.")
+    return payload
+
+
+class FanoutDeliverySerializer(serializers.Serializer):
+    endpoint = serializers.UUIDField()
     event_type = serializers.CharField(max_length=160)
     payload = serializers.JSONField()
 
-    def validate_endpoints(self, value):
-        if len(value) != len(set(value)):
-            raise serializers.ValidationError("Destination IDs must be unique.")
-        if len(value) > settings.WEBHOOK_MAX_FANOUT:
-            raise serializers.ValidationError("Too many destinations.")
-        return value
-
     def validate_payload(self, value):
-        # Exactly the same payload size ceiling as the existing event API.
-        import json
+        return _validate_payload_size(value)
 
-        raw = json.dumps(
-            value, ensure_ascii=False, separators=(",", ":")
-        ).encode("utf-8")
-        if len(raw) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-            raise serializers.ValidationError("Event payload is too large.")
-        return value
 
+class EventFanoutSerializer(serializers.Serializer):
+    # Original shared-event contract stays supported for existing callers.
+    endpoints = serializers.ListField(
+        child=serializers.UUIDField(), required=False, min_length=2
+    )
+    event_type = serializers.CharField(max_length=160, required=False)
+    payload = serializers.JSONField(required=False)
+    # Alternative: one event_type and payload per destination, with no
+    # positional matching between parallel arrays.
+    deliveries = FanoutDeliverySerializer(many=True, required=False)
+
+    def validate(self, attrs):
+        specified = "deliveries" in attrs
+        legacy_fields = ("endpoints", "event_type", "payload")
+        if specified:
+            if any(field in attrs for field in legacy_fields):
+                raise serializers.ValidationError(
+                    "Use deliveries or endpoints/event_type/payload, not both."
+                )
+            rows = attrs["deliveries"]
+        else:
+            if any(field not in attrs for field in legacy_fields):
+                raise serializers.ValidationError(
+                    "Provide endpoints, event_type and payload together."
+                )
+            _validate_payload_size(attrs["payload"])
+            rows = [
+                {
+                    "endpoint": endpoint,
+                    "event_type": attrs["event_type"],
+                    "payload": attrs["payload"],
+                }
+                for endpoint in attrs["endpoints"]
+            ]
+
+        if len(rows) < 2:
+            raise serializers.ValidationError(
+                "Provide at least two destination deliveries."
+            )
+        if len(rows) > settings.WEBHOOK_MAX_FANOUT:
+            raise serializers.ValidationError("Too many destinations.")
+        ids = [row["endpoint"] for row in rows]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("Destination IDs must be unique.")
+        attrs["normalized_deliveries"] = rows
+        return attrs
 
 class EventFanoutView(APIView):
     permission_classes = [IsAuthenticated]
@@ -77,7 +117,10 @@ class EventFanoutView(APIView):
         stored_key = "fanout:" + hashlib.sha256(
             original_key.encode("utf-8")
         ).hexdigest()
-        requested_ids = set(data["endpoints"])
+        deliveries = {
+            row["endpoint"]: row for row in data["normalized_deliveries"]
+        }
+        requested_ids = set(deliveries)
         project = request.auth.project
 
         with transaction.atomic():
@@ -101,13 +144,16 @@ class EventFanoutView(APIView):
                 if (
                     {event.endpoint_id for event in existing} != requested_ids
                     or any(
-                        event.event_type != data["event_type"]
-                        or event.payload != data["payload"]
+                        event.event_type != deliveries[event.endpoint_id]["event_type"]
+                        or event.payload != deliveries[event.endpoint_id]["payload"]
                         for event in existing
                     )
                 ):
                     return Response({
-                        "detail": "Idempotency-Key was used with different data or destinations.",
+                        "detail": (
+                            "Idempotency-Key was used with different data "
+                            "or destinations."
+                        ),
                         "code": "IDEMPOTENCY_KEY_CONFLICT",
                     }, status=status.HTTP_409_CONFLICT)
                 events = existing
@@ -122,8 +168,8 @@ class EventFanoutView(APIView):
                     event = Event.objects.create(
                         endpoint=endpoint,
                         idempotency_key=stored_key,
-                        event_type=data["event_type"],
-                        payload=data["payload"],
+                        event_type=deliveries[endpoint.id]["event_type"],
+                        payload=deliveries[endpoint.id]["payload"],
                         api_key_name=getattr(request.auth, "name", ""),
                         api_key_prefix=getattr(request.auth, "prefix", ""),
                         client_user_agent=safe_text(
@@ -144,6 +190,7 @@ class EventFanoutView(APIView):
                 {
                     "id": str(event.id),
                     "endpoint": str(event.endpoint_id),
+                    "event_type": event.event_type,
                     "status": event.status,
                 }
                 for event in events

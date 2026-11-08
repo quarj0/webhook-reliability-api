@@ -132,7 +132,7 @@ export default async function DocsPage() {
           <section className="doc-section" id="concepts">
             <SectionHead
               kicker="BEFORE YOU BUILD"
-              title="What is Hookstride, and when should you use it?"
+              title="What is Hookstride?"
             >
               One transport and retry layer for application events—not a product
               tied to payments, framework, or industry.
@@ -236,34 +236,11 @@ export default async function DocsPage() {
                 </article>
               ))}
             </div>
-          </section>
-          <section className="doc-section" id="realtime-boundary">
-            <SectionHead
-              kicker="WHEN TO USE IT"
-              title="Delivery when an event matters"
-            >
-              Hookstride handles transport, not your application's business
-              logic. Your receiver remains responsible for verifying signatures
-              and processing duplicate deliveries safely.
-            </SectionHead>
-            <div className="guide-grid hs-doc-grid">
-              <article className="info-card">
-                <span className="kicker">YOUR BACKEND</span>
-                <h3>Defines the event</h3>
-                <p>
-                  Commit the business action, then submit an event to
-                  Hookstride.
-                </p>
-              </article>
-              <article className="info-card">
-                <span className="kicker">HOOKSTRIDE</span>
-                <h3>Delivers and retries</h3>
-                <p>
-                  Store the event, sign HTTP requests, monitor attempts and
-                  retry eligible failures.
-                </p>
-              </article>
-            </div>
+            <p className="muted-caption" id="realtime-boundary">
+              Your backend defines and commits each business event. Hookstride
+              handles signed delivery and retries; receiving applications verify
+              signatures and safely handle repeated deliveries.
+            </p>
           </section>
           <section className="doc-section" id="quickstart">
             <SectionHead kicker="GET STARTED" title="Integrate in three steps">
@@ -435,17 +412,22 @@ export default async function DocsPage() {
               {productionExample("guide-send-curl", baseUrl)}
             </CodeBlock>
             <div className="info-card">
-              <h3>One event, multiple destinations (optional)</h3>
+              <h3>Send to multiple destinations (optional)</h3>
               <p>
-                To send the same confirmed business event to several receivers,
-                use <code>POST /api/v1/events/fanout/</code>. Supply two or more
-                distinct, active destination UUIDs in your project and an{" "}
-                <code>Idempotency-Key</code>. Each recipient gets its own
-                independently retried event and consumes one existing event
-                allowance unit. Requests are atomic: an invalid destination or
-                insufficient quota rejects the entire submission.
+                Use <code>POST /api/v1/events/fanout/</code> to notify two or
+                more destinations. Each destination can have its own event type
+                and payload, even when both destinations use the same URL.
+                You can also send the same event to every destination with
+                <code> endpoints</code>, <code>event_type</code> and
+                <code> payload</code>. Supply an <code>Idempotency-Key</code>.
+                Each recipient gets an independently retried event and
+                consumes one existing event allowance unit. Invalid
+                destinations or insufficient quota reject the whole request.
               </p>
-              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <p><strong>Example 1: Same event and payload for all destinations</strong></p>
+              <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
+              <p><strong>Example 2: Different event and payload for each destination</strong></p>
+              <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
               cURL: task collaboration event{" "}

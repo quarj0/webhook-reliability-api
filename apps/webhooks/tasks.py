@@ -240,6 +240,7 @@ def deliver_event(self, event_id: str) -> None:
                 "Content-Type": "application/json",
                 "User-Agent": "Hookstride/0.3",
                 "X-Webhook-Id": str(event.id),
+                "X-Webhook-Destination": str(event.endpoint_id),
                 "X-Webhook-Event": event.event_type,
                 "X-Webhook-Timestamp": timestamp,
                 "X-Webhook-Signature": _signature(

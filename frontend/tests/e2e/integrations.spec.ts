@@ -42,11 +42,19 @@ test("routing and status have discoverable URLs", async ({ request }) => {
 
 test("multi-destination API is documented with truthful event metering", async ({ page }) => {
   await page.goto("/docs");
-  await expect(page.getByText("One event, multiple destinations (optional)")).toBeVisible();
+  await expect(page.getByText("Send to multiple destinations (optional)")).toBeVisible();
   await expect(page.locator("#guide-send-fanout")).toContainText("/api/v1/events/fanout/");
   await expect(page.locator("#guide-send-fanout")).toContainText("Idempotency-Key");
-  await expect(page.getByText(/Each recipient gets its own independently retried event/))
+  await expect(page.getByText(/Each recipient gets an independently retried event/))
     .toBeVisible();
+  await expect(page.getByText("Example 1: Same event and payload for all destinations")).toBeVisible();
+  await expect(page.getByText("Example 2: Different event and payload for each destination")).toBeVisible();
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"endpoints"');
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"booking.confirmed"');
+  await expect(page.locator("#guide-send-fanout-shared")).toContainText('"booking_id"');
+  await expect(page.locator("#guide-send-fanout")).toContainText('"deliveries"');
+  await expect(page.locator("#guide-send-fanout")).toContainText('"device.alert"');
+  await expect(page.locator("#guide-send-fanout")).toContainText('"booking.confirmed"');
   await page.goto("/integrations");
   await expect(page.getByText(/optional outbound fan-out endpoint/)).toBeVisible();
 });

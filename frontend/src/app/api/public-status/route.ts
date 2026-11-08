@@ -1,19 +1,25 @@
 import { NextResponse } from "next/server";
+import { publicStatusUrl } from "@/lib/status-origin";
 
 type Status = "operational" | "degraded" | "unavailable";
 type Snapshot = { status: Status; checked_at: string };
 
 // This endpoint reports a point-in-time check, not historical uptime.
 // Never accept a URL from the caller or expose backend health dependencies.
-const STATUS_URL = "https://api.hookstride.com/status/";
+
 const CACHE_MS = 20_000;
 let last: { value: Snapshot; expires: number } | undefined;
 let running: Promise<Snapshot> | undefined;
 
 async function inspect(): Promise<Snapshot> {
   let status: Status = "unavailable";
+  const url = publicStatusUrl(
+    process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN,
+    process.env.HOOKSTRIDE_BACKEND_ORIGIN,
+  );
+  if (!url) return { status, checked_at: new Date().toISOString() };
   try {
-    const response = await fetch(STATUS_URL, {
+    const response = await fetch(url, {
       headers: { Accept: "application/json" },
       cache: "no-store",
       redirect: "error",
