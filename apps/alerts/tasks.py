@@ -31,7 +31,8 @@ def owner_is_verified(preference):
     """Only the active workspace owner may receive notifications."""
     owner = preference.owner
     email = (owner.email or "").strip()
-    if not owner.is_active or not email or email.casefold() != owner.username.casefold():
+    if (not owner.is_active or not preference.project.is_active or not email
+            or email.casefold() != owner.username.casefold()):
         return False
     return AccountMembership.objects.filter(
         user=owner, account_id=preference.project.account_id,
@@ -176,6 +177,11 @@ def deliver_failure_alerts():
             outbox.lease_until = timezone.now() + timedelta(seconds=SEND_LEASE_SECONDS)
             outbox.attempts += 1
             outbox.save(update_fields=["status", "lease_id", "lease_until", "attempts"])
+        # A pause may have invalidated the claim while the DB lock was released.
+        if not FailureAlertOutbox.objects.filter(
+            pk=outbox_id, status=FailureAlertOutbox.Status.SENDING, lease_id=claim
+        ).exists():
+            continue
         try:
             _send_email(outbox)
             accepted = True
@@ -219,7 +225,9 @@ def reconcile_failure_alerts():
         .values_list("id", flat=True)[:200]
     )
     for event_id in list(events):
-        event = Event.objects.get(pk=event_id)
+        event = Event.objects.filter(pk=event_id).select_related("endpoint").first()
+        if event is None:
+            continue
         pref = FailureAlertPreference.objects.filter(
             project_id=event.endpoint.project_id, enabled=True
         ).first()
