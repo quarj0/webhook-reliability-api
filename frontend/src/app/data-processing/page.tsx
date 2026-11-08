@@ -15,7 +15,8 @@ export default function DataProcessingPage() {
     <LegalShell
       title="Data Processing Addendum"
       intro="Responsibilities, safeguards and instructions for personal data carried through Hookstride."
-     lastUpdated="8 November 2026">
+      lastUpdated="8 November 2026"
+    >
       <p>
         This Data Processing Addendum ("DPA") supplements the
         <Link href="/terms" className="underline">
