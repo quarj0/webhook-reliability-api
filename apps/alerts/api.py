@@ -28,7 +28,9 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project = self._owner(request, project_id)
         preference = FailureAlertPreference.objects.filter(project=project).first()
-        return Response(self._snapshot(project, preference, request.user))
+        response = Response(self._snapshot(project, preference, request.user))
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @staticmethod
     def _snapshot(project, preference, user):
