@@ -88,6 +88,55 @@ class SupportAPITests(TestCase):
         self.assertNotIn("qa-one", answer)
         self.assertIsNone(action)
 
+    def test_conversation_history_lists_only_authorized_project_messages(self):
+        from apps.support.models import SupportMessage
+
+        in_project = SupportConversation.objects.create(
+            user=self.user, account=self.account, project=self.project,
+        )
+        SupportMessage.objects.create(
+            conversation=in_project, role=SupportMessage.Role.USER,
+            content="Where is my source ID?",
+        )
+        public = SupportConversation.objects.create(user=self.user)
+        SupportMessage.objects.create(
+            conversation=public, role=SupportMessage.Role.USER,
+            content="Help with webhook setup",
+        )
+        outsider = get_user_model().objects.create_user(
+            username="unrelated@example.com",
+        )
+        foreign = SupportConversation.objects.create(
+            user=outsider, account=self.account, project=self.project,
+        )
+        SupportMessage.objects.create(
+            conversation=foreign, role=SupportMessage.Role.USER,
+            content="Other person's private conversation",
+        )
+        path = "/control/v1/support/ai/?history=1&project_id=" + str(self.project.pk)
+        response = self.client.get(path, **self.auth())
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["conversations"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Where is my source ID?")
+        self.assertNotIn("Other person's private", str(items))
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        token = items[0]["conversation"]
+        restored = self.client.get(
+            "/control/v1/support/ai/?conversation=" + token, **self.auth(),
+        )
+        self.assertEqual(restored.status_code, 200)
+        self.assertIn("Where is my source ID?", str(restored.json()))
+        public_history = self.client.get(
+            "/control/v1/support/ai/?history=1", **self.auth(),
+        )
+        self.assertEqual(len(public_history.json()["conversations"]), 1)
+        self.assertEqual(public_history.json()["conversations"][0]["title"],
+                         "Help with webhook setup")
+        anonymous = self.client.get(path)
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertEqual(anonymous.json()["conversations"], [])
+
     @patch("apps.support.api.stream_answer")
     def test_help_introduction_does_not_call_model(self, model):
         for question in (
