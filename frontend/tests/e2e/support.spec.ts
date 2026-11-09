@@ -877,3 +877,81 @@ test("support remains open until an in-flight destination secret is acknowledged
   await page.mouse.click(10, 10);
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
 });
+
+test("a saved project must be verified before Support can submit a question", async ({ page }) => {
+  const savedId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, savedId);
+  let releaseProject: (() => void) | undefined;
+  await page.route("**/api/support/projects", async route => {
+    await new Promise<void>(resolve => { releaseProject = resolve; });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{
+          id: savedId, name: "Production", account_name: "Workspace", is_active: true,
+        }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai?*", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ messages: [] }),
+    });
+  });
+  const posted: Array<{ message: string; project_id?: string }> = [];
+  await page.route("**/api/support/ai", async route => {
+    posted.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: ' + JSON.stringify({
+        conversation: "correctly-scoped-token", references: [],
+      }) + '\n\n' +
+        'event: delta\ndata: {"text":"Scoped reply."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000026"}\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await expect.poll(() => Boolean(releaseProject)).toBe(true);
+  await expect(question).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Send question" })).toBeDisabled();
+  expect(posted).toHaveLength(0);
+  releaseProject?.();
+  await expect(question).toBeEnabled();
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Scoped reply.");
+  expect(posted).toEqual([{ message: "what is my source id", project_id: savedId }]);
+});
+
+test("a failed saved-project check cannot silently start a public conversation", async ({ page }) => {
+  const savedId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, savedId);
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Temporary failure" }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await expect(page.getByRole("alert")).toContainText("Could not verify your saved project.");
+  await expect(question).toBeDisabled();
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBe(savedId);
+  await page.getByRole("button", { name: "Continue without a project" }).click();
+  await expect(question).toBeEnabled();
+  expect(await page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBeNull();
+});
