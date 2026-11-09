@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type Status = "operational" | "degraded" | "unavailable";
 type StatusResponse = { status: Status; checked_at: string };
+
+const REFRESH_MS = 30_000;
 
 const descriptions: Record<Status, string> = {
   operational: "Current service checks are passing.",
@@ -23,30 +25,56 @@ function validSnapshot(value: unknown): value is StatusResponse {
 export function StatusProbe() {
   const [snapshot, setSnapshot] = useState<StatusResponse | null>(null);
   const [checking, setChecking] = useState(true);
+  const pageSignal = useRef<AbortSignal | null>(null);
+  const activeSignal = useRef<AbortSignal | null>(null);
 
-  const check = useCallback(async (signal?: AbortSignal) => {
-    setChecking(true);
+  const check = useCallback(async (signal: AbortSignal, automatic = false) => {
+    if (signal.aborted || (activeSignal.current && !activeSignal.current.aborted)) return;
+    activeSignal.current = signal;
+    if (!automatic) setChecking(true);
     try {
       const response = await fetch("/api/public-status", {
         cache: "no-store", signal,
       });
       const payload: unknown = response.ok ? await response.json() : null;
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       setSnapshot(validSnapshot(payload) ? payload : {
         status: "unavailable", checked_at: new Date().toISOString(),
       });
     } catch {
-      if (signal?.aborted) return;
+      if (signal.aborted) return;
       setSnapshot({ status: "unavailable", checked_at: new Date().toISOString() });
     } finally {
-      if (!signal?.aborted) setChecking(false);
+      if (activeSignal.current === signal) activeSignal.current = null;
+      if (!signal.aborted && !automatic) setChecking(false);
     }
   }, []);
 
   useEffect(() => {
     const controller = new AbortController();
+    pageSignal.current = controller.signal;
     void check(controller.signal);
-    return () => controller.abort();
+
+    const refreshIfActive = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void check(controller.signal, true);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshIfActive();
+    };
+
+    const interval = window.setInterval(refreshIfActive, REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", refreshIfActive);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", refreshIfActive);
+      controller.abort();
+      if (pageSignal.current === controller.signal) pageSignal.current = null;
+      if (activeSignal.current === controller.signal) activeSignal.current = null;
+    };
   }, [check]);
 
   const state = snapshot?.status;
@@ -58,7 +86,8 @@ export function StatusProbe() {
           <h2>API &amp; delivery pipeline</h2>
         </div>
         <button type="button" disabled={checking}
-          onClick={() => void check()} className="status-refresh">
+          onClick={() => { if (pageSignal.current) void check(pageSignal.current); }}
+          className="status-refresh">
           {checking ? "Checking…" : "Check again"}
         </button>
       </div>
@@ -77,6 +106,7 @@ export function StatusProbe() {
           new Date(snapshot.checked_at).toLocaleString("en-GB", {
             timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
           }) + " UTC" : "No current result yet."}
+        {" · Auto-refreshes every 30 seconds while visible"}
       </p>
     </section>
   );

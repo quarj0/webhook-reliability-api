@@ -96,7 +96,7 @@ test("unknown hosts and conflicting environment bindings fail closed", () => {
 test("public status returns a versioned, sanitized response", async ({ request }) => {
   const response = await request.get("/api/public-status");
   expect(response.status()).toBe(200);
-  expect(response.headers()["x-hookstride-status-route-version"]).toBe("3");
+  expect(response.headers()["x-hookstride-status-route-version"]).toBe("4");
   const result = await response.json() as {
     status: string;
     checked_at: string;
