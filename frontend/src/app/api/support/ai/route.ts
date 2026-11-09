@@ -73,6 +73,7 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
   const project = request.nextUrl.searchParams.get("project_id") ?? "";
+  const history = request.nextUrl.searchParams.get("history") === "1";
   if (conversation.length > 500 ||
       (project && !/^[0-9a-f-]{36}$/i.test(project))) {
     return NextResponse.json({ detail: "Invalid conversation request." }, { status: 400 });
@@ -80,11 +81,15 @@ export async function GET(request: NextRequest) {
   try {
     const token = await sessionToken();
     if (!conversation && !token) {
-      return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json(
+        history ? { conversations: [] } : { messages: [] },
+        { headers: { "Cache-Control": "no-store" } },
+      );
     }
     const params = new URLSearchParams();
-    if (conversation) params.set("conversation", conversation);
-    else if (project) params.set("project_id", project);
+    if (history) params.set("history", "1");
+    if (conversation && !history) params.set("conversation", conversation);
+    if (project) params.set("project_id", project);
     const response = await djangoFetch(
       "/control/v1/support/ai/?" + params.toString(),
       {},
