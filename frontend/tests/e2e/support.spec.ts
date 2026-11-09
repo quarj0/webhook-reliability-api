@@ -789,7 +789,11 @@ test("support accepts one-character choices without losing the active conversati
         'event: delta\ndata: ' + JSON.stringify({
           text: request.message === "1" ? "Source ID: selected" : "Which source? 1. Production",
         }) + '\n\n' +
-        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000024"}\n\n',
+        'event: done\ndata: ' + JSON.stringify({
+          id: requests.length === 1
+            ? "00000000-0000-0000-0000-000000000024"
+            : "00000000-0000-0000-0000-000000000025",
+        }) + '\n\n',
     });
   });
   await page.goto("/support");
