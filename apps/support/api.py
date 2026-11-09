@@ -277,6 +277,8 @@ class SupportChatView(APIView):
         token = data.get("conversation")
         if token:
             conv = get_conversation(request, token, project=project)
+            if conv.project_id and project is None:
+                raise PermissionDenied("Select the conversation\x27s project to continue.")
             limit = 40 if request.user.is_authenticated else 24
             if conv.messages.count() >= limit:
                 return Response(
