@@ -79,6 +79,7 @@ _ID_KIND = re.compile(
     r"(?:source|sender|connection|project)\b",
     re.I,
 )
+_MAX_ID_CHOICES = 20
 
 
 def _id_kind(text):
@@ -88,82 +89,165 @@ def _id_kind(text):
     return "project" if "project" in match.group(0).lower() else "source"
 
 
-def _matches(items, text):
+def _accessible_projects(user):
+    if not getattr(user, "is_authenticated", False):
+        return []
+    return list(Project.objects.filter(
+        is_active=True, account__is_active=True,
+        account__memberships__user=user, account__memberships__is_active=True,
+    ).select_related("account").distinct().order_by(
+        "account__name", "name", "pk"
+    )[:_MAX_ID_CHOICES + 1])
+
+
+def _choice(text, items, offered_ids):
+    """Resolve a choice against offered stable IDs and *current* permissions."""
+    by_id = {str(item.pk): item for item in items}
+    offered = [key for key in offered_ids if isinstance(key, str)][: _MAX_ID_CHOICES]
     requested = text.strip().strip("?! .").casefold()
-    return [item for item in items if item.name.strip().casefold() == requested]
+    if requested.isascii() and requested.isdecimal():
+        number = int(requested)
+        return by_id.get(offered[number - 1]) if 1 <= number <= len(offered) else None
+    if re.fullmatch(r"[0-9a-f-]{36}", requested):
+        return by_id.get(requested) if requested in offered else None
+    matches = [
+        by_id[key] for key in offered if key in by_id
+        and by_id[key].name.strip().casefold() == requested
+    ]
+    return matches[0] if len(matches) == 1 else None
 
 
-def verified_identifier_reply(question, earlier_question, project, user, previous_answer=""):
-    """Read-only, membership-scoped IDs; never expose another project's sources."""
+def _save_lookup(conversation, kind=None, items=(), project_id=None):
+    if conversation is None:
+        return
+    state = (
+        {"kind": kind, "choices": [str(item.pk) for item in items[:_MAX_ID_CHOICES]]}
+        if kind else {}
+    )
+    if state and project_id:
+        state["project_id"] = str(project_id)
+    if conversation.lookup_context != state:
+        conversation.lookup_context = state
+        conversation.save(update_fields=["lookup_context"])
+
+
+def _id_result(item, kind, project):
+    if kind == "project":
+        return (f"**{_safe_label(item.name)}** "
+                f"({_safe_label(item.account.name)}) — Project ID: \`{item.pk}\`", None)
+    return (f"**{_safe_label(item.name)}** in "
+            f"**{_safe_label(project.name)}** — Source ID: \`{item.pk}\`", None)
+
+
+def _choose_source(project, conversation, source_name=""):
+    sources = list(IncomingSource.objects.filter(project=project).order_by(
+        "name", "pk"
+    )[:_MAX_ID_CHOICES + 1])
+    if not sources:
+        _save_lookup(conversation)
+        return (f"No incoming sources found in **{_safe_label(project.name)}**.", None)
+    if len(sources) == 1:
+        _save_lookup(conversation)
+        return _id_result(sources[0], "source", project)
+    matches = [s for s in sources if s.name.strip().casefold() == source_name.casefold()]
+    if len(matches) == 1:
+        _save_lookup(conversation)
+        return _id_result(matches[0], "source", project)
+    if len(sources) > _MAX_ID_CHOICES:
+        _save_lookup(conversation)
+        return ("This project has more than 20 sources. Open Connections to select "
+                "the source, or ask for a source by its UUID.", None)
+    _save_lookup(conversation, "source", sources, project.pk)
+    choices = "\n".join(
+        f"{i}. {_safe_label(source.name)}"
+        for i, source in enumerate(sources, 1)
+    )
+    return (f"Which source in **{_safe_label(project.name)}**?\n\n"
+            f"{choices}\n\nReply with a number, exact unique name, or UUID.", None)
+
+
+def verified_identifier_reply(
+    question, earlier_question, project, user, previous_answer="", conversation=None
+):
+    """Read-only, persisted, membership-scoped project/source ID selection."""
+    if not getattr(user, "is_authenticated", False):
+        return None
     kind = _id_kind(question)
-    earlier_kind = _id_kind(earlier_question or "")
-    if not kind:
-        if previous_answer.startswith("Which source") or previous_answer.startswith(
-            "Which project contains the source"
+    state = conversation.lookup_context if conversation and isinstance(
+        conversation.lookup_context, dict
+    ) else {}
+    projects = _accessible_projects(user)
+
+    # Any explicit new ID question starts a new lookup; stale choices do not carry over.
+    if state and not kind and state.get("kind") in {"project", "source_project", "source"}:
+        offered = state.get("choices", [])
+        if state["kind"] in {"project", "source_project"}:
+            selection = _choice(question, projects, offered)
+            if selection and (project is None or project.pk == selection.pk):
+                if state["kind"] == "project":
+                    _save_lookup(conversation)
+                    return _id_result(selection, "project", selection)
+                return _choose_source(selection, conversation)
+        else:
+            selected = next((
+                p for p in projects if str(p.pk) == state.get("project_id")
+            ), None)
+            if selected and (project is None or project.pk == selected.pk):
+                sources = list(IncomingSource.objects.filter(project=selected))
+                selection = _choice(question, sources, offered)
+                if selection:
+                    _save_lookup(conversation)
+                    return _id_result(selection, "source", selected)
+        if len(question.strip()) <= 120 and not re.search(
+            r"^\s*(?:how|why|what|where|can|could|please|help)\b", question, re.I
         ):
-            kind = "source"
-        elif previous_answer.startswith("Which project"):
-            kind = "project"
-        elif earlier_kind and (
-            re.search(r"\b(?:give|show|copy|send|tell|here|can|could|which)\b", question, re.I)
-            or len(question.strip()) <= 120
+            return ("I couldn't match that choice. Reply with one of the listed "
+                    "numbers, an exact unique name, or UUID.", None)
+        _save_lookup(conversation)
+
+    if not kind:
+        earlier_kind = _id_kind(earlier_question or "")
+        if earlier_kind and re.search(
+            r"\b(?:give|show|copy|send|tell|here|it|can|could)\b", question, re.I
         ):
             kind = earlier_kind
-    if not kind or not user.is_authenticated:
-        return None
-    projects = list(
-        Project.objects.filter(
-            is_active=True, account__is_active=True,
-            account__memberships__user=user, account__memberships__is_active=True,
-        ).select_related("account").distinct().order_by(
-            "account__name", "name", "pk"
-        )[:101]
-    )
+        elif conversation is None and previous_answer.startswith("Which source"):
+            kind = "source"
+        elif conversation is None and previous_answer.startswith("Which project"):
+            kind = "project"
+        else:
+            return None
     if not projects:
+        _save_lookup(conversation)
         return ("No accessible projects were found.", None)
+
     selected = project
+    if selected is None and len(projects) == 1:
+        selected = projects[0]
     if selected is None:
-        matches = _matches(projects, question)
-        if len(matches) == 1:
-            selected = matches[0]
-        elif len(projects) == 1:
-            selected = projects[0]
+        exact = [p for p in projects if p.name.strip().casefold() == question.strip().casefold()]
+        if len(exact) == 1:
+            selected = exact[0]
+    if selected is None:
+        if len(projects) > _MAX_ID_CHOICES:
+            _save_lookup(conversation)
+            return ("More than 20 projects are available. Open the project in "
+                    "the dashboard to select it for Support.", None)
+        _save_lookup(conversation, "project" if kind == "project" else "source_project", projects)
+        choices = "\n".join(
+            f"{i}. {_safe_label(item.name)} ({_safe_label(item.account.name)})"
+            for i, item in enumerate(projects, 1)
+        )
+        lead = "Which project?" if kind == "project" else "Which project contains the source?"
+        return (f"{lead}\n\n{choices}\n\n"
+                "Reply with a number, exact unique name, or UUID.", None)
     if kind == "project":
-        if selected:
-            return (
-                f"**{_safe_label(selected.name)}** "
-                f"({_safe_label(selected.account.name)}) — "
-                f"Project ID: `{selected.pk}`", None,
-            )
-        choices = ", ".join(
-            f"**{_safe_label(item.name)}** ({_safe_label(item.account.name)})"
-            for item in projects[:12]
-        )
-        return (f"Which project? {choices}.", None)
+        _save_lookup(conversation)
+        return _id_result(selected, "project", selected)
     if not settings.WEBHOOK_INGRESS_ENABLED:
+        _save_lookup(conversation)
         return ("Incoming connections are not enabled in this environment.", None)
-    if selected is None:
-        choices = ", ".join(
-            f"**{_safe_label(item.name)}** ({_safe_label(item.account.name)})"
-            for item in projects[:12]
-        )
-        return (f"Which project contains the source? {choices}.", "select_project")
-    sources = list(
-        IncomingSource.objects.filter(project=selected).order_by("name", "pk")[:101]
-    )
-    if not sources:
-        return (f"No incoming sources found in **{_safe_label(selected.name)}**.", None)
-    matches = _matches(sources, question)
-    source = matches[0] if len(matches) == 1 else sources[0] if len(sources) == 1 else None
-    if source is None:
-        choices = ", ".join(f"**{_safe_label(item.name)}**" for item in sources[:12])
-        return (
-            f"Which source in **{_safe_label(selected.name)}**? {choices}.", None
-        )
-    return (
-        f"**{_safe_label(source.name)}** in **{_safe_label(selected.name)}** — "
-        f"Source ID: `{source.pk}`", None,
-    )
+    return _choose_source(selected, conversation, question)
 
 
 def verified_reply(question, previous_user_question, project):
