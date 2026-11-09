@@ -35,6 +35,7 @@ from .diagnostics import (
     is_diagnostics_question,
 )
 from .intents import canned_answer, usage_policy_answer
+from .identifiers import identifier_reply
 from .knowledge import retrieve
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
@@ -103,7 +104,10 @@ def conversation_token(conversation):
 
 def get_conversation(request, token, *, project=None):
     try:
-        data = signing.loads(token, salt=SALT, max_age=24 * 3600)
+        data = signing.loads(
+            token, salt=SALT,
+            max_age=30 * 86400 if request.user.is_authenticated else 86400,
+        )
         conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
     except (
         signing.BadSignature,
@@ -179,6 +183,27 @@ class SupportChatView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
+        if not token and request.query_params.get("latest") == "1":
+            # Only an authenticated owner can recover history without a token.
+            if not request.user.is_authenticated:
+                return Response({"messages": []})
+            raw_project = request.query_params.get("project_id", "")
+            if raw_project:
+                try:
+                    project_id = uuid.UUID(raw_project)
+                except (ValueError, TypeError, AttributeError):
+                    raise serializers.ValidationError({"project_id": "Invalid project."}) from None
+                project = resolve_project(request, project_id)
+            else:
+                project = None
+            from datetime import timedelta
+            conv = SupportConversation.objects.filter(
+                user=request.user, project=project,
+                updated_at__gte=timezone.now() - timedelta(days=30),
+            ).order_by("-updated_at").first()
+            if conv is None:
+                return Response({"messages": []})
+            token = conversation_token(conv)
         if not token or len(token) > 500:
             return Response({"messages": []})
         conv = get_conversation(request, token)
@@ -241,12 +266,16 @@ class SupportChatView(APIView):
             usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode else None
         )
-        intent = (
-            verified_reply(question, earlier_user, project)
+        identifier = (
+            identifier_reply(question, earlier_user, request.user, project, conv)
             if not blocked and not policy_answer and not summary_mode else None
         )
+        intent = (
+            verified_reply(question, earlier_user, project)
+            if not blocked and not policy_answer and not identifier and not summary_mode else None
+        )
         friendly = (
-            None if blocked or intent or summary_mode
+            None if blocked or identifier or intent or summary_mode
             else policy_answer or canned_answer(question)
         )
         safe_diagnostics = (
@@ -257,7 +286,7 @@ class SupportChatView(APIView):
             [{"title": "Billing and Refund Policy",
               "url": "/billing-policy", "excerpt": ""}]
             if policy_answer else
-            [] if blocked or friendly or safe_diagnostics or intent or summary_mode
+            [] if blocked or identifier or friendly or safe_diagnostics or intent or summary_mode
             else retrieve(question)
         )
         diagnostics = bool(re.search(
@@ -302,6 +331,8 @@ class SupportChatView(APIView):
                 yield sse("start", {"conversation": token, "references": refs})
                 if blocked:
                     result = PRIVATE_REPLY
+                elif identifier:
+                    result = identifier
                 elif intent:
                     result, ui_action = intent
                 elif friendly:
