@@ -284,7 +284,10 @@ def verified_identifier_reply(
                 if state["kind"] == "source_uuid":
                     if re.search(r"[0-9a-f-]{36}", question, re.I):
                         return _choose_source(selected, conversation, question)
-                    return ("Reply with the Source UUID from Connections.", None)
+                    # UUID lookup is only pending, not a modal interaction:
+                    # unrelated requests must reach normal help/escalation.
+                    _save_lookup(conversation)
+                    return None
                 sources = list(IncomingSource.objects.filter(
                     project=selected, pk__in=offered[:_MAX_ID_CHOICES],
                 ))
