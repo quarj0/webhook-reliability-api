@@ -115,9 +115,11 @@ async function readJSON(response: Response): Promise<Record<string, unknown>> {
 
 export function SupportProjectActions({
   projectId, onBack, initialAction = "source.create", suggestNetFromCom = false,
+  onCredentialGuardChange,
 }: {
   projectId: string; onBack: () => void; initialAction?: Action;
   suggestNetFromCom?: boolean;
+  onCredentialGuardChange?: (locked: boolean) => void;
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [loading, setLoading] = useState(false);
@@ -210,7 +212,9 @@ export function SupportProjectActions({
 
   async function confirm() {
     if (!approval || !approvedPayload) return;
+    onCredentialGuardChange?.(true);
     setBusy(true);
+    let retainGuardForSecret = false;
     try {
       const response = await fetch("/api/support/project-actions/confirm", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -221,7 +225,10 @@ export function SupportProjectActions({
       const data = await readJSON(response);
       if (!response.ok) throw new Error(String(data.detail || "Could not complete action."));
       const outcome = (data.result || {}) as Record<string, unknown>;
-      setOneTimeSecret(typeof outcome.one_time_secret === "string" ? outcome.one_time_secret : "");
+      const nextSecret =
+        typeof outcome.one_time_secret === "string" ? outcome.one_time_secret : "";
+      retainGuardForSecret = Boolean(nextSecret);
+      setOneTimeSecret(nextSecret);
       setResult("Action completed.");
       setApproval(null);
       setPreview(null);
@@ -233,6 +240,7 @@ export function SupportProjectActions({
       toast.error(error instanceof Error ? error.message : "Action failed.");
     } finally {
       setBusy(false);
+      if (!retainGuardForSecret) onCredentialGuardChange?.(false);
     }
   }
 
@@ -560,7 +568,10 @@ export function SupportProjectActions({
             title="Save your signing secret"
             description="This secret is shown only once. Never paste it into support chat."
             copyLabel="Copy secret"
-            onDone={() => setOneTimeSecret("")}
+            onDone={() => {
+              setOneTimeSecret("");
+              onCredentialGuardChange?.(false);
+            }}
           />
         )}
       </section>
