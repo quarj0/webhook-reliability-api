@@ -70,8 +70,31 @@ export function SupportWidget() {
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
   useEffect(() => {
-    const saved = sessionStorage.getItem("hookstride:support:selected-project");
-    if (saved && /^[a-f0-9-]{36}$/i.test(saved)) setSelectedProject(saved);
+    const key = "hookstride:support:selected-project";
+    const saved = sessionStorage.getItem(key);
+    if (!saved || !/^[a-f0-9-]{36}$/i.test(saved)) return;
+    const controller = new AbortController();
+    // A stored project ID is not permission. Revalidate it for the signed-in
+    // account before reusing the selection; do not leak previous account scope.
+    fetch("/api/support/projects", { cache: "no-store", signal: controller.signal })
+      .then(async (response) => {
+        if (response.status === 401 || response.status === 403) {
+          sessionStorage.removeItem(key);
+          return;
+        }
+        if (!response.ok) return; // Keep local choice for retry after transient errors.
+        const data = await response.json() as {
+          projects?: Array<{ id: string; is_active: boolean }>;
+        };
+        if (controller.signal.aborted) return;
+        if (data.projects?.some(p => p.id === saved && p.is_active)) {
+          setSelectedProject(saved);
+        } else {
+          sessionStorage.removeItem(key);
+        }
+      })
+      .catch(() => { /* A temporary failure must not select an unverified project. */ });
+    return () => controller.abort();
   }, []);
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
@@ -102,13 +125,23 @@ export function SupportWidget() {
 
   useEffect(() => {
     if (!open) return;
+    const hasOneTimeCredential = () =>
+      Boolean(document.querySelector("dialog.hs-secret-dialog[open]"));
     const dismissOutside = (event: PointerEvent) => {
+      if (hasOneTimeCredential()) return; // Only Done may dismiss a one-time secret.
       if (widgetRef.current && !event.composedPath().includes(widgetRef.current)) {
         setOpen(false);
       }
     };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !hasOneTimeCredential()) setOpen(false);
+    };
     document.addEventListener("pointerdown", dismissOutside);
-    return () => document.removeEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -315,7 +348,7 @@ export function SupportWidget() {
         setHistoryError("This conversation is unavailable.");
       }
     } finally {
-      setHistoryLoading(false);
+      if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
     }
   }
 
