@@ -16,6 +16,8 @@ class SupportConversation(models.Model):
     project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.SET_NULL)
     prompt_tokens = models.PositiveIntegerField(default=0)
     completion_tokens = models.PositiveIntegerField(default=0)
+    # Stable, non-secret candidate IDs for a pending Support selection.
+    lookup_context = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
