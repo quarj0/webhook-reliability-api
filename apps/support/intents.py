@@ -33,6 +33,19 @@ CLI_HELP = (
     "Available create and update commands depend on the installed release. "
     "Use `--env dev` only with development account credentials."
 )
+LOCAL_TESTING_HELP = (
+    "To test inbound webhooks locally, select a **development** test project "
+    "and Custom incoming source. Use the Project ID and Source ID shown in "
+    "your dashboard and an MFA-verified development Control API token. "
+    "Start a local receiver on port 8000, then run:\n\n"
+    "```sh\nhookstride --env dev --project PROJECT_UUID listen 8000 "
+    "--path /webhooks --source SOURCE_UUID\n```\n\n"
+    "Send a signed test event to that source's incoming HTTPS URL. "
+    "Use Ctrl+C to stop the listener. This previews verified **incoming** "
+    "events; `events send` tests outbound delivery and is different. "
+    "The `listen` command requires a CLI build containing local forwarding."
+)
+
 ACTION_HELP = (
     "Yes. I can help prepare a destination or connection change in the selected "
     "project. Open a project dashboard, then ask me what you want to configure. "
@@ -154,6 +167,12 @@ def canned_answer(question):
         text,
     ):
         return INTRO
+    if re.search(
+        r"\blocal\s+(?:testing|test|webhook|forwarding)\b|"
+        r"\btest\s+(?:webhooks?|events?)\s+locally\b|"
+        r"\blisten\s+locally\b", text,
+    ):
+        return LOCAL_TESTING_HELP
     if re.search(
         r"\bcli\b|command[- ]line|terminal|hookstride\s+console",
         text,

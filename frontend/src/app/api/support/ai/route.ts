@@ -72,13 +72,17 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
-  if (!conversation || conversation.length > 500) {
+  const project = request.nextUrl.searchParams.get("project_id") ?? "";
+  if (conversation.length > 500 || (project && !/^[0-9a-f-]{36}$/i.test(project))) {
     return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
   }
+  const query = new URLSearchParams();
+  if (conversation) query.set("conversation", conversation);
+  if (project) query.set("project_id", project);
   try {
     const token = await sessionToken();
     const response = await djangoFetch(
-      "/control/v1/support/ai/?conversation=" + encodeURIComponent(conversation),
+      "/control/v1/support/ai/?" + query.toString(),
       {},
       token ?? undefined,
     );

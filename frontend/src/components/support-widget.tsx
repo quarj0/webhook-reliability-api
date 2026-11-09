@@ -68,6 +68,7 @@ export function SupportWidget() {
     );
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
+  const [pendingProjectQuestion, setPendingProjectQuestion] = useState("");
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
@@ -87,41 +88,82 @@ export function SupportWidget() {
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const widgetRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const previous = localStorage.getItem("hookstride:support:selected-project");
+    if (previous && /^[a-f\d-]{36}$/i.test(previous)) setSelectedProject(previous);
+  }, []);
+  useEffect(() => {
+    if (selectedProject) localStorage.setItem("hookstride:support:selected-project", selectedProject);
+  }, [selectedProject]);
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Node && !widgetRef.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
   const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
     const key = "hookstride:support:" + scope;
-    const saved = sessionStorage.getItem(key) ?? "";
-    setConversation(saved);
+    const saved = localStorage.getItem(key) || sessionStorage.getItem(key) || "";
+    const blank = sessionStorage.getItem(key + ":new") === "1";
+    setConversation(blank ? "" : saved);
     setMessages([]);
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    if (saved) {
-      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
+    if (!blank) {
+      const query = new URLSearchParams();
+      if (saved) query.set("conversation", saved);
+      if (projectId) query.set("project_id", projectId);
+      fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
         .then(async (response) => {
-          if (!response.ok) throw new Error("expired");
-          return response.json() as Promise<{ messages?: Message[] }>;
+          if (!response.ok) {
+            const failure = new Error("Could not load conversation");
+            Object.assign(failure, { status: response.status });
+            throw failure;
+          }
+          return response.json() as Promise<{ messages?: Message[]; conversation?: string }>;
         })
         .then((data) => {
           if (!cancelled && historyRequestVersion.current === requestVersion) {
-            setMessages(Array.isArray(data.messages) ? data.messages : []);
+            const restored = Array.isArray(data.messages) ? data.messages : [];
+            setMessages(restored);
+            if (typeof data.conversation === "string" && data.conversation) {
+              setConversation(data.conversation);
+              localStorage.setItem(key, data.conversation);
+            }
           }
         })
-        .catch(() => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
+        .catch((error: unknown) => {
+          if (!cancelled && historyRequestVersion.current === requestVersion &&
+              (error as { status?: number }).status === 403) {
+            localStorage.removeItem(key);
             sessionStorage.removeItem(key);
             setConversation("");
             setMessages([]);
           }
+          // Transient 5xx/network errors must not destroy conversation history.
         });
     }
     return () => { cancelled = true; };
-  }, [scope]);
+  }, [scope, projectId]);
 
   useEffect(() => {
     if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
@@ -189,7 +231,10 @@ export function SupportWidget() {
   }
 
   function openSuggestedAction(action: SupportAction, requestText = "") {
-    if (action === "select_project") setShowProjectPicker(true);
+    if (action === "select_project") {
+      setPendingProjectQuestion(requestText);
+      setShowProjectPicker(true);
+    }
     if (action === "ticket") openHumanTicket();
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
@@ -206,7 +251,10 @@ export function SupportWidget() {
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
-    sessionStorage.removeItem("hookstride:support:" + scope);
+    const key = "hookstride:support:" + scope;
+    sessionStorage.removeItem(key);
+    localStorage.removeItem(key);
+    sessionStorage.setItem(key + ":new", "1");
     setConversation("");
     setMessages([]);
     setQuestion("");
@@ -265,7 +313,8 @@ export function SupportWidget() {
           if (name === "start") {
             if (typeof data.conversation === "string") {
               setConversation(data.conversation);
-              sessionStorage.setItem("hookstride:support:" + scope, data.conversation);
+              sessionStorage.removeItem("hookstride:support:" + scope + ":new");
+              localStorage.setItem("hookstride:support:" + scope, data.conversation);
             }
             if (Array.isArray(data.references)) {
               const refs = data.references.filter(
@@ -368,7 +417,7 @@ export function SupportWidget() {
   }
 
   return (
-    <div className="hs-support" data-scope={scope}>
+    <div ref={widgetRef} className="hs-support" data-scope={scope}>
       {!open && showNudge && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss"
@@ -408,9 +457,8 @@ export function SupportWidget() {
               onSelect={(id) => {
                 setSelectedProject(id);
                 setShowProjectPicker(false);
-                setConversation("");
-                setMessages([]);
-                setQuestion("");
+                setQuestion(pendingProjectQuestion);
+                setPendingProjectQuestion("");
               }}
             />
           ) : showActions && projectId ? (

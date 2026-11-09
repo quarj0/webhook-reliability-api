@@ -72,6 +72,78 @@ def _is_action_request(question):
     ))
 
 
+def _id_kind(question, previous=""):
+    """Only ordinary resource identifiers, never authentication credentials."""
+    text = question.casefold().strip()
+    match = re.search(
+        r"\b(?:project|source|sender|connection)[ -]?(?:id|uuid)\b|"
+        r"\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+        r"(?:project|source|sender|connection)\b", text,
+    )
+    if match:
+        return "project" if "project" in match.group() else "source"
+    if len(text) <= 120 and re.fullmatch(r"[\w .'-]+", text):
+        if re.search(r"\bproject[ -]?(?:id|uuid)\b", previous, re.I):
+            return "project"
+        if re.search(r"\b(?:source|sender|connection)[ -]?(?:id|uuid)\b", previous, re.I):
+            return "source"
+    return None
+
+
+def id_lookup_reply(question, previous, project, user):
+    """Verified IDs only. Resource names are shown to disambiguate."""
+    kind = _id_kind(question, previous)
+    if not kind:
+        return None
+    if not user.is_authenticated:
+        return ("Sign in to look up your project or source ID.", None)
+
+    from apps.webhooks.models import Project
+    authorized = Project.objects.filter(
+        account__memberships__user=user,
+        account__memberships__is_active=True,
+        account__is_active=True, is_active=True,
+    ).distinct().order_by("name", "pk")
+    # A short reply following an ID question selects a matching name.
+    selection = question.strip() if _id_kind(question, "") is None else ""
+    projects = list(authorized[:25])
+
+    if kind == "project":
+        matches = [project] if project else projects
+        if selection:
+            matches = [p for p in matches if p.name.casefold() == selection.casefold()]
+        if len(matches) == 1:
+            p = matches[0]
+            return (f"**{_safe_label(p.name)}** — Project ID: \x60{p.pk}\x60", None)
+        if not matches:
+            return ("No matching accessible project found.", None)
+        return ("Which project? " +
+                ", ".join(f"**{_safe_label(p.name)}**" for p in matches[:12]) +
+                ". Choose the project from the picker.", "select_project")
+
+    if project is None:
+        if len(projects) == 1:
+            project = projects[0]
+        elif projects:
+            return ("Which project contains the source? " +
+                    ", ".join(f"**{_safe_label(p.name)}**" for p in projects[:12]) +
+                    ". Select it to continue.", "select_project")
+        else:
+            return ("No accessible project found.", None)
+    matches = list(IncomingSource.objects.filter(project=project).order_by("name", "pk")[:25])
+    if selection and _id_kind(previous, "") == "source":
+        matches = [s for s in matches if s.name.casefold() == selection.casefold()]
+    if len(matches) == 1:
+        item = matches[0]
+        return (f"**{_safe_label(item.name)}** in {project_context(project)} — "
+                f"Source ID: \x60{item.pk}\x60", None)
+    if not matches:
+        return ("No matching incoming source found in " + project_context(project) + ".", None)
+    return ("Which source in " + project_context(project) + "? " +
+            ", ".join(f"**{_safe_label(item.name)}**" for item in matches[:12]) +
+            ". Reply with its name.", None)
+
+
 def verified_reply(question, previous_user_question, project):
     """Return (answer, safe UI action), or None to use documentation/model."""
     text = _normalize_product_words(question).strip()

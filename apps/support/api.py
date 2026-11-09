@@ -27,7 +27,7 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
-from .conversation_assistance import is_summary_request, project_context, verified_reply
+from .conversation_assistance import id_lookup_reply, is_summary_request, project_context, verified_reply
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
     classify_delivery_attempt,
@@ -179,9 +179,21 @@ class SupportChatView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
-        if not token or len(token) > 500:
+        project_raw = request.query_params.get("project_id", "")
+        project = resolve_project(request, project_raw) if project_raw else None
+        if len(token) > 500:
             return Response({"messages": []})
-        conv = get_conversation(request, token)
+        if token:
+            conv = get_conversation(request, token, project=project)
+        elif request.user.is_authenticated:
+            conv = SupportConversation.objects.filter(
+                user=request.user, project=project,
+            ).order_by("-updated_at").first()
+            if conv is None:
+                return Response({"messages": []})
+            token = conversation_token(conv)
+        else:
+            return Response({"messages": []})
         history = []
         for message in conv.messages.order_by("created_at")[:40]:
             # Old conversations may contain unsafe answers produced before the
@@ -242,7 +254,8 @@ class SupportChatView(APIView):
             if not blocked and not summary_mode else None
         )
         intent = (
-            verified_reply(question, earlier_user, project)
+            id_lookup_reply(question, earlier_user, project, request.user)
+            or verified_reply(question, earlier_user, project)
             if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (

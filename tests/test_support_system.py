@@ -124,6 +124,94 @@ class SupportAPITests(TestCase):
         self.assertIn("There is no separate source-detail page", sources[0]["excerpt"])
 
     @patch("apps.support.api.stream_answer")
+    def test_authenticated_project_and_source_ids_without_disclosing_secrets(self, model):
+        source = IncomingSource.objects.create(
+            project=self.project, name="CLI Forwarding QA",
+            provider="custom", signing_secret="test-only-secret",
+        )
+        for question, expected in (
+            ("what is my project id?", str(self.project.pk)),
+            ("what is my source id?", str(source.pk)),
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question, "project_id": str(self.project.pk)},
+                    content_type="application/json", **self.auth(),
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn(expected, body)
+                self.assertNotIn("test-only-secret", body)
+                self.assertIn("event: done", body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_multiple_sources_ask_for_selection_before_disclosing_id(self, model):
+        first = IncomingSource.objects.create(
+            project=self.project, name="Sender One",
+            provider="custom", signing_secret="one-secret",
+        )
+        second = IncomingSource.objects.create(
+            project=self.project, name="Sender Two",
+            provider="custom", signing_secret="two-secret",
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "give me my source id", "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("Which source", body)
+        self.assertIn("Sender One", body)
+        self.assertIn("Sender Two", body)
+        self.assertNotIn(str(first.pk), body)
+        self.assertNotIn(str(second.pk), body)
+        self.assertNotIn("one-secret", body)
+        self.assertNotIn("two-secret", body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_support_chat_restores_latest_authorized_conversation(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "what is my project id?", "project_id": str(self.project.pk)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("event: done", body)
+        history = self.client.get(
+            "/control/v1/support/ai/",
+            {"project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(len(history.json()["messages"]), 2)
+        self.assertTrue(history.json()["conversation"])
+        self.assertIn(str(self.project.pk), history.json()["messages"][1]["content"])
+        # No public or other account can use this scoped conversation token.
+        self.assertEqual(
+            self.client.get("/control/v1/support/ai/", {
+                "conversation": history.json()["conversation"],
+            }).status_code, 403,
+        )
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_local_forwarding_support_instructions_are_development_scoped(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "can you help me do local testing"},
+            content_type="application/json",
+        )
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("hookstride --env dev", body)
+        self.assertIn("listen 8000", body)
+        self.assertNotIn("hookstride --env production", body)
+        self.assertNotIn("events send", body.split("listen 8000")[0])
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_cli_is_known_and_command_examples_are_safe(self, model):
         for question in ("Do you have a CLI I can use?", "How do I install Hookstride CLI?"):
             with self.subTest(question=question):
