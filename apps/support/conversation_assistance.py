@@ -231,7 +231,8 @@ def _choose_source(project, conversation, source_name=""):
         _save_lookup(conversation)
         return _id_result(matches[0], "source", project)
     if len(sources) > _MAX_ID_CHOICES:
-        _save_lookup(conversation)
+        # Keep the scoped project for the next UUID-only reply.
+        _save_lookup(conversation, "source_uuid", project_id=project.pk)
         return ("This project has more than 20 sources. Open Connections to select "
                 "the source, or ask for a source by its UUID.", None)
     _save_lookup(conversation, "source", sources, project.pk)
@@ -256,7 +257,7 @@ def verified_identifier_reply(
     projects = _accessible_projects(user)
 
     # Any explicit new ID question starts a new lookup; stale choices do not carry over.
-    if state and not kind and state.get("kind") in {"project", "source_project", "source"}:
+    if state and not kind and state.get("kind") in {"project", "source_project", "source", "source_uuid"}:
         offered = state.get("choices", [])
         if state["kind"] in {"project", "source_project"}:
             selection = _choice(question, projects, offered)
@@ -280,6 +281,10 @@ def verified_identifier_reply(
                 else None
             )
             if selected and (project is None or project.pk == selected.pk):
+                if state["kind"] == "source_uuid":
+                    if re.search(r"[0-9a-f-]{36}", question, re.I):
+                        return _choose_source(selected, conversation, question)
+                    return ("Reply with the Source UUID from Connections.", None)
                 sources = list(IncomingSource.objects.filter(
                     project=selected, pk__in=offered[:_MAX_ID_CHOICES],
                 ))
