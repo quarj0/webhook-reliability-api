@@ -74,7 +74,8 @@ def test_numbered_project_selection_matches_listing_and_saves_uuid(monkeypatch, 
     listed = runner.invoke(cli.app, ["--env", "dev", "projects", "list"])
     assert listed.exit_code == 0, listed.output
     assert listed.stdout.index("Local Forwarding QA") < listed.stdout.index("Production")
-    assert " 1 " in listed.stdout and " 2 " in listed.stdout
+    assert any(line.lstrip().startswith("1  Local Forwarding QA") for line in listed.stdout.splitlines())
+    assert any(line.lstrip().startswith("2  Production") for line in listed.stdout.splitlines())
 
     used = runner.invoke(cli.app, ["--env", "dev", "projects", "use", "1"])
     assert used.exit_code == 0, used.output
