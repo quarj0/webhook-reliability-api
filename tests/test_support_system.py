@@ -108,7 +108,8 @@ class SupportAPITests(TestCase):
         )
         self.assertIn(str(other.pk), answer)
         self.assertNotIn(str(self.project.pk), answer)
-        self.assertEqual(conversation.lookup_context, {})
+        self.assertNotIn("kind", conversation.lookup_context)
+        self.assertIn(str(other.pk), conversation.lookup_context["authorized_project_ids"])
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_project_then_duplicate_source_choice_is_stable(self):
@@ -142,7 +143,8 @@ class SupportAPITests(TestCase):
         self.assertIn(str(source_b.pk), answer)
         self.assertNotIn(str(source_a.pk), answer)
         self.assertNotIn("qa-two", answer)
-        self.assertEqual(conversation.lookup_context, {})
+        self.assertNotIn("kind", conversation.lookup_context)
+        self.assertIn(str(other.pk), conversation.lookup_context["authorized_project_ids"])
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_identifier_choice_rechecks_membership_and_source_ownership(self):
@@ -263,6 +265,51 @@ class SupportAPITests(TestCase):
         )
         self.assertEqual(scoped.status_code, 200)
         self.assertIn(str(self.project.pk), b"".join(scoped.streaming_content).decode())
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unscoped_identifier_history_requires_current_membership(self):
+        from apps.support.models import SupportMessage
+
+        Project.objects.create(account=self.account, name="Other", slug="other-project")
+        conv = SupportConversation.objects.create(user=self.user)
+        answer, _ = verified_identifier_reply(
+            "what is my project id", "", None, self.user, conversation=conv,
+        )
+        self.assertIn("Which project", answer)
+        self.assertEqual(len(conv.lookup_context["authorized_project_ids"]), 2)
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.ASSISTANT, content=answer,
+        )
+        path = "/control/v1/support/ai/"
+        token = conversation_token(conv)
+        self.assertEqual(self.client.get(path + "?conversation=" + token, **self.auth()).status_code, 200)
+        self.assertEqual(len(self.client.get(path + "?history=1", **self.auth()).json()["conversations"]), 1)
+
+        AccountMembership.objects.filter(user=self.user, account=self.account).update(
+            is_active=False,
+        )
+        denied = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(path + "?history=1", **self.auth()).json()["conversations"], [])
+        self.assertEqual(self.client.get(path, **self.auth()).json()["messages"], [])
+        post = self.client.post(
+            path, {"message": "hello", "conversation": token},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(post.status_code, 403)
+
+    def test_legacy_unscoped_identifier_answers_are_not_replayed(self):
+        from apps.support.models import SupportMessage
+
+        conv = SupportConversation.objects.create(user=self.user)
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.ASSISTANT,
+            content=f"Project ID: {self.project.pk}",
+        )
+        path = "/control/v1/support/ai/"
+        token = conversation_token(conv)
+        self.assertEqual(self.client.get(path + "?conversation=" + token, **self.auth()).status_code, 403)
+        self.assertEqual(self.client.get(path + "?history=1", **self.auth()).json()["conversations"], [])
 
     def test_conversation_history_lists_only_authorized_project_messages(self):
         from apps.support.models import SupportMessage
