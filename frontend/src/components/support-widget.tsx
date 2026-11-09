@@ -120,6 +120,9 @@ export function SupportWidget() {
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
+  // Lock the panel before credential-producing requests start; the modal
+  // cannot protect a secret that has not yet arrived in the browser.
+  const credentialGuardRef = useRef(false);
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
 
@@ -128,13 +131,14 @@ export function SupportWidget() {
     const hasOneTimeCredential = () =>
       Boolean(document.querySelector("dialog.hs-secret-dialog[open]"));
     const dismissOutside = (event: PointerEvent) => {
-      if (hasOneTimeCredential()) return; // Only Done may dismiss a one-time secret.
+      if (credentialGuardRef.current || hasOneTimeCredential()) return;
       if (widgetRef.current && !event.composedPath().includes(widgetRef.current)) {
         setOpen(false);
       }
     };
     const dismissEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !hasOneTimeCredential()) setOpen(false);
+      if (event.key === "Escape" &&
+          !credentialGuardRef.current && !hasOneTimeCredential()) setOpen(false);
     };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
@@ -544,7 +548,9 @@ export function SupportWidget() {
                   <span>New chat</span>
                 </button>
               )}
-              <button type="button" onClick={() => setOpen(false)} aria-label="Close support">
+              <button type="button" onClick={() => {
+                if (!credentialGuardRef.current) setOpen(false);
+              }} aria-label="Close support">
                 <X size={18} />
               </button>
             </div>
@@ -586,10 +592,16 @@ export function SupportWidget() {
           ) : showActions && projectId ? (
             <SupportProjectActions projectId={projectId}
               initialAction={projectAction} suggestNetFromCom={suggestNetFromCom}
-              onBack={() => setShowActions(false)} />
+              onCredentialGuardChange={(locked) => { credentialGuardRef.current = locked; }}
+              onBack={() => {
+                if (!credentialGuardRef.current) setShowActions(false);
+              }} />
           ) : showDestination && projectId ? (
             <SupportDestinationSetup projectId={projectId}
-              onBack={() => setShowDestination(false)} />
+              onCredentialGuardChange={(locked) => { credentialGuardRef.current = locked; }}
+              onBack={() => {
+                if (!credentialGuardRef.current) setShowDestination(false);
+              }} />
           ) : showTicket ? (
             <div className="hs-support-ticket-view">
               <button type="button" className="hs-support-back" onClick={() => setShowTicket(false)}>
@@ -745,8 +757,9 @@ export function SupportWidget() {
       )}
       <button type="button" className="hs-support-toggle" aria-label="Open Hookstride Support"
         aria-expanded={open} onClick={() => {
-          if (open) setOpen(false);
-          else openSupport();
+          if (open) {
+            if (!credentialGuardRef.current) setOpen(false);
+          } else openSupport();
         }}>
         {open ? <X size={19} /> : <MessageCircle size={19} />}
         <span>{open ? "Close" : "Support"}</span>
