@@ -30,7 +30,8 @@ from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
 from .conversation_assistance import (
-    is_summary_request, project_context, verified_identifier_reply, verified_reply,
+    is_summary_request, project_context, readable_lookup_scope,
+    verified_identifier_reply, verified_reply,
 )
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
@@ -121,7 +122,7 @@ def get_conversation(request, token, *, project=None):
     ):
         raise PermissionDenied("Conversation expired or unavailable.") from None
     requested_user = request.user.pk if request.user.is_authenticated else None
-    if conv.user_id != requested_user:
+    if conv.user_id != requested_user or not readable_lookup_scope(request.user, conv):
         raise PermissionDenied("Conversation unavailable.")
     # Never attach a previous public or different-project conversation to a project.
     if project is not None and conv.project_id != project.pk:
@@ -207,6 +208,8 @@ class SupportChatView(APIView):
             )
             result = []
             for item in conversations:
+                if not readable_lookup_scope(request.user, item):
+                    continue
                 first = item.messages.filter(role=SupportMessage.Role.USER).order_by(
                     "created_at"
                 ).values_list("content", flat=True).first() or ""
@@ -231,12 +234,13 @@ class SupportChatView(APIView):
                 selected_project = resolve_project(request, selected_id)
             else:
                 selected_project = None
-            latest = (
-                SupportConversation.objects.filter(
-                    user=request.user, project=selected_project,
-                    updated_at__gte=timezone.now() - timedelta(days=30),
-                ).order_by("-updated_at").first()
-            )
+            recent = SupportConversation.objects.filter(
+                user=request.user, project=selected_project,
+                updated_at__gte=timezone.now() - timedelta(days=30),
+            ).order_by("-updated_at")[:20]
+            latest = next((
+                item for item in recent if readable_lookup_scope(request.user, item)
+            ), None)
             if latest:
                 token = conversation_token(latest)
         if not token:
