@@ -244,6 +244,11 @@ test("destination creation needs a separate form and explicit confirmation", asy
   await expect(credentialDialog).toBeVisible();
   await expect(credentialDialog.locator(".hs-secret-dialog-value"))
     .toHaveText("one-time-test-secret-value");
+  await page.keyboard.press("Escape");
+  await expect(credentialDialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(credentialDialog).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
   await expect(page.locator(".hs-support-messages")).toHaveCount(0);
   await credentialDialog.getByRole("button", { name: "Done" }).click();
   await expect(credentialDialog).toHaveCount(0);
@@ -808,4 +813,25 @@ test("support accepts one-character choices without losing the active conversati
   expect(requests[1]).toEqual({
     message: "1", conversation: "numeric-choice-test",
   });
+});
+
+test("support discards a saved project when membership is no longer available", async ({ page }) => {
+  const staleId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, staleId);
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ projects: [] }),
+    });
+  });
+  await page.goto("/support");
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBeNull();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toBeVisible();
 });
