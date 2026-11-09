@@ -313,6 +313,8 @@ export function SupportWidget() {
     const message = question.trim();
     if (busy || message.length < 2 || message.length > 1200) return;
     const id = "pending-" + Date.now();
+    // A slow restoration response must not overwrite the new conversation.
+    historyRequestVersion.current++;
     setBusy(true);
     setQuestion("");
     setMessages((previous) => [
