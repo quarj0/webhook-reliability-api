@@ -56,6 +56,44 @@ def test_selected_project_is_separate_by_environment(monkeypatch, tmp_path):
     assert list(tmp_path.glob(".settings-*")) == []
 
 
+def test_numbered_project_selection_matches_listing_and_saves_uuid(monkeypatch, tmp_path):
+    _authenticated(monkeypatch, tmp_path)
+    second = "44444444-4444-4444-8444-444444444444"
+    # Deliberately unsorted: the row numbers must not depend on API order.
+    projects = [
+        {"id": PROJECT, "name": "Production", "account_name": "Demo"},
+        {"id": second, "name": "Local Forwarding QA", "account_name": "Demo"},
+    ]
+    calls = []
+
+    def fake_request(_session, path, **_kwargs):
+        calls.append(path)
+        return projects if path.endswith("/projects/") else {"name": "Local Forwarding QA"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    listed = runner.invoke(cli.app, ["--env", "dev", "projects", "list"])
+    assert listed.exit_code == 0, listed.output
+    assert listed.stdout.index("Local Forwarding QA") < listed.stdout.index("Production")
+    assert " 1 " in listed.stdout and " 2 " in listed.stdout
+
+    used = runner.invoke(cli.app, ["--env", "dev", "projects", "use", "1"])
+    assert used.exit_code == 0, used.output
+    assert second in used.output
+    config = json.loads((tmp_path / "hookstride.json").read_text())
+    assert config["projects"]["dev"] == second
+    assert f"/projects/{second}/" in calls
+
+    direct = runner.invoke(cli.app, ["--env", "dev", "projects", "use", PROJECT])
+    assert direct.exit_code == 0, direct.output
+    assert json.loads((tmp_path / "hookstride.json").read_text())["projects"]["dev"] == PROJECT
+
+    before = (tmp_path / "hookstride.json").read_text()
+    for invalid in ["0", "3", "9999999", "-1", "bad"]:
+        result = runner.invoke(cli.app, ["--env", "dev", "projects", "use", invalid])
+        assert result.exit_code != 0, invalid
+        assert (tmp_path / "hookstride.json").read_text() == before
+
+
 def test_projects_and_events_json_output(monkeypatch, tmp_path):
     _authenticated(monkeypatch, tmp_path)
     paths = []

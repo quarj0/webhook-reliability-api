@@ -85,6 +85,14 @@ def _project_uuid(value: str) -> str:
         raise cli.CLIError("Expected a valid project UUID.") from None
 
 
+def _is_project_uuid(value: str) -> bool:
+    try:
+        _project_uuid(value)
+        return True
+    except cli.CLIError:
+        return False
+
+
 def _saved_project(environment: str) -> str | None:
     settings = cli._read_config().get("projects", {})
     value = settings.get(environment) if isinstance(settings, dict) else None
@@ -106,19 +114,15 @@ def _history_safe(line: str) -> bool:
         return True
     tokens = line.split()
     if len(tokens) == 2 and tokens[0] == "use":
-        try:
-            _project_uuid(tokens[1])
-            return True
-        except cli.CLIError:
-            return False
+        return (tokens[1].isascii() and tokens[1].isdecimal()
+                and len(tokens[1]) <= 6) or _is_project_uuid(tokens[1])
     if len(tokens) == 3 and tokens[:2] in (
         ["projects", "use"], ["set", "project"], ["events", "show"],
     ):
-        try:
-            _project_uuid(tokens[2])
-            return True
-        except cli.CLIError:
-            return False
+        return ((tokens[:2] != ["events", "show"]
+                 and tokens[2].isascii() and tokens[2].isdecimal()
+                 and len(tokens[2]) <= 6)
+                or _is_project_uuid(tokens[2]))
     return False
 
 
@@ -218,7 +222,8 @@ class HookstrideConsole:
             "[bold]show projects[/bold]         List accessible projects\n"
             "[bold]projects create --name N --account UUID[/bold]   Create a project\n"
             "[bold]projects update UUID --name N[/bold]     Rename a project\n"
-            "[bold]use UUID[/bold]              Select a project (also saves preference)\n"
+            "[bold]use 1[/bold]                 Select by number from 'show projects'\n"
+            "[bold]use UUID[/bold]              Or select by full project ID\n"
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
             "[bold]set env production[/bold]    Switch to production API\n"
@@ -327,7 +332,7 @@ class HookstrideConsole:
         group = args[0]
         action = args[1] if len(args) > 1 else None
         if _requires_project(group, action) and not self.project:
-            raise cli.CLIError("No project selected. Run 'show projects' then 'use UUID'.")
+            raise cli.CLIError("No project selected. Run 'show projects' then 'use 1' or 'use UUID'.")
         if _requires_token(group, action) and not self._current_token():
             raise cli.CLIError("No management token for this environment. Run 'auth login'.")
         if args[:2] == ["events", "show"] and len(args) == 2:
@@ -364,7 +369,9 @@ class HookstrideConsole:
             # Click errors can quote user-provided arguments; don't echo them.
             raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
         if args[:2] == ["projects", "use"]:
-            self.project = _project_uuid(args[2])
+            # The CLI resolves numeric choices against the authorized project
+            # list, validates the project, and persists its *UUID* only.
+            self.project = _saved_project(self.environment)
             self.session.project = self.project
 
     def execute_line(self, line: str) -> bool:
@@ -388,7 +395,7 @@ class HookstrideConsole:
             elif command == "back" and len(parts) == 1:
                 self.project = None
                 self.session.project = None
-                self._write("[dim]Project context cleared. Run 'use UUID' to select one.[/dim]")
+                self._write("[dim]Project context cleared. Run 'show projects' then 'use 1' or 'use UUID'.[/dim]")
             elif command == "set" and len(parts) == 3 and parts[1].lower() == "env":
                 self._set_environment(parts[2].lower())
             elif command == "set" and len(parts) == 3 and parts[1].lower() == "project":
