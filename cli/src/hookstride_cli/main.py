@@ -1122,6 +1122,43 @@ def config_show(ctx: typer.Context) -> None:
         )
 
 
+@app.command("listen")
+def listen(
+    ctx: typer.Context,
+    port: int = typer.Argument(..., min=1, max=65535),
+    path: str = typer.Option("/", "--path"),
+    source: str | None = typer.Option(None, "--source", help="Incoming source UUID."),
+    ttl: int = typer.Option(3600, "--ttl", min=60, max=3600, help="Session lifetime in seconds."),
+    resume: str | None = typer.Option(None, "--resume", help="Resume an active session UUID."),
+) -> None:
+    """Preview new verified events locally (unreleased; requires backend opt-in)."""
+    from .listen import ListenStopped, local_url, run_listener
+
+    session = _session(ctx)
+    if session.json_output:
+        raise CLIError("listen uses interactive status output; omit --json.")
+    project = _project(ctx)
+    token = _token()
+    try:
+        target = local_url(port, path)
+        if not source:
+            if not sys.stdin.isatty():
+                raise CLIError("Choose an incoming source explicitly with --source UUID.")
+            data = _request(session, f"/control/v1/projects/{project}/incoming/sources/")
+            sources = data.get("sources", [])
+            _table(ctx, "Select an incoming source", ["ID", "Name", "Provider"], [
+                [item["id"], item["name"], item["provider"]]
+                for item in sources if item.get("is_active")
+            ])
+            source = typer.prompt("Source UUID")
+        source = _uuid(source)
+        run_listener(origin=session.origin, token=token, project_id=project,
+                     source_id=source, target=target, ttl=ttl, resume=_uuid(resume) if resume else None,
+                     report=lambda message: session.console.print(_escaped(message)))
+    except ListenStopped as exc:
+        raise CLIError(str(exc)) from None
+
+
 def main() -> None:
     try:
         app()

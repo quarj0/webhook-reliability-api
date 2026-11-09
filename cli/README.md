@@ -150,3 +150,151 @@ Project selections are stored separately by environment in `~/.config/hookstride
 ## Documentation
 
 Documentation: https://hookstride.com
+
+## Unreleased development preview: local webhook forwarding
+
+Issue #163 adds an opt-in listener in the source checkout. **This is not a
+published CLI feature or a production availability announcement.** Use a reviewed
+build and a separately configured development backend for verification. Existing
+PyPI installations do not receive the command until a CLI release is published.
+
+The backend requires the new ingress migration and both
+`WEBHOOK_INGRESS_ENABLED=1` and `WEBHOOK_LOCAL_FORWARDING_ENABLED=1`. Local
+forwarding is disabled by default. Enable it only after reviewing this change;
+do not change production ingress/egress security gates to test it. An operator
+must schedule `python manage.py prune_local_sessions` regularly (for example,
+every minute); it removes at most 500 expired, revoked or idle sessions per run.
+It does not delete incoming events, destinations, or billing records.
+
+From a source checkout, install the CLI's locked development dependencies:
+
+```bash
+uv sync --frozen --group dev --project cli
+uv run --project cli hookstride --env dev projects list
+uv run --project cli hookstride --env dev projects use PROJECT_UUID
+uv run --project cli hookstride --env dev incoming sources
+```
+
+Use an MFA-verified Control API token where the account role requires MFA, as
+explained under Authentication above. Developer access or higher is required.
+Select an existing incoming connection in a dedicated development project. Its
+provider signing secret must already be configured through the existing source
+setup; the CLI never fetches it. A production destination is not needed, and the
+listener never adds or edits routing. A subscription to a source is an explicit
+opt-in to preview all newly verified events accepted for that project/source,
+independently of its production rule/reference destinations. Select a test
+source if its payloads must not be copied to a development machine.
+
+Start your local HTTP receiver on **127.0.0.1**, then run:
+
+```bash
+hookstride listen 8000 --path /webhooks
+```
+
+The project must have been explicitly selected already. An interactive terminal
+lists incoming sources and asks for the source UUID; it never auto-selects a
+source. For scripts or the interactive console, supply it explicitly:
+
+```bash
+hookstride --env dev --project PROJECT_UUID listen 8000 --path /webhooks --source SOURCE_UUID
+```
+
+For source-checkout testing, prefix these examples with `uv run --project cli`.
+A custom development API may be selected with the existing global `--api-url`;
+remote origins require HTTPS. The local receiver URL is always
+`http://127.0.0.1:8000/webhooks`. Paths cannot select a different host, include
+queries/fragments or contain traversal. Proxy environment variables are ignored
+for the receiver, redirects are never followed, receiver requests time out after
+five seconds, and receiver response bodies are never read or printed.
+
+The console shows connection/reconnection state, stable event IDs, attempts,
+forwarding results and bounded failure messages. It never prints provider
+credentials, management tokens, request payloads, or receiver response bodies.
+Listener commands/paths are not added to console command history. `--json` is
+not supported for a continuous listener.
+
+### Local delivery contract and duplicate handling
+
+A forwarded POST contains a **new JSON envelope**, not the provider's original
+signed request:
+
+```json
+{
+  "id": "STABLE_INCOMING_MESSAGE_UUID",
+  "source_id": "SOURCE_UUID",
+  "type": "example.created",
+  "received_at": "2026-11-09T00:00:00+00:00",
+  "data": {"original": "parsed incoming JSON object"}
+}
+```
+
+`X-Hookstride-Local-Event-Id` is the same stable `id` and
+`X-Hookstride-Local-Session-Id` identifies the temporary session. No provider
+signature or upstream authorization header is forwarded. Do not attempt provider
+raw-body signature verification on this envelope or accept these local-only
+headers as production authentication. The trust boundary is the authenticated
+CLI and the explicitly selected loopback development receiver; another process
+on the same machine can also send localhost requests.
+
+Only newly accepted events that passed the existing provider signature and
+project/source checks enter a session queue. History, provider duplicates,
+redispatch, and ordinary outbound test events are not added. Each session has
+its own queue, so multiple listeners can preview the same new event independently.
+Normal ingress quota accounting still occurs once per new incoming event;
+preview polling, local HTTP attempts and ACKs create no delivery jobs or charges.
+
+Delivery is **at least once within the session's lifetime and resource limits**.
+The CLI acknowledges only after a local HTTP 2xx. A 500, redirect, network error,
+or timeout remains unacknowledged and becomes eligible again after a 60-second
+lease. A lost ACK response is retried idempotently before another poll. A crash
+or a timeout after your receiver has committed can still cause a duplicate:
+receivers must atomically deduplicate by envelope `id` before applying side
+effects. Do not claim exactly-once behavior.
+
+Poll requests return immediately with up to five events; empty results are
+paced client-side every two seconds so synchronous API workers remain free. The
+CLI reconnects with capped backoff. A session lasts at most one hour (`--ttl 60` through
+`--ttl 3600`), and expires after two idle minutes. The same creating Control token
+is checked on every API request, and every poll rechecks token/MFA, membership,
+role, project, source, revocation and expiry before returning events. Revocation
+cannot recall bytes already returned to a client.
+
+Ctrl+C revokes the session. If the process is killed before it can revoke, its
+session expires automatically. You can resume that still-active session with the
+same token, project, source and receiver before its two-minute idle timeout:
+
+```bash
+hookstride --env dev --project PROJECT_UUID listen 8000 --path /webhooks --source SOURCE_UUID --resume SESSION_UUID
+```
+
+The session UUID is shown on connection and is not an authentication credential.
+Credentials and payloads are never saved locally. Resume does not extend the
+original expiry or recover expired/revoked events, and does not create a
+replacement session if the original is unavailable. Starting a fresh session
+subscribes only to future events.
+
+### Limits and troubleshooting
+
+- Three active sessions per project, across all sources/users; one active poll
+  per session; 120 requests/minute per user across local-session operations.
+- 64 KiB maximum serialized envelope, 256 unacknowledged events per session,
+  and 20 offers per event. Payload, backlog, or attempt overflow stops the
+  session explicitly; it never silently evicts pending events. Normal incoming
+  acceptance and production destination delivery continue unchanged.
+- On a connection interruption, keep the listener running to reconnect. Long
+  outages can exceed idle expiry; start a new session only if you accept that
+  events during the gap will not be replayed.
+- HTTP 401/403: check the environment's Control token, revocation/expiry, MFA and
+  developer membership. Delivery API keys cannot create or read sessions.
+- HTTP 404: check project/source selection and the backend's feature flags and
+  migration. HTTP 410 means the temporary session stopped or expired.
+- Queue full or retry-limit feedback: fix the receiver, then start a new session.
+  Unforwarded events from the old session are not moved into a new one.
+- Local connection errors: bind the receiver to `127.0.0.1`, confirm the port and
+  path, and return a prompt 2xx. Redirects (including to another localhost URL)
+  are failures. Check your receiver's own development logs; Hookstride does not
+  display its response content.
+
+Production release and remote Coolify staging verification remain separate
+release gates. Do not send synthetic provider events to production/customer
+sources or destinations to verify this preview.

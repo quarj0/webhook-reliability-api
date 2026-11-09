@@ -35,7 +35,7 @@ ALLOWED_COMMANDS: dict[str, set[str]] = {
     "incoming": {"sources", "routes", "bindings", "registration-keys"},
     "config": {"show"},
 }
-ROOT_COMMANDS = {"status", "stats"}
+ROOT_COMMANDS = {"status", "stats", "listen"}
 
 # Aliases that feel like a familiar operator console.
 SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
@@ -69,7 +69,7 @@ SAFE_HISTORY_COMMANDS = frozenset(
 COMMAND_COMPLETIONS = sorted(
     {
         *SAFE_HISTORY_COMMANDS,
-        "use ", "projects use ", "events show ", "events send ", "events list --status ",
+        "listen ", "use ", "projects use ", "events show ", "events send ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
         "projects create --name ", "projects update ",
         "destinations create --name ", "destinations update ",
@@ -234,6 +234,7 @@ class HookstrideConsole:
             "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
+            "[bold]listen 8000 --path /webhooks --source UUID[/bold]   Local preview (opt-in)\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
             "[bold]show keys[/bold]             List masked keys\n"
             "[bold]json projects list[/bold]    Print the complete JSON response\n"
@@ -465,6 +466,8 @@ def _env_hint(token: str | None) -> str:
 def _allowed_cli(parts: list[str]) -> bool:
     if not parts:
         return False
+    if parts[0] == "listen":
+        return True
     if parts[0] in ROOT_COMMANDS:
         return len(parts) == 1
     return (
@@ -476,7 +479,7 @@ def _allowed_cli(parts: list[str]) -> bool:
 
 def _requires_project(group: str, action: str | None) -> bool:
     return group in {
-        "destinations", "keys", "events", "billing", "incoming",
+        "destinations", "keys", "events", "billing", "incoming", "listen",
     } or group == "stats"
 
 
