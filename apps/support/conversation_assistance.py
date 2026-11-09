@@ -134,9 +134,9 @@ def _save_lookup(conversation, kind=None, items=(), project_id=None):
 def _id_result(item, kind, project):
     if kind == "project":
         return (f"**{_safe_label(item.name)}** "
-                f"({_safe_label(item.account.name)}) — Project ID: \`{item.pk}\`", None)
+                f"({_safe_label(item.account.name)}) — Project ID: `{item.pk}`", None)
     return (f"**{_safe_label(item.name)}** in "
-            f"**{_safe_label(project.name)}** — Source ID: \`{item.pk}\`", None)
+            f"**{_safe_label(project.name)}** — Source ID: `{item.pk}`", None)
 
 
 def _choose_source(project, conversation, source_name=""):
