@@ -28,7 +28,13 @@ function inline(text: string): ReactNode[] {
       return <strong key={index}>{piece.slice(2, -2)}</strong>;
     }
     if (piece.startsWith("`") && piece.endsWith("`")) {
-      return <code key={index}>{piece.slice(1, -1)}</code>;
+      // Some models incorrectly include the fence language inside inline
+      // commands. It is not part of the executable shell command.
+      const command = piece.slice(1, -1).replace(
+        /^bash\s+(?=(?:hookstride|uv|pipx|python3?|pip|projects|events|billing)\b)/i,
+        "",
+      );
+      return <code key={index}>{command}</code>;
     }
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece);
     if (link) {
