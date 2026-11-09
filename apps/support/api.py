@@ -170,7 +170,7 @@ def sse(name, data):
 
 
 class ChatInput(serializers.Serializer):
-    message = serializers.CharField(min_length=2, max_length=1200)
+    message = serializers.CharField(min_length=1, max_length=1200)
     conversation = serializers.CharField(required=False, max_length=500)
     project_id = serializers.UUIDField(required=False)
     event_id = serializers.UUIDField(required=False)
@@ -307,7 +307,7 @@ class SupportChatView(APIView):
         )
         intent = (
             verified_identifier_reply(
-                question, earlier_user, project, request.user, earlier_answer
+                question, earlier_user, project, request.user, earlier_answer, conv
             )
             or verified_reply(question, earlier_user, project)
             if not blocked and not policy_answer and not summary_mode else None
