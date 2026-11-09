@@ -109,7 +109,11 @@ def id_lookup_reply(question, previous, project, user):
         account__is_active=True, is_active=True,
     ).distinct().order_by("name", "pk")
     # A short reply following an ID question selects a matching name.
-    selection = question.strip() if _id_kind(question, "") is None else ""
+    selection = question.strip().rstrip("?!., ") if _id_kind(question, "") is None else ""
+    # "Can you copy and give it to me?" refers to the preceding ID question;
+    # it is not a resource name to look up.
+    if re.search(r"\b(?:can|could|please|copy|give|show|send|share|here)\b", selection, re.I):
+        selection = ""
     projects = list(authorized[:25])
 
     if kind == "project":
