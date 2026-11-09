@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 type ProbeName = "frontend" | "api" | "readiness" | "delivery";
 type Health = {
@@ -26,6 +26,7 @@ const labels: Record<ProbeName, string> = {
   delivery: "Delivery",
 };
 const names = ["frontend", "api", "readiness", "delivery"] as const;
+const HISTORY_REFRESH_MS = 5 * 60_000;
 
 function formatted(value: string) {
   return new Date(value).toLocaleString("en-GB", {
@@ -36,25 +37,48 @@ function formatted(value: string) {
 export function IncidentHistory() {
   const [history, setHistory] = useState<History | null>(null);
   const [loading, setLoading] = useState(true);
+  const activeSignal = useRef<AbortSignal | null>(null);
+  const load = useCallback(async (signal: AbortSignal) => {
+    if (signal.aborted || (activeSignal.current && !activeSignal.current.aborted)) return;
+    activeSignal.current = signal;
+    try {
+      const response = await fetch("/api/public-incident-history", {
+        cache: "no-store", signal,
+      });
+      const value: unknown = response.ok ? await response.json() : null;
+      if (signal.aborted) return;
+      const result = value as History | null;
+      setHistory(result?.available && Array.isArray(result.incidents) ? result : null);
+    } catch {
+      if (!signal.aborted) setHistory(null);
+    } finally {
+      if (activeSignal.current === signal) activeSignal.current = null;
+      if (!signal.aborted) setLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/public-incident-history", {
-      cache: "no-store", signal: controller.signal,
-    })
-      .then(async (response) => response.ok ? await response.json() : null)
-      .then((value: unknown) => {
-        if (controller.signal.aborted) return;
-        const result = value as History | null;
-        setHistory(result?.available && Array.isArray(result.incidents) ? result : null);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setHistory(null);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, []);
+    void load(controller.signal);
+    const refreshIfActive = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void load(controller.signal);
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") refreshIfActive();
+    };
+    const interval = window.setInterval(refreshIfActive, HISTORY_REFRESH_MS);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", refreshIfActive);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", refreshIfActive);
+      controller.abort();
+      if (activeSignal.current === controller.signal) activeSignal.current = null;
+    };
+  }, [load]);
 
   return (
     <section className="status-explainer" aria-labelledby="incident-history-title">
