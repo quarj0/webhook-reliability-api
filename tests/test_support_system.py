@@ -218,6 +218,52 @@ class SupportAPITests(TestCase):
         )
         self.assertIn(str(source_a.pk), answer)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_source_uuid_selection_works_beyond_20_sources(self):
+        sources = [
+            IncomingSource.objects.create(
+                project=self.project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-source-{index}",
+            )
+            for index in range(25)
+        ]
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        prompt, _ = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn("more than 20", prompt)
+        answer, _ = verified_identifier_reply(
+            str(sources[-1].pk), "what is my source id",
+            self.project, self.user, prompt, conversation=conv,
+        )
+        self.assertIn(str(sources[-1].pk), answer)
+        self.assertNotIn("test-source-24", answer)
+
+    def test_project_scoped_chat_token_cannot_be_reused_in_public_scope(self):
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "what is my project id", "conversation": conversation_token(conv)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 403)
+        scoped = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "what is my project id",
+                "conversation": conversation_token(conv),
+                "project_id": str(self.project.pk),
+            },
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(scoped.status_code, 200)
+        self.assertIn(str(self.project.pk), b"".join(scoped.streaming_content).decode())
+
     def test_conversation_history_lists_only_authorized_project_messages(self):
         from apps.support.models import SupportMessage
 
