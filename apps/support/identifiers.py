@@ -47,8 +47,11 @@ def choice(text, options):
     return matching[0] if len(matching) == 1 else None
 
 
-def set_pending(conv, kind, project_id=None):
-    conv.lookup_context = {"kind": kind}
+def set_pending(conv, kind, project_id=None, choices=()):
+    conv.lookup_context = {
+        "kind": kind,
+        "choices": [str(item.pk) for item in choices[:MAX_CHOICES]],
+    }
     if project_id is not None:
         conv.lookup_context["project_id"] = str(project_id)
     conv.save(update_fields=["lookup_context"])
@@ -58,6 +61,19 @@ def clear_pending(conv):
     if conv.lookup_context:
         conv.lookup_context = {}
         conv.save(update_fields=["lookup_context"])
+
+
+def pending_choice(text, available, offered):
+    """The displayed number is bound to its original ID, not new list order."""
+    by_id = {str(item.pk): item for item in available}
+    offered_ids = [item for item in offered if isinstance(item, str)][:MAX_CHOICES]
+    value = text.strip().casefold()
+    if value.isascii() and value.isdecimal():
+        number = int(value)
+        if not 1 <= number <= len(offered_ids):
+            return None
+        return by_id.get(offered_ids[number - 1])
+    return choice(text, [by_id[item] for item in offered_ids if item in by_id])
 
 
 def sources_reply(project, conv):
@@ -76,7 +92,7 @@ def sources_reply(project, conv):
             f"**Source ID:** {sources[0].pk} "
             f"({_safe_label(sources[0].name)}) in {project_context(project)}."
         )
-    set_pending(conv, "source_choice", project.pk)
+    set_pending(conv, "source_choice", project.pk, sources)
     names = "\n".join(
         f"{i}. {_safe_label(item.name)}" for i, item in enumerate(sources, 1)
     )
@@ -93,7 +109,7 @@ def identifier_reply(question, earlier, user, project, conv):
     if state and len(text) <= 120:
         if state.get("kind") in {"project_choice", "project_for_source"}:
             projects = accessible_projects(user)
-            selected = choice(text, projects)
+            selected = pending_choice(text, projects, state.get("choices", []))
             if selected:
                 if project and project.pk != selected.pk:
                     clear_pending(conv)
@@ -113,7 +129,7 @@ def identifier_reply(question, earlier, user, project, conv):
                 sources = list(IncomingSource.objects.filter(
                     project=selected_project
                 ).order_by("name", "id")[:MAX_CHOICES + 1])
-                selected_source = choice(text, sources)
+                selected_source = pending_choice(text, sources, state.get("choices", []))
                 if selected_source:
                     clear_pending(conv)
                     return (
@@ -160,7 +176,7 @@ def identifier_reply(question, earlier, user, project, conv):
         if kind == "project":
             return f"**Project ID:** {projects[0].pk} ({project_context(projects[0])})."
         return sources_reply(projects[0], conv)
-    set_pending(conv, "project_for_source" if kind == "source" else "project_choice")
+    set_pending(conv, "project_for_source" if kind == "source" else "project_choice", choices=projects)
     names = "\n".join(
         f"{i}. {_safe_label(item.name)} ({_safe_label(item.account.name)})"
         for i, item in enumerate(projects, 1)
