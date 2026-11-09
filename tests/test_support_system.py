@@ -186,6 +186,38 @@ class SupportAPITests(TestCase):
         self.assertIn(offered[0], body)
         self.assertIn("event: done", body)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_source_selection_outside_project_discovery_page(self):
+        # Project is authorized but sorted after the first 21 discovery rows.
+        for number in range(25):
+            Project.objects.create(
+                account=self.account, name=f"A{number:02d}",
+                slug=f"extra-{number:02d}",
+            )
+        source_a = IncomingSource.objects.create(
+            project=self.project, name="Sender A", provider="custom",
+            signing_secret="test-source-a",
+        )
+        IncomingSource.objects.create(
+            project=self.project, name="Sender B", provider="custom",
+            signing_secret="test-source-b",
+        )
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        prompt, _ = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn("Which source", prompt)
+        offered = conv.lookup_context["choices"]
+        answer, _ = verified_identifier_reply(
+            str(offered.index(str(source_a.pk)) + 1),
+            "what is my source id", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn(str(source_a.pk), answer)
+
     def test_conversation_history_lists_only_authorized_project_messages(self):
         from apps.support.models import SupportMessage
 
