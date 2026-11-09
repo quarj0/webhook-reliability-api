@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
+import { ProjectIdentifier } from "@/components/project-identifier";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -89,6 +90,7 @@ export default async function ProjectPage({
           <p>
             {project.slug} · {project.role || "Member"}
           </p>
+          <ProjectIdentifier id={project.id} name={project.name} className="mt-2" />
         </div>
         <div className="hero-side">
           <span className="pill">
