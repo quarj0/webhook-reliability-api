@@ -116,7 +116,8 @@ export function SupportWidget() {
             { cache: "no-store" },
           );
           if (response.ok) data = await response.json();
-          else sessionStorage.removeItem(key);
+          else if (historyRequestVersion.current === requestVersion &&
+                   sessionStorage.getItem(key) === saved) sessionStorage.removeItem(key);
         } catch {
           // Keep server-side history available on a later reload.
         }
