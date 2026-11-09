@@ -743,3 +743,65 @@ test("support history icon lists and reopens a previous conversation", async ({ 
     () => sessionStorage.getItem("hookstride:support:public"),
   )).toBe("previous-signed-conversation");
 });
+
+
+test("support preserves an ID request when a project is selected", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id: projectId, name: "Production", account_name: "Workspace", is_active: true }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\\ndata: {"conversation":"choose-project-test","references":[]}\\n\\n' +
+        'event: delta\\ndata: {"text":"Which project contains the source?"}\\n\\n' +
+        'event: action\\ndata: {"kind":"select_project"}\\n\\n' +
+        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000023"}\\n\\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByRole("button", { name: "Choose a project →" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose a project →" }).click();
+  await page.getByRole("button", { name: /Production/ }).click();
+  await expect(question).toHaveValue("what is my source id");
+});
+
+test("support accepts one-character choices without losing the active conversation", async ({ page }) => {
+  const requests: Array<{ message: string; conversation?: string }> = [];
+  await page.route("**/api/support/ai", async route => {
+    const request = route.request().postDataJSON() as { message: string; conversation?: string };
+    requests.push(request);
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\\ndata: ' + JSON.stringify({
+        conversation: "numeric-choice-test", references: [],
+      }) + '\\n\\n' +
+        'event: delta\\ndata: ' + JSON.stringify({
+          text: request.message === "1" ? "Source ID: selected" : "Which source? 1. Production",
+        }) + '\\n\\n' +
+        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000024"}\\n\\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Which source?");
+  await question.fill("1");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Source ID: selected");
+  expect(requests[1]).toEqual({
+    message: "1", conversation: "numeric-choice-test",
+  });
+});
