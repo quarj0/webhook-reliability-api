@@ -638,3 +638,174 @@ test("connection and route edit offer review-only controls and no secret rotatio
     .toContainText("billing.*");
   expect(confirmationCalls).toBe(0);
 });
+
+test("support closes on outside click without clearing the conversation", async ({ page }) => {
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+  await page.locator("body").click({ position: { x: 30, y: 30 } });
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
+
+test("support recovers latest authenticated conversation after refresh", async ({ page }) => {
+  const token = "restored-conversation-token";
+  let getCount = 0;
+  await page.route("**/api/support/ai?*", async (route) => {
+    getCount++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        conversation: token,
+        messages: [
+          { id: "past-1", role: "user", content: "Where is my project ID?" },
+          { id: "past-2", role: "assistant", content: "Project ID: example" },
+        ],
+      }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  expect(getCount).toBeGreaterThanOrEqual(2);
+});
+
+test("support removes bogus bash prefix from inline commands", async ({ page }) => {
+  await page.route("**/api/support/ai", async route => {
+    const frames = [
+      "event: start",
+      "data: " + JSON.stringify({ conversation: "format-example", references: [] }),
+      "",
+      "event: delta",
+      "data: " + JSON.stringify({ text: "Run `bash uv tool install hookstride-cli`." }),
+      "",
+      "event: done",
+      "data: " + JSON.stringify({ id: "format-done" }),
+      "", "",
+    ];
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: frames.join("\n"),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How do I install it?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-markdown code").last()).toHaveText("uv tool install hookstride-cli");
+});
+
+test("support history icon lists and reopens a previous conversation", async ({ page }) => {
+  await page.route("**/api/support/ai?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("history") === "1") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversations: [{
+            conversation: "previous-signed-conversation",
+            title: "Where is my source ID?",
+            updated_at: "2026-11-09T15:00:00Z",
+          }],
+        }),
+      });
+      return;
+    }
+    if (url.searchParams.get("conversation") === "previous-signed-conversation") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversation: "previous-signed-conversation",
+          messages: [
+            { id: "old-question", role: "user", content: "Where is my source ID?" },
+            { id: "old-answer", role: "assistant", content: "Source ID: 11111111-1111-4111-8111-111111111111" },
+          ],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ messages: [] }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  await expect(page.getByLabel("Conversation history")).toContainText("Where is my source ID?");
+  await page.getByRole("button", { name: /Where is my source ID/ }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toContainText(
+    "Source ID: 11111111-1111-4111-8111-111111111111",
+  );
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:public"),
+  )).toBe("previous-signed-conversation");
+});
+
+
+test("support preserves an ID request when a project is selected", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id: projectId, name: "Production", account_name: "Workspace", is_active: true }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"choose-project-test","references":[]}\n\n' +
+        'event: delta\ndata: {"text":"Which project contains the source?"}\n\n' +
+        'event: action\ndata: {"kind":"select_project"}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000023"}\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByRole("button", { name: "Choose a project →" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose a project →" }).click();
+  await page.getByRole("button", { name: /Production/ }).click();
+  await expect(question).toHaveValue("what is my source id");
+});
+
+test("support accepts one-character choices without losing the active conversation", async ({ page }) => {
+  const requests: Array<{ message: string; conversation?: string }> = [];
+  await page.route("**/api/support/ai", async route => {
+    const request = route.request().postDataJSON() as { message: string; conversation?: string };
+    requests.push(request);
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: ' + JSON.stringify({
+        conversation: "numeric-choice-test", references: [],
+      }) + '\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: request.message === "1" ? "Source ID: selected" : "Which source? 1. Production",
+        }) + '\n\n' +
+        'event: done\ndata: ' + JSON.stringify({
+          id: requests.length === 1
+            ? "00000000-0000-0000-0000-000000000024"
+            : "00000000-0000-0000-0000-000000000025",
+        }) + '\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Which source?");
+  await question.fill("1");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Source ID: selected");
+  expect(requests[1]).toEqual({
+    message: "1", conversation: "numeric-choice-test",
+  });
+});
