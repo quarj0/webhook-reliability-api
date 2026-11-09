@@ -141,8 +141,9 @@ def _id_result(item, kind, project):
 
 def _choose_source(project, conversation, source_name=""):
     # An explicit UUID remains usable even when the discovery list is capped.
-    requested = source_name.strip().strip("?! .")
-    if re.fullmatch(r"[0-9a-f-]{36}", requested, re.I):
+    identifier = re.search(r"(?<![a-f0-9])[0-9a-f-]{36}(?![a-f0-9])", source_name, re.I)
+    requested = identifier.group(0) if identifier else ""
+    if requested:
         source = IncomingSource.objects.filter(
             project=project, pk=requested,
         ).first()
@@ -230,7 +231,7 @@ def verified_identifier_reply(
         earlier_kind = _id_kind(earlier_question or "")
         if earlier_kind and re.search(
             r"\b(?:give|show|copy|send|tell|here|it|can|could)\b", question, re.I
-        ):
+        ) or earlier_kind and re.fullmatch(r"[0-9a-f-]{36}", question.strip(), re.I):
             kind = earlier_kind
         elif conversation is None and previous_answer.startswith("Which source"):
             kind = "source"
