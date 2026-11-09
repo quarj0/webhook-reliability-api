@@ -674,11 +674,20 @@ test("support recovers latest authenticated conversation after refresh", async (
 
 test("support removes bogus bash prefix from inline commands", async ({ page }) => {
   await page.route("**/api/support/ai", async route => {
+    const frames = [
+      "event: start",
+      "data: " + JSON.stringify({ conversation: "format-example", references: [] }),
+      "",
+      "event: delta",
+      "data: " + JSON.stringify({ text: "Run `bash uv tool install hookstride-cli`." }),
+      "",
+      "event: done",
+      "data: " + JSON.stringify({ id: "format-done" }),
+      "", "",
+    ];
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"format-example","references":[]}\\n\\n' +
-        'event: delta\\ndata: {"text":"Run \\u0060bash uv tool install hookstride-cli\\u0060."}\\n\\n' +
-        'event: done\\ndata: {"id":"format-done"}\\n\\n',
+      body: frames.join("\n"),
     });
   });
   await page.goto("/support");
