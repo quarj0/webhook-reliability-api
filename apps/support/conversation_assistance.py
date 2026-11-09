@@ -9,7 +9,7 @@ from django.conf import settings
 from django.utils import timezone
 
 from apps.ingress.models import IncomingSource
-from apps.webhooks.models import Endpoint, Event
+from apps.webhooks.models import Endpoint, Event, Project
 
 
 def is_summary_request(question):
@@ -70,6 +70,95 @@ def _is_action_request(question):
         r"remove|disable|enable|pause|resume|connect|manage|"
         r"replace|switch|correct|fix|modify)\b", question, re.I,
     ))
+
+
+
+_ID_KIND = re.compile(
+    r"\b(?:source|sender|connection|project)\s+(?:id|uuid|identifier)\b|"
+    r"\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+|the\s+)?"
+    r"(?:source|sender|connection|project)\b",
+    re.I,
+)
+
+
+def _id_kind(text):
+    match = _ID_KIND.search(text)
+    if not match:
+        return None
+    return "project" if "project" in match.group(0).lower() else "source"
+
+
+def _matches(items, text):
+    requested = text.strip().strip("?! .").casefold()
+    return [item for item in items if item.name.strip().casefold() == requested]
+
+
+def verified_identifier_reply(question, earlier_question, project, user):
+    """Read-only, membership-scoped IDs; never expose another project's sources."""
+    kind = _id_kind(question)
+    earlier_kind = _id_kind(earlier_question or "")
+    if not kind and earlier_kind and (
+        re.search(r"\b(?:give|show|copy|send|tell|here|can|could|which)\b", question, re.I)
+        or len(question.strip()) <= 120
+    ):
+        kind = earlier_kind
+    if not kind:
+        return None
+    if not user.is_authenticated:
+        return ("Sign in to check your project and source IDs.", None)
+    projects = list(
+        Project.objects.filter(
+            is_active=True, account__is_active=True,
+            account__memberships__user=user, account__memberships__is_active=True,
+        ).select_related("account").distinct().order_by(
+            "account__name", "name", "pk"
+        )[:101]
+    )
+    if not projects:
+        return ("No accessible projects were found.", None)
+    selected = project
+    if selected is None:
+        matches = _matches(projects, question)
+        if len(matches) == 1:
+            selected = matches[0]
+        elif len(projects) == 1:
+            selected = projects[0]
+    if kind == "project":
+        if selected:
+            return (
+                f"**{_safe_label(selected.name)}** "
+                f"({_safe_label(selected.account.name)}) — "
+                f"Project ID: `{selected.pk}`", None,
+            )
+        choices = ", ".join(
+            f"**{_safe_label(item.name)}** ({_safe_label(item.account.name)})"
+            for item in projects[:12]
+        )
+        return (f"Which project? {choices}.", None)
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        return ("Incoming connections are not enabled in this environment.", None)
+    if selected is None:
+        choices = ", ".join(
+            f"**{_safe_label(item.name)}** ({_safe_label(item.account.name)})"
+            for item in projects[:12]
+        )
+        return (f"Which project contains the source? {choices}.", "select_project")
+    sources = list(
+        IncomingSource.objects.filter(project=selected).order_by("name", "pk")[:101]
+    )
+    if not sources:
+        return (f"No incoming sources found in **{_safe_label(selected.name)}**.", None)
+    matches = _matches(sources, question)
+    source = matches[0] if len(matches) == 1 else sources[0] if len(sources) == 1 else None
+    if source is None:
+        choices = ", ".join(f"**{_safe_label(item.name)}**" for item in sources[:12])
+        return (
+            f"Which source in **{_safe_label(selected.name)}**? {choices}.", None
+        )
+    return (
+        f"**{_safe_label(source.name)}** in **{_safe_label(selected.name)}** — "
+        f"Source ID: `{source.pk}`", None,
+    )
 
 
 def verified_reply(question, previous_user_question, project):

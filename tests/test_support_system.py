@@ -10,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership, ControlToken
+from apps.support.conversation_assistance import verified_identifier_reply
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
@@ -48,6 +49,23 @@ class SupportAPITests(TestCase):
 
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_authenticated_project_and_source_id_lookup_is_scoped(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="QA Sender", provider="custom",
+            signing_secret="test-only",
+        )
+        answer, action = verified_identifier_reply(
+            "what is my project id", "", self.project, self.user,
+        )
+        self.assertIn(str(self.project.pk), answer)
+        self.assertIsNone(action)
+        answer, action = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+        )
+        self.assertIn(str(source.pk), answer)
+        self.assertIsNone(action)
 
     @patch("apps.support.api.stream_answer")
     def test_help_introduction_does_not_call_model(self, model):

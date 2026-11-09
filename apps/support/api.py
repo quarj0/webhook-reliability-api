@@ -6,6 +6,8 @@ import re
 import uuid
 
 import httpx
+from datetime import timedelta
+
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
@@ -27,7 +29,9 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
-from .conversation_assistance import is_summary_request, project_context, verified_reply
+from .conversation_assistance import (
+    is_summary_request, project_context, verified_identifier_reply, verified_reply,
+)
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
     classify_delivery_attempt,
@@ -103,7 +107,10 @@ def conversation_token(conversation):
 
 def get_conversation(request, token, *, project=None):
     try:
-        data = signing.loads(token, salt=SALT, max_age=24 * 3600)
+        data = signing.loads(
+            token, salt=SALT,
+            max_age=30 * 24 * 3600 if request.user.is_authenticated else 24 * 3600,
+        )
         conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
     except (
         signing.BadSignature,
@@ -179,7 +186,27 @@ class SupportChatView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
-        if not token or len(token) > 500:
+        if len(token) > 500:
+            return Response({"messages": []})
+        if not token and request.user.is_authenticated:
+            raw_project = request.query_params.get("project_id", "")
+            if raw_project:
+                try:
+                    selected_id = uuid.UUID(raw_project)
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError({"project_id": "Invalid project ID."})
+                selected_project = resolve_project(request, selected_id)
+            else:
+                selected_project = None
+            latest = (
+                SupportConversation.objects.filter(
+                    user=request.user, project=selected_project,
+                    updated_at__gte=timezone.now() - timedelta(days=30),
+                ).order_by("-updated_at").first()
+            )
+            if latest:
+                token = conversation_token(latest)
+        if not token:
             return Response({"messages": []})
         conv = get_conversation(request, token)
         history = []
@@ -242,7 +269,8 @@ class SupportChatView(APIView):
             if not blocked and not summary_mode else None
         )
         intent = (
-            verified_reply(question, earlier_user, project)
+            verified_identifier_reply(question, earlier_user, project, request.user)
+            or verified_reply(question, earlier_user, project)
             if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (
