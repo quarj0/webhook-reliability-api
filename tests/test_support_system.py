@@ -244,6 +244,36 @@ class SupportAPITests(TestCase):
         self.assertIn(str(sources[-1].pk), answer)
         self.assertNotIn("test-source-24", answer)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unscoped_source_choice_preserves_uuid_only_context(self):
+        project = Project.objects.create(
+            account=self.account, name="Staging", slug="staging",
+        )
+        target = None
+        for index in range(25):
+            target = IncomingSource.objects.create(
+                project=project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-{index}",
+            )
+        conv = SupportConversation.objects.create(user=self.user)
+        first, _ = verified_identifier_reply(
+            "what is my source id", "", None, self.user, conversation=conv,
+        )
+        self.assertIn("Which project", first)
+        second, _ = verified_identifier_reply(
+            "Staging", "what is my source id", None, self.user,
+            first, conversation=conv,
+        )
+        self.assertIn("more than 20", second)
+        self.assertEqual(conv.lookup_context["kind"], "source_uuid")
+        answer, _ = verified_identifier_reply(
+            str(target.pk), "Staging", None, self.user,
+            second, conversation=conv,
+        )
+        self.assertIn(str(target.pk), answer)
+        self.assertNotIn("kind", conv.lookup_context)
+        self.assertIn(str(project.pk), conv.lookup_context["authorized_project_ids"])
+
     def test_project_scoped_chat_token_cannot_be_reused_in_public_scope(self):
         conv = SupportConversation.objects.create(
             user=self.user, project=self.project, account=self.account,
