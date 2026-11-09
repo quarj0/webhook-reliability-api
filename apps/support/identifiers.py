@@ -20,7 +20,7 @@ VERB_RE = re.compile(
     r"retrieve|share|see|view|provide|need|want|my)\b", re.I,
 )
 SOURCE_RE = re.compile(r"\b(?:source|sender|connection)\b", re.I)
-FOLLOWUP_RE = re.compile(r"\b(?:give|copy|share|send|tell|show|provide|it|the id|me)\b", re.I)
+FOLLOWUP_RE = re.compile(r"\b(?:give|copy|share|send|tell|show|provide|it|the id)\b", re.I)
 MAX_CHOICES = 20
 
 
