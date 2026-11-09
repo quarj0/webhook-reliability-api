@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -57,6 +58,85 @@ class PollInput(serializers.Serializer):
     wait_seconds = serializers.IntegerField(min_value=0, max_value=15, default=15)
 
 
+class LocalSessionMetadata(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    source_id = serializers.UUIDField(read_only=True)
+    expires_at = serializers.DateTimeField(read_only=True)
+
+
+class LocalSessionCreated(LocalSessionMetadata):
+    max_payload_bytes = serializers.IntegerField(read_only=True)
+
+
+class LocalSessionList(serializers.Serializer):
+    sessions = LocalSessionMetadata(many=True, read_only=True)
+
+
+class LocalEventEnvelope(serializers.Serializer):
+    id = serializers.UUIDField(
+        read_only=True, help_text="Stable incoming message ID for deduplication."
+    )
+    source_id = serializers.UUIDField(read_only=True)
+    type = serializers.CharField(max_length=160, read_only=True)
+    received_at = serializers.DateTimeField(read_only=True)
+    data = serializers.DictField(
+        child=serializers.JSONField(),
+        read_only=True,
+        help_text="Original parsed JSON object, without provider headers.",
+    )
+
+
+class LocalEventOffer(serializers.Serializer):
+    event = LocalEventEnvelope(read_only=True)
+    attempt = serializers.IntegerField(min_value=1, max_value=MAX_ATTEMPTS, read_only=True)
+
+
+class LocalSessionBatch(serializers.Serializer):
+    events = serializers.ListField(
+        child=LocalEventOffer(),
+        read_only=True,
+        max_length=BATCH_SIZE,
+        help_text="An empty list when the bounded long poll times out.",
+    )
+
+
+class LocalSessionAcknowledged(serializers.Serializer):
+    acknowledged = serializers.BooleanField(read_only=True)
+
+
+class LocalSessionRevoked(serializers.Serializer):
+    revoked = serializers.BooleanField(read_only=True)
+
+
+class LocalSessionError(serializers.Serializer):
+    detail = serializers.CharField(read_only=True)
+
+
+class LocalSessionStoppedError(LocalSessionError):
+    reason = serializers.ChoiceField(
+        choices=["expired", "revoked", "queue_full", "payload_too_large", "delivery_limit"],
+        read_only=True,
+    )
+
+
+class LocalSessionInputError(serializers.Serializer):
+    # DRF field validation returns arrays of messages keyed by invalid fields;
+    # malformed JSON instead returns a top-level detail string.
+    source_id = serializers.ListField(child=serializers.CharField(), required=False)
+    ttl_seconds = serializers.ListField(child=serializers.CharField(), required=False)
+    wait_seconds = serializers.ListField(child=serializers.CharField(), required=False)
+    non_field_errors = serializers.ListField(child=serializers.CharField(), required=False)
+    detail = serializers.CharField(required=False)
+
+
+LOCAL_ACCESS_ERRORS = {
+    401: LocalSessionError,
+    403: LocalSessionError,
+    404: LocalSessionError,
+    429: LocalSessionError,
+}
+
+
 def project_for(request, project_id):
     if not (settings.WEBHOOK_INGRESS_ENABLED and settings.WEBHOOK_LOCAL_FORWARDING_ENABLED):
         raise Http404
@@ -102,6 +182,16 @@ class ForwardingView(ControlPlaneAuthenticatedView):
 
 
 class LocalSessionListView(ForwardingView):
+    @extend_schema(
+        request=SessionInput,
+        responses={
+            201: LocalSessionCreated,
+            400: LocalSessionInputError,
+            409: LocalSessionError,
+            **LOCAL_ACCESS_ERRORS,
+        },
+        description="Start a temporary source-scoped preview using the creating Control token.",
+    )
     def post(self, request, project_id):
         project = project_for(request, project_id)
         data = SessionInput(data=request.data)
@@ -133,6 +223,10 @@ class LocalSessionListView(ForwardingView):
             status=201,
         )
 
+    @extend_schema(
+        responses={200: LocalSessionList, **LOCAL_ACCESS_ERRORS},
+        description="List active sessions for this project and the current creating Control token.",
+    )
     def get(self, request, project_id):
         project = project_for(request, project_id)
         sessions = active_sessions(timezone.now()).filter(
@@ -149,6 +243,11 @@ class LocalSessionListView(ForwardingView):
 
 
 class LocalSessionRevokeView(ForwardingView):
+    @extend_schema(
+        request=None,
+        responses={200: LocalSessionRevoked, **LOCAL_ACCESS_ERRORS},
+        description="Idempotently revoke a session. No request body is required or consumed.",
+    )
     def post(self, request, project_id, session_id):
         with transaction.atomic():
             session = session_for(request, project_id, session_id, lock=True, allow_stopped=True)
@@ -159,6 +258,18 @@ class LocalSessionRevokeView(ForwardingView):
 
 
 class LocalSessionPollView(ForwardingView):
+    @extend_schema(
+        request=PollInput,
+        responses={
+            200: LocalSessionBatch,
+            400: LocalSessionInputError,
+            409: LocalSessionError,
+            410: LocalSessionStoppedError,
+            **LOCAL_ACCESS_ERRORS,
+        },
+        description="Offer up to five new verified events with at-least-once leases. "
+        "Authorization and session state are rechecked during the bounded long poll.",
+    )
     def post(self, request, project_id, session_id):
         data = PollInput(data=request.data)
         data.is_valid(raise_exception=True)
@@ -222,6 +333,16 @@ class LocalSessionPollView(ForwardingView):
 
 
 class LocalSessionAckView(ForwardingView):
+    @extend_schema(
+        request=None,
+        responses={
+            200: LocalSessionAcknowledged,
+            410: LocalSessionStoppedError,
+            **LOCAL_ACCESS_ERRORS,
+        },
+        description="Idempotently acknowledge an offered event after local HTTP 2xx. "
+        "No request body is required or consumed.",
+    )
     def post(self, request, project_id, session_id, message_id):
         with transaction.atomic():
             session = session_for(request, project_id, session_id, lock=True)

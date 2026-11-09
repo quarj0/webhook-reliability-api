@@ -122,3 +122,72 @@ No production/customer source or destination received synthetic traffic.
 - Do not merge or publish until review/verification gates are satisfied. The
   existing Google-login baseline test failure should be resolved separately by
   its owner; the full repository suite is not entirely green.
+
+## Follow-up: strict API schema and CI investigation
+
+The original PR-head `api` and backend `test` jobs both failed at
+`manage.py spectacular --validate --fail-on-warn`. Their actual logs show
+**20 errors, 4 unique**, all missing serializer declarations on the four local
+session APIViews. The same failure was reproduced locally before editing.
+
+Added explicit drf-spectacular request/response declarations for all five
+operations (create/list/poll/ACK/revoke): the existing input validation bounds,
+session metadata and creation limits, nested JSON event envelopes/offer attempts,
+empty/bounded batches, Boolean ACK/revoke results, field-validation errors,
+access/throttle/conflict responses and stopped-session reasons. ACK/revoke do not
+consume request bodies and are documented accordingly. Existing handler/function
+ASTs are unchanged except for schema decorators; no permission or delivery logic
+was changed. Strict schema generation now completes without diagnostics and no
+warning suppression. Four schema regression tests assert generation, security,
+UUID parameters, input limits and response/error contracts.
+
+Follow-up verification (Python 3.14.6 backend):
+
+- Full backend suite: **545 passed, 1 failed, 3 skipped, 120 subtests passed**.
+  The failure remains the identical pre-existing Google signup-intent source
+  assertion described above; no Google-authentication code or test was changed.
+- PostgreSQL 17 schema/forwarding/live suite: **35 passed, 10 subtests passed**.
+  Includes the real CLI/loopback flow and concurrency/security coverage.
+- Full CLI suite: **118 passed**.
+- Strict OpenAPI validation, repository-wide Ruff, Django system/deployment
+  settings checks, migration drift, both Compose configurations, offline static
+  collection (169 files, 489 post-processed), gevent import and the dry-run pilot
+  all passed. Local PostgreSQL migration apply → rollback to ingress 0004 →
+  reapply 0005 passed.
+- Local image verification was attempted with transient BuildKit CA mounts in a
+  temporary Dockerfile (repository/deployment files unchanged). It failed before
+  application build steps because the managed 7.9 GiB filesystem ran out of
+  space while preparing Python base-image snapshots. Task-owned build cache was
+  selectively removed to restore workspace capacity. **The Docker-build release
+  gate is still open; this is not a successful image-build result.**
+
+Security review evidence is the project/token/source isolation, current
+MFA/role/revocation checks, verified-ingress gating, bounded queue/lease/cleanup,
+loopback/proxy/redirect/terminal safety and independent usage/destination tests
+listed above. This follow-up preserves all those controls. Independent reviewer
+sign-off, remote network/edge checks and staging load validation remain required;
+this technical verification is not a substitute for independent security review.
+
+The owner identified the intended remote target as `https://api-dev.hookstride.com`
+and `backend-dev`, with `https://hookstride-dev.quarjoba.workers.dev` as the dev UI.
+Remote staging was **not executed**:
+
+1. `HOOKSTRIDE_CONTROL_TOKEN` is not configured in the execution environment.
+   No token value was read, displayed or requested in chat.
+2. No Coolify configuration access is attached to verify the running dev service's
+   database connection is isolated from production. Public health responses or
+   the committed Compose design cannot establish that fact.
+3. The inspected `backend-dev` head (`0a455daea70c8a0401af7e634e46a15a8e4125a1`)
+   has no local-forwarding implementation or migration. PR #208 has not been
+   deployed/promoted to that branch or service, and feature readiness cannot be
+   asserted. No branch, feature flag or deployed configuration was changed.
+4. Accordingly, real QA project/source UUIDs could not be retrieved, and no
+   `Local Forwarding QA` project or `CLI Forwarding Test` source was created.
+
+After isolated DB/configuration evidence, a reviewed dev build containing the
+migration/feature, a development-only environment token and cleanup scheduling
+are available, retrieve or create those dedicated QA resources via existing
+supported APIs, then verify the full signed-event/listener/reconnect/ACK/expiry/
+revocation/cleanup flow. Do not reuse production identifiers or send synthetic
+events to customer sources/destinations. Keep the PR draft and the production
+flag disabled until all required checks and reviews pass.
