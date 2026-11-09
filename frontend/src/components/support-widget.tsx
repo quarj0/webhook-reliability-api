@@ -69,20 +69,30 @@ export function SupportWidget() {
     );
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
+  // Do not start a public conversation while validating a saved project.
+  const [savedProjectStatus, setSavedProjectStatus] =
+    useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
     const key = "hookstride:support:selected-project";
     const saved = sessionStorage.getItem(key);
-    if (!saved || !/^[a-f0-9-]{36}$/i.test(saved)) return;
+    if (!saved || !/^[a-f0-9-]{36}$/i.test(saved)) {
+      if (saved) sessionStorage.removeItem(key);
+      setSavedProjectStatus("ready");
+      return;
+    }
     const controller = new AbortController();
-    // A stored project ID is not permission. Revalidate it for the signed-in
-    // account before reusing the selection; do not leak previous account scope.
     fetch("/api/support/projects", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
+        if (controller.signal.aborted) return;
         if (response.status === 401 || response.status === 403) {
           sessionStorage.removeItem(key);
+          setSavedProjectStatus("ready");
           return;
         }
-        if (!response.ok) return; // Keep local choice for retry after transient errors.
+        if (!response.ok) {
+          setSavedProjectStatus("error");
+          return;
+        }
         const data = await response.json() as {
           projects?: Array<{ id: string; is_active: boolean }>;
         };
@@ -92,8 +102,11 @@ export function SupportWidget() {
         } else {
           sessionStorage.removeItem(key);
         }
+        setSavedProjectStatus("ready");
       })
-      .catch(() => { /* A temporary failure must not select an unverified project. */ });
+      .catch(() => {
+        if (!controller.signal.aborted) setSavedProjectStatus("error");
+      });
     return () => controller.abort();
   }, []);
   const projectId = projectOnPage || linkedProject || selectedProject;
@@ -125,6 +138,8 @@ export function SupportWidget() {
   const credentialGuardRef = useRef(false);
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
+  const liveScope = useRef(scope);
+  liveScope.current = scope;
 
   useEffect(() => {
     if (!open) return;
@@ -278,7 +293,7 @@ export function SupportWidget() {
   }
 
   function startNewChat() {
-    if (busy || ticketBusy) return;
+    if (busy || ticketBusy || savedProjectStatus !== "ready") return;
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
@@ -299,7 +314,7 @@ export function SupportWidget() {
   }
 
   async function openHistory() {
-    if (busy || ticketBusy) return;
+    if (busy || ticketBusy || savedProjectStatus !== "ready") return;
     const requestVersion = ++historyListVersion.current;
     setShowHistory(true);
     setHistoryLoading(true);
@@ -363,7 +378,9 @@ export function SupportWidget() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (busy || message.length < 1 || message.length > 1200) return;
+    if (busy || savedProjectStatus !== "ready" ||
+        message.length < 1 || message.length > 1200) return;
+    const requestScope = scope;
     const id = "pending-" + Date.now();
     // A slow restoration response must not overwrite the new conversation.
     historyRequestVersion.current++;
@@ -384,6 +401,10 @@ export function SupportWidget() {
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
+      if (requestScope !== liveScope.current) {
+        await response.body?.cancel();
+        return;
+      }
       if (!response.ok || !response.body) {
         const problem = await response.json().catch(() => ({})) as { detail?: string };
         throw new Error(problem.detail || "Support could not answer.");
@@ -393,7 +414,15 @@ export function SupportWidget() {
       let buffer = "";
       let finished = false;
       while (true) {
+        if (requestScope !== liveScope.current) {
+          await reader.cancel();
+          return;
+        }
         const read = await reader.read();
+        if (requestScope !== liveScope.current) {
+          await reader.cancel();
+          return;
+        }
         if (read.done) break;
         buffer += decoder.decode(read.value, { stream: true }).replace(/\r\n/g, "\n");
         const frames = buffer.split("\n\n");
@@ -442,6 +471,7 @@ export function SupportWidget() {
       }
       if (!finished) throw new Error("The connection was interrupted. Please retry.");
     } catch (error) {
+      if (requestScope !== liveScope.current) return;
       const detail = error instanceof Error ? error.message : "Support could not answer.";
       setMessages((previous) =>
         previous.map((item) =>
@@ -583,6 +613,7 @@ export function SupportWidget() {
                   item => item.role === "user",
                 )?.content ?? "";
                 setSelectedProject(id);
+                setSavedProjectStatus("ready");
                 setShowProjectPicker(false);
                 setConversation("");
                 setMessages([]);
@@ -712,9 +743,23 @@ export function SupportWidget() {
                 ))}
                 <div ref={bottom} />
               </div>
+              {savedProjectStatus === "loading" && (
+                <p role="status">Checking your saved project…</p>
+              )}
+              {savedProjectStatus === "error" && (
+                <div role="alert">
+                  Could not verify your saved project.
+                  <button type="button" onClick={() => {
+                    sessionStorage.removeItem("hookstride:support:selected-project");
+                    setSelectedProject(undefined);
+                    setSavedProjectStatus("ready");
+                  }}>Continue without a project</button>
+                </div>
+              )}
               <form className="hs-support-composer" onSubmit={send}>
                 <label htmlFor="hs-support-question" className="hs-support-sr-only">Your support question</label>
                 <textarea id="hs-support-question" value={question} rows={2} maxLength={1200}
+                  disabled={savedProjectStatus !== "ready"}
                   placeholder="Ask a question…" onChange={(e) => setQuestion(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !e.shiftKey) {
@@ -723,7 +768,8 @@ export function SupportWidget() {
                     }
                   }}
                 />
-                <button type="submit" disabled={busy || question.trim().length < 1}
+                <button type="submit" disabled={busy || savedProjectStatus !== "ready" ||
+                  question.trim().length < 1}
                   aria-label="Send question">
                   <ArrowUp size={19} />
                 </button>
