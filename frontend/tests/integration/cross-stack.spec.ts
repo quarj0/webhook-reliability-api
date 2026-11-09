@@ -146,6 +146,28 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();
 
+  // Real support calls through Next.js and Django, not mocked browser routes.
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const supportPanel = page.getByRole("dialog", { name: "Hookstride Support" });
+  const supportQuestion = page.getByRole("textbox", { name: "Your support question" });
+  await supportQuestion.fill("what is my project id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel).toContainText("Project ID:", { timeout: 15_000 });
+  await expect(supportPanel).toContainText(projectId);
+  await supportQuestion.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel).toContainText("Source ID:", { timeout: 15_000 });
+  await expect(supportPanel).toContainText(createdSource.id!);
+
+  // Server recovery works after the browser's conversation token is lost.
+  await page.evaluate((id) => sessionStorage.removeItem("hookstride:support:" + id), projectId);
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const restored = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(restored).toContainText(createdSource.id!, { timeout: 15_000 });
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  await expect(page.getByLabel("Conversation history")).toContainText("what is my project id");
+
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
   const midpoint = Math.floor(browserSession!.value.length / 2);
