@@ -23,7 +23,7 @@ def _safe_label(label):
     """Render a database-provided project label as literal Markdown text."""
     text = str(label or "").replace("\n", " ").replace("\r", " ")[:120]
     text = re.sub(r"[\x00-\x1f\x7f]", "", text)
-    return re.sub(r"([\\`*_{}\[\]()#+.!|>~-])", r"\\\1", text)
+    return re.sub(r"([\`*_{}\[\]()#+.!|>~-])", r"\\\1", text)
 
 
 def project_context(project):
@@ -96,7 +96,15 @@ def verified_reply(question, previous_user_question, project):
                       r"(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
                       r"(?:source|connection|sender)", previous_user_question, re.I)
     )
-    if id_question or id_followup or numeric_source_reply:
+    named_source_reply = bool(
+        previous_user_question
+        and re.search(r"\b(?:source|connection|sender)\s+(?:id|uuid)|"
+                      r"(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+                      r"(?:source|connection|sender)", previous_user_question, re.I)
+        and len(text) <= 120
+        and not _is_action_request(text)
+    )
+    if id_question or id_followup or numeric_source_reply or named_source_reply:
         target_text = text if id_question else previous_user_question.casefold()
         wants_project = bool(re.search(r"\bproject\b", target_text)) and not bool(
             re.search(r"\b(?:source|connection|sender)\b", target_text)
@@ -110,7 +118,7 @@ def verified_reply(question, previous_user_question, project):
         if wants_project:
             return (
                 f"Project: **{_safe_label(project.name)}**\n\n"
-                f"Project ID: \`{project.pk}\`",
+                f"Project ID: `{project.pk}`",
                 None,
             )
         if not settings.WEBHOOK_INGRESS_ENABLED:
@@ -124,7 +132,7 @@ def verified_reply(question, previous_user_question, project):
         if len(sources) == 1:
             return (
                 f"Source: **{_safe_label(sources[0]['name'])}**\n\n"
-                f"Source ID: \`{sources[0]['id']}\`",
+                f"Source ID: `{sources[0]['id']}`",
                 None,
             )
         if len(sources) > 50:
@@ -135,7 +143,7 @@ def verified_reply(question, previous_user_question, project):
         if len(matches) == 1:
             return (
                 f"Source: **{_safe_label(matches[0]['name'])}**\n\n"
-                f"Source ID: \`{matches[0]['id']}\`",
+                f"Source ID: `{matches[0]['id']}`",
                 None,
             )
         # Numbered replies refer to the same stable alphabetical ordering.
@@ -147,7 +155,7 @@ def verified_reply(question, previous_user_question, project):
             if 1 <= n <= len(sources):
                 chosen = sources[n - 1]
                 return (f"Source: **{_safe_label(chosen['name'])}**\n\n"
-                        f"Source ID: \`{chosen['id']}\`", None)
+                        f"Source ID: `{chosen['id']}`", None)
         choices = "\n".join(
             f"{index}. {_safe_label(source['name'])}"
             for index, source in enumerate(sources, 1)
