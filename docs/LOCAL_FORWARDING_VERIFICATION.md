@@ -33,7 +33,7 @@ local preview receive independent delivery state.
 
 Sessions are bound to the creating Control token, source and project. Other users
 or tokens cannot poll/ACK/revoke them. Every request checks current token state
-and membership; every long-poll iteration checks token/MFA, role, source,
+and membership; each short poll checks token/MFA, role, source,
 project/account, expiry and revocation again. Data already handed to an authorized
 client cannot be recalled on revocation. The client checks known expiry before
 each local POST. A hard-killed CLI may resume the same active session using the
@@ -49,8 +49,8 @@ local-only headers are NOT production authentication. Untrusted event types,
 payloads, receiver bodies, transport exceptions and secrets are not displayed.
 Existing console escaping protects source-list names and other selected fields.
 
-Limits: three active sessions/project, one active poll/session, a maximum
-15-second long poll, five events/batch, a 60-second delivery lease, 256 pending
+Limits: three active sessions/project, short polls serialized per session with
+no server-side waiting, five events/batch, a 60-second delivery lease, 256 pending
 events/session, 20 offers/event, two-minute idle expiry, and one-hour absolute
 expiry. Session operations are throttled at 120/minute/user. Overload stops a
 preview explicitly instead of silently evicting events; normal incoming event
@@ -88,7 +88,7 @@ No production/customer source or destination received synthetic traffic.
   acknowledgments, lease/redelivery, retry/backlog/payload caps, unchanged
   destination scheduling and metering, cleanup, and rate limits.
 - PostgreSQL concurrency tests: simultaneous session creation preserves the
-  three-session project cap; simultaneous long polls return 200/409; concurrent
+  three-session project cap; simultaneous short polls serialize safely; concurrent
   verified bursts reach two independent session queues without losing metering.
 - Real development end-to-end test: Django LiveServer + signed custom ingress +
   an actual CLI subprocess + `127.0.0.1` HTTP receiver. Confirmed envelope and

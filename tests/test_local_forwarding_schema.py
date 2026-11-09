@@ -75,8 +75,8 @@ class LocalForwardingSchemaTests(SimpleTestCase):
             {
                 "type": "integer",
                 "minimum": 0,
-                "maximum": 15,
-                "default": 15,
+                "maximum": 0,
+                "default": 0,
             },
         )
         for suffix in ["{session_id}/revoke/", "{session_id}/events/{message_id}/ack/"]:

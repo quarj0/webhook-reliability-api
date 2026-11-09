@@ -288,23 +288,16 @@ class LocalForwardingTests(APITestCase):
         for event_id in [historical, current, uuid.uuid4()]:
             self.assertEqual(self.post(session, f"events/{event_id}/ack").status_code, 404)
 
-    def test_long_poll_rechecks_revocation(self):
+    def test_short_poll_never_accepts_a_blocking_wait(self):
         session = self.start()
+        for wait in [1, 15, 16]:
+            with self.subTest(wait=wait):
+                self.assertEqual(
+                    self.post(session, "poll", wait_seconds=wait).status_code, 400
+                )
+        self.assertEqual(self.poll(session).data, {"events": []})
 
-        def revoke(_seconds):
-            LocalForwardingSession.objects.filter(pk=session).update(revoked_at=timezone.now())
-
-        with patch("apps.ingress.forwarding_api.time.sleep", side_effect=revoke):
-            self.assertEqual(self.post(session, "poll", wait_seconds=1).status_code, 410)
-
-    def test_long_poll_rechecks_token_revocation(self):
-        session = self.start()
-        with patch(
-            "apps.ingress.forwarding_api.time.sleep", side_effect=lambda _: self.token.revoke()
-        ):
-            self.assertEqual(self.post(session, "poll", wait_seconds=1).status_code, 401)
-
-    def test_parallel_poll_rejected_and_wait_bounded(self):
+    def test_stale_poll_lease_rejected(self):
         session = self.start()
         self.assertEqual(self.post(session, "poll", wait_seconds=16).status_code, 400)
         LocalForwardingSession.objects.filter(pk=session).update(
@@ -331,7 +324,7 @@ class LocalForwardingTests(APITestCase):
         self.assertEqual(self.ingest(source=source).status_code, 200)
         self.assertEqual(self.poll(session).data["events"], [])
 
-    def test_long_poll_rechecks_mfa_and_membership(self):
+    def test_short_poll_rechecks_mfa_on_each_request(self):
         from apps.controlplane.models import UserMFA
 
         session = self.start()
@@ -342,8 +335,6 @@ class LocalForwardingTests(APITestCase):
         UserMFA.objects.create(
             user=self.user, encrypted_secret="test-only", confirmed_at=timezone.now()
         )
-        with patch(
-            "apps.ingress.forwarding_api.time.sleep",
-            side_effect=lambda _: UserMFA.objects.filter(user=self.user).delete(),
-        ):
-            self.assertEqual(self.post(session, "poll", wait_seconds=1).status_code, 401)
+        self.assertEqual(self.poll(session).status_code, 200)
+        UserMFA.objects.filter(user=self.user).delete()
+        self.assertEqual(self.poll(session).status_code, 401)

@@ -239,7 +239,7 @@ class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
 
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 20)
 
-    def test_simultaneous_polls_cannot_hold_two_long_polls_for_a_session(self):
+    def test_simultaneous_short_polls_serialize_without_waiting(self):
         session = (
             self.api_client()
             .post(self.base, {"source_id": str(self.source.pk)}, format="json")
@@ -253,11 +253,11 @@ class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
                 barrier.wait(timeout=10)
                 return (
                     self.api_client()
-                    .post(f"{self.base}{session}/poll/", {"wait_seconds": 1}, format="json")
+                    .post(f"{self.base}{session}/poll/", {"wait_seconds": 0}, format="json")
                     .status_code
                 )
             finally:
                 connections.close_all()
 
         with ThreadPoolExecutor(max_workers=2) as pool:
-            self.assertEqual(sorted(pool.map(poll, range(2))), [200, 409])
+            self.assertEqual(sorted(pool.map(poll, range(2))), [200, 200])

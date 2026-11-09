@@ -56,6 +56,7 @@ def listener(
                 raise httpx.ReadTimeout("secret error " + TOKEN)
             return httpx.Response(200, json={"acknowledged": True})
         if request.url.path.endswith("/poll/"):
+            assert json.loads(request.content) == {"wait_seconds": 0}
             counts["poll"] += 1
             if counts["poll"] > stop_after:
                 raise KeyboardInterrupt
@@ -113,6 +114,15 @@ def test_forwarding_acknowledges_and_revokes_on_interrupt(monkeypatch):
     assert options[1]["trust_env"] is False
     assert options[1]["follow_redirects"] is False
     assert all(TOKEN not in r and "payload-secret" not in r for r in reports)
+
+
+def test_empty_poll_uses_client_side_delay(monkeypatch):
+    args, counts, _, _ = listener(monkeypatch, events=[], stop_after=1)
+    sleeps = []
+    monkeypatch.setattr(listen.time, "sleep", sleeps.append)
+    listen.run_listener(**args)
+    assert counts["poll"] == 2
+    assert sleeps == [2]
 
 
 def test_lost_ack_retries_ack_before_next_local_post(monkeypatch):

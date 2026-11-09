@@ -251,10 +251,11 @@ or a timeout after your receiver has committed can still cause a duplicate:
 receivers must atomically deduplicate by envelope `id` before applying side
 effects. Do not claim exactly-once behavior.
 
-Polls wait at most 15 seconds and return up to five events; the CLI reconnects
-with capped backoff. A session lasts at most one hour (`--ttl 60` through
+Poll requests return immediately with up to five events; empty results are
+paced client-side every two seconds so synchronous API workers remain free. The
+CLI reconnects with capped backoff. A session lasts at most one hour (`--ttl 60` through
 `--ttl 3600`), and expires after two idle minutes. The same creating Control token
-is checked on every API request, and long polls recheck token/MFA, membership,
+is checked on every API request, and every poll rechecks token/MFA, membership,
 role, project, source, revocation and expiry before returning events. Revocation
 cannot recall bytes already returned to a client.
 

@@ -159,13 +159,16 @@ def run_listener(*, origin, token, project_id, source_id, target, ttl, report, r
                         api_call(api, f"{base}{session_id}/events/{pending_ack}/ack/", {})
                         report(f"Forwarded · {pending_ack}")
                         pending_ack = None
-                    result = api_call(api, f"{base}{session_id}/poll/", {"wait_seconds": 15})
+                    result = api_call(api, f"{base}{session_id}/poll/", {"wait_seconds": 0})
                     events = result.get("events")
                     if not isinstance(events, list) or len(events) > 5:
                         raise ListenStopped("Invalid event batch.")
                     if failures:
                         report("Reconnected")
                     failures = 0
+                    if not events:
+                        time.sleep(2)  # Pace empty polls without holding API workers.
+                        continue
                     for item in events:
                         if datetime.now(UTC) >= expires:
                             raise ListenStopped("Session expired. Start a new session to continue.")

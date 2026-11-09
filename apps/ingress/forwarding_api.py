@@ -1,6 +1,5 @@
 """Authenticated local preview sessions; no public ingestion or history endpoint."""
 
-import time
 from datetime import timedelta
 
 from django.conf import settings
@@ -55,7 +54,7 @@ class SessionInput(serializers.Serializer):
 
 
 class PollInput(serializers.Serializer):
-    wait_seconds = serializers.IntegerField(min_value=0, max_value=15, default=15)
+    wait_seconds = serializers.IntegerField(min_value=0, max_value=0, default=0)
 
 
 class LocalSessionMetadata(serializers.Serializer):
@@ -96,7 +95,7 @@ class LocalSessionBatch(serializers.Serializer):
         child=LocalEventOffer(),
         read_only=True,
         max_length=BATCH_SIZE,
-        help_text="An empty list when the bounded long poll times out.",
+        help_text="Empty when no verified events are currently available.",
     )
 
 
@@ -146,8 +145,7 @@ def project_for(request, project_id):
 
 
 def session_for(request, project_id, session_id, *, lock=False, allow_stopped=False):
-    # Repeat auth even within a long poll: token/MFA/role/source/project changes
-    # must stop a pending response, not only the next HTTP request.
+    # Recheck token, MFA, role, source and project on every request.
     request.user, request.auth = ControlPlaneTokenAuthentication().authenticate(request)
     project = project_for(request, project_id)
     query = LocalForwardingSession.objects.select_related("source")
@@ -267,69 +265,51 @@ class LocalSessionPollView(ForwardingView):
             410: LocalSessionStoppedError,
             **LOCAL_ACCESS_ERRORS,
         },
-        description="Offer up to five new verified events with at-least-once leases. "
-        "Authorization and session state are rechecked during the bounded long poll.",
+        description="Return up to five new verified events immediately. "
+        "Authentication and session state are rechecked on every request.",
     )
     def post(self, request, project_id, session_id):
         data = PollInput(data=request.data)
         data.is_valid(raise_exception=True)
-        wait = data.validated_data["wait_seconds"]
-        deadline = time.monotonic() + wait
+        # Gunicorn's synchronous API workers cannot be held by idle long polls.
+        # Session row locking serializes offers; the CLI paces empty polls.
         with transaction.atomic():
             session = session_for(request, project_id, session_id, lock=True)
             now = timezone.now()
+            # Refuse any old lease still held during a rolling upgrade.
             if session.poll_until > now:
                 raise SessionLimit()
-            lease = now + timedelta(seconds=wait + 2)
-            session.poll_until = lease
             session.last_seen_at = now
-            session.save(update_fields=["poll_until", "last_seen_at"])
-        try:
-            while True:
-                with transaction.atomic():
-                    session = session_for(request, project_id, session_id, lock=True)
-                    now = timezone.now()
-                    if session.poll_until != lease or now >= lease:
-                        raise SessionLimit()
-                    pending = list(
-                        session.deliveries.filter(
-                            acknowledged_at__isnull=True, available_at__lte=now
-                        )
-                        .select_related("message")
-                        .order_by("pk")[:BATCH_SIZE]
-                    )
-                    if pending:
-                        if any(
-                            d.attempts >= MAX_ATTEMPTS
-                            or len(encoded_envelope(d.message)) > MAX_PAYLOAD_BYTES
-                            for d in pending
-                        ):
-                            session.revoked_at, session.stop_reason = now, "delivery_limit"
-                            session.save(update_fields=["revoked_at", "stop_reason"])
-                        else:
-                            events = []
-                            for delivery in pending:
-                                delivery.attempts += 1
-                                delivery.available_at = now + timedelta(seconds=LEASE_SECONDS)
-                                delivery.save(update_fields=["attempts", "available_at"])
-                                events.append(
-                                    {
-                                        "event": envelope(delivery.message),
-                                        "attempt": delivery.attempts,
-                                    }
-                                )
-                            return Response({"events": events})
-                if pending:
-                    raise SessionStopped(
-                        {"detail": "Local session stopped.", "reason": "delivery_limit"}
-                    )
-                if time.monotonic() >= deadline:
-                    return Response({"events": []})
-                time.sleep(0.25)
-        finally:
-            LocalForwardingSession.objects.filter(pk=session_id, poll_until=lease).update(
-                poll_until=timezone.now()
+            session.save(update_fields=["last_seen_at"])
+            pending = list(
+                session.deliveries.filter(
+                    acknowledged_at__isnull=True, available_at__lte=now
+                )
+                .select_related("message")
+                .order_by("pk")[:BATCH_SIZE]
             )
+            stopped = bool(pending) and any(
+                delivery.attempts >= MAX_ATTEMPTS
+                or len(encoded_envelope(delivery.message)) > MAX_PAYLOAD_BYTES
+                for delivery in pending
+            )
+            events = []
+            if stopped:
+                session.revoked_at, session.stop_reason = now, "delivery_limit"
+                session.save(update_fields=["revoked_at", "stop_reason"])
+            else:
+                for delivery in pending:
+                    delivery.attempts += 1
+                    delivery.available_at = now + timedelta(seconds=LEASE_SECONDS)
+                    delivery.save(update_fields=["attempts", "available_at"])
+                    events.append(
+                        {"event": envelope(delivery.message), "attempt": delivery.attempts}
+                    )
+        if stopped:
+            raise SessionStopped(
+                {"detail": "Local session stopped.", "reason": "delivery_limit"}
+            )
+        return Response({"events": events})
 
 
 class LocalSessionAckView(ForwardingView):
