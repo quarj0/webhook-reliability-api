@@ -12,9 +12,11 @@ type Created = { name: string; url: string; id: string };
 export function SupportDestinationSetup({
   projectId,
   onBack,
+  onCredentialGuardChange,
 }: {
   projectId: string;
   onBack: () => void;
+  onCredentialGuardChange?: (locked: boolean) => void;
 }) {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
@@ -46,7 +48,9 @@ export function SupportDestinationSetup({
 
   async function createDestination() {
     if (!reviewing || busy || created) return;
+    onCredentialGuardChange?.(true);
     setBusy(true);
+    let retainGuardForSecret = false;
     try {
       // This is the ordinary authenticated destination API. The server checks
       // membership, minimum role and SSRF-safe receiver URL validation.
@@ -69,12 +73,15 @@ export function SupportDestinationSetup({
         return;
       }
       setCreated(data.destination);
-      setSecret(typeof data.signing_secret === "string" ? data.signing_secret : "");
+      const nextSecret = typeof data.signing_secret === "string" ? data.signing_secret : "";
+      retainGuardForSecret = Boolean(nextSecret);
+      setSecret(nextSecret);
       toast.success("Destination created.");
     } catch {
       toast.error("Destination service unavailable.");
     } finally {
       setBusy(false);
+      if (!retainGuardForSecret) onCredentialGuardChange?.(false);
     }
   }
 
@@ -88,7 +95,10 @@ export function SupportDestinationSetup({
           title="Save your signing secret"
           description="This secret is shown only once. Store it securely; never paste it into support chat."
           copyLabel="Copy secret"
-          onDone={() => setSecret("")}
+          onDone={() => {
+            setSecret("");
+            onCredentialGuardChange?.(false);
+          }}
         />
       )}
       <div className="hs-support-destination" aria-label="Destination setup">
