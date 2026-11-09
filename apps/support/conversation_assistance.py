@@ -82,7 +82,11 @@ def _id_kind(question, previous=""):
     )
     if match:
         return "project" if "project" in match.group() else "source"
-    if len(text) <= 120 and re.fullmatch(r"[\w .'-]+", text):
+    followup = text.rstrip("?!., ")
+    if len(followup) <= 120 and (
+        re.fullmatch(r"[\w .'-]+", followup)
+        or re.search(r"\b(?:copy|give|show|send|share)\b", followup)
+    ):
         if re.search(r"\bproject[ -]?(?:id|uuid)\b", previous, re.I):
             return "project"
         if re.search(r"\b(?:source|sender|connection)[ -]?(?:id|uuid)\b", previous, re.I):
