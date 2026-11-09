@@ -98,7 +98,8 @@ export function SupportWidget() {
     const newChatKey = "hookstride:support:new:" + scope;
     const saved = sessionStorage.getItem(key) ?? "";
     setRestoring(true);
-    setConversation("");
+    // Preserve the New chat control while an existing history loads.
+    setConversation(saved);
     setMessages([]);
     setShowTicket(false);
     setShowDestination(false);
