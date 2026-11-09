@@ -189,9 +189,18 @@ def verified_identifier_reply(
                     return _id_result(selection, "project", selection)
                 return _choose_source(selection, conversation)
         else:
-            selected = next((
-                p for p in projects if str(p.pk) == state.get("project_id")
-            ), None)
+            saved_id = state.get("project_id")
+            selected = (
+                Project.objects.filter(
+                    pk=saved_id,
+                    is_active=True, account__is_active=True,
+                    account__memberships__user=user,
+                    account__memberships__is_active=True,
+                ).select_related("account").first()
+                if isinstance(saved_id, str)
+                and re.fullmatch(r"[0-9a-f-]{36}", saved_id, re.I)
+                else None
+            )
             if selected and (project is None or project.pk == selected.pk):
                 sources = list(IncomingSource.objects.filter(
                     project=selected, pk__in=offered[:_MAX_ID_CHOICES],
