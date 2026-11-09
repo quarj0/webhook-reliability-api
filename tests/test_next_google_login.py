@@ -84,7 +84,7 @@ class NextGoogleLoginTests(TestCase):
 
     def test_nextjs_google_signup_intent_is_preserved(self):
         root = Path(__file__).resolve().parents[1] / "frontend" / "src"
-        login = (root / "app/login/page.tsx").read_text()
+        login = (root / "app/login/login-client.tsx").read_text()
         start = (root / "app/api/auth/google/start/route.ts").read_text()
         callback = (root / "app/api/auth/google/callback/route.ts").read_text()
         self.assertIn('googleLoginUrl + "?intent=signup"', login)
