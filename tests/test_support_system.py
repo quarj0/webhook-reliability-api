@@ -96,6 +96,109 @@ class SupportAPITests(TestCase):
         self.assertIn("Copy ID", sources[0]["excerpt"])
 
     @patch("apps.support.api.stream_answer")
+    def test_verified_source_ids_support_numbered_disambiguation(self, model):
+        qa = Project.objects.create(
+            account=self.account, name="Local Forwarding QA", slug="local-forwarding-qa"
+        )
+        first = IncomingSource.objects.create(
+            project=qa, name="Custom A", provider="custom", signing_secret="test-only-A"
+        )
+        second = IncomingSource.objects.create(
+            project=qa, name="Custom B", provider="custom", signing_secret="test-only-B"
+        )
+
+        def ask(text, token=None):
+            data = {"message": text}
+            if token:
+                data["conversation"] = token
+            response = self.client.post(
+                "/control/v1/support/ai/", data,
+                content_type="application/json", **self.auth(),
+            )
+            self.assertEqual(response.status_code, 200)
+            body = b"".join(response.streaming_content).decode()
+            conv = SupportConversation.objects.latest("created_at")
+            return body, conversation_token(conv)
+
+        answer, token = ask("what is my source id?")
+        self.assertIn("Which project?", answer)
+        self.assertNotIn(str(first.pk), answer)
+        self.assertNotIn(str(second.pk), answer)
+        answer, _ = ask("2", token)
+        self.assertIn("Which incoming source", answer)
+        answer, _ = ask("1", token)
+        self.assertIn(str(first.pk), answer)
+        self.assertNotIn(str(second.pk), answer)
+        self.assertNotIn("test-only-A", answer)
+        answer, token2 = ask("what is my project id?")
+        self.assertIn("Which project?", answer)
+        answer, _ = ask("1", token2)
+        self.assertIn(str(self.project.pk), answer)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
+    def test_verified_ids_do_not_leak_to_guests_or_unrelated_members(self, model):
+        other_account = Account.objects.create(name="Other", slug="other-tenant")
+        other_project = Project.objects.create(
+            account=other_account, name="Private", slug="private"
+        )
+        source = IncomingSource.objects.create(
+            project=other_project, name="Private sender",
+            provider="custom", signing_secret="not-for-support",
+        )
+        reply = self.client.post(
+            "/control/v1/support/ai/", {"message": "What is my source ID?"},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(reply.status_code, 200)
+        body = b"".join(reply.streaming_content).decode()
+        self.assertNotIn(str(other_project.pk), body)
+        self.assertNotIn(str(source.pk), body)
+        guest = self.client.post(
+            "/control/v1/support/ai/", {"message": "What is my source ID?"},
+            content_type="application/json",
+        )
+        self.assertEqual(guest.status_code, 200)
+        self.assertIn("Sign in", b"".join(guest.streaming_content).decode())
+        model.assert_not_called()
+
+    def test_authenticated_support_can_restore_recent_conversation(self):
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account
+        )
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.USER,
+            content="What is my project ID?",
+        )
+        response = self.client.get(
+            "/control/v1/support/ai/",
+            {"latest": "1", "project_id": str(self.project.pk)}, **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["messages"][0]["content"], "What is my project ID?")
+        self.assertEqual(response.json()["conversation"], conversation_token(conv))
+        guest = self.client.get(
+            "/control/v1/support/ai/",
+            {"latest": "1", "project_id": str(self.project.pk)},
+        )
+        self.assertEqual(guest.json()["messages"], [])
+
+    @patch("apps.support.api.stream_answer")
+    def test_local_testing_answer_never_defaults_to_production(self, model):
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "Can you help me do local testing?"},
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn("incoming webhooks", body)
+        self.assertIn("hookstride --env dev", body)
+        self.assertNotIn("bash hookstride", body)
+        self.assertNotIn("--env production", body)
+        model.assert_not_called()
+
+    @patch("apps.support.api.stream_answer")
     def test_source_id_help_uses_actual_connections_navigation(self, model):
         for question in (
             "where can I get my source ID?",
