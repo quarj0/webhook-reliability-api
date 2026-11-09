@@ -24,7 +24,7 @@ const responseHeaders = {
   "Cache-Control": "no-store",
   "X-Content-Type-Options": "nosniff",
   // Confirms that a newly deployed Worker contains the updated probe.
-  "X-Hookstride-Status-Route-Version": "3",
+  "X-Hookstride-Status-Route-Version": "4",
 };
 
 function unavailable(reason: FailureCode): Snapshot {
@@ -41,7 +41,9 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
     response = await fetch(upstreamUrl, {
       headers: { Accept: "application/json" },
       cache: "no-store",
-      redirect: "error",
+      // Workers supports only "follow" and "manual"; "error" throws before
+      // any request is sent. Inspect redirects ourselves without following.
+      redirect: "manual",
       signal: AbortSignal.timeout(4_000),
     });
   } catch {
@@ -49,6 +51,9 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
     return unavailable("backend_request_failed");
   }
 
+  if (response.status >= 300 && response.status < 400) {
+    return unavailable("backend_unexpected_status");
+  }
   if (!response.headers.get("content-type")?.includes("application/json")) {
     console.warn("[hookstride] status probe: unexpected_content_type", response.status);
     return unavailable("backend_response_invalid");
@@ -90,7 +95,7 @@ export async function GET(request: Request) {
     configuredSiteOrigin: process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN,
     configuredBackendOrigin: process.env.HOOKSTRIDE_BACKEND_ORIGIN,
   });
-  if (!target.url) {
+  if (target.code !== "ready") {
     console.warn("[hookstride] status probe:", target.code);
     return NextResponse.json(unavailable(target.code), {
       headers: responseHeaders,
