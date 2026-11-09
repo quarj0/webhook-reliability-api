@@ -93,19 +93,24 @@ def _matches(items, text):
     return [item for item in items if item.name.strip().casefold() == requested]
 
 
-def verified_identifier_reply(question, earlier_question, project, user):
+def verified_identifier_reply(question, earlier_question, project, user, previous_answer=""):
     """Read-only, membership-scoped IDs; never expose another project's sources."""
     kind = _id_kind(question)
     earlier_kind = _id_kind(earlier_question or "")
-    if not kind and earlier_kind and (
-        re.search(r"\b(?:give|show|copy|send|tell|here|can|could|which)\b", question, re.I)
-        or len(question.strip()) <= 120
-    ):
-        kind = earlier_kind
     if not kind:
+        if previous_answer.startswith("Which source") or previous_answer.startswith(
+            "Which project contains the source"
+        ):
+            kind = "source"
+        elif previous_answer.startswith("Which project"):
+            kind = "project"
+        elif earlier_kind and (
+            re.search(r"\b(?:give|show|copy|send|tell|here|can|could|which)\b", question, re.I)
+            or len(question.strip()) <= 120
+        ):
+            kind = earlier_kind
+    if not kind or not user.is_authenticated:
         return None
-    if not user.is_authenticated:
-        return ("Sign in to check your project and source IDs.", None)
     projects = list(
         Project.objects.filter(
             is_active=True, account__is_active=True,

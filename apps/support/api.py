@@ -264,12 +264,18 @@ class SupportChatView(APIView):
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
+        earlier_answer = (
+            conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
+            .order_by("-created_at").values_list("content", flat=True).first() or ""
+        )
         policy_answer = (
             usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode else None
         )
         intent = (
-            verified_identifier_reply(question, earlier_user, project, request.user)
+            verified_identifier_reply(
+                question, earlier_user, project, request.user, earlier_answer
+            )
             or verified_reply(question, earlier_user, project)
             if not blocked and not policy_answer and not summary_mode else None
         )

@@ -67,6 +67,27 @@ class SupportAPITests(TestCase):
         self.assertIn(str(source.pk), answer)
         self.assertIsNone(action)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_identifier_disambiguation_preserves_source_context(self):
+        source_a = IncomingSource.objects.create(
+            project=self.project, name="Source A", provider="custom",
+            signing_secret="qa-one",
+        )
+        IncomingSource.objects.create(
+            project=self.project, name="Source B", provider="custom",
+            signing_secret="qa-two",
+        )
+        prompt, action = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+        )
+        self.assertIn("Which source", prompt)
+        answer, action = verified_identifier_reply(
+            "Source A", "what is my source id", self.project, self.user, prompt,
+        )
+        self.assertIn(str(source_a.pk), answer)
+        self.assertNotIn("qa-one", answer)
+        self.assertIsNone(action)
+
     @patch("apps.support.api.stream_answer")
     def test_help_introduction_does_not_call_model(self, model):
         for question in (
