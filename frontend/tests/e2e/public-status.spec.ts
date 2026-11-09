@@ -34,6 +34,44 @@ test("public service status is honest about its limits", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(3);
 });
 
+test("status and incident history refresh automatically at their own intervals", async ({ page }) => {
+  await page.clock.install();
+  let statusRequests = 0;
+  let historyRequests = 0;
+  await page.route("**/api/public-status", async route => {
+    statusRequests += 1;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        status: statusRequests === 1 ? "operational" : "degraded",
+        checked_at: checked,
+      }),
+    });
+  });
+  await page.route("**/api/public-incident-history", async route => {
+    historyRequests += 1;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ available: false, checked_at: null, services: {}, incidents: [] }),
+    });
+  });
+
+  await page.goto("/status");
+  const card = page.getByRole("region", { name: "Current operational status" });
+  await expect(card.getByRole("status")).toContainText("Operational");
+  await expect.poll(() => historyRequests).toBe(1);
+
+  // The current health indicator updates without clicking "Check again".
+  await page.clock.fastForward(31_000);
+  await expect(card.getByRole("status")).toContainText("Degraded");
+  expect(statusRequests).toBeGreaterThanOrEqual(2);
+  expect(historyRequests).toBe(1);
+
+  // Historical data has a slower cadence than point-in-time health.
+  await page.clock.fastForward(5 * 60_000);
+  await expect.poll(() => historyRequests).toBeGreaterThanOrEqual(2);
+});
+
 test("status page fails closed when a probe fails or returns malformed data", async ({ page }) => {
   await page.route("**/api/public-status", async route => {
     await route.fulfill({
