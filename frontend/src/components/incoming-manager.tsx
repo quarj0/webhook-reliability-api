@@ -514,7 +514,7 @@ export function IncomingManager({
                         Copy ID
                       </button>
                     </div>
-                    <span className="muted text-xs">{src.routing}</span
+                    <span className="muted text-xs">{src.routing}</span>
                   </td>
                   <td>{src.provider}</td>
                   <td className="break-all font-mono text-xs">
