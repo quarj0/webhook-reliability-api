@@ -56,6 +56,8 @@ jobs:
         run: node --test scripts/check-dev-worker-build.test.mjs
       - name: TypeScript
         run: pnpm run typecheck
+      - name: Project identifier UI regression tests
+        run: node --test tests/runtime/project-identifier.test.mjs
       - name: Public status Cloudflare runtime regression tests
         run: node --test tests/runtime/public-status.test.mjs
       - name: Build
