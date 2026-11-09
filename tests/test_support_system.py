@@ -70,6 +70,32 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_project_id_help_uses_actual_dashboard_navigation(self, model):
+        for question in (
+            "Where can I find my project ID?",
+            "How do I copy the project UUID?",
+            "Where is my project's ID?",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question}, content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("Dashboard", body)
+                self.assertIn("Project ID", body)
+                self.assertIn("Copy ID", body)
+                self.assertIn("event: done", body)
+        model.assert_not_called()
+
+    def test_project_id_guidance_is_reviewed_public_knowledge(self):
+        sources = retrieve("Where can I find my project ID?")
+        self.assertTrue(sources)
+        self.assertEqual(sources[0]["title"], "Project ID and project overview")
+        self.assertIn("Copy ID", sources[0]["excerpt"])
+
+    @patch("apps.support.api.stream_answer")
     def test_source_id_help_uses_actual_connections_navigation(self, model):
         for question in (
             "where can I get my source ID?",

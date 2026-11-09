@@ -39,6 +39,14 @@ ACTION_HELP = (
     "I'll open a reviewable form, and you'll confirm before anything changes."
 )
 
+PROJECT_ID_HELP = (
+    "Open **Dashboard** to see your projects. Each project card shows its "
+    "**Project ID** with a **Copy ID** button. You can also open the project "
+    "and copy its ID from the project overview, beside the project details. "
+    "You do not need to copy it from the address bar. The Project ID is an "
+    "identifier, not an API key or Control API token."
+)
+
 SOURCE_ID_HELP = (
     "Open your project in the Hookstride dashboard and select **Connections**. "
     "Under **Connect a sender**, each existing source displays its **Source ID** "
@@ -124,6 +132,13 @@ def usage_policy_answer(question, previous_user_question=""):
 
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
+    if (
+        re.search(r"\\bproject[- ]?(?:id|uuid|identifier)\\b|"
+                  r"\\b(?:id|uuid)\\s+(?:for|of)\\s+(?:my\\s+)?project\\b|"
+                  r"\\bproject['’]s\\s+(?:id|uuid)\\b", text)
+        and re.search(r"\\b(?:where|find|locate|get|copy|see|view|show|what)\\b", text)
+    ):
+        return PROJECT_ID_HELP
     if (
         re.search(r"\b(?:source|sender|connection)[- ]?(?:id|uuid|identifier)\b|"
                   r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?"

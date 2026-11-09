@@ -33,6 +33,16 @@ routing dependencies must be disabled instead of deleted. Changes to a URL do
 not rotate signing credentials or replay events. Never share credentials,
 signing secrets, or sensitive webhook payloads in support.
 
+## Project ID and project overview
+From Dashboard, each existing project card displays a labeled **Project ID**
+and a **Copy ID** button. Open a project to see the same Project ID on its
+overview, next to its name and details; copy it there too. Project IDs are
+ordinary non-secret resource identifiers, not project API keys or Control
+API management tokens. There is no need to extract the ID from the browser
+URL or create another project. A project ID identifies one project, while
+a Source ID identifies an incoming connection within a project. Always
+check the selected project before managing connections, credentials or events.
+
 ## Source IDs and incoming connections
 To locate a Source ID, open the selected project's **Connections** page.
 In **Connect a sender**, existing incoming sources display a labeled

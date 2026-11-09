@@ -21,6 +21,7 @@ PUBLIC_DOC_LINKS = {
     "Webhook destinations": "/docs",
     "Incoming webhooks and routing": "/docs",
     "Source IDs and incoming connections": "/docs",
+    "Project ID and project overview": "/dashboard",
     "Delivery attempts, failures and retries": "/docs",
     "Signing and receiver security": "/docs",
     "Authentication and account access": "/support",

@@ -3,6 +3,7 @@ import { ArrowRight, Boxes, CheckCircle2 } from "lucide-react";
 import { redirect } from "next/navigation";
 
 import { CreateProject } from "@/components/create-project";
+import { ProjectIdentifier } from "@/components/project-identifier";
 
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -60,11 +61,8 @@ export default async function DashboardPage() {
           ) : (
             <div className="setup-grid">
               {projects.map((project, index) => (
-                <Link
-                  href={"/dashboard/projects/" + project.id}
-                  key={project.id}
-                  className="setup-step"
-                >
+                <div key={project.id} className="setup-step">
+                  <Link href={"/dashboard/projects/" + project.id} className="block">
                   <span className="step-index">
                     {String(index + 1).padStart(2, "0")}
                   </span>
@@ -77,10 +75,12 @@ export default async function DashboardPage() {
                     {project.account_name} · {project.role || "Member"} ·{" "}
                     {project.subscription?.plan_code || "Free"}
                   </p>
-                  <span className="step-link">
-                    Open project <ArrowRight size={13} className="inline" />
-                  </span>
-                </Link>
+                    <span className="step-link">
+                      Open project <ArrowRight size={13} className="inline" />
+                    </span>
+                  </Link>
+                  <ProjectIdentifier id={project.id} name={project.name} className="mt-3" />
+                </div>
               ))}
             </div>
           )}
