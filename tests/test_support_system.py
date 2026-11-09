@@ -282,15 +282,18 @@ class SupportAPITests(TestCase):
         )
         path = "/control/v1/support/ai/"
         token = conversation_token(conv)
-        self.assertEqual(self.client.get(path + "?conversation=" + token, **self.auth()).status_code, 200)
-        self.assertEqual(len(self.client.get(path + "?history=1", **self.auth()).json()["conversations"]), 1)
+        fetched = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(fetched.status_code, 200)
+        listed = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(len(listed.json()["conversations"]), 1)
 
         AccountMembership.objects.filter(user=self.user, account=self.account).update(
             is_active=False,
         )
         denied = self.client.get(path + "?conversation=" + token, **self.auth())
         self.assertEqual(denied.status_code, 403)
-        self.assertEqual(self.client.get(path + "?history=1", **self.auth()).json()["conversations"], [])
+        listed_after = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(listed_after.json()["conversations"], [])
         self.assertEqual(self.client.get(path, **self.auth()).json()["messages"], [])
         post = self.client.post(
             path, {"message": "hello", "conversation": token},
@@ -308,8 +311,10 @@ class SupportAPITests(TestCase):
         )
         path = "/control/v1/support/ai/"
         token = conversation_token(conv)
-        self.assertEqual(self.client.get(path + "?conversation=" + token, **self.auth()).status_code, 403)
-        self.assertEqual(self.client.get(path + "?history=1", **self.auth()).json()["conversations"], [])
+        denied = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(denied.status_code, 403)
+        listed_after = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(listed_after.json()["conversations"], [])
 
     def test_conversation_history_lists_only_authorized_project_messages(self):
         from apps.support.models import SupportMessage
