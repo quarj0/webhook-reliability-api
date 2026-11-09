@@ -55,6 +55,14 @@ The Source ID also appears in the signed incoming HTTPS URL, but users
 should not have to extract it manually. Never invent navigation pages
 or advise customers to find an ID in a non-existent browser route.
 
+## Authorized project and source ID lookup
+Authenticated Support can read IDs for active projects where the user is an
+active member. When multiple projects are available, ask which project by
+number or exact name. For a project, Support can look up existing incoming
+sources and their IDs; if multiple sources exist, ask which one.
+Recheck project membership and source ownership before returning identifiers.
+Identifiers are not credentials. Never reveal signing secrets or API keys.
+
 ## Incoming webhooks and routing
 Incoming connections let a supported provider send events into Hookstride.
 Use the dashboard or the approved Support form to create, view, rename,
@@ -154,6 +162,16 @@ Some releases can also create or update projects and destinations; check
 `hookstride --help` for commands your installed version supports.
 The package is available from https://pypi.org/project/hookstride-cli/ .
 Do not request authentication credentials through support chat.
+
+## Local webhook testing
+Incoming local forwarding uses the development CLI's local listener and a
+local HTTP receiver. The listener is in the development CLI and may not yet
+be in the published CLI release. Example command:
+`hookstride --env dev --project PROJECT_UUID listen 8000 --path /webhooks --source SOURCE_UUID`.
+The user must send a newly verified signed webhook to their incoming source.
+This is different from `events send DESTINATION_UUID`, which is outbound.
+Ask which kind of testing the user intends. Never default to production for
+development tests or prefix shell commands with the word `bash`.
 
 ## CLI authentication and console
 Management, listing and account-scoped CLI operations use a Control API
