@@ -4,6 +4,7 @@ The model cannot run these queries or execute account mutations. The server
 classifies narrow requests and attaches a UI action, never an authorization.
 """
 import re
+import uuid
 
 from django.conf import settings
 from django.utils import timezone
@@ -144,8 +145,12 @@ def _choose_source(project, conversation, source_name=""):
     identifier = re.search(r"(?<![a-f0-9])[0-9a-f-]{36}(?![a-f0-9])", source_name, re.I)
     requested = identifier.group(0) if identifier else ""
     if requested:
+        try:
+            selected_id = uuid.UUID(requested)
+        except ValueError:
+            return ("That Source ID is not valid.", None)
         source = IncomingSource.objects.filter(
-            project=project, pk=requested,
+            project=project, pk=selected_id,
         ).first()
         if source:
             _save_lookup(conversation)
