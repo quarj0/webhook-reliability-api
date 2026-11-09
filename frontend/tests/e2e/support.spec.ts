@@ -138,7 +138,7 @@ test("support restores recent server conversation and closes when clicking away"
   const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(dialog).toContainText("The ID is in your overview.");
   expect(latestRequests).toBeGreaterThanOrEqual(1);
-  await page.getByRole("heading", { name: /documentation/i }).first().click();
+  await page.locator("body").click({ position: { x: 20, y: 20 } });
   await expect(dialog).toHaveCount(0);
 
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
@@ -161,12 +161,12 @@ test("support fixes broken command formatting without executing Markdown", async
     await route.fulfill({
       status: 200,
       contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"code-formatting","references":[]}\\n\\n' +
-        'event: delta\\ndata: ' + JSON.stringify({
-          text: "Run `bash uv tool install hookstride-cli` [[Reference 1]] to install.\\n\\n" +
-            "```text\\nhookstride --env dev projects list\\n```",
-        }) + '\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"code-formatting","references":[]}\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: "Run `bash uv tool install hookstride-cli` [[Reference 1]] to install.\n\n" +
+            "```text\nhookstride --env dev projects list\n```",
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\n\n',
     });
   });
   await page.goto("/docs");
