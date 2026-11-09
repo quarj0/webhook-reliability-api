@@ -4,9 +4,9 @@ import json
 import logging
 import re
 import uuid
+from datetime import timedelta
 
 import httpx
-from datetime import timedelta
 
 from django.conf import settings
 from django.core import signing
