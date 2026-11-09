@@ -759,10 +759,10 @@ test("support preserves an ID request when a project is selected", async ({ page
   await page.route("**/api/support/ai", async route => {
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: {"conversation":"choose-project-test","references":[]}\\n\\n' +
-        'event: delta\\ndata: {"text":"Which project contains the source?"}\\n\\n' +
-        'event: action\\ndata: {"kind":"select_project"}\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000023"}\\n\\n',
+      body: 'event: start\ndata: {"conversation":"choose-project-test","references":[]}\n\n' +
+        'event: delta\ndata: {"text":"Which project contains the source?"}\n\n' +
+        'event: action\ndata: {"kind":"select_project"}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000023"}\n\n',
     });
   });
   await page.goto("/support");
@@ -783,13 +783,13 @@ test("support accepts one-character choices without losing the active conversati
     requests.push(request);
     await route.fulfill({
       status: 200, contentType: "text/event-stream",
-      body: 'event: start\\ndata: ' + JSON.stringify({
+      body: 'event: start\ndata: ' + JSON.stringify({
         conversation: "numeric-choice-test", references: [],
-      }) + '\\n\\n' +
-        'event: delta\\ndata: ' + JSON.stringify({
+      }) + '\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
           text: request.message === "1" ? "Source ID: selected" : "Which source? 1. Production",
-        }) + '\\n\\n' +
-        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000024"}\\n\\n',
+        }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000024"}\n\n',
     });
   });
   await page.goto("/support");
