@@ -87,13 +87,25 @@ export function SupportWidget() {
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const supportRoot = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function closeOutside(event: PointerEvent) {
+      if (supportRoot.current && !supportRoot.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
   const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
     const key = "hookstride:support:" + scope;
-    const saved = sessionStorage.getItem(key) ?? "";
+    const saved = localStorage.getItem(key) || sessionStorage.getItem(key) || "";
     setConversation(saved);
     setMessages([]);
     setShowTicket(false);
@@ -101,27 +113,31 @@ export function SupportWidget() {
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    if (saved) {
-      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
+    {
+      const path = saved
+        ? "/api/support/ai?conversation=" + encodeURIComponent(saved)
+        : "/api/support/ai?latest=1" + (projectId ? "&project_id=" + encodeURIComponent(projectId) : "");
+      fetch(path, { cache: "no-store" })
         .then(async (response) => {
           if (!response.ok) throw new Error("expired");
-          return response.json() as Promise<{ messages?: Message[] }>;
+          return response.json() as Promise<{ messages?: Message[]; conversation?: string }>;
         })
         .then((data) => {
           if (!cancelled && historyRequestVersion.current === requestVersion) {
             setMessages(Array.isArray(data.messages) ? data.messages : []);
+            if (typeof data.conversation === "string") {
+              setConversation(data.conversation);
+              localStorage.setItem(key, data.conversation);
+            }
           }
         })
         .catch(() => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            sessionStorage.removeItem(key);
-            setConversation("");
-            setMessages([]);
-          }
+          // Keep the saved conversation on transient network/server failures.
+          // The backend rechecks user and project access on every request.
         });
     }
     return () => { cancelled = true; };
-  }, [scope]);
+  }, [scope, projectId]);
 
   useEffect(() => {
     if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
@@ -207,6 +223,7 @@ export function SupportWidget() {
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
     sessionStorage.removeItem("hookstride:support:" + scope);
+    localStorage.removeItem("hookstride:support:" + scope);
     setConversation("");
     setMessages([]);
     setQuestion("");
@@ -266,6 +283,7 @@ export function SupportWidget() {
             if (typeof data.conversation === "string") {
               setConversation(data.conversation);
               sessionStorage.setItem("hookstride:support:" + scope, data.conversation);
+              localStorage.setItem("hookstride:support:" + scope, data.conversation);
             }
             if (Array.isArray(data.references)) {
               const refs = data.references.filter(
@@ -368,7 +386,7 @@ export function SupportWidget() {
   }
 
   return (
-    <div className="hs-support" data-scope={scope}>
+    <div ref={supportRoot} className="hs-support" data-scope={scope}>
       {!open && showNudge && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss"

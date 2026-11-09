@@ -95,6 +95,29 @@ class SupportAPITests(TestCase):
         self.assertEqual(sources[0]["title"], "Project ID and project overview")
         self.assertIn("Copy ID", sources[0]["excerpt"])
 
+    def test_authenticated_support_returns_project_and_source_ids(self):
+        from apps.support.conversation_assistance import verified_reply
+        from django.test import override_settings
+        with override_settings(WEBHOOK_INGRESS_ENABLED=True):
+            project_answer, _ = verified_reply("What is my project ID?", "", self.project)
+            self.assertIn(str(self.project.pk), project_answer)
+            source = IncomingSource.objects.create(
+                project=self.project, name="CLI QA", provider="custom",
+                signing_secret="isolated-test-secret",
+            )
+            source_answer, _ = verified_reply("What is my source ID?", "", self.project)
+            self.assertIn(str(source.pk), source_answer)
+            self.assertNotIn("isolated-test-secret", source_answer)
+            another = IncomingSource.objects.create(
+                project=self.project, name="Another QA", provider="custom",
+                signing_secret="second-private-secret",
+            )
+            choices, _ = verified_reply("What is my source ID?", "", self.project)
+            self.assertIn("Which source", choices)
+            self.assertNotIn(str(another.pk), choices)
+            chosen, _ = verified_reply("CLI QA", "What is my source ID?", self.project)
+            self.assertIn(str(source.pk), chosen)
+
     @patch("apps.support.api.stream_answer")
     def test_source_id_help_uses_actual_connections_navigation(self, model):
         for question in (

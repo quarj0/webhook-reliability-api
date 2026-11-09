@@ -28,7 +28,8 @@ function inline(text: string): ReactNode[] {
       return <strong key={index}>{piece.slice(2, -2)}</strong>;
     }
     if (piece.startsWith("`") && piece.endsWith("`")) {
-      return <code key={index}>{piece.slice(1, -1)}</code>;
+      const code = piece.slice(1, -1).replace(/^bash\s+(?=(?:uv|pipx?|hookstride|projects|events|billing)\b)/, "");
+      return <code key={index}>{code}</code>;
     }
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece);
     if (link) {
@@ -49,7 +50,10 @@ function isBlock(line: string): boolean {
 }
 
 export function SupportMarkdown({ content }: { content: string }) {
-  const lines = content.replace(/\r\n?/g, "\n").split("\n").slice(0, 200);
+  const cleaned = content
+    .replace(/\[\[Reference\s+\d+\]\]/gi, "")
+    .replace(/\b&#x20;/g, " ");
+  const lines = cleaned.replace(/\r\n?/g, "\n").split("\n").slice(0, 200);
   const blocks: ReactNode[] = [];
 
   for (let i = 0; i < lines.length; ) {

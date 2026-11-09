@@ -77,6 +77,83 @@ def verified_reply(question, previous_user_question, project):
     text = _normalize_product_words(question).strip()
     earlier_topic = _topic(previous_user_question or "")
 
+    # Non-secret identifiers may be returned only after project membership was
+    # checked by resolve_project; never trust an arbitrary ID in a chat message.
+    id_question = bool(re.search(
+        r"\b(?:project|source|connection|sender)\s+(?:id|uuid|identifier)\b|"
+        r"\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+        r"(?:project|source|connection|sender)\b", text, re.I,
+    ))
+    id_followup = bool(re.search(
+        r"\b(?:can(?:'t|not)?\s+you|give|copy|paste|show|tell|send)\b", text, re.I,
+    ) and re.search(r"\b(?:id|it|here|me)\b", text, re.I)
+        and re.search(r"\b(?:project|source|connection|sender)\s+(?:id|uuid)|"
+                      r"(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+                      r"(?:project|source|connection|sender)", previous_user_question, re.I))
+    numeric_source_reply = bool(
+        re.fullmatch(r"(?:source\s+)?\d{1,2}", text)
+        and re.search(r"\b(?:source|connection|sender)\s+(?:id|uuid)|"
+                      r"(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+                      r"(?:source|connection|sender)", previous_user_question, re.I)
+    )
+    if id_question or id_followup or numeric_source_reply:
+        target_text = text if id_question else previous_user_question.casefold()
+        wants_project = bool(re.search(r"\bproject\b", target_text)) and not bool(
+            re.search(r"\b(?:source|connection|sender)\b", target_text)
+        )
+        if project is None:
+            return (
+                "Choose the project you want me to check. I can provide its "
+                "Project ID or the IDs of its incoming sources after selection.",
+                "select_project",
+            )
+        if wants_project:
+            return (
+                f"Project: **{_safe_label(project.name)}**\n\n"
+                f"Project ID: \`{project.pk}\`",
+                None,
+            )
+        if not settings.WEBHOOK_INGRESS_ENABLED:
+            return ("Incoming connections aren't available in this environment.", None)
+        sources = list(
+            IncomingSource.objects.filter(project=project).order_by("name", "pk")
+            .values("name", "id")[:51]
+        )
+        if not sources:
+            return ("This project has no incoming sources.", None)
+        if len(sources) == 1:
+            return (
+                f"Source: **{_safe_label(sources[0]['name'])}**\n\n"
+                f"Source ID: \`{sources[0]['id']}\`",
+                None,
+            )
+        if len(sources) > 50:
+            return ("This project has more than 50 incoming sources. "
+                    "Open Connections to locate the source you need.", None)
+        # A single named source can be chosen without exposing all IDs.
+        matches = [s for s in sources if s["name"].casefold() in text.casefold()]
+        if len(matches) == 1:
+            return (
+                f"Source: **{_safe_label(matches[0]['name'])}**\n\n"
+                f"Source ID: \`{matches[0]['id']}\`",
+                None,
+            )
+        # Numbered replies refer to the same stable alphabetical ordering.
+        pick = re.fullmatch(r"(?:source\s+)?(\d{1,2})", text.strip())
+        if pick and re.search(r"\b(?:source|connection|sender)\s+(?:id|uuid)|"
+                              r"(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?"
+                              r"(?:source|connection|sender)", previous_user_question, re.I):
+            n = int(pick.group(1))
+            if 1 <= n <= len(sources):
+                chosen = sources[n - 1]
+                return (f"Source: **{_safe_label(chosen['name'])}**\n\n"
+                        f"Source ID: \`{chosen['id']}\`", None)
+        choices = "\n".join(
+            f"{index}. {_safe_label(source['name'])}"
+            for index, source in enumerate(sources, 1)
+        )
+        return ("Which source do you mean? Reply with its name.\n\n" + choices, None)
+
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
         r"talk to (?:a |an )?(?:person|human|agent)|"

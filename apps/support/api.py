@@ -180,8 +180,24 @@ class SupportChatView(APIView):
     def get(self, request):
         token = request.query_params.get("conversation", "")
         if not token or len(token) > 500:
-            return Response({"messages": []})
-        conv = get_conversation(request, token)
+            if request.query_params.get("latest") != "1" or not request.user.is_authenticated:
+                return Response({"messages": []})
+            raw_project_id = request.query_params.get("project_id", "")
+            project = None
+            if raw_project_id:
+                try:
+                    project = resolve_project(request, uuid.UUID(raw_project_id))
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError({"project_id": "Invalid project ID."}) from None
+            conv = (
+                SupportConversation.objects.filter(user=request.user, project=project)
+                .order_by("-updated_at").first()
+            )
+            if conv is None:
+                return Response({"messages": []})
+            token = conversation_token(conv)
+        else:
+            conv = get_conversation(request, token)
         history = []
         for message in conv.messages.order_by("created_at")[:40]:
             # Old conversations may contain unsafe answers produced before the
