@@ -70,6 +70,34 @@ class SupportAPITests(TestCase):
         model.assert_not_called()
 
     @patch("apps.support.api.stream_answer")
+    def test_source_id_help_uses_actual_connections_navigation(self, model):
+        for question in (
+            "where can I get my source ID?",
+            "How do I copy the source UUID?",
+            "where do I find the id of my connection?",
+        ):
+            with self.subTest(question=question):
+                response = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question}, content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 200)
+                body = b"".join(response.streaming_content).decode()
+                self.assertIn("Connections", body)
+                self.assertIn("Source ID", body)
+                self.assertIn("Copy ID", body)
+                self.assertIn("source-detail page", body)
+                self.assertIn("event: done", body)
+        model.assert_not_called()
+
+    def test_source_id_guidance_is_reviewed_public_knowledge(self):
+        sources = retrieve("Where can I find my source ID?")
+        self.assertTrue(sources)
+        self.assertEqual(sources[0]["title"], "Source IDs and incoming connections")
+        self.assertIn("Copy ID", sources[0]["excerpt"])
+        self.assertIn("There is no separate source-detail page", sources[0]["excerpt"])
+
+    @patch("apps.support.api.stream_answer")
     def test_cli_is_known_and_command_examples_are_safe(self, model):
         for question in ("Do you have a CLI I can use?", "How do I install Hookstride CLI?"):
             with self.subTest(question=question):

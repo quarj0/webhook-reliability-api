@@ -171,6 +171,24 @@ export function IncomingTestGuide({
             {testGuidance[source.provider] ||
               "Use the external sender's test webhook tool."}
           </p>
+          <div className="incoming-test-url">
+            <label htmlFor="incoming-test-source-id">Source ID</label>
+            <div className="incoming-inline-control">
+              <input
+                id="incoming-test-source-id"
+                readOnly
+                value={source.id}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <button
+                type="button"
+                className="workspace-button workspace-button-alt"
+                onClick={() => void copy(source.id, "Source ID")}
+              >
+                Copy ID
+              </button>
+            </div>
+          </div>
           {ingestUrl && (
             <div className="incoming-test-url">
               <label htmlFor="incoming-test-ingest">Incoming HTTPS URL</label>
