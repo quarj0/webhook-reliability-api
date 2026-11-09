@@ -222,7 +222,10 @@ def verified_identifier_reply(
     if not projects:
         _save_lookup(conversation)
         return ("No accessible projects were found.", None)
-    if project is not None and not any(item.pk == project.pk for item in projects):
+    if project is not None and not Project.objects.filter(
+        pk=project.pk, is_active=True, account__is_active=True,
+        account__memberships__user=user, account__memberships__is_active=True,
+    ).exists():
         _save_lookup(conversation)
         return ("This project is not available to your account.", None)
 
