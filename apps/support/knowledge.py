@@ -53,7 +53,11 @@ STOP_WORDS = {
 
 
 def _words(value):
-    return set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
+    # "ID" is a meaningful product term despite having only two letters.
+    words = set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
+    if re.search(r"\bid\b", value, flags=re.I):
+        words.add("id")
+    return words
 
 
 def retrieve(question, *, limit=4):
