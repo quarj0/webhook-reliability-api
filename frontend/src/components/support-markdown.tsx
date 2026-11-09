@@ -60,7 +60,6 @@ export function SupportMarkdown({ content }: { content: string }) {
     if (!line.trim()) { i++; continue; }
 
     if (/^```/.test(line)) {
-      const lang = line.slice(3).trim().slice(0, 24);
       const code: string[] = [];
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
