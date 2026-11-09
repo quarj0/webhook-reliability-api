@@ -115,6 +115,72 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer).toContainText("<img src=x onerror=alert(1)>");
 });
 
+test("support restores recent server conversation and closes when clicking away", async ({ page }) => {
+  const conversation = "server-signed-recent-conversation";
+  let latestRequests = 0;
+  await page.route("**/api/support/ai?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("latest") === "1") latestRequests++;
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        conversation,
+        messages: [
+          { id: "recent-1", role: "user", content: "Where is my project ID?" },
+          { id: "recent-2", role: "assistant", content: "The ID is in your overview." },
+        ],
+      }),
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const dialog = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(dialog).toContainText("The ID is in your overview.");
+  expect(latestRequests).toBeGreaterThanOrEqual(1);
+  await page.getByRole("heading", { name: /documentation/i }).first().click();
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(dialog).toBeVisible();
+  await page.getByRole("textbox", { name: "Your support question" }).click();
+  await expect(dialog).toBeVisible();
+
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("The ID is in your overview.");
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.locator(".hs-support-messages")).not.toContainText("The ID is in your overview.");
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).not.toContainText("The ID is in your overview.");
+});
+
+test("support fixes broken command formatting without executing Markdown", async ({ page }) => {
+  await page.route("**/api/support/ai", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'event: start\\ndata: {"conversation":"code-formatting","references":[]}\\n\\n' +
+        'event: delta\\ndata: ' + JSON.stringify({
+          text: "Run `bash uv tool install hookstride-cli` [[Reference 1]] to install.\\n\\n" +
+            "```text\\nhookstride --env dev projects list\\n```",
+        }) + '\\n\\n' +
+        'event: done\\ndata: {"id":"00000000-0000-0000-0000-000000000099"}\\n\\n',
+    });
+  });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How can I test with the CLI?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  const answer = page.locator(".hs-support-markdown").last();
+  await expect(answer.locator("code")).toContainText([
+    "uv tool install hookstride-cli", "hookstride --env dev projects list",
+  ]);
+  await expect(answer).not.toContainText("[[Reference 1]]");
+  await expect(answer).not.toContainText("bash uv tool");
+});
+
 test("support offers help once per session and respects dismissal", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");
