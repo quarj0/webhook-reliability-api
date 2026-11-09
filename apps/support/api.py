@@ -186,6 +186,39 @@ class SupportChatView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
+        if request.query_params.get("history") == "1":
+            if not request.user.is_authenticated:
+                return Response({"conversations": []}, headers={"Cache-Control": "no-store"})
+            raw_project = request.query_params.get("project_id", "")
+            if raw_project:
+                try:
+                    selected_project = resolve_project(request, uuid.UUID(raw_project))
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError({"project_id": "Invalid project ID."})
+            else:
+                selected_project = None
+            conversations = (
+                SupportConversation.objects.filter(
+                    user=request.user, project=selected_project,
+                    updated_at__gte=timezone.now()
+                    - timedelta(days=settings.SUPPORT_CONVERSATION_RETENTION_DAYS),
+                )
+                .order_by("-updated_at")[:20]
+            )
+            result = []
+            for item in conversations:
+                first = item.messages.filter(role=SupportMessage.Role.USER).order_by(
+                    "created_at"
+                ).values_list("content", flat=True).first() or ""
+                title = "Support conversation" if SECRET_RE.search(first) else first.strip()[:90]
+                result.append({
+                    "conversation": conversation_token(item),
+                    "title": title or "Support conversation",
+                    "updated_at": item.updated_at.isoformat(),
+                })
+            response = Response({"conversations": result})
+            response["Cache-Control"] = "private, no-store"
+            return response
         if len(token) > 500:
             return Response({"messages": []})
         if not token and request.user.is_authenticated:
