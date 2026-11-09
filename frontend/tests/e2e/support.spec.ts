@@ -687,3 +687,50 @@ test("support removes bogus bash prefix from inline commands", async ({ page }) 
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(page.locator(".hs-support-markdown code").last()).toHaveText("uv tool install hookstride-cli");
 });
+
+test("support history icon lists and reopens a previous conversation", async ({ page }) => {
+  await page.route("**/api/support/ai?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("history") === "1") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversations: [{
+            conversation: "previous-signed-conversation",
+            title: "Where is my source ID?",
+            updated_at: "2026-11-09T15:00:00Z",
+          }],
+        }),
+      });
+      return;
+    }
+    if (url.searchParams.get("conversation") === "previous-signed-conversation") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversation: "previous-signed-conversation",
+          messages: [
+            { id: "old-question", role: "user", content: "Where is my source ID?" },
+            { id: "old-answer", role: "assistant", content: "Source ID: 11111111-1111-4111-8111-111111111111" },
+          ],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ messages: [] }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  await expect(page.getByLabel("Conversation history")).toContainText("Where is my source ID?");
+  await page.getByRole("button", { name: /Where is my source ID/ }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toContainText(
+    "Source ID: 11111111-1111-4111-8111-111111111111",
+  );
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:public"),
+  )).toBe("previous-signed-conversation");
+});
