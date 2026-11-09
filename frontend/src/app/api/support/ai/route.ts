@@ -72,13 +72,27 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
-  if (!conversation || conversation.length > 500) {
-    return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+  const latest = request.nextUrl.searchParams.get("latest") === "1";
+  const projectId = request.nextUrl.searchParams.get("project_id") ?? "";
+  if (conversation.length > 500 ||
+      (projectId && !/^[0-9a-f-]{36}$/i.test(projectId))) {
+    return NextResponse.json({ detail: "Invalid conversation scope." }, { status: 400 });
+  }
+  if (!conversation && !latest) {
+    return NextResponse.json({ messages: [] }, {
+      headers: { "Cache-Control": "no-store" },
+    });
+  }
+  const params = new URLSearchParams();
+  if (conversation) params.set("conversation", conversation);
+  else {
+    params.set("latest", "1");
+    if (projectId) params.set("project_id", projectId);
   }
   try {
     const token = await sessionToken();
     const response = await djangoFetch(
-      "/control/v1/support/ai/?conversation=" + encodeURIComponent(conversation),
+      "/control/v1/support/ai/?" + params.toString(),
       {},
       token ?? undefined,
     );
