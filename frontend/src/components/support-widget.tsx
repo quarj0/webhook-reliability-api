@@ -3,13 +3,14 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
-import { ArrowUp, Check, HelpCircle, MessageCircle, Plus, X } from "lucide-react";
+import { ArrowUp, Check, HelpCircle, History, MessageCircle, Plus, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
 import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
 
 type Reference = { title: string; url: string };
+type HistoryItem = { conversation: string; title: string; updated_at: string };
 type SupportAction = "destination" | "destination_edit" |
   "project_actions" | "ticket" | "select_project";
 
@@ -68,7 +69,10 @@ export function SupportWidget() {
     );
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
-  const [pendingProjectQuestion, setPendingProjectQuestion] = useState("");
+  useEffect(() => {
+    const saved = sessionStorage.getItem("hookstride:support:selected-project");
+    if (saved && /^[a-f0-9-]{36}$/i.test(saved)) setSelectedProject(saved);
+  }, []);
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
@@ -79,6 +83,10 @@ export function SupportWidget() {
   const [projectAction, setProjectAction] = useState<"destination.update" | undefined>();
   const [suggestNetFromCom, setSuggestNetFromCom] = useState(false);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
@@ -89,86 +97,68 @@ export function SupportWidget() {
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const previous = localStorage.getItem("hookstride:support:selected-project");
-    if (previous && /^[a-f\d-]{36}$/i.test(previous)) setSelectedProject(previous);
-  }, []);
-  useEffect(() => {
-    if (selectedProject) localStorage.setItem("hookstride:support:selected-project", selectedProject);
-  }, [selectedProject]);
+  const historyRequestVersion = useRef(0);
+  const historyListVersion = useRef(0);
+
   useEffect(() => {
     if (!open) return;
-    const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !widgetRef.current?.contains(event.target)) {
+    const dismissOutside = (event: PointerEvent) => {
+      if (widgetRef.current && !event.composedPath().includes(widgetRef.current)) {
         setOpen(false);
       }
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("pointerdown", dismiss);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", dismiss);
-      document.removeEventListener("keydown", escape);
-    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
   }, [open]);
-  const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
+    // Invalidate history-list responses from another project before resetting UI.
+    historyListVersion.current++;
+    setShowHistory(false);
+    setHistoryItems([]);
+    setHistoryError("");
+    setHistoryLoading(false);
     const key = "hookstride:support:" + scope;
-    const saved = localStorage.getItem(key) || sessionStorage.getItem(key) || "";
-    const blank = sessionStorage.getItem(key + ":new") === "1";
-    setConversation(blank ? "" : saved);
+    const fresh = sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
+    const saved = fresh ? "" : sessionStorage.getItem(key) ?? "";
+    setConversation(saved);
     setMessages([]);
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    if (!blank) {
-      const query = new URLSearchParams();
-      if (saved) query.set("conversation", saved);
-      if (projectId) query.set("project_id", projectId);
-      fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
-        .then(async (response) => {
-          if (!response.ok) {
-            const failure = new Error("Could not load conversation");
-            Object.assign(failure, { status: response.status });
-            throw failure;
+    const query = new URLSearchParams();
+    if (saved) query.set("conversation", saved);
+    else if (projectId) query.set("project_id", projectId);
+    if (fresh) return;
+    fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          const gone = [401, 403, 404].includes(response.status);
+          throw new Error(gone ? "expired" : "temporary");
+        }
+        return response.json() as Promise<{ messages?: Message[]; conversation?: string }>;
+      })
+      .then((data) => {
+        if (!cancelled && historyRequestVersion.current === requestVersion) {
+          if (data.conversation) {
+            setConversation(data.conversation);
+            sessionStorage.setItem(key, data.conversation);
           }
-          return response.json() as Promise<{ messages?: Message[]; conversation?: string }>;
-        })
-        .then((data) => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            const restored = Array.isArray(data.messages) ? data.messages : [];
-            setMessages(restored);
-            if (typeof data.conversation === "string" && data.conversation) {
-              setConversation(data.conversation);
-              localStorage.setItem(key, data.conversation);
-            }
-          }
-        })
-        .catch((error: unknown) => {
-          const status = (error as { status?: number }).status;
-          if (!cancelled && historyRequestVersion.current === requestVersion &&
-              (status === 403 || status === 404)) {
-            localStorage.removeItem(key);
-            sessionStorage.removeItem(key);
-            setConversation("");
-            setMessages([]);
-            if (selectedProject && !projectOnPage) {
-              // An old project selection must not lock out public support
-              // after logout or a switch to another account.
-              localStorage.removeItem("hookstride:support:selected-project");
-              setSelectedProject(undefined);
-            }
-          }
-          // Transient 5xx/network errors must not destroy conversation history.
-        });
-    }
+          setMessages(Array.isArray(data.messages) ? data.messages : []);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && historyRequestVersion.current === requestVersion &&
+            error instanceof Error && error.message === "expired") {
+          sessionStorage.removeItem(key);
+          setConversation("");
+          setMessages([]);
+        }
+      });
     return () => { cancelled = true; };
   }, [scope, projectId]);
 
@@ -238,10 +228,7 @@ export function SupportWidget() {
   }
 
   function openSuggestedAction(action: SupportAction, requestText = "") {
-    if (action === "select_project") {
-      setPendingProjectQuestion(requestText);
-      setShowProjectPicker(true);
-    }
+    if (action === "select_project") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
@@ -258,10 +245,11 @@ export function SupportWidget() {
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
-    const key = "hookstride:support:" + scope;
-    sessionStorage.removeItem(key);
-    localStorage.removeItem(key);
-    sessionStorage.setItem(key + ":new", "1");
+    historyListVersion.current++;
+    setHistoryItems([]);
+    sessionStorage.removeItem("hookstride:support:" + scope);
+    sessionStorage.setItem("hookstride:support:new:" + scope, "1");
+    setShowHistory(false);
     setConversation("");
     setMessages([]);
     setQuestion("");
@@ -273,15 +261,75 @@ export function SupportWidget() {
     setCategory("technical");
   }
 
+  async function openHistory() {
+    if (busy || ticketBusy) return;
+    const requestVersion = ++historyListVersion.current;
+    setShowHistory(true);
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const query = new URLSearchParams({ history: "1" });
+      if (projectId) query.set("project_id", projectId);
+      const response = await fetch("/api/support/ai?" + query.toString(), {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Could not load history.");
+      const payload = await response.json() as { conversations?: HistoryItem[] };
+      if (historyListVersion.current === requestVersion) {
+        setHistoryItems(Array.isArray(payload.conversations) ? payload.conversations : []);
+      }
+    } catch {
+      if (historyListVersion.current === requestVersion) {
+        setHistoryError("Could not load conversation history.");
+      }
+    } finally {
+      if (historyListVersion.current === requestVersion) setHistoryLoading(false);
+    }
+  }
+
+  async function selectHistory(item: HistoryItem) {
+    if (busy || ticketBusy) return;
+    const requestVersion = ++historyRequestVersion.current;
+    historyListVersion.current++;
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const response = await fetch(
+        "/api/support/ai?conversation=" + encodeURIComponent(item.conversation),
+        { cache: "no-store" },
+      );
+      if (!response.ok) throw new Error("This conversation is unavailable.");
+      const payload = await response.json() as {
+        conversation?: string; messages?: Message[];
+      };
+      if (historyRequestVersion.current !== requestVersion) return;
+      setMessages(Array.isArray(payload.messages) ? payload.messages : []);
+      const chosen = payload.conversation || item.conversation;
+      setConversation(chosen);
+      sessionStorage.setItem("hookstride:support:" + scope, chosen);
+      sessionStorage.removeItem("hookstride:support:new:" + scope);
+      setShowHistory(false);
+      setQuestion("");
+    } catch {
+      if (historyRequestVersion.current === requestVersion) {
+        setHistoryError("This conversation is unavailable.");
+      }
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
   useEffect(() => {
-    if (open) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
-  }, [messages, open]);
+    if (open && !showHistory) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [messages, open, showHistory]);
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (busy || message.length < 2 || message.length > 1200) return;
+    if (busy || message.length < 1 || message.length > 1200) return;
     const id = "pending-" + Date.now();
+    // A slow restoration response must not overwrite the new conversation.
+    historyRequestVersion.current++;
     setBusy(true);
     setQuestion("");
     setMessages((previous) => [
@@ -301,11 +349,6 @@ export function SupportWidget() {
       });
       if (!response.ok || !response.body) {
         const problem = await response.json().catch(() => ({})) as { detail?: string };
-        if ((response.status === 403 || response.status === 404) &&
-            selectedProject && !projectOnPage) {
-          localStorage.removeItem("hookstride:support:selected-project");
-          setSelectedProject(undefined);
-        }
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
@@ -325,8 +368,8 @@ export function SupportWidget() {
           if (name === "start") {
             if (typeof data.conversation === "string") {
               setConversation(data.conversation);
-              sessionStorage.removeItem("hookstride:support:" + scope + ":new");
-              localStorage.setItem("hookstride:support:" + scope, data.conversation);
+              sessionStorage.setItem("hookstride:support:" + scope, data.conversation);
+              sessionStorage.removeItem("hookstride:support:new:" + scope);
             }
             if (Array.isArray(data.references)) {
               const refs = data.references.filter(
@@ -429,7 +472,7 @@ export function SupportWidget() {
   }
 
   return (
-    <div ref={widgetRef} className="hs-support" data-scope={scope}>
+    <div className="hs-support" data-scope={scope} ref={widgetRef}>
       {!open && showNudge && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss"
@@ -450,6 +493,16 @@ export function SupportWidget() {
               <span>Answers and human support</span>
             </div>
             <div className="hs-support-header-actions">
+              {!showTicket && !showDestination && !showActions && (
+                <button type="button" className="hs-support-new-chat"
+                  onClick={() => { if (showHistory) setShowHistory(false); else void openHistory(); }}
+                  disabled={busy || ticketBusy}
+                  aria-label={showHistory ? "Back to conversation" : "Conversation history"}
+                  title={showHistory ? "Back to conversation" : "Conversation history"}>
+                  <History size={15} aria-hidden="true" />
+                  <span>{showHistory ? "Back" : "History"}</span>
+                </button>
+              )}
               {!showTicket && !showDestination && !showActions && (conversation || messages.length > 0) && (
                 <button type="button" className="hs-support-new-chat"
                   onClick={startNewChat} disabled={busy || ticketBusy}
@@ -463,14 +516,38 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showProjectPicker ? (
+          {showHistory ? (
+            <div className="hs-support-messages" aria-label="Conversation history">
+              {historyLoading && <p role="status">Loading conversations…</p>}
+              {historyError && <p role="alert">{historyError}</p>}
+              {!historyLoading && !historyError && historyItems.length === 0 && (
+                <p>No previous conversations for this project.</p>
+              )}
+              {!historyLoading && historyItems.map(item => (
+                <button type="button" key={item.conversation}
+                  className="hs-support-project-choice"
+                  disabled={busy || ticketBusy || historyLoading}
+                  onClick={() => void selectHistory(item)}>
+                  <strong>{item.title}</strong>
+                  <span>{new Date(item.updated_at).toLocaleDateString()}</span>
+                </button>
+              ))}
+            </div>
+          ) : showProjectPicker ? (
             <SupportProjectPicker
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
+                sessionStorage.setItem("hookstride:support:selected-project", id);
+                // Carry the original read-only ID question into the selected
+                // project's composer; the user should not need to retype it.
+                const lastQuestion = [...messages].reverse().find(
+                  item => item.role === "user",
+                )?.content ?? "";
                 setSelectedProject(id);
                 setShowProjectPicker(false);
-                setQuestion(pendingProjectQuestion);
-                setPendingProjectQuestion("");
+                setConversation("");
+                setMessages([]);
+                setQuestion((current) => current || lastQuestion);
               }}
             />
           ) : showActions && projectId ? (
@@ -601,7 +678,7 @@ export function SupportWidget() {
                     }
                   }}
                 />
-                <button type="submit" disabled={busy || question.trim().length < 2}
+                <button type="submit" disabled={busy || question.trim().length < 1}
                   aria-label="Send question">
                   <ArrowUp size={19} />
                 </button>
