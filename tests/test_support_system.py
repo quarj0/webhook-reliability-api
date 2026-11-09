@@ -274,6 +274,35 @@ class SupportAPITests(TestCase):
         self.assertNotIn("kind", conv.lookup_context)
         self.assertIn(str(project.pk), conv.lookup_context["authorized_project_ids"])
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unrelated_request_exits_pending_source_uuid_lookup(self):
+        for index in range(21):
+            IncomingSource.objects.create(
+                project=self.project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-source-{index}",
+            )
+        for question in (
+            "How do I add a destination?",
+            "I need human support",
+        ):
+            with self.subTest(question=question):
+                conv = SupportConversation.objects.create(
+                    user=self.user, project=self.project, account=self.account,
+                )
+                prompt, _ = verified_identifier_reply(
+                    "what is my source id", "", self.project, self.user,
+                    conversation=conv,
+                )
+                self.assertIn("more than 20", prompt)
+                answer = verified_identifier_reply(
+                    question, "what is my source id", self.project, self.user,
+                    prompt, conversation=conv,
+                )
+                self.assertIsNone(answer)
+                self.assertNotIn("kind", conv.lookup_context)
+                normal = verified_reply(question, "what is my source id", self.project)
+                self.assertIsNotNone(normal)
+
     def test_project_scoped_chat_token_cannot_be_reused_in_public_scope(self):
         conv = SupportConversation.objects.create(
             user=self.user, project=self.project, account=self.account,
