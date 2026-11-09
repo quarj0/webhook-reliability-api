@@ -133,10 +133,10 @@ def usage_policy_answer(question, previous_user_question=""):
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
     if (
-        re.search(r"\\bproject[- ]?(?:id|uuid|identifier)\\b|"
-                  r"\\b(?:id|uuid)\\s+(?:for|of)\\s+(?:my\\s+)?project\\b|"
-                  r"\\bproject['’]s\\s+(?:id|uuid)\\b", text)
-        and re.search(r"\\b(?:where|find|locate|get|copy|see|view|show|what)\\b", text)
+        re.search(r"\bproject[- ]?(?:id|uuid|identifier)\b|"
+                  r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?project\b|"
+                  r"\bproject['’]s\s+(?:id|uuid)\b", text)
+        and re.search(r"\b(?:where|find|locate|get|copy|see|view|show|what)\b", text)
     ):
         return PROJECT_ID_HELP
     if (
