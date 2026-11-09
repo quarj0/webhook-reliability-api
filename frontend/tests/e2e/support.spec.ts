@@ -638,3 +638,52 @@ test("connection and route edit offer review-only controls and no secret rotatio
     .toContainText("billing.*");
   expect(confirmationCalls).toBe(0);
 });
+
+test("support closes on outside click without clearing the conversation", async ({ page }) => {
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+  await page.locator("body").click({ position: { x: 30, y: 30 } });
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
+
+test("support recovers latest authenticated conversation after refresh", async ({ page }) => {
+  const token = "restored-conversation-token";
+  let getCount = 0;
+  await page.route("**/api/support/ai?*", async (route) => {
+    getCount++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        conversation: token,
+        messages: [
+          { id: "past-1", role: "user", content: "Where is my project ID?" },
+          { id: "past-2", role: "assistant", content: "Project ID: example" },
+        ],
+      }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  expect(getCount).toBeGreaterThanOrEqual(2);
+});
+
+test("support removes bogus bash prefix from inline commands", async ({ page }) => {
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\\ndata: {"conversation":"format-example","references":[]}\\n\\n' +
+        'event: delta\\ndata: {"text":"Run \\u0060bash uv tool install hookstride-cli\\u0060."}\\n\\n' +
+        'event: done\\ndata: {"id":"format-done"}\\n\\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How do I install it?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-markdown code").last()).toHaveText("uv tool install hookstride-cli");
+});

@@ -68,6 +68,10 @@ export function SupportWidget() {
     );
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
+  useEffect(() => {
+    const saved = sessionStorage.getItem("hookstride:support:selected-project");
+    if (saved && /^[a-f0-9-]{36}$/i.test(saved)) setSelectedProject(saved);
+  }, []);
   const projectId = projectOnPage || linkedProject || selectedProject;
   const scope = projectId || "public";
   const [open, setOpen] = useState(false);
@@ -87,7 +91,19 @@ export function SupportWidget() {
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const widgetRef = useRef<HTMLDivElement | null>(null);
   const historyRequestVersion = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (widgetRef.current && !event.composedPath().includes(widgetRef.current)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    return () => document.removeEventListener("pointerdown", dismissOutside);
+  }, [open]);
 
   useEffect(() => {
     let cancelled = false;
@@ -101,27 +117,36 @@ export function SupportWidget() {
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    if (saved) {
-      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
-        .then(async (response) => {
-          if (!response.ok) throw new Error("expired");
-          return response.json() as Promise<{ messages?: Message[] }>;
-        })
-        .then((data) => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            setMessages(Array.isArray(data.messages) ? data.messages : []);
+    const query = new URLSearchParams();
+    if (saved) query.set("conversation", saved);
+    else if (projectId) query.set("project_id", projectId);
+    fetch("/api/support/ai?" + query.toString(), { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) {
+          const gone = [401, 403, 404].includes(response.status);
+          throw new Error(gone ? "expired" : "temporary");
+        }
+        return response.json() as Promise<{ messages?: Message[]; conversation?: string }>;
+      })
+      .then((data) => {
+        if (!cancelled && historyRequestVersion.current === requestVersion) {
+          if (data.conversation) {
+            setConversation(data.conversation);
+            sessionStorage.setItem(key, data.conversation);
           }
-        })
-        .catch(() => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            sessionStorage.removeItem(key);
-            setConversation("");
-            setMessages([]);
-          }
-        });
-    }
+          setMessages(Array.isArray(data.messages) ? data.messages : []);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && historyRequestVersion.current === requestVersion &&
+            error instanceof Error && error.message === "expired") {
+          sessionStorage.removeItem(key);
+          setConversation("");
+          setMessages([]);
+        }
+      });
     return () => { cancelled = true; };
-  }, [scope]);
+  }, [scope, projectId]);
 
   useEffect(() => {
     if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
@@ -368,7 +393,7 @@ export function SupportWidget() {
   }
 
   return (
-    <div className="hs-support" data-scope={scope}>
+    <div className="hs-support" data-scope={scope} ref={widgetRef}>
       {!open && showNudge && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss"
@@ -406,6 +431,7 @@ export function SupportWidget() {
             <SupportProjectPicker
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
+                sessionStorage.setItem("hookstride:support:selected-project", id);
                 setSelectedProject(id);
                 setShowProjectPicker(false);
                 setConversation("");

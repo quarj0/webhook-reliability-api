@@ -28,7 +28,10 @@ function inline(text: string): ReactNode[] {
       return <strong key={index}>{piece.slice(2, -2)}</strong>;
     }
     if (piece.startsWith("`") && piece.endsWith("`")) {
-      return <code key={index}>{piece.slice(1, -1)}</code>;
+      const value = piece.slice(1, -1).replace(
+        /^bash\s+(?=(?:hookstride|uv|pipx|python(?:3)?|curl)\b)/i, "",
+      );
+      return <code key={index}>{value}</code>;
     }
     const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(piece);
     if (link) {
@@ -62,7 +65,7 @@ export function SupportMarkdown({ content }: { content: string }) {
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
-      blocks.push(<pre key={blocks.length} aria-label={lang ? lang + " example" : "Code example"}><code>{code.join("\n")}</code></pre>);
+      blocks.push(<pre key={blocks.length} aria-label="Code example"><code>{code.join("\n")}</code></pre>);
       continue;
     }
 
