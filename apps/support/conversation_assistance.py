@@ -140,6 +140,16 @@ def _id_result(item, kind, project):
 
 
 def _choose_source(project, conversation, source_name=""):
+    # An explicit UUID remains usable even when the discovery list is capped.
+    requested = source_name.strip().strip("?! .")
+    if re.fullmatch(r"[0-9a-f-]{36}", requested, re.I):
+        source = IncomingSource.objects.filter(
+            project=project, pk=requested,
+        ).first()
+        if source:
+            _save_lookup(conversation)
+            return _id_result(source, "source", project)
+        return ("That source is not accessible in the selected project.", None)
     sources = list(IncomingSource.objects.filter(project=project).order_by(
         "name", "pk"
     )[:_MAX_ID_CHOICES + 1])
