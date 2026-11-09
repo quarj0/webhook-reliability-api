@@ -560,3 +560,6 @@ LOGGING = {
 
 # Exact externally configured origin used for Paystack's Next.js callback.
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+
+# Unreleased opt-in local preview; independent of destination delivery.
+WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
