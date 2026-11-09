@@ -87,41 +87,78 @@ export function SupportWidget() {
   const [ticketReference, setTicketReference] = useState("");
   const [category, setCategory] = useState<(typeof CATEGORIES)[number][0]>("technical");
   const bottom = useRef<HTMLDivElement | null>(null);
+  const supportRoot = useRef<HTMLDivElement | null>(null);
+  const [restoring, setRestoring] = useState(true);
   const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
     const key = "hookstride:support:" + scope;
+    const newChatKey = "hookstride:support:new:" + scope;
     const saved = sessionStorage.getItem(key) ?? "";
-    setConversation(saved);
+    setRestoring(true);
+    setConversation("");
     setMessages([]);
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
     setShowProjectPicker(false);
     setTicketReference("");
-    if (saved) {
-      fetch("/api/support/ai?conversation=" + encodeURIComponent(saved), { cache: "no-store" })
-        .then(async (response) => {
-          if (!response.ok) throw new Error("expired");
-          return response.json() as Promise<{ messages?: Message[] }>;
-        })
-        .then((data) => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            setMessages(Array.isArray(data.messages) ? data.messages : []);
-          }
-        })
-        .catch(() => {
-          if (!cancelled && historyRequestVersion.current === requestVersion) {
-            sessionStorage.removeItem(key);
-            setConversation("");
-            setMessages([]);
-          }
-        });
+
+    async function restore() {
+      let data: { messages?: Message[]; conversation?: string } | null = null;
+      if (saved) {
+        try {
+          const response = await fetch(
+            "/api/support/ai?conversation=" + encodeURIComponent(saved),
+            { cache: "no-store" },
+          );
+          if (response.ok) data = await response.json();
+          else sessionStorage.removeItem(key);
+        } catch {
+          // Keep server-side history available on a later reload.
+        }
+      }
+      if (!data && sessionStorage.getItem(newChatKey) !== "1") {
+        try {
+          const params = new URLSearchParams({ latest: "1" });
+          if (projectId) params.set("project_id", projectId);
+          const response = await fetch("/api/support/ai?" + params, { cache: "no-store" });
+          if (response.ok) data = await response.json();
+        } catch {
+          // Network failure must not erase persisted server-side conversations.
+        }
+      }
+      if (!cancelled && historyRequestVersion.current === requestVersion) {
+        const restored = data?.conversation ?? "";
+        setConversation(restored);
+        setMessages(Array.isArray(data?.messages) ? data.messages : []);
+        if (restored) sessionStorage.setItem(key, restored);
+        setRestoring(false);
+      }
     }
+    void restore();
     return () => { cancelled = true; };
-  }, [scope]);
+  }, [scope, projectId]);
+
+  useEffect(() => {
+    if (!open) return;
+    function outside(event: PointerEvent) {
+      if (event.target instanceof Node && !supportRoot.current?.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
@@ -207,9 +244,11 @@ export function SupportWidget() {
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
     sessionStorage.removeItem("hookstride:support:" + scope);
+    sessionStorage.setItem("hookstride:support:new:" + scope, "1");
     setConversation("");
     setMessages([]);
     setQuestion("");
+    setRestoring(false);
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
@@ -225,7 +264,7 @@ export function SupportWidget() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (busy || message.length < 2 || message.length > 1200) return;
+    if (busy || restoring || message.length < 2 || message.length > 1200) return;
     const id = "pending-" + Date.now();
     setBusy(true);
     setQuestion("");
@@ -266,6 +305,7 @@ export function SupportWidget() {
             if (typeof data.conversation === "string") {
               setConversation(data.conversation);
               sessionStorage.setItem("hookstride:support:" + scope, data.conversation);
+              sessionStorage.removeItem("hookstride:support:new:" + scope);
             }
             if (Array.isArray(data.references)) {
               const refs = data.references.filter(
@@ -368,7 +408,7 @@ export function SupportWidget() {
   }
 
   return (
-    <div className="hs-support" data-scope={scope}>
+    <div className="hs-support" data-scope={scope} ref={supportRoot}>
       {!open && showNudge && (
         <div className="hs-support-nudge" role="status" aria-label="Support suggestion">
           <button type="button" className="hs-support-nudge-dismiss"
@@ -541,7 +581,7 @@ export function SupportWidget() {
                     }
                   }}
                 />
-                <button type="submit" disabled={busy || question.trim().length < 2}
+                <button type="submit" disabled={busy || restoring || question.trim().length < 2}
                   aria-label="Send question">
                   <ArrowUp size={19} />
                 </button>
