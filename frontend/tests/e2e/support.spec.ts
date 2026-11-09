@@ -835,3 +835,45 @@ test("support discards a saved project when membership is no longer available", 
   await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
     .toBeVisible();
 });
+
+test("support remains open until an in-flight destination secret is acknowledged", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let release: (() => void) | undefined;
+  await page.route("**/api/projects/" + projectId + "/destinations", async route => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        destination: {
+          id: "22222222-2222-4222-8222-222222222222",
+          name: "Pending", url: "https://example.com/hooks",
+        },
+        signing_secret: "secret-that-must-be-copied",
+      }),
+    });
+  });
+
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Pending");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/hooks");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect.poll(() => Boolean(release)).toBe(true);
+
+  await page.mouse.click(10, 10);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+  release?.();
+
+  const dialog = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".hs-secret-dialog-value"))
+    .toHaveText("secret-that-must-be-copied");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.mouse.click(10, 10);
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
