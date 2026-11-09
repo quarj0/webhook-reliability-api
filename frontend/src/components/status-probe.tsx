@@ -106,7 +106,7 @@ export function StatusProbe() {
           new Date(snapshot.checked_at).toLocaleString("en-GB", {
             timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
           }) + " UTC" : "No current result yet."}
-        {" · Refreshes every 30 seconds while this page is open"}
+        {" · Auto-refreshes every 30 seconds while visible"}
       </p>
     </section>
   );
