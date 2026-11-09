@@ -11,7 +11,7 @@ from apps.webhooks.models import Project
 from .conversation_assistance import _safe_label, project_context
 
 ID_RE = re.compile(
-    r"\b(?:project|source|sender|connection)[- ]?(?:id|uuid|identifier)\b|"
+    r"\b(?:project|source|sender|connection)(?:[\x27’]s)?[- ]?(?:id|uuid|identifier)\b|"
     r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?"
     r"(?:project|source|sender|connection)\b", re.I,
 )
