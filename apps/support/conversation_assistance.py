@@ -193,7 +193,9 @@ def verified_identifier_reply(
                 p for p in projects if str(p.pk) == state.get("project_id")
             ), None)
             if selected and (project is None or project.pk == selected.pk):
-                sources = list(IncomingSource.objects.filter(project=selected))
+                sources = list(IncomingSource.objects.filter(
+                    project=selected, pk__in=offered[:_MAX_ID_CHOICES],
+                ))
                 selection = _choice(question, sources, offered)
                 if selection:
                     _save_lookup(conversation)
@@ -220,6 +222,9 @@ def verified_identifier_reply(
     if not projects:
         _save_lookup(conversation)
         return ("No accessible projects were found.", None)
+    if project is not None and not any(item.pk == project.pk for item in projects):
+        _save_lookup(conversation)
+        return ("This project is not available to your account.", None)
 
     selected = project
     if selected is None and len(projects) == 1:
