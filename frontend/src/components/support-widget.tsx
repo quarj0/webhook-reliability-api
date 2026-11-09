@@ -98,6 +98,7 @@ export function SupportWidget() {
   const bottom = useRef<HTMLDivElement | null>(null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const historyRequestVersion = useRef(0);
+  const historyListVersion = useRef(0);
 
   useEffect(() => {
     if (!open) return;
@@ -113,6 +114,12 @@ export function SupportWidget() {
   useEffect(() => {
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
+    // Invalidate history-list responses from another project before resetting UI.
+    historyListVersion.current++;
+    setShowHistory(false);
+    setHistoryItems([]);
+    setHistoryError("");
+    setHistoryLoading(false);
     const key = "hookstride:support:" + scope;
     const fresh = sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : sessionStorage.getItem(key) ?? "";
@@ -238,6 +245,8 @@ export function SupportWidget() {
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
+    historyListVersion.current++;
+    setHistoryItems([]);
     sessionStorage.removeItem("hookstride:support:" + scope);
     sessionStorage.setItem("hookstride:support:new:" + scope, "1");
     setShowHistory(false);
@@ -254,6 +263,7 @@ export function SupportWidget() {
 
   async function openHistory() {
     if (busy || ticketBusy) return;
+    const requestVersion = ++historyListVersion.current;
     setShowHistory(true);
     setHistoryLoading(true);
     setHistoryError("");
@@ -265,17 +275,22 @@ export function SupportWidget() {
       });
       if (!response.ok) throw new Error("Could not load history.");
       const payload = await response.json() as { conversations?: HistoryItem[] };
-      setHistoryItems(Array.isArray(payload.conversations) ? payload.conversations : []);
+      if (historyListVersion.current === requestVersion) {
+        setHistoryItems(Array.isArray(payload.conversations) ? payload.conversations : []);
+      }
     } catch {
-      setHistoryError("Could not load conversation history.");
+      if (historyListVersion.current === requestVersion) {
+        setHistoryError("Could not load conversation history.");
+      }
     } finally {
-      setHistoryLoading(false);
+      if (historyListVersion.current === requestVersion) setHistoryLoading(false);
     }
   }
 
   async function selectHistory(item: HistoryItem) {
     if (busy || ticketBusy) return;
     const requestVersion = ++historyRequestVersion.current;
+    historyListVersion.current++;
     setHistoryLoading(true);
     setHistoryError("");
     try {
@@ -311,7 +326,7 @@ export function SupportWidget() {
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const message = question.trim();
-    if (busy || message.length < 2 || message.length > 1200) return;
+    if (busy || message.length < 1 || message.length > 1200) return;
     const id = "pending-" + Date.now();
     // A slow restoration response must not overwrite the new conversation.
     historyRequestVersion.current++;
@@ -523,11 +538,16 @@ export function SupportWidget() {
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
                 sessionStorage.setItem("hookstride:support:selected-project", id);
+                // Carry the original read-only ID question into the selected
+                // project's composer; the user should not need to retype it.
+                const lastQuestion = [...messages].reverse().find(
+                  item => item.role === "user",
+                )?.content ?? "";
                 setSelectedProject(id);
                 setShowProjectPicker(false);
                 setConversation("");
                 setMessages([]);
-                setQuestion("");
+                setQuestion((current) => current || lastQuestion);
               }}
             />
           ) : showActions && projectId ? (
@@ -658,7 +678,7 @@ export function SupportWidget() {
                     }
                   }}
                 />
-                <button type="submit" disabled={busy || question.trim().length < 2}
+                <button type="submit" disabled={busy || question.trim().length < 1}
                   aria-label="Send question">
                   <ArrowUp size={19} />
                 </button>
