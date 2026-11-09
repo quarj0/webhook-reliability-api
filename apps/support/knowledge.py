@@ -20,6 +20,7 @@ PUBLIC_DOC_LINKS = {
     "Billing and account security": "/support",
     "Webhook destinations": "/docs",
     "Incoming webhooks and routing": "/docs",
+    "Source IDs and incoming connections": "/docs",
     "Delivery attempts, failures and retries": "/docs",
     "Signing and receiver security": "/docs",
     "Authentication and account access": "/support",

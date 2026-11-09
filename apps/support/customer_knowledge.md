@@ -33,6 +33,18 @@ routing dependencies must be disabled instead of deleted. Changes to a URL do
 not rotate signing credentials or replay events. Never share credentials,
 signing secrets, or sensitive webhook payloads in support.
 
+## Source IDs and incoming connections
+To locate a Source ID, open the selected project's **Connections** page.
+In **Connect a sender**, existing incoming sources display a labeled
+**Source ID** with a **Copy ID** control. The currently selected source
+also shows its ID in **Confirm a real delivery**, beside the incoming HTTPS
+URL. The Source ID is an ordinary identifier, not a credential. Keep the
+source's signing secret private. There is no separate source-detail page,
+and the project page's browser URL does not contain a source ID.
+The Source ID also appears in the signed incoming HTTPS URL, but users
+should not have to extract it manually. Never invent navigation pages
+or advise customers to find an ID in a non-existent browser route.
+
 ## Incoming webhooks and routing
 Incoming connections let a supported provider send events into Hookstride.
 Use the dashboard or the approved Support form to create, view, rename,
