@@ -9,7 +9,7 @@ function validInput(value: unknown): value is Record<string, unknown> {
   const data = value as Record<string, unknown>;
   return (
     typeof data.message === "string" &&
-    data.message.trim().length >= 2 &&
+    data.message.trim().length >= 1 &&
     data.message.length <= 1200 &&
     (data.conversation === undefined ||
       (typeof data.conversation === "string" && data.conversation.length <= 500)) &&
