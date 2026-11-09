@@ -39,6 +39,16 @@ ACTION_HELP = (
     "I'll open a reviewable form, and you'll confirm before anything changes."
 )
 
+SOURCE_ID_HELP = (
+    "Open your project in the Hookstride dashboard and select **Connections**. "
+    "Under **Connect a sender**, each existing source displays its **Source ID** "
+    "with a **Copy ID** button. The selected source's ID also appears under "
+    "**Confirm a real delivery**. You do not need to open a separate "
+    "source-detail page or look for an ID in the browser URL. "
+    "A Source ID is an identifier, not a signing secret; keep the signing "
+    "secret private."
+)
+
 
 
 # Published Billing and Refund Policy, section 3. Keep this answer
@@ -114,6 +124,13 @@ def usage_policy_answer(question, previous_user_question=""):
 
 def canned_answer(question):
     text = question.casefold().strip().rstrip("?! .")
+    if (
+        re.search(r"\b(?:source|sender|connection)[- ]?(?:id|uuid|identifier)\b|"
+                  r"\b(?:id|uuid)\s+(?:for|of)\s+(?:my\s+)?"
+                  r"(?:source|sender|connection)\b", text)
+        and re.search(r"\b(?:where|find|locate|get|copy|see|view|show|what)\b", text)
+    ):
+        return SOURCE_ID_HELP
     if re.fullmatch(
         r"(?:hi|hello|hey|good (?:morning|afternoon|evening)|help|"
         r"help me|can you help me|how can you help(?: me)?|"
