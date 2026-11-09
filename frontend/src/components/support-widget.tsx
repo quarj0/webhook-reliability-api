@@ -152,12 +152,19 @@ export function SupportWidget() {
           }
         })
         .catch((error: unknown) => {
+          const status = (error as { status?: number }).status;
           if (!cancelled && historyRequestVersion.current === requestVersion &&
-              (error as { status?: number }).status === 403) {
+              (status === 403 || status === 404)) {
             localStorage.removeItem(key);
             sessionStorage.removeItem(key);
             setConversation("");
             setMessages([]);
+            if (selectedProject && !projectOnPage) {
+              // An old project selection must not lock out public support
+              // after logout or a switch to another account.
+              localStorage.removeItem("hookstride:support:selected-project");
+              setSelectedProject(undefined);
+            }
           }
           // Transient 5xx/network errors must not destroy conversation history.
         });
@@ -294,6 +301,11 @@ export function SupportWidget() {
       });
       if (!response.ok || !response.body) {
         const problem = await response.json().catch(() => ({})) as { detail?: string };
+        if ((response.status === 403 || response.status === 404) &&
+            selectedProject && !projectOnPage) {
+          localStorage.removeItem("hookstride:support:selected-project");
+          setSelectedProject(undefined);
+        }
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
