@@ -137,7 +137,12 @@ def identifier_reply(question, earlier, user, project, conv):
         return None
     if not getattr(user, "is_authenticated", False):
         clear_pending(conv)
-        return "Sign in to Hookstride to view IDs for the projects you can access."
+        return (
+            "Sign in to Hookstride to have Support retrieve your ID. "
+            "For a Project ID, open Dashboard and use Copy ID on the project. "
+            "For a Source ID, open the project's Connections page and use Copy ID. "
+            "Signing secrets remain private."
+        )
     if project is not None:
         clear_pending(conv)
         if kind == "project":
