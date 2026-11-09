@@ -22,7 +22,7 @@ CLI_HELP = (
     "`uv tool install hookstride-cli` (Python 3.11+). Check your version with "
     "`hookstride --version` and available commands with `hookstride --help`.\n\n"
     "For a production account, open the interactive console with "
-    "`hookstride --env production console`. The CLI defaults to development, "
+    "`hookstride --env production console`. The CLI defaults to production, "
     "so use `--env production` on account commands with a production-issued "
     "**Control API token**. Enter the token inside the console with "
     "`auth login`, never in support chat.\n\n"
@@ -33,6 +33,18 @@ CLI_HELP = (
     "Available create and update commands depend on the installed release. "
     "Use `--env dev` only with development account credentials."
 )
+LOCAL_TEST_HELP = (
+    "Are you testing **incoming webhooks locally**, or sending an **outbound "
+    "test event**? For an incoming preview, run a local HTTP receiver and use "
+    "the development CLI's listener (not yet in every published release):\n\n"
+    "    hookstride --env dev --project PROJECT_UUID listen 8000 "
+    "--path /webhooks --source SOURCE_UUID\n\n"
+    "Your receiver must accept POST requests at localhost:8000/webhooks. "
+    "Send a new signed event to the source after starting the listener. "
+    "Outbound tests use a different command and a destination. "
+    "Which kind of test do you want to run?"
+)
+
 ACTION_HELP = (
     "Yes. I can help prepare a destination or connection change in the selected "
     "project. Open a project dashboard, then ask me what you want to configure. "
@@ -154,6 +166,12 @@ def canned_answer(question):
         text,
     ):
         return INTRO
+    if re.search(
+        r"\b(?:local\s+(?:webhook\s+)?test(?:ing)?|"
+        r"test\s+(?:webhooks?\s+)?locally|local\s+forward(?:ing)?)\b",
+        text,
+    ):
+        return LOCAL_TEST_HELP
     if re.search(
         r"\bcli\b|command[- ]line|terminal|hookstride\s+console",
         text,
