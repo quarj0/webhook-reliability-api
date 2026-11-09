@@ -100,7 +100,8 @@ def id_lookup_reply(question, previous, project, user):
     if not kind:
         return None
     if not user.is_authenticated:
-        return ("Sign in to look up your project or source ID.", None)
+        # Public visitors can still receive the approved navigation guidance.
+        return None
 
     from apps.webhooks.models import Project
     authorized = Project.objects.filter(
