@@ -74,7 +74,7 @@ def _is_action_request(question):
 
 
 _ID_KIND = re.compile(
-    r"\b(?:source|sender|connection|project)\s+(?:id|uuid|identifier)\b|"
+    r"\b(?:source|sender|connection|project)(?:['’]s)?\s+(?:id|uuid|identifier)\b|"
     r"\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+|the\s+)?"
     r"(?:source|sender|connection|project)\b",
     re.I,
