@@ -21,12 +21,17 @@ from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    ProjectSubscription,
+    WorkspaceAuditEvent,
+)
 from apps.controlplane.serializers import ControlAPIKeySerializer, ProjectSubscriptionSerializer
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
 from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
 from apps.ingress.verification import valid_match_path
-from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event
+from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
 from .models import SupportActionApproval
@@ -35,6 +40,7 @@ ACTIONS = frozenset({
     "source.create", "source.update", "source.delete",
     "route.create", "route.update", "route.delete",
     "destination.create", "destination.update", "destination.delete",
+    "project.update",
 })
 
 
@@ -45,13 +51,21 @@ class ActionInput(serializers.Serializer):
     approval_id = serializers.UUIDField(required=False)
 
 
-def _project(request, project_id, *, write=False):
-    if write and not settings.WEBHOOK_INGRESS_ENABLED:
+def _project(request, project_id, *, write=False, action=""):
+    if write and not settings.WEBHOOK_INGRESS_ENABLED and action != "project.update":
         raise Http404
     project, membership = get_project_membership(request.user, project_id)
     if write:
         require_role(membership, AccountMembership.Role.DEVELOPER)
     return project
+
+
+
+
+def _authorize_action(user, project, action):
+    if action == "project.update":
+        _, membership = get_project_membership(user, project.pk)
+        require_role(membership, AccountMembership.Role.ADMIN)
 
 
 def _fingerprint(action, payload):
@@ -83,6 +97,18 @@ def _validated(project, action, payload):
     """Validate typed inputs and enforce a hard project boundary before preview."""
     if not isinstance(payload, dict):
         raise ValidationError("Invalid action fields.")
+    if action == "project.update":
+        if set(payload) != {"name", "expected_name"}:
+            raise ValidationError("Unexpected project fields.")
+        name = payload["name"]
+        if not isinstance(name, str) or not 1 <= len(name.strip()) <= 120:
+            raise ValidationError("Invalid project name.")
+        if project.name != payload["expected_name"]:
+            raise ValidationError("Project details changed. Review them again.")
+        name = name.strip()
+        if project.name == name:
+            raise ValidationError("No project changes to apply.")
+        return {"current_name": project.name, "new_name": name}
     if action == "source.create":
         ser = SourceInput(data=payload)
         ser.is_valid(raise_exception=True)
@@ -307,6 +333,13 @@ def _validated(project, action, payload):
 
 
 def _perform(project, action, payload):
+    if action == "project.update":
+        current = Project.objects.select_for_update().get(pk=project.pk)
+        if current.name != payload["expected_name"]:
+            raise ValidationError("Project details changed. Review them again.")
+        current.name = payload["name"].strip()
+        current.save(update_fields=["name", "updated_at"])
+        return {"id": str(current.pk), "name": current.name}
     if action == "source.create":
         ser = SourceInput(data=payload)
         ser.is_valid(raise_exception=True)
@@ -595,7 +628,10 @@ class SupportActionPreviewView(ControlPlaneAuthenticatedView):
         data = ser.validated_data
         if "approval_id" in data:
             raise ValidationError("Preview cannot consume an existing approval.")
-        project = _project(request, data["project_id"], write=True)
+        project = _project(
+            request, data["project_id"], write=True, action=data["action"]
+        )
+        _authorize_action(request.user, project, data["action"])
         safe = _validated(project, data["action"], data["payload"])
         approval = SupportActionApproval.objects.create(
             user=request.user, project=project, action=data["action"],
@@ -621,7 +657,10 @@ class SupportActionConfirmView(ControlPlaneAuthenticatedView):
         data = ser.validated_data
         if "approval_id" not in data:
             raise ValidationError("Preview and explicit confirmation are required.")
-        project = _project(request, data["project_id"], write=True)
+        project = _project(
+            request, data["project_id"], write=True, action=data["action"]
+        )
+        _authorize_action(request.user, project, data["action"])
         approval = get_object_or_404(
             SupportActionApproval.objects.select_for_update(),
             pk=data["approval_id"], project=project, user=request.user,
@@ -633,6 +672,12 @@ class SupportActionConfirmView(ControlPlaneAuthenticatedView):
         # Revalidate all roles, permissions, object ownership and dependencies.
         _validated(project, data["action"], data["payload"])
         result = _perform(project, data["action"], data["payload"])
+        if data["action"] == "project.update":
+            WorkspaceAuditEvent.objects.create(
+                account=project.account, actor=request.user,
+                action="project.updated", subject=str(project.pk),
+                metadata={"name": result["name"]},
+            )
         approval.confirmed_at = timezone.now()
         approval.save(update_fields=["confirmed_at"])
         response = Response({"success": True, "result": result})
