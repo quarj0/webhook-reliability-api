@@ -69,12 +69,14 @@ export function SupportWidget() {
     );
   }, [pathname]);
   const [selectedProject, setSelectedProject] = useState<string | undefined>();
+  const savedProjectVersionRef = useRef(0);
   // Do not start a public conversation while validating a saved project.
   const [savedProjectStatus, setSavedProjectStatus] =
     useState<"loading" | "ready" | "error">("loading");
   useEffect(() => {
     const key = "hookstride:support:selected-project";
     const saved = sessionStorage.getItem(key);
+    const restoreVersion = savedProjectVersionRef.current;
     if (!saved || !/^[a-f0-9-]{36}$/i.test(saved)) {
       if (saved) sessionStorage.removeItem(key);
       setSavedProjectStatus("ready");
@@ -83,7 +85,7 @@ export function SupportWidget() {
     const controller = new AbortController();
     fetch("/api/support/projects", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || savedProjectVersionRef.current !== restoreVersion) return;
         if (response.status === 401 || response.status === 403) {
           sessionStorage.removeItem(key);
           setSavedProjectStatus("ready");
@@ -96,7 +98,7 @@ export function SupportWidget() {
         const data = await response.json() as {
           projects?: Array<{ id: string; is_active: boolean }>;
         };
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || savedProjectVersionRef.current !== restoreVersion) return;
         if (data.projects?.some(p => p.id === saved && p.is_active)) {
           setSelectedProject(saved);
         } else {
@@ -105,7 +107,9 @@ export function SupportWidget() {
         setSavedProjectStatus("ready");
       })
       .catch(() => {
-        if (!controller.signal.aborted) setSavedProjectStatus("error");
+        if (!controller.signal.aborted && savedProjectVersionRef.current === restoreVersion) {
+          setSavedProjectStatus("error");
+        }
       });
     return () => controller.abort();
   }, []);
@@ -116,6 +120,7 @@ export function SupportWidget() {
   const [showTicket, setShowTicket] = useState(false);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
+  const [activeActionProject, setActiveActionProject] = useState<string | undefined>();
   const [projectAction, setProjectAction] = useState<"destination.update" | undefined>();
   const [suggestNetFromCom, setSuggestNetFromCom] = useState(false);
   const [showProjectPicker, setShowProjectPicker] = useState(false);
@@ -136,6 +141,13 @@ export function SupportWidget() {
   // Lock the panel before credential-producing requests start; the modal
   // cannot protect a secret that has not yet arrived in the browser.
   const credentialGuardRef = useRef(false);
+  const [credentialGuardActive, setCredentialGuardActive] = useState(false);
+  // Delay changing the action view until one-time credentials are acknowledged.
+  const appliedScopeRef = useRef<string | null>(null);
+  function setCredentialGuard(locked: boolean) {
+    credentialGuardRef.current = locked;
+    setCredentialGuardActive(locked);
+  }
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
   const liveScope = useRef(scope);
@@ -164,6 +176,8 @@ export function SupportWidget() {
   }, [open]);
 
   useEffect(() => {
+    if (credentialGuardActive || appliedScopeRef.current === scope) return;
+    appliedScopeRef.current = scope;
     let cancelled = false;
     const requestVersion = ++historyRequestVersion.current;
     // Invalidate history-list responses from another project before resetting UI.
@@ -180,6 +194,7 @@ export function SupportWidget() {
     setShowTicket(false);
     setShowDestination(false);
     setShowActions(false);
+    setActiveActionProject(undefined);
     setShowProjectPicker(false);
     setTicketReference("");
     const query = new URLSearchParams();
@@ -212,7 +227,7 @@ export function SupportWidget() {
         }
       });
     return () => { cancelled = true; };
-  }, [scope, projectId]);
+  }, [scope, projectId, credentialGuardActive]);
 
   useEffect(() => {
     if (open || messages.length > 0 || sessionStorage.getItem(NUDGE_KEY)) return;
@@ -250,6 +265,7 @@ export function SupportWidget() {
       setShowDestination(false);
       setProjectAction(initialAction);
       setSuggestNetFromCom(suggestion);
+      setActiveActionProject(projectId);
       setShowActions(true);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
@@ -276,11 +292,12 @@ export function SupportWidget() {
     setShowTicket(false);
     setShowProjectPicker(false);
     setShowActions(false);
+    setActiveActionProject(projectId);
     setShowDestination(true);
   }
 
   function openSuggestedAction(action: SupportAction, requestText = "") {
-    if (action === "select_project") setShowProjectPicker(true);
+    if (action === "select_project" && savedProjectStatus === "ready") setShowProjectPicker(true);
     if (action === "ticket") openHumanTicket();
     if (action === "destination") openDestinationForm();
     if (action === "project_actions") void openProjectActions();
@@ -606,6 +623,8 @@ export function SupportWidget() {
             <SupportProjectPicker
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
+                // The explicit selection wins over an outstanding restoration.
+                savedProjectVersionRef.current++;
                 sessionStorage.setItem("hookstride:support:selected-project", id);
                 // Carry the original read-only ID question into the selected
                 // project's composer; the user should not need to retype it.
@@ -620,16 +639,16 @@ export function SupportWidget() {
                 setQuestion((current) => current || lastQuestion);
               }}
             />
-          ) : showActions && projectId ? (
-            <SupportProjectActions projectId={projectId}
+          ) : showActions && (activeActionProject || projectId) ? (
+            <SupportProjectActions projectId={(activeActionProject || projectId)!}
               initialAction={projectAction} suggestNetFromCom={suggestNetFromCom}
-              onCredentialGuardChange={(locked) => { credentialGuardRef.current = locked; }}
+              onCredentialGuardChange={setCredentialGuard}
               onBack={() => {
                 if (!credentialGuardRef.current) setShowActions(false);
               }} />
-          ) : showDestination && projectId ? (
-            <SupportDestinationSetup projectId={projectId}
-              onCredentialGuardChange={(locked) => { credentialGuardRef.current = locked; }}
+          ) : showDestination && (activeActionProject || projectId) ? (
+            <SupportDestinationSetup projectId={(activeActionProject || projectId)!}
+              onCredentialGuardChange={setCredentialGuard}
               onBack={() => {
                 if (!credentialGuardRef.current) setShowDestination(false);
               }} />
@@ -750,6 +769,7 @@ export function SupportWidget() {
                 <div role="alert">
                   Could not verify your saved project.
                   <button type="button" onClick={() => {
+                    savedProjectVersionRef.current++;
                     sessionStorage.removeItem("hookstride:support:selected-project");
                     setSelectedProject(undefined);
                     setSavedProjectStatus("ready");
@@ -776,7 +796,8 @@ export function SupportWidget() {
               </form>
               <div className="hs-support-quick-actions">
                 {!projectId && (
-                  <button type="button" onClick={() => setShowProjectPicker(true)}>
+                  <button type="button" disabled={savedProjectStatus !== "ready"}
+                    onClick={() => setShowProjectPicker(true)}>
                     Choose a project
                   </button>
                 )}
