@@ -61,6 +61,13 @@ def retrieve(question, *, limit=4):
     if not terms:
         return []
     content = KNOWLEDGE_FILE.read_text(encoding="utf-8")
+    # "ID" is two characters and deliberately absent from generic keyword
+    # scoring. Give an explicit Project ID question its reviewed ID guidance
+    # instead of the unrelated API-keys section.
+    project_id_question = bool(re.search(
+        r"\\bproject\\s+(?:id|uuid)\\b|\\b(?:id|uuid)\\s+(?:of|for)\\s+(?:my\\s+)?project\\b",
+        question, re.I,
+    ))
     candidates = []
     # The file preamble is editorial instructions, never model input.
     for section in re.split(r"(?=^## )", content, flags=re.MULTILINE):
@@ -74,6 +81,8 @@ def retrieve(question, *, limit=4):
         # Topic headings are deliberate editorial tags and rank above
         # incidental mentions in a broad how-to paragraph.
         score = 4 * len(terms & _words(title)) + len(terms & _words(body))
+        if project_id_question and title == "Project ID and project overview":
+            score += 12
         if score:
             candidates.append((score, title, url, body.strip()[:1400]))
     candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))
