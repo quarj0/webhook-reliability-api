@@ -53,7 +53,8 @@ STOP_WORDS = {
 
 
 def _words(value):
-    return set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
+    # "id" must participate in ranking, otherwise project ID queries prefer API keys.
+    return set(re.findall(r"[a-z0-9]{3,}|\bid\b", value.lower())) - STOP_WORDS
 
 
 def retrieve(question, *, limit=4):
