@@ -150,6 +150,7 @@ export function SupportWidget() {
   }
   const historyRequestVersion = useRef(0);
   const historyListVersion = useRef(0);
+  const actionOpeningVersion = useRef(0);
   const liveScope = useRef(scope);
   liveScope.current = scope;
 
@@ -248,6 +249,7 @@ export function SupportWidget() {
   ) {
     if (!projectId || busy || ticketBusy || actionOpening) return;
     const requestScope = liveScope.current;
+    const requestVersion = ++actionOpeningVersion.current;
     setActionOpening(true);
     try {
       const response = await fetch(
@@ -262,7 +264,9 @@ export function SupportWidget() {
             : body.detail || "Project assistance is unavailable.",
         );
       }
-      if (requestScope !== liveScope.current) return;
+      if (requestScope !== liveScope.current ||
+          requestVersion !== actionOpeningVersion.current ||
+          credentialGuardRef.current) return;
       setShowTicket(false);
       setShowDestination(false);
       setProjectAction(initialAction);
@@ -270,12 +274,18 @@ export function SupportWidget() {
       setActiveActionProject(projectId);
       setShowActions(true);
     } catch (error) {
-      if (requestScope === liveScope.current) {
+      if (requestScope === liveScope.current &&
+          requestVersion === actionOpeningVersion.current) {
         toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
       }
     } finally {
-      setActionOpening(false);
+      if (requestVersion === actionOpeningVersion.current) setActionOpening(false);
     }
+  }
+
+  function cancelActionLookup() {
+    actionOpeningVersion.current++;
+    setActionOpening(false);
   }
 
   function openSupport() {
@@ -284,6 +294,7 @@ export function SupportWidget() {
   }
 
   function openHumanTicket() {
+    cancelActionLookup();
     setTicketReference("");
     setShowProjectPicker(false);
     setShowActions(false);
@@ -293,6 +304,7 @@ export function SupportWidget() {
 
   function openDestinationForm() {
     if (!projectId || busy || ticketBusy) return;
+    cancelActionLookup();
     setShowTicket(false);
     setShowProjectPicker(false);
     setShowActions(false);
@@ -315,6 +327,7 @@ export function SupportWidget() {
 
   function startNewChat() {
     if (busy || ticketBusy || savedProjectStatus !== "ready") return;
+    cancelActionLookup();
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
     historyRequestVersion.current++;
@@ -336,6 +349,7 @@ export function SupportWidget() {
 
   async function openHistory() {
     if (busy || ticketBusy || savedProjectStatus !== "ready") return;
+    cancelActionLookup();
     const requestVersion = ++historyListVersion.current;
     setShowHistory(true);
     setHistoryLoading(true);

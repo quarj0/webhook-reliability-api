@@ -1047,3 +1047,49 @@ test("a late project-action lookup cannot reopen a prior project's controls", as
   await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
     .toBeVisible();
 });
+
+
+test("a stale project lookup cannot discard a pending destination credential", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let releaseLookup: (() => void) | undefined;
+  let releaseCreation: (() => void) | undefined;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await new Promise<void>(resolve => { releaseLookup = resolve; });
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ sources: [], routes: [], destinations: [], activity: [] }),
+    });
+  });
+  await page.route("**/api/projects/" + projectId + "/destinations", async route => {
+    await new Promise<void>(resolve => { releaseCreation = resolve; });
+    await route.fulfill({ status: 201, contentType: "application/json",
+      body: JSON.stringify({
+        destination: { id: "22222222-2222-4222-8222-222222222222",
+          name: "Safe receiver", url: "https://example.com/receive" },
+        signing_secret: "credential-after-slow-lookup",
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await expect.poll(() => Boolean(releaseLookup)).toBe(true);
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Safe receiver");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/receive");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect.poll(() => Boolean(releaseCreation)).toBe(true);
+  releaseLookup?.();
+  await expect(page.getByRole("heading", { name: "Confirm destination" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+  releaseCreation?.();
+  const modal = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(modal).toBeVisible();
+  await expect(modal.locator(".hs-secret-dialog-value"))
+    .toHaveText("credential-after-slow-lookup");
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toHaveCount(0);
+  await page.mouse.click(10, 10);
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
