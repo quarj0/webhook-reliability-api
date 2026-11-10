@@ -32,13 +32,28 @@ if id -nG | tr ' ' '\n' | grep -qx docker; then
   exit 1
 fi
 # Host package managers may remove slirp4netns as an unused dependency.
-# Retrieve the Ubuntu package into the job's private temp directory, no sudo.
+# A downloaded binary without libslirp0 fails at runtime and RootlessKit
+# falls back to a network driver that may not support our isolated socket path.
+# Retrieve both signed Ubuntu packages inside the job; no sudo or host changes.
 slirp_helper_dir=""
-if ! command -v slirp4netns >/dev/null 2>&1; then
+if ! command -v slirp4netns >/dev/null 2>&1 || ! slirp4netns --help >/dev/null 2>&1; then
   slirp_helper_dir="$(mktemp -d "$RUNNER_TEMP/slirp.XXXXXXXX")"
-  (cd "$slirp_helper_dir" && apt-get download slirp4netns >/dev/null && \
-    dpkg-deb -x slirp4netns_*.deb "$slirp_helper_dir/unpacked")
+  (cd "$slirp_helper_dir" && \
+    apt-get download slirp4netns libslirp0 >/dev/null && \
+    dpkg-deb -x slirp4netns_*.deb "$slirp_helper_dir/unpacked" && \
+    dpkg-deb -x libslirp0_*.deb "$slirp_helper_dir/unpacked")
+  libslirp_file="$(find "$slirp_helper_dir/unpacked/usr/lib" -type f \
+    -name 'libslirp.so.0*' -print -quit)"
+  if [[ -z "$libslirp_file" ]]; then
+    echo "Downloaded libslirp0 package does not contain the expected library." >&2
+    exit 1
+  fi
+  export LD_LIBRARY_PATH="$(dirname "$libslirp_file")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
   export PATH="$slirp_helper_dir/unpacked/usr/bin:$PATH"
+fi
+if ! slirp4netns --help >/dev/null 2>&1; then
+  echo "slirp4netns cannot load its runtime libraries; rootless Docker cannot start." >&2
+  exit 1
 fi
 for tool in docker dockerd-rootless.sh rootlesskit newuidmap newgidmap slirp4netns; do
   if ! command -v "$tool" >/dev/null 2>&1; then
@@ -62,7 +77,7 @@ if [[ "$mode" == backend-dev ]]; then
   bus_path="/run/user/${hookstride_uid}/bus"
   if [[ ! -e "$cgroup_path" || ! -S "$bus_path" ]]; then
     echo "Rootless container cgroup or user bus is missing." >&2
-    echo "On Contabo run: sudo loginctl enable-linger gha-hookstride" >&2
+    echo "On Contabo run: sudo loginctl enable-linger ${expected_user}" >&2
     echo "Then run: sudo systemctl start user@${hookstride_uid}.service" >&2
     exit 1
   fi
