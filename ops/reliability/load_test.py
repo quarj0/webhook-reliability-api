@@ -71,6 +71,7 @@ def measure(api_origin, receiver_origin, destination, key, receipt_token, *,
         poll_seconds=seconds,
     )
     return {"result": result["result"], "stage": result["stage"],
+            "http_status": result.get("http_status"),
             "elapsed_ms": round((time.monotonic() - started) * 1000, 2)}
 
 
@@ -78,6 +79,7 @@ def execute(api, receiver, destination, key, token, *, total=10,
             concurrency=2, rate=1, poll_seconds=60, sleeper=time.sleep,
             clock=time.monotonic):
     samples = []
+    started = clock()
     limiter = SubmissionLimiter(rate, sleeper=sleeper, clock=clock)
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = []
@@ -88,6 +90,7 @@ def execute(api, receiver, destination, key, token, *, total=10,
             ))
         for task in as_completed(futures):
             samples.append(task.result())
+    elapsed = max(0, clock() - started)
     accepted = sum(x["stage"] != "acceptance" for x in samples)
     delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
     return {
@@ -101,6 +104,14 @@ def execute(api, receiver, destination, key, token, *, total=10,
         "delivered_confirmed": len(delivered_samples),
         "failed": sum(x["result"] == "failed" for x in samples),
         "unknown_or_pending": sum(x["result"] == "unknown" for x in samples),
+        "elapsed_seconds": round(elapsed, 3),
+        "confirmed_per_second_including_drain": (
+            round(len(delivered_samples) / elapsed, 3) if elapsed else None
+        ),
+        "acceptance_http_failures": {
+            str(code): sum(x.get("http_status") == code for x in samples)
+            for code in sorted({x["http_status"] for x in samples if x.get("http_status")})
+        },
         "external_delivery_elapsed_ms": {
             "p50": percentile(delivered_samples, 50),
             "p95": percentile(delivered_samples, 95),

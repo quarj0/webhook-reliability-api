@@ -6,7 +6,6 @@ The request is atomic; it never silently accepts a subset of recipients.
 """
 
 import hashlib
-import json
 
 from django.conf import settings
 from django.db import transaction
@@ -20,26 +19,18 @@ from rest_framework.views import APIView
 
 from .log_redaction import safe_text
 from .models import Endpoint, Event, Project
+from .payloads import validate_event_payload, validate_event_type
 from .tasks import deliver_event
 from .usage import consume_event_quota
 
 
-def _validate_payload_size(payload):
-    raw = json.dumps(
-        payload, ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
-    if len(raw) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-        raise serializers.ValidationError("Event payload is too large.")
-    return payload
-
-
 class FanoutDeliverySerializer(serializers.Serializer):
     endpoint = serializers.UUIDField()
-    event_type = serializers.CharField(max_length=160)
+    event_type = serializers.CharField(max_length=160, validators=[validate_event_type])
     payload = serializers.JSONField()
 
     def validate_payload(self, value):
-        return _validate_payload_size(value)
+        return validate_event_payload(value)
 
 
 class EventFanoutSerializer(serializers.Serializer):
@@ -47,7 +38,9 @@ class EventFanoutSerializer(serializers.Serializer):
     endpoints = serializers.ListField(
         child=serializers.UUIDField(), required=False, min_length=2
     )
-    event_type = serializers.CharField(max_length=160, required=False)
+    event_type = serializers.CharField(
+        max_length=160, required=False, validators=[validate_event_type]
+    )
     payload = serializers.JSONField(required=False)
     # Alternative: one event_type and payload per destination, with no
     # positional matching between parallel arrays.
@@ -67,7 +60,7 @@ class EventFanoutSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "Provide endpoints, event_type and payload together."
                 )
-            _validate_payload_size(attrs["payload"])
+            validate_event_payload(attrs["payload"])
             rows = [
                 {
                     "endpoint": endpoint,

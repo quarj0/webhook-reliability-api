@@ -1,5 +1,10 @@
 # Hookstride release-readiness and multi-application acceptance plan
 
+Historical planning snapshot (2026-11-03). Some development features have
+since merged into `main`; see [the 2026-11-10 audit](RELIABILITY_AUDIT_2026_11_10.md)
+for the current source assessment. The external acceptance and launch gates
+below still require deployment evidence.
+
 Status: **development validation, not unrestricted public-production approval**.
 Last reviewed: 2026-11-03. Source of truth for features is the current backend
 and frontend development branches; the production `main` branch is unchanged.

@@ -42,6 +42,7 @@ def send_and_verify(api_origin, receiver_origin, destination_id, api_key, read_t
             "Authorization": "Bearer " + api_key,
             "Content-Type": "application/json",
             "Idempotency-Key": "synthetic-" + probe_id,
+            "User-Agent": "Hookstride-Synthetic-Probe/1",
         },
         method="POST",
     )
@@ -51,14 +52,17 @@ def send_and_verify(api_origin, receiver_origin, destination_id, api_key, read_t
                 return {"result": "failed", "stage": "acceptance"}
             item = json.loads(response.read(4096))
             event_id = str(uuid.UUID(item["id"]))
-    except (HTTPError, URLError, OSError, ValueError, KeyError, TypeError):
+    except HTTPError as exc:
+        return {"result": "failed", "stage": "acceptance", "http_status": exc.code}
+    except (URLError, OSError, ValueError, KeyError, TypeError):
         return {"result": "failed", "stage": "acceptance"}
 
     deadline = time.monotonic() + poll_seconds
     while time.monotonic() < deadline:
         req = Request(
             receiver_origin + "/receipts/" + probe_id,
-            headers={"Authorization": "Bearer " + read_token},
+            headers={"Authorization": "Bearer " + read_token,
+                     "User-Agent": "Hookstride-Synthetic-Probe/1"},
         )
         try:
             with opener.open(req, timeout=5) as response:
