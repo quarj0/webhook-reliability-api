@@ -84,15 +84,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  // Wait for the client submit handler before filling controlled inputs:
+  // React hydration can otherwise reset values typed into SSR-only fields.
+  const addDestination = page.getByRole("button", { name: "Add destination" });
+  await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
   );
-  // The form is server-rendered; its submit handler is only available once
-  // the client has hydrated. Fail at the real readiness boundary rather than
-  // spending the entire test timeout waiting for a POST that never started.
-  const addDestination = page.getByRole("button", { name: "Add destination" });
-  await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await expect(page.getByRole("textbox", { name: "Destination name" }))
     .toHaveValue("CI Receiver");
   await expect(page.getByRole("textbox", { name: "HTTPS webhook URL" }))
