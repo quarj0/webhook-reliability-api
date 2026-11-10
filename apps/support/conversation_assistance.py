@@ -257,7 +257,9 @@ def verified_identifier_reply(
     projects = _accessible_projects(user)
 
     # Any explicit new ID question starts a new lookup; stale choices do not carry over.
-    if state and not kind and state.get("kind") in {"project", "source_project", "source", "source_uuid"}:
+    if state and not kind and state.get("kind") in {
+        "project", "source_project", "source", "source_uuid",
+    }:
         offered = state.get("choices", [])
         if state["kind"] in {"project", "source_project"}:
             selection = _choice(question, projects, offered)
