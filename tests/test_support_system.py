@@ -303,6 +303,38 @@ class SupportAPITests(TestCase):
                 normal = verified_reply(question, "what is my source id", self.project)
                 self.assertIsNotNone(normal)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_human_support_exits_pending_project_and_source_selections(self):
+        Project.objects.create(
+            account=self.account, name="Another project", slug="another-project",
+        )
+        for name in ("Primary", "Secondary"):
+            IncomingSource.objects.create(
+                project=self.project, name=name,
+                provider="custom", signing_secret="test-" + name,
+            )
+
+        for kind, project in (("project", None), ("source", self.project)):
+            with self.subTest(kind=kind):
+                conversation = SupportConversation.objects.create(
+                    user=self.user, project=project,
+                    account=self.account if project else None,
+                )
+                request = "what is my project id" if kind == "project" else "what is my source id"
+                prompt, _ = verified_identifier_reply(
+                    request, "", project, self.user, conversation=conversation,
+                )
+                self.assertIn("Which", prompt)
+                self.assertIn("kind", conversation.lookup_context)
+                answer = verified_identifier_reply(
+                    "I need human support", request, project, self.user,
+                    prompt, conversation=conversation,
+                )
+                self.assertIsNone(answer)
+                self.assertNotIn("kind", conversation.lookup_context)
+                help_reply = verified_reply("I need human support", request, project)
+                self.assertEqual(help_reply[1], "ticket")
+
     def test_project_scoped_chat_token_cannot_be_reused_in_public_scope(self):
         conv = SupportConversation.objects.create(
             user=self.user, project=self.project, account=self.account,
