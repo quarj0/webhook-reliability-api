@@ -566,7 +566,7 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             "api_keys": ControlAPIKeySerializer(keys, many=True).data,
             "billing": billing,
             "sources": [
-                _source_dict(s)
+                {**_source_dict(s), "signing_configured": bool(s.signing_secret)}
                 for s in IncomingSource.objects.filter(project=project)[:100]
             ],
             "routes": [
@@ -577,7 +577,8 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             ],
             "destinations": [
                 {"id": str(d.pk), "name": d.name, "url": d.url,
-                 "is_active": d.is_active}
+                 "is_active": d.is_active,
+                 "signing_configured": bool(d.signing_secret)}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],
             "activity": activity,
