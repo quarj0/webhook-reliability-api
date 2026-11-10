@@ -174,6 +174,18 @@ case "$mode" in
     compose_started=1
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
+    docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress \
+      -e HOOKSTRIDE_API_DEV=1 -e WEBHOOK_EGRESS_PROXY=http://10.240.241.3:3128 \
+      hookstride-api-dev:ci python deploy/egress/start_worker.py python -c 'print("Internal worker startup allowed")'
+    gate_status=0
+    docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_default \
+      -e HOOKSTRIDE_API_DEV=1 -e WEBHOOK_EGRESS_PROXY=http://10.240.241.3:3128 \
+      hookstride-api-dev:ci python deploy/egress/start_worker.py python -c 'raise SystemExit("Unexpected external worker startup")' \
+      || gate_status=$?
+    if [[ "$gate_status" != 78 ]]; then
+      echo "External worker startup did not fail closed with exit 78." >&2
+      exit 1
+    fi
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.2 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \

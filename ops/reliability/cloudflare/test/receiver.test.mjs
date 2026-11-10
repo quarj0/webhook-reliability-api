@@ -71,5 +71,11 @@ test("real receiver verifies before persistence, deduplicates, and simulates bou
     assert.equal((await receipt("d".repeat(32))).status, 404);
     const collision = signed({ probe: "a".repeat(32) });
     assert.equal((await worker.fetch("https://receiver.example/hookstride", { method: "POST", ...collision })).status, 409);
+    assert.equal((await worker.fetch("https://receiver.example/summary")).status, 401);
+    const summary = await (await worker.fetch("https://receiver.example/summary", {
+      headers: { Authorization: "Bearer " + token },
+    })).json();
+    assert.equal(summary.verified_receipts, 3);
+    assert.equal(summary.verified_attempts, 7);
   } finally { await runtime.dispose(); }
 });

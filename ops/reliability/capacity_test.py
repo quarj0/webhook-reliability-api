@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.request import Request, build_opener
 
 import load_test
+from pooled_transport import PooledOpener
 from synthetic import NoRedirect
 
 
@@ -70,7 +71,7 @@ def preflight(api, key, expected_project, planned_events, *, opener=None):
         raise ValueError("Insufficient existing staging event allowance for this ramp.")
 
 
-def run(api, receiver, destination, key, token, stages):
+def run(api, receiver, destination, key, token, stages, *, opener=None):
     outcomes = []
     for stage in stages:
         result = load_test.execute(
@@ -83,6 +84,7 @@ def run(api, receiver, destination, key, token, stages):
             concurrency=stage["concurrency"],
             rate=stage["rate"],
             poll_seconds=90,
+            opener=opener,
         )
         outcomes.append(result)
         if result["delivered_confirmed"] != stage["total"]:
@@ -140,13 +142,14 @@ def main(argv=None):
     token = os.environ.get("HOOKSTRIDE_TEST_RECEIPT_TOKEN", "")
     if not key.startswith("whrk_") or len(token) < 32:
         parser.error("Separate staging API key and receipt token are required.")
-    try:
-        preflight(api, key, args.project, sum(item["total"] for item in stages))
-    except Exception as exc:
-        # Exception values from HTTP libraries may contain sensitive data.
-        print(json.dumps({"result": "preflight_failed", "error_class": type(exc).__name__}))
-        return 1
-    output = run(api, receiver, args.destination, key, token, stages)
+    with PooledOpener() as opener:
+        try:
+            preflight(api, key, args.project, sum(item["total"] for item in stages), opener=opener)
+        except Exception as exc:
+            # Exception values from HTTP libraries may contain sensitive data.
+            print(json.dumps({"result": "preflight_failed", "error_class": type(exc).__name__}))
+            return 1
+        output = run(api, receiver, args.destination, key, token, stages, opener=opener)
     report = json.dumps(output, indent=2, sort_keys=True)
     if args.output:
         Path(args.output).write_text(report + "\n", encoding="utf-8")

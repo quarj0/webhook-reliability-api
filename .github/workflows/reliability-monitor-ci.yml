@@ -53,3 +53,5 @@ jobs:
         run: npm run check -- --outdir="${RUNNER_TEMP}/hookstride-monitor-bundle"
       - name: Bundle the staging receiver without publishing
         run: npx wrangler deploy --config wrangler.receiver.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-receiver-bundle"
+      - name: Bundle the bounded staging capacity runner without publishing
+        run: npx wrangler deploy --config wrangler.capacity.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-capacity-bundle"

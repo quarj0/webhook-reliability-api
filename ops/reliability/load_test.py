@@ -61,37 +61,79 @@ class SubmissionLimiter:
             return started
 
 
-def measure(api_origin, receiver_origin, destination, key, receipt_token, *,
-            seconds, limiter=None):
+def measure(
+    api_origin,
+    receiver_origin,
+    destination,
+    key,
+    receipt_token,
+    *,
+    seconds,
+    limiter=None,
+    opener=None,
+):
     if limiter is not None:
         limiter.wait()
     started = time.monotonic()
     result = send_and_verify(
-        api_origin, receiver_origin, destination, key, receipt_token,
+        api_origin,
+        receiver_origin,
+        destination,
+        key,
+        receipt_token,
         poll_seconds=seconds,
+        opener=opener,
     )
-    return {"result": result["result"], "stage": result["stage"],
-            "http_status": result.get("http_status"),
-            "elapsed_ms": round((time.monotonic() - started) * 1000, 2)}
+    return {
+        "result": result["result"],
+        "stage": result["stage"],
+        "http_status": result.get("http_status"),
+        "http_error_reason": result.get("http_error_reason"),
+        "acceptance_confirmed": result.get("acceptance_confirmed"),
+        "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
+    }
 
 
-def execute(api, receiver, destination, key, token, *, total=10,
-            concurrency=2, rate=1, poll_seconds=60, sleeper=time.sleep,
-            clock=time.monotonic):
+def execute(
+    api,
+    receiver,
+    destination,
+    key,
+    token,
+    *,
+    total=10,
+    concurrency=2,
+    rate=1,
+    poll_seconds=60,
+    sleeper=time.sleep,
+    clock=time.monotonic,
+    opener=None,
+):
     samples = []
     started = clock()
     limiter = SubmissionLimiter(rate, sleeper=sleeper, clock=clock)
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = []
         for _ in range(total):
-            futures.append(pool.submit(
-                measure, api, receiver, destination, key, token,
-                seconds=poll_seconds, limiter=limiter,
-            ))
+            futures.append(
+                pool.submit(
+                    measure,
+                    api,
+                    receiver,
+                    destination,
+                    key,
+                    token,
+                    seconds=poll_seconds,
+                    limiter=limiter,
+                    opener=opener,
+                )
+            )
         for task in as_completed(futures):
             samples.append(task.result())
     elapsed = max(0, clock() - started)
-    accepted = sum(x["stage"] != "acceptance" for x in samples)
+    accepted = sum(
+        x.get("acceptance_confirmed") is True or x["result"] == "delivered" for x in samples
+    )
     delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
     return {
         "schema_version": 1,
@@ -103,7 +145,16 @@ def execute(api, receiver, destination, key, token, *, total=10,
         "accepted": accepted,
         "delivered_confirmed": len(delivered_samples),
         "failed": sum(x["result"] == "failed" for x in samples),
+        "admission_request_failures": sum(
+            x["result"] == "failed" and x["stage"] == "acceptance" for x in samples
+        ),
+        "ambiguous_acceptance": sum(
+            x["result"] == "unknown" and x.get("acceptance_confirmed") is False for x in samples
+        ),
         "unknown_or_pending": sum(x["result"] == "unknown" for x in samples),
+        "receipts_recovering_lost_acceptance": sum(
+            x["result"] == "delivered" and x.get("acceptance_confirmed") is False for x in samples
+        ),
         "elapsed_seconds": round(elapsed, 3),
         "confirmed_per_second_including_drain": (
             round(len(delivered_samples) / elapsed, 3) if elapsed else None
@@ -112,12 +163,18 @@ def execute(api, receiver, destination, key, token, *, total=10,
             str(code): sum(x.get("http_status") == code for x in samples)
             for code in sorted({x["http_status"] for x in samples if x.get("http_status")})
         },
+        "acceptance_error_reasons": {
+            reason: sum(x.get("http_error_reason") == reason for x in samples)
+            for reason in sorted(
+                {x["http_error_reason"] for x in samples if x.get("http_error_reason")}
+            )
+        },
         "external_delivery_elapsed_ms": {
             "p50": percentile(delivered_samples, 50),
             "p95": percentile(delivered_samples, 95),
         },
         "notes": "End-to-end result includes receiver polling; pending is not terminal failure. "
-                 "These measurements do not establish maximum service capacity or an SLA.",
+        "These measurements do not establish maximum service capacity or an SLA.",
     }
 
 
@@ -135,8 +192,11 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         api, receiver = validate_target(
-            args.api_origin, args.receiver_origin, args.total,
-            args.concurrency, args.rate,
+            args.api_origin,
+            args.receiver_origin,
+            args.total,
+            args.concurrency,
+            args.rate,
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -150,8 +210,14 @@ def main(argv=None):
     if not key.startswith("whrk_") or len(token) < 32:
         parser.error("Isolated test credentials are required.")
     output = execute(
-        api, receiver, args.destination, key, token,
-        total=args.total, concurrency=args.concurrency, rate=args.rate,
+        api,
+        receiver,
+        args.destination,
+        key,
+        token,
+        total=args.total,
+        concurrency=args.concurrency,
+        rate=args.rate,
     )
     report = json.dumps(output, indent=2, sort_keys=True)
     if args.output:

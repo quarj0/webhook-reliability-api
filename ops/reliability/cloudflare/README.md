@@ -70,6 +70,8 @@ event ID/type against the headers before persisting anything. It accepts only
 receipt time for seven days. A receipt is unique by probe ID and event ID.
 Conflicting IDs return 409. `GET /receipts/<probe-id>` requires the separate
 Bearer receipt token and returns verified receipt metadata, never payloads.
+`GET /summary` requires the same token and returns only verified receipt and
+attempt counts plus the most recent receipt time, for reconciliation.
 
 Synthetic payloads can choose one of four bounded `scenario` values:
 
@@ -103,8 +105,40 @@ python ../capacity_test.py \
 ```
 
 Supply `HOOKSTRIDE_TEST_API_KEY` and `HOOKSTRIDE_TEST_RECEIPT_TOKEN` through the
-test runner environment. Reports identify admission HTTP failures (including
-429) separately from unconfirmed delivery. End-to-end confirmation timings
+test runner environment. The capacity runner uses a bounded HTTPX keepalive
+pool with the environment's proxy and CA settings. A lost acceptance response
+is reconciled against the private HMAC-verified receipt before it is counted
+as unconfirmed. Reports identify admission HTTP failures (including
+429), lost acknowledgements and unconfirmed delivery separately. HTTP errors
+are admission observations, not proof that accepted events were lost.
+End-to-end confirmation timings
 include receipt polling and retry drain; they are not exact queue latency.
 Always report workload size, duration, offered rate, observed confirmations,
 throttling, receiver/hardware context and limitations with a capacity result.
+
+## Optional off-host burst runner
+
+`wrangler.capacity.jsonc` deploys a separate, authenticated staging-only
+runner to compare measurements without the Codex HTTP proxy. Its fixed
+configuration identifies the authorized dev API, project, owned destination
+and receipt service; request bodies cannot select another target. Runtime
+secret `RUNNER_TOKEN` is a separate random 32+ character administrative token.
+There is no public read or run endpoint.
+
+Authenticated `POST /run` accepts a random UUID `run_id`, `total` (1–400),
+`rate` (1–50), and a transient `api_key` and `receipt_token`. Planned submission
+duration cannot exceed 45 seconds. Credentials arrive only over TLS for that
+run; they are never saved in Worker configuration, SQLite, reports or logs.
+Observability logging is disabled. Never put the project key in a CLI argument
+or shell history. Verify the project before any event submission.
+
+Each ten-event batch permits five concurrent operations and at most three
+receipt lookups per event, keeping it below the free platform's subrequest
+budget. Batches save only results and timing evidence for 24 hours. Repeating
+the same run ID reuses completed evidence; API idempotency keys remain stable
+if an interrupted batch resumes. Do not reuse an ID for different parameters.
+The runner reports actual confirmed throughput including polling/drain, API
+admission latency, HTTP rejections and classified runner errors. A finite
+burst and a short receipt timeout cannot establish sustained capacity or
+terminal event loss. Stop and reconcile unconfirmed events before escalating
+load. The monitor and receiver remain separate from this optional runner.

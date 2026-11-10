@@ -24,6 +24,12 @@ export class SyntheticReceiver extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     if (request.method === "GET") {
+      if (url.pathname === "/summary") {
+        const receipts = this.rows("SELECT COUNT(*) AS count, MAX(received_at) AS latest FROM receipts")[0];
+        const attempts = this.rows("SELECT COUNT(*) AS count FROM attempts")[0].count;
+        return json({ verified_receipts: receipts.count, verified_attempts: attempts,
+          latest_received_at: receipts.latest === null ? null : new Date(receipts.latest).toISOString() });
+      }
       const row = this.rows("SELECT event_id FROM receipts WHERE probe_id=?", url.pathname.slice(1))[0];
       if (!row) return json({ received: false }, 404);
       const attempts = this.rows("SELECT COUNT(*) AS n FROM attempts WHERE event_id=?", row.event_id)[0].n;
@@ -53,6 +59,10 @@ export default {
     if (!env.SIGNING_SECRET || !env.RECEIPT_TOKEN) return json({ error: "receiver_not_configured" }, 503);
     const url = new URL(request.url);
     const stub = env.RECEIVER.get(env.RECEIVER.idFromName("isolated-synthetic-receiver-v1"));
+    if (url.pathname === "/summary" && request.method === "GET") {
+      if (!await authorized(request.headers.get("Authorization"), env.RECEIPT_TOKEN)) return json({ error: "unauthorized" }, 401);
+      return stub.fetch("https://receiver.internal/summary");
+    }
     const receipt = /^\/receipts\/([0-9a-f]{32})$/.exec(url.pathname);
     if (receipt && request.method === "GET") {
       if (!await authorized(request.headers.get("Authorization"), env.RECEIPT_TOKEN)) return json({ error: "unauthorized" }, 401);
