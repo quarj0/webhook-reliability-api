@@ -45,9 +45,11 @@ type FormValues = {
 type Action =
   | "source.create" | "source.update" | "source.delete"
   | "route.create" | "route.update" | "route.delete"
-  | "destination.create" | "destination.update" | "destination.delete";
+  | "destination.create" | "destination.update" | "destination.delete"
+  | "project.update";
 
 const ACTIONS: { value: Action; title: string }[] = [
+  { value: "project.update", title: "Rename project" },
   { value: "source.create", title: "Create incoming connection" },
   { value: "source.update", title: "Update or disable connection" },
   { value: "source.delete", title: "Delete unused connection" },
@@ -69,6 +71,10 @@ function payloadFor(action: Action, form: FormValues, snapshot: Snapshot | null)
   const source = snapshot?.sources.find(item => item.id === form.source_id);
   const route = snapshot?.routes.find(item => item.id === form.route_id);
   const destination = snapshot?.destinations.find(item => item.id === form.destination_id);
+  if (action === "project.update") {
+    if (!snapshot) throw new Error("Project details are unavailable.");
+    return { name: form.name, expected_name: snapshot.project.name };
+  }
   if (action === "source.create") return {
     name: form.name, provider: form.provider, routing: form.routing,
     reference_path: form.reference_path, signing_secret: form.signing_secret,
@@ -201,8 +207,11 @@ export function SupportProjectActions({
   function choose(value: Action) {
     setAction(value);
     const active = snapshot?.destinations.filter(item => item.is_active) ?? [];
-    setForm(value === "source.create" && active.length === 1
-      ? { ...initial, default_destination: active[0].id } : initial);
+    setForm(value === "project.update"
+      ? { ...initial, name: snapshot?.project.name || "" }
+      : value === "source.create" && active.length === 1
+        ? { ...initial, default_destination: active[0].id }
+        : initial);
     setApproval(null);
     setApprovedPayload(null);
     setPreview(null);
@@ -367,13 +376,19 @@ export function SupportProjectActions({
         </section>
       )}
       <section className="hs-support-action-area">
-        <h4>Connection and destination actions</h4>
+        <h4>Project, connection and destination actions</h4>
         <label>Choose an action
           <select value={action} onChange={e => choose(e.target.value as Action)}>
             {ACTIONS.map(item => <option key={item.value} value={item.value}>{item.title}</option>)}
           </select>
         </label>
         <form onSubmit={requestPreview}>
+          {action === "project.update" && (
+            <label>Project name
+              <input required maxLength={120} value={form.name}
+                onChange={e => field("name", e.target.value)} />
+            </label>
+          )}
           {action === "source.create" && (
             <>
               <label>Connection name
