@@ -256,6 +256,17 @@ def verified_identifier_reply(
     ) else {}
     projects = _accessible_projects(user)
 
+    # Human escalation must remain reachable even while choosing an ID.
+    # Do not treat this as an invalid numbered or UUID selection.
+    if state and not kind and re.search(
+        r"\\b(?:human(?:\\s+(?:help|support|agent))?|real person|"
+        r"talk to (?:a |an )?(?:person|human|agent)|"
+        r"someone from support|live agent)\\b",
+        question, re.I,
+    ):
+        _save_lookup(conversation)
+        return None
+
     # Any explicit new ID question starts a new lookup; stale choices do not carry over.
     if state and not kind and state.get("kind") in {
         "project", "source_project", "source", "source_uuid",
