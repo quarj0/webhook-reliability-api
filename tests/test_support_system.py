@@ -1477,6 +1477,11 @@ class SupportAPITests(TestCase):
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_assistance_reads_masked_keys_and_owner_only_billing_without_secrets(self):
+        # Privileged account API actions require an MFA-verified management token.
+        _, self.token = ControlToken.issue(
+            user=self.user, name="MFA-verified support test",
+            expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
+        )
         key, raw = APIKey.issue(project=self.project, name="Test delivery key")
         destination = Endpoint.objects.create(
             project=self.project, name="Test receiver",
@@ -1552,6 +1557,11 @@ class SupportAPITests(TestCase):
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_project_rename_requires_admin_review_and_rechecks_changes(self):
+        # Privileged account API actions require an MFA-verified management token.
+        _, self.token = ControlToken.issue(
+            user=self.user, name="MFA-verified support test",
+            expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
+        )
         member = AccountMembership.objects.get(user=self.user, account=self.account)
         member.role = AccountMembership.Role.DEVELOPER
         member.save(update_fields=["role"])
