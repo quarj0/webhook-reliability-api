@@ -247,6 +247,7 @@ export function SupportWidget() {
     suggestion = false,
   ) {
     if (!projectId || busy || ticketBusy || actionOpening) return;
+    const requestScope = liveScope.current;
     setActionOpening(true);
     try {
       const response = await fetch(
@@ -261,6 +262,7 @@ export function SupportWidget() {
             : body.detail || "Project assistance is unavailable.",
         );
       }
+      if (requestScope !== liveScope.current) return;
       setShowTicket(false);
       setShowDestination(false);
       setProjectAction(initialAction);
@@ -268,7 +270,9 @@ export function SupportWidget() {
       setActiveActionProject(projectId);
       setShowActions(true);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
+      if (requestScope === liveScope.current) {
+        toast.error(error instanceof Error ? error.message : "Project assistance is unavailable.");
+      }
     } finally {
       setActionOpening(false);
     }
