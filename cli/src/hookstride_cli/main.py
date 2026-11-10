@@ -502,36 +502,63 @@ def auth_status(ctx: typer.Context) -> None:
     )
 
 
+def _ordered_projects(data: Any) -> list[dict[str, Any]]:
+    """The same deterministic order is used for display and numbered selection."""
+    return sorted(
+        _entries(data, "projects"),
+        key=lambda p: (
+            str(p.get("name") or "").casefold(),
+            str(p.get("account_name") or "").casefold(),
+            str(p.get("id") or ""),
+        ),
+    )
+
+
+def _resolve_project_choice(session: Session, value: str) -> str:
+    """Accept a full UUID or a current, 1-based position from the project list."""
+    if value.isascii() and value.isdecimal():
+        items = _ordered_projects(_request(session, "/control/v1/projects/"))
+        number = int(value)
+        if number < 1 or number > len(items):
+            raise CLIError(
+                f"Project number must be between 1 and {len(items)}. "
+                "Run 'projects list' to check available projects."
+            )
+        return _uuid(str(items[number - 1].get("id") or ""))
+    return _uuid(value)
+
+
 @projects_app.command("list")
 def projects_list(ctx: typer.Context) -> None:
     """List projects accessible to the signed-in account."""
     data = _request(_session(ctx), "/control/v1/projects/")
-    items = _entries(data, "projects")
+    items = _ordered_projects(data)
     _print_or_table(
         ctx,
         data,
         "Projects",
-        ["Name", "Workspace", "Role", "Plan", "Project ID"],
+        ["#", "Name", "Workspace", "Role", "Plan", "Project ID"],
         [
             [
+                index,
                 p.get("name"),
                 p.get("account_name"),
                 p.get("role"),
                 (p.get("subscription") or {}).get("plan_code"),
                 p.get("id"),
             ]
-            for p in items
+            for index, p in enumerate(items, start=1)
         ],
     )
 
 
 @projects_app.command("use")
 def projects_use(
-    ctx: typer.Context, project_id: str = typer.Argument(..., help="Project UUID.")
+    ctx: typer.Context, project_id: str = typer.Argument(..., help="Project number from 'projects list' or full UUID.")
 ) -> None:
     """Choose a default project for this environment (only saves its UUID)."""
     session = _session(ctx)
-    project_id = _uuid(project_id)
+    project_id = _resolve_project_choice(session, project_id)
     data = _request(session, f"/control/v1/projects/{project_id}/")
     _save_project(session.environment, project_id)
     if session.json_output:
