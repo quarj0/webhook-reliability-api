@@ -32,7 +32,7 @@ from apps.support.models import (
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import deliver_support_outbox, prune_support_conversations
-from apps.webhooks.models import APIKey, Account, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 
 
 @override_settings(
