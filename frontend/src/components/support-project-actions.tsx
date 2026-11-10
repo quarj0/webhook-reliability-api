@@ -6,18 +6,33 @@ import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 type Source = {
   id: string; name: string; provider: string; routing: string;
-  reference_path: string; is_active: boolean;
+  reference_path: string; is_active: boolean; signing_configured: boolean;
 };
 type Route = {
   id: string; source: string; endpoint: string;
   event_pattern: string; match_path: string; match_value: string; is_active: boolean;
 };
-type Destination = { id: string; name: string; url: string; is_active: boolean };
+type Destination = {
+  id: string; name: string; url: string; is_active: boolean;
+  signing_configured: boolean;
+};
 type EventSummary = {
   id: string; status: string; attempts: number;
   http_status: number | null; duration_ms: number | null; hint?: string;
 };
 type Snapshot = {
+  project: { id: string; name: string; is_active: boolean };
+  subscription: { plan_code: string; provider: string; status: string } | null;
+  api_keys: {
+    id: string; name: string; masked_key: string; is_active: boolean;
+    revoked_at: string | null; expires_at: string | null;
+  }[];
+  billing: {
+    records: {
+      reference: string; plan_code: string; amount_minor: number;
+      currency: string; status: string;
+    }[];
+  } | null;
   sources: Source[]; routes: Route[]; destinations: Destination[];
   activity: EventSummary[];
 };
@@ -30,9 +45,11 @@ type FormValues = {
 type Action =
   | "source.create" | "source.update" | "source.delete"
   | "route.create" | "route.update" | "route.delete"
-  | "destination.create" | "destination.update" | "destination.delete";
+  | "destination.create" | "destination.update" | "destination.delete"
+  | "project.update";
 
 const ACTIONS: { value: Action; title: string }[] = [
+  { value: "project.update", title: "Rename project" },
   { value: "source.create", title: "Create incoming connection" },
   { value: "source.update", title: "Update or disable connection" },
   { value: "source.delete", title: "Delete unused connection" },
@@ -54,6 +71,10 @@ function payloadFor(action: Action, form: FormValues, snapshot: Snapshot | null)
   const source = snapshot?.sources.find(item => item.id === form.source_id);
   const route = snapshot?.routes.find(item => item.id === form.route_id);
   const destination = snapshot?.destinations.find(item => item.id === form.destination_id);
+  if (action === "project.update") {
+    if (!snapshot?.project) throw new Error("Project details are unavailable.");
+    return { name: form.name, expected_name: snapshot.project.name };
+  }
   if (action === "source.create") return {
     name: form.name, provider: form.provider, routing: form.routing,
     reference_path: form.reference_path, signing_secret: form.signing_secret,
@@ -112,6 +133,24 @@ function suggestNetHost(currentUrl: string, swapDomain: boolean): string {
 async function readJSON(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;
 }
+
+function keyState(key: Snapshot["api_keys"][number]): string {
+  if (key.revoked_at) return "Revoked";
+  if (!key.is_active) return "Inactive";
+  if (key.expires_at && Date.parse(key.expires_at) <= Date.now()) return "Expired";
+  return "Active";
+}
+
+function showAmount(amountMinor: number, currency: string): string {
+  try {
+    const formatter = new Intl.NumberFormat("en", { style: "currency", currency });
+    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
+    return formatter.format(amountMinor / (10 ** fractionDigits));
+  } catch {
+    return currency + " " + amountMinor + " minor units";
+  }
+}
+
 
 export function SupportProjectActions({
   projectId, onBack, initialAction = "source.create", suggestNetFromCom = false,
@@ -175,8 +214,11 @@ export function SupportProjectActions({
   function choose(value: Action) {
     setAction(value);
     const active = snapshot?.destinations.filter(item => item.is_active) ?? [];
-    setForm(value === "source.create" && active.length === 1
-      ? { ...initial, default_destination: active[0].id } : initial);
+    setForm(value === "project.update"
+      ? { ...initial, name: snapshot?.project?.name || "" }
+      : value === "source.create" && active.length === 1
+        ? { ...initial, default_destination: active[0].id }
+        : initial);
     setApproval(null);
     setApprovedPayload(null);
     setPreview(null);
@@ -304,14 +346,56 @@ export function SupportProjectActions({
           ))}</ul>
         ) : <p>No destinations configured.</p>}
       </section>
+      <section className="hs-support-project-health" aria-label="Plan and API key metadata">
+        <div className="hs-support-project-head">
+          <strong>Plan and API keys</strong>
+          <small>Read only</small>
+        </div>
+        {snapshot?.subscription && (
+          <p>{snapshot.subscription.plan_code} · {snapshot.subscription.status}</p>
+        )}
+        {snapshot?.api_keys?.length ? (
+          <ul>{snapshot.api_keys.slice(0, 20).map(key => (
+            <li key={key.id}>
+              <strong>{key.name}</strong>
+              <span>{key.masked_key}</span>
+              <span>{keyState(key)}</span>
+            </li>
+          ))}</ul>
+        ) : <p>No project API keys found.</p>}
+      </section>
+      {snapshot?.billing && (
+        <section className="hs-support-project-health" aria-label="Billing history">
+          <div className="hs-support-project-head">
+            <strong>Billing history</strong>
+            <small>Read only</small>
+          </div>
+          {snapshot.billing.records.length ? (
+            <ul>{snapshot.billing.records.map(record => (
+              <li key={record.reference}>
+                <strong>{record.plan_code}</strong>
+                <span>{showAmount(record.amount_minor, record.currency)}</span>
+                <span>{record.status}</span>
+                <small>{record.reference}</small>
+              </li>
+            ))}</ul>
+          ) : <p>No payment records found.</p>}
+        </section>
+      )}
       <section className="hs-support-action-area">
-        <h4>Connection and destination actions</h4>
+        <h4>Project, connection and destination actions</h4>
         <label>Choose an action
           <select value={action} onChange={e => choose(e.target.value as Action)}>
             {ACTIONS.map(item => <option key={item.value} value={item.value}>{item.title}</option>)}
           </select>
         </label>
         <form onSubmit={requestPreview}>
+          {action === "project.update" && (
+            <label>Project name
+              <input required maxLength={120} value={form.name}
+                onChange={e => field("name", e.target.value)} />
+            </label>
+          )}
           {action === "source.create" && (
             <>
               <label>Connection name

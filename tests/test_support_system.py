@@ -10,7 +10,14 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.controlplane.models import AccountMembership, ControlToken
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    ControlToken,
+    ProjectSubscription,
+    UserMFA,
+    WorkspaceAuditEvent,
+)
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
@@ -26,7 +33,7 @@ from apps.support.models import (
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
 from apps.support.tasks import deliver_support_outbox, prune_support_conversations
-from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
+from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
 
 
 @override_settings(
@@ -1468,6 +1475,159 @@ class SupportAPITests(TestCase):
                 self.assertIn('"kind": "destination_edit"', output)
                 self.assertNotIn("private operation", output)
         model.assert_not_called()
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_assistance_reads_masked_keys_and_owner_only_billing_without_secrets(self):
+        # Privileged account API actions require an MFA-verified management token.
+        UserMFA.objects.create(
+            user=self.user, encrypted_secret="isolated-test-only-not-a-real-totp-seed",
+            confirmed_at=timezone.now(),
+        )
+        _, self.token = ControlToken.issue(
+            user=self.user, name="MFA-verified support test",
+            expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
+        )
+        key, raw = APIKey.issue(project=self.project, name="Test delivery key")
+        destination = Endpoint.objects.create(
+            project=self.project, name="Test receiver",
+            url="https://example.org/incoming",
+        )
+        subscription = ProjectSubscription.objects.create(
+            project=self.project, provider=ProjectSubscription.Provider.DIRECT,
+            plan_code="flex", status=ProjectSubscription.Status.ACTIVE,
+        )
+        BillingRecord.objects.create(
+            subscription=subscription, provider=BillingRecord.Provider.DIRECT,
+            external_id="test-payment-reference", plan_code="flex",
+            amount_minor=3000, currency="GHS",
+            status=BillingRecord.Status.SUCCEEDED, occurred_at=timezone.now(),
+        )
+        url = "/control/v1/support/project-actions/?project_id=" + str(self.project.pk)
+        response = self.client.get(url, **self.auth())
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["api_keys"][0]["masked_key"], key.masked_key)
+        self.assertEqual(data["subscription"]["plan_code"], "flex")
+        self.assertIsNone(data["billing"])
+        self.assertTrue(data["destinations"][0]["signing_configured"])
+        body = response.content.decode()
+        self.assertNotIn(raw, body)
+        self.assertNotIn(key.key_hash, body)
+        self.assertNotIn(destination.signing_secret, body)
+        self.assertNotIn("test-payment-reference", body)
+
+        membership = AccountMembership.objects.get(
+            user=self.user, account=self.account
+        )
+        membership.role = AccountMembership.Role.OWNER
+        membership.save(update_fields=["role"])
+        owner_response = self.client.get(url, **self.auth())
+        self.assertEqual(owner_response.status_code, 200, owner_response.content)
+        records = owner_response.json()["billing"]["records"]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["reference"], "test-payment-reference")
+        self.assertEqual(records[0]["status"], BillingRecord.Status.SUCCEEDED)
+        self.assertNotIn(raw, owner_response.content.decode())
+        self.assertNotIn(destination.signing_secret, owner_response.content.decode())
+
+        unrelated = Account.objects.create(name="Unrelated", slug="unrelated-support-read")
+        foreign = Project.objects.create(
+            account=unrelated, name="Secret team", slug="private",
+        )
+        denied = self.client.get(
+            "/control/v1/support/project-actions/?project_id=" + str(foreign.pk),
+            **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 404)
+
+    def test_assistance_forbids_billing_keys_secrets_and_mfa_writes(self):
+        for action in (
+            "api_key.create", "api_key.delete", "api_key.rotate",
+            "secret.reveal", "secret.rotate", "billing.checkout",
+            "billing.verify", "mfa.disable",
+        ):
+            with self.subTest(action=action):
+                response = self.client.post(
+                    "/control/v1/support/project-actions/preview/",
+                    {
+                        "project_id": str(self.project.pk),
+                        "action": action,
+                        "payload": {},
+                    },
+                    content_type="application/json", **self.auth(),
+                )
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(APIKey.objects.count(), 0)
+        self.assertEqual(BillingRecord.objects.count(), 0)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_project_rename_requires_admin_review_and_rechecks_changes(self):
+        # Privileged account API actions require an MFA-verified management token.
+        UserMFA.objects.create(
+            user=self.user, encrypted_secret="isolated-test-only-not-a-real-totp-seed",
+            confirmed_at=timezone.now(),
+        )
+        _, self.token = ControlToken.issue(
+            user=self.user, name="MFA-verified support test",
+            expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
+        )
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        body = {
+            "project_id": str(self.project.pk), "action": "project.update",
+            "payload": {"name": "Renamed project", "expected_name": "Demo"},
+        }
+        preview_url = "/control/v1/support/project-actions/preview/"
+        confirm_url = "/control/v1/support/project-actions/confirm/"
+        denied = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 403)
+        member.role = AccountMembership.Role.ADMIN
+        member.save(update_fields=["role"])
+        preview = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["preview"]["current_name"], "Demo")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Demo")
+
+        self.project.name = "Changed elsewhere"
+        self.project.save(update_fields=["name"])
+        stale = self.client.post(
+            confirm_url,
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(stale.status_code, 400)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Changed elsewhere")
+
+        body["payload"]["expected_name"] = "Changed elsewhere"
+        valid = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(valid.status_code, 200, valid.content)
+        confirmed = self.client.post(
+            confirm_url,
+            {**body, "approval_id": valid.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Renamed project")
+        self.assertTrue(WorkspaceAuditEvent.objects.filter(
+            account=self.account, action="project.updated",
+            subject=str(self.project.pk), actor=self.user,
+        ).exists())
+        replay = self.client.post(
+            confirm_url,
+            {**body, "approval_id": valid.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(replay.status_code, 400)
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_destination_edit_preview_and_confirm(self):
