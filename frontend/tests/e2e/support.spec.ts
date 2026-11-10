@@ -944,7 +944,9 @@ test("a failed saved-project check cannot silently start a public conversation",
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   const question = page.getByRole("textbox", { name: "Your support question" });
-  await expect(page.getByRole("alert")).toContainText("Could not verify your saved project.");
+  await expect(page.getByRole("alert").filter({
+    hasText: "Could not verify your saved project.",
+  })).toBeVisible();
   await expect(question).toBeDisabled();
   await expect.poll(() => page.evaluate(
     () => sessionStorage.getItem("hookstride:support:selected-project"),
