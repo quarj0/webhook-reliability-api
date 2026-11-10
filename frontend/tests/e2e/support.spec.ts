@@ -1093,3 +1093,72 @@ test("a stale project lookup cannot discard a pending destination credential", a
   await page.mouse.click(10, 10);
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
 });
+
+
+test("project assistance shows masked metadata and requires approval for rename", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let previewCalls = 0;
+  let confirmCalls = 0;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        project: { id: projectId, name: "Previous name", is_active: true },
+        subscription: { plan_code: "flex", provider: "paystack", status: "active" },
+        api_keys: [{
+          id: "22222222-2222-4222-8222-222222222222",
+          name: "Integration key", masked_key: "hs_****1234", is_active: true,
+          revoked_at: null, expires_at: null,
+        }],
+        billing: { records: [{
+          reference: "DEV-RECORD-01", plan_code: "flex",
+          amount_minor: 3000, currency: "GHS", status: "success",
+        }] },
+        sources: [], routes: [], destinations: [], activity: [],
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/preview", async route => {
+    const request = route.request().postDataJSON() as {
+      project_id: string; action: string;
+      payload: { name: string; expected_name: string };
+    };
+    expect(request).toEqual({
+      project_id: projectId, action: "project.update",
+      payload: { name: "New name", expected_name: "Previous name" },
+    });
+    previewCalls++;
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        approval_id: "33333333-3333-4333-8333-333333333333",
+        preview: { current_name: "Previous name", new_name: "New name" },
+      }),
+    });
+  });
+  await page.route("**/api/support/project-actions/confirm", async route => {
+    const request = route.request().postDataJSON() as { action: string; approval_id: string };
+    expect(request.action).toBe("project.update");
+    expect(request.approval_id).toBe("33333333-3333-4333-8333-333333333333");
+    confirmCalls++;
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ success: true, result: { name: "New name" } }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await expect(page.getByRole("region", { name: "Plan and API key metadata" }))
+    .toContainText("hs_****1234");
+  await expect(page.getByRole("region", { name: "Billing history" }))
+    .toContainText("DEV-RECORD-01");
+  await page.getByRole("combobox", { name: "Choose an action" })
+    .selectOption("project.update");
+  await page.getByRole("textbox", { name: "Project name" }).fill("New name");
+  await page.getByRole("button", { name: "Review action" }).click();
+  await expect(page.getByRole("region", { name: "Review project change" }))
+    .toContainText("New name");
+  expect(previewCalls).toBe(1);
+  expect(confirmCalls).toBe(0);
+  await page.getByRole("button", { name: "Confirm and apply" }).click();
+  await expect(page.getByText("Action completed.")).toBeVisible();
+  expect(confirmCalls).toBe(1);
+});
