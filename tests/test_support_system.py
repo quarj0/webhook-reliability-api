@@ -15,6 +15,7 @@ from apps.controlplane.models import (
     BillingRecord,
     ControlToken,
     ProjectSubscription,
+    UserMFA,
     WorkspaceAuditEvent,
 )
 from apps.ingress.models import EventRoute, IncomingSource
@@ -1478,6 +1479,10 @@ class SupportAPITests(TestCase):
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_assistance_reads_masked_keys_and_owner_only_billing_without_secrets(self):
         # Privileged account API actions require an MFA-verified management token.
+        UserMFA.objects.create(
+            user=self.user, encrypted_secret="isolated-test-only-not-a-real-totp-seed",
+            confirmed_at=timezone.now(),
+        )
         _, self.token = ControlToken.issue(
             user=self.user, name="MFA-verified support test",
             expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
@@ -1558,6 +1563,10 @@ class SupportAPITests(TestCase):
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_project_rename_requires_admin_review_and_rechecks_changes(self):
         # Privileged account API actions require an MFA-verified management token.
+        UserMFA.objects.create(
+            user=self.user, encrypted_secret="isolated-test-only-not-a-real-totp-seed",
+            confirmed_at=timezone.now(),
+        )
         _, self.token = ControlToken.issue(
             user=self.user, name="MFA-verified support test",
             expires_at=timezone.now() + timedelta(hours=1), mfa_verified=True,
