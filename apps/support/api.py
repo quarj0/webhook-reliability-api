@@ -30,8 +30,11 @@ from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
 from .conversation_assistance import (
-    is_summary_request, project_context, readable_lookup_scope,
-    verified_identifier_reply, verified_reply,
+    is_summary_request,
+    project_context,
+    readable_lookup_scope,
+    verified_identifier_reply,
+    verified_reply,
 )
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
