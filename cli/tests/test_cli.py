@@ -82,7 +82,7 @@ def test_numbered_project_selection_matches_listing_and_saves_uuid(monkeypatch, 
     assert second in used.output
     config = json.loads((tmp_path / "hookstride.json").read_text())
     assert config["projects"]["dev"] == second
-    assert f"/projects/{second}/" in calls
+    assert f"/control/v1/projects/{second}/" in calls
 
     direct = runner.invoke(cli.app, ["--env", "dev", "projects", "use", PROJECT])
     assert direct.exit_code == 0, direct.output
