@@ -155,6 +155,21 @@ def canned_answer(question):
     ):
         return INTRO
     if re.search(
+        r"\b(?:local|localhost|locally)\b", text
+    ) and re.search(r"\b(?:test|testing|forward|forwarding|webhook)\b", text):
+        return (
+            "For local webhook forwarding, use your **development** project and "
+            "a custom incoming source. Start a local receiver, then run:\n\n"
+            "```\n"
+            "hookstride --env dev projects list\n"
+            "hookstride --env dev projects use PROJECT_UUID\n"
+            "hookstride --env dev listen 8000 --path /webhooks --source SOURCE_UUID\n"
+            "```\n\n"
+            "Sign in with a development Control API token first. The forwarding "
+            "feature must be enabled on your development backend. "
+            "Do not use production for local tests."
+        )
+    if re.search(
         r"\bcli\b|command[- ]line|terminal|hookstride\s+console",
         text,
     ):

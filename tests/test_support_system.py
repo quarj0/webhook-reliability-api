@@ -1,5 +1,6 @@
 """Support API security and persistence regressions."""
 
+import base64
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
 from apps.support.api import conversation_token, status_for_project
 from apps.support.assisted_actions import diagnostic_hint
+from apps.support.conversation_assistance import verified_identifier_reply, verified_reply
 from apps.support.knowledge import retrieve
 from apps.support.mail import support_mail_payload
 from apps.support.models import (
@@ -27,7 +29,11 @@ from apps.support.tasks import deliver_support_outbox, prune_support_conversatio
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
-@override_settings(SUPPORT_AI_API_KEY="test-key")
+@override_settings(
+    SUPPORT_AI_API_KEY="test-key",
+    # Isolated fixture only; never use the production encryption key in CI.
+    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"x" * 32).decode("ascii"),
+)
 class SupportAPITests(TestCase):
     def setUp(self):
         cache.clear()
@@ -48,6 +54,419 @@ class SupportAPITests(TestCase):
 
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_authenticated_project_and_source_id_lookup_is_scoped(self):
+        source = IncomingSource.objects.create(
+            project=self.project, name="QA Sender", provider="custom",
+            signing_secret="test-only",
+        )
+        answer, action = verified_identifier_reply(
+            "what is my project id", "", self.project, self.user,
+        )
+        self.assertIn(str(self.project.pk), answer)
+        self.assertIsNone(action)
+        answer, action = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+        )
+        self.assertIn(str(source.pk), answer)
+        self.assertIsNone(action)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_identifier_disambiguation_preserves_source_context(self):
+        source_a = IncomingSource.objects.create(
+            project=self.project, name="Source A", provider="custom",
+            signing_secret="qa-one",
+        )
+        IncomingSource.objects.create(
+            project=self.project, name="Source B", provider="custom",
+            signing_secret="qa-two",
+        )
+        prompt, action = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+        )
+        self.assertIn("Which source", prompt)
+        answer, action = verified_identifier_reply(
+            "Source A", "what is my source id", self.project, self.user, prompt,
+        )
+        self.assertIn(str(source_a.pk), answer)
+        self.assertNotIn("qa-one", answer)
+        self.assertIsNone(action)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_duplicate_project_names_can_be_selected_by_number(self):
+        other = Project.objects.create(
+            account=self.account, name="Demo", slug="demo-second",
+        )
+        conversation = SupportConversation.objects.create(user=self.user)
+        prompt, _ = verified_identifier_reply(
+            "what is my project id", "", None, self.user, conversation=conversation,
+        )
+        self.assertIn("1.", prompt)
+        self.assertIn("2.", prompt)
+        self.assertEqual(conversation.lookup_context["kind"], "project")
+        offered = conversation.lookup_context["choices"]
+        number = offered.index(str(other.pk)) + 1
+        answer, _ = verified_identifier_reply(
+            str(number), "what is my project id", None, self.user,
+            conversation=conversation,
+        )
+        self.assertIn(str(other.pk), answer)
+        self.assertNotIn(str(self.project.pk), answer)
+        self.assertNotIn("kind", conversation.lookup_context)
+        self.assertIn(str(other.pk), conversation.lookup_context["authorized_project_ids"])
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_project_then_duplicate_source_choice_is_stable(self):
+        other = Project.objects.create(
+            account=self.account, name="Staging", slug="staging",
+        )
+        source_a = IncomingSource.objects.create(
+            project=other, name="Same Sender", provider="custom",
+            signing_secret="qa-one",
+        )
+        source_b = IncomingSource.objects.create(
+            project=other, name="Same Sender", provider="custom",
+            signing_secret="qa-two",
+        )
+        conversation = SupportConversation.objects.create(user=self.user)
+        prompt, _ = verified_identifier_reply(
+            "what is my source id", "", None, self.user, conversation=conversation,
+        )
+        self.assertIn("Which project", prompt)
+        second, _ = verified_identifier_reply(
+            "Staging", "what is my source id", None, self.user,
+            conversation=conversation,
+        )
+        self.assertIn("Which source", second)
+        self.assertEqual(conversation.lookup_context["project_id"], str(other.pk))
+        offered = conversation.lookup_context["choices"]
+        number = offered.index(str(source_b.pk)) + 1
+        answer, _ = verified_identifier_reply(
+            str(number), "Staging", None, self.user, conversation=conversation,
+        )
+        self.assertIn(str(source_b.pk), answer)
+        self.assertNotIn(str(source_a.pk), answer)
+        self.assertNotIn("qa-two", answer)
+        self.assertNotIn("kind", conversation.lookup_context)
+        self.assertIn(str(other.pk), conversation.lookup_context["authorized_project_ids"])
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_identifier_choice_rechecks_membership_and_source_ownership(self):
+        other = Project.objects.create(
+            account=self.account, name="Another", slug="another",
+        )
+        conv = SupportConversation.objects.create(user=self.user)
+        verified_identifier_reply(
+            "what is my project id", "", None, self.user, conversation=conv,
+        )
+        offered = conv.lookup_context["choices"]
+        number = offered.index(str(other.pk)) + 1
+        AccountMembership.objects.filter(user=self.user, account=self.account).update(
+            is_active=False,
+        )
+        response, _ = verified_identifier_reply(
+            str(number), "what is my project id", None, self.user,
+            conversation=conv,
+        )
+        self.assertNotIn(str(other.pk), response)
+        self.assertNotIn(str(self.project.pk), response)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_one_digit_choice_passes_chat_api_validation(self):
+        Project.objects.create(
+            account=self.account, name="Staging", slug="staging",
+        )
+        conv = SupportConversation.objects.create(user=self.user)
+        prompt, _ = verified_identifier_reply(
+            "what is my project id", "", None, self.user, conversation=conv,
+        )
+        self.assertIn("Which project", prompt)
+        offered = conv.lookup_context["choices"]
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "1", "conversation": conversation_token(conv)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 200)
+        body = b"".join(response.streaming_content).decode()
+        self.assertIn(offered[0], body)
+        self.assertIn("event: done", body)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_source_selection_outside_project_discovery_page(self):
+        # Project is authorized but sorted after the first 21 discovery rows.
+        for number in range(25):
+            Project.objects.create(
+                account=self.account, name=f"A{number:02d}",
+                slug=f"extra-{number:02d}",
+            )
+        source_a = IncomingSource.objects.create(
+            project=self.project, name="Sender A", provider="custom",
+            signing_secret="test-source-a",
+        )
+        IncomingSource.objects.create(
+            project=self.project, name="Sender B", provider="custom",
+            signing_secret="test-source-b",
+        )
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        prompt, _ = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn("Which source", prompt)
+        offered = conv.lookup_context["choices"]
+        answer, _ = verified_identifier_reply(
+            str(offered.index(str(source_a.pk)) + 1),
+            "what is my source id", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn(str(source_a.pk), answer)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_source_uuid_selection_works_beyond_20_sources(self):
+        sources = [
+            IncomingSource.objects.create(
+                project=self.project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-source-{index}",
+            )
+            for index in range(25)
+        ]
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        prompt, _ = verified_identifier_reply(
+            "what is my source id", "", self.project, self.user,
+            conversation=conv,
+        )
+        self.assertIn("more than 20", prompt)
+        answer, _ = verified_identifier_reply(
+            str(sources[-1].pk), "what is my source id",
+            self.project, self.user, prompt, conversation=conv,
+        )
+        self.assertIn(str(sources[-1].pk), answer)
+        self.assertNotIn("test-source-24", answer)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unscoped_source_choice_preserves_uuid_only_context(self):
+        project = Project.objects.create(
+            account=self.account, name="Staging", slug="staging",
+        )
+        target = None
+        for index in range(25):
+            target = IncomingSource.objects.create(
+                project=project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-{index}",
+            )
+        conv = SupportConversation.objects.create(user=self.user)
+        first, _ = verified_identifier_reply(
+            "what is my source id", "", None, self.user, conversation=conv,
+        )
+        self.assertIn("Which project", first)
+        second, _ = verified_identifier_reply(
+            "Staging", "what is my source id", None, self.user,
+            first, conversation=conv,
+        )
+        self.assertIn("more than 20", second)
+        self.assertEqual(conv.lookup_context["kind"], "source_uuid")
+        answer, _ = verified_identifier_reply(
+            str(target.pk), "Staging", None, self.user,
+            second, conversation=conv,
+        )
+        self.assertIn(str(target.pk), answer)
+        self.assertNotIn("kind", conv.lookup_context)
+        self.assertIn(str(project.pk), conv.lookup_context["authorized_project_ids"])
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unrelated_request_exits_pending_source_uuid_lookup(self):
+        for index in range(21):
+            IncomingSource.objects.create(
+                project=self.project, name=f"Sender {index:02d}",
+                provider="custom", signing_secret=f"test-source-{index}",
+            )
+        for question in (
+            "How do I add a destination?",
+            "I need human support",
+        ):
+            with self.subTest(question=question):
+                conv = SupportConversation.objects.create(
+                    user=self.user, project=self.project, account=self.account,
+                )
+                prompt, _ = verified_identifier_reply(
+                    "what is my source id", "", self.project, self.user,
+                    conversation=conv,
+                )
+                self.assertIn("more than 20", prompt)
+                answer = verified_identifier_reply(
+                    question, "what is my source id", self.project, self.user,
+                    prompt, conversation=conv,
+                )
+                self.assertIsNone(answer)
+                self.assertNotIn("kind", conv.lookup_context)
+                normal = verified_reply(question, "what is my source id", self.project)
+                if question.startswith("How"):
+                    # Instructional requests use the reviewed knowledge/model
+                    # path rather than being misclassified as a write action.
+                    self.assertIsNone(normal)
+                    self.assertTrue(retrieve(question))
+                else:
+                    self.assertIsNotNone(normal)
+                    self.assertEqual(normal[1], "ticket")
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_human_support_exits_pending_project_and_source_selections(self):
+        Project.objects.create(
+            account=self.account, name="Another project", slug="another-project",
+        )
+        for name in ("Primary", "Secondary"):
+            IncomingSource.objects.create(
+                project=self.project, name=name,
+                provider="custom", signing_secret="test-" + name,
+            )
+
+        for kind, project in (("project", None), ("source", self.project)):
+            with self.subTest(kind=kind):
+                conversation = SupportConversation.objects.create(
+                    user=self.user, project=project,
+                    account=self.account if project else None,
+                )
+                request = "what is my project id" if kind == "project" else "what is my source id"
+                prompt, _ = verified_identifier_reply(
+                    request, "", project, self.user, conversation=conversation,
+                )
+                self.assertIn("Which", prompt)
+                self.assertIn("kind", conversation.lookup_context)
+                answer = verified_identifier_reply(
+                    "I need human support", request, project, self.user,
+                    prompt, conversation=conversation,
+                )
+                self.assertIsNone(answer)
+                self.assertNotIn("kind", conversation.lookup_context)
+                help_reply = verified_reply("I need human support", request, project)
+                self.assertEqual(help_reply[1], "ticket")
+
+    def test_project_scoped_chat_token_cannot_be_reused_in_public_scope(self):
+        conv = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account,
+        )
+        response = self.client.post(
+            "/control/v1/support/ai/",
+            {"message": "what is my project id", "conversation": conversation_token(conv)},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(response.status_code, 403)
+        scoped = self.client.post(
+            "/control/v1/support/ai/",
+            {
+                "message": "what is my project id",
+                "conversation": conversation_token(conv),
+                "project_id": str(self.project.pk),
+            },
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(scoped.status_code, 200)
+        self.assertIn(str(self.project.pk), b"".join(scoped.streaming_content).decode())
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_unscoped_identifier_history_requires_current_membership(self):
+        from apps.support.models import SupportMessage
+
+        Project.objects.create(account=self.account, name="Other", slug="other-project")
+        conv = SupportConversation.objects.create(user=self.user)
+        answer, _ = verified_identifier_reply(
+            "what is my project id", "", None, self.user, conversation=conv,
+        )
+        self.assertIn("Which project", answer)
+        self.assertEqual(len(conv.lookup_context["authorized_project_ids"]), 2)
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.ASSISTANT, content=answer,
+        )
+        path = "/control/v1/support/ai/"
+        token = conversation_token(conv)
+        fetched = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(fetched.status_code, 200)
+        listed = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(len(listed.json()["conversations"]), 1)
+
+        AccountMembership.objects.filter(user=self.user, account=self.account).update(
+            is_active=False,
+        )
+        denied = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(denied.status_code, 403)
+        listed_after = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(listed_after.json()["conversations"], [])
+        self.assertEqual(self.client.get(path, **self.auth()).json()["messages"], [])
+        post = self.client.post(
+            path, {"message": "hello", "conversation": token},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(post.status_code, 403)
+
+    def test_legacy_unscoped_identifier_answers_are_not_replayed(self):
+        from apps.support.models import SupportMessage
+
+        conv = SupportConversation.objects.create(user=self.user)
+        SupportMessage.objects.create(
+            conversation=conv, role=SupportMessage.Role.ASSISTANT,
+            content=f"Project ID: {self.project.pk}",
+        )
+        path = "/control/v1/support/ai/"
+        token = conversation_token(conv)
+        denied = self.client.get(path + "?conversation=" + token, **self.auth())
+        self.assertEqual(denied.status_code, 403)
+        listed_after = self.client.get(path + "?history=1", **self.auth())
+        self.assertEqual(listed_after.json()["conversations"], [])
+
+    def test_conversation_history_lists_only_authorized_project_messages(self):
+        from apps.support.models import SupportMessage
+
+        in_project = SupportConversation.objects.create(
+            user=self.user, account=self.account, project=self.project,
+        )
+        SupportMessage.objects.create(
+            conversation=in_project, role=SupportMessage.Role.USER,
+            content="Where is my source ID?",
+        )
+        public = SupportConversation.objects.create(user=self.user)
+        SupportMessage.objects.create(
+            conversation=public, role=SupportMessage.Role.USER,
+            content="Help with webhook setup",
+        )
+        outsider = get_user_model().objects.create_user(
+            username="unrelated@example.com",
+        )
+        foreign = SupportConversation.objects.create(
+            user=outsider, account=self.account, project=self.project,
+        )
+        SupportMessage.objects.create(
+            conversation=foreign, role=SupportMessage.Role.USER,
+            content="Other person's private conversation",
+        )
+        path = "/control/v1/support/ai/?history=1&project_id=" + str(self.project.pk)
+        response = self.client.get(path, **self.auth())
+        self.assertEqual(response.status_code, 200)
+        items = response.json()["conversations"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Where is my source ID?")
+        self.assertNotIn("Other person's private", str(items))
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        token = items[0]["conversation"]
+        restored = self.client.get(
+            "/control/v1/support/ai/?conversation=" + token, **self.auth(),
+        )
+        self.assertEqual(restored.status_code, 200)
+        self.assertIn("Where is my source ID?", str(restored.json()))
+        public_history = self.client.get(
+            "/control/v1/support/ai/?history=1", **self.auth(),
+        )
+        self.assertEqual(len(public_history.json()["conversations"]), 1)
+        self.assertEqual(public_history.json()["conversations"][0]["title"],
+                         "Help with webhook setup")
+        anonymous = self.client.get(path)
+        self.assertEqual(anonymous.status_code, 200)
+        self.assertEqual(anonymous.json()["conversations"], [])
 
     @patch("apps.support.api.stream_answer")
     def test_help_introduction_does_not_call_model(self, model):

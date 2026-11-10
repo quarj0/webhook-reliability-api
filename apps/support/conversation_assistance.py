@@ -4,12 +4,14 @@ The model cannot run these queries or execute account mutations. The server
 classifies narrow requests and attaches a UI action, never an authorization.
 """
 import re
+import uuid
 
 from django.conf import settings
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.ingress.models import IncomingSource
-from apps.webhooks.models import Endpoint, Event
+from apps.webhooks.models import Endpoint, Event, Project
 
 
 def is_summary_request(question):
@@ -70,6 +72,300 @@ def _is_action_request(question):
         r"remove|disable|enable|pause|resume|connect|manage|"
         r"replace|switch|correct|fix|modify)\b", question, re.I,
     ))
+
+
+
+_ID_KIND = re.compile(
+    r"\b(?:source|sender|connection|project)(?:['’]s)?\s+(?:id|uuid|identifier)\b|"
+    r"\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+|the\s+)?"
+    r"(?:source|sender|connection|project)\b",
+    re.I,
+)
+_MAX_ID_CHOICES = 20
+
+
+def _id_kind(text):
+    match = _ID_KIND.search(text)
+    if not match:
+        return None
+    return "project" if "project" in match.group(0).lower() else "source"
+
+
+def _accessible_projects(user):
+    if not getattr(user, "is_authenticated", False):
+        return []
+    return list(Project.objects.filter(
+        is_active=True, account__is_active=True,
+        account__memberships__user=user, account__memberships__is_active=True,
+    ).select_related("account").distinct().order_by(
+        "account__name", "name", "pk"
+    )[:_MAX_ID_CHOICES + 1])
+
+
+def _choice(text, items, offered_ids):
+    """Resolve a choice against offered stable IDs and *current* permissions."""
+    by_id = {str(item.pk): item for item in items}
+    offered = [key for key in offered_ids if isinstance(key, str)][: _MAX_ID_CHOICES]
+    requested = text.strip().strip("?! .").casefold()
+    if requested.isascii() and requested.isdecimal():
+        number = int(requested)
+        return by_id.get(offered[number - 1]) if 1 <= number <= len(offered) else None
+    if re.fullmatch(r"[0-9a-f-]{36}", requested):
+        return by_id.get(requested) if requested in offered else None
+    matches = [
+        by_id[key] for key in offered if key in by_id
+        and by_id[key].name.strip().casefold() == requested
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _record_project_scope(conversation, projects):
+    """Persist provenance even after a numbered selection has completed."""
+    if conversation is None:
+        return
+    state = conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
+    previous = state.get("authorized_project_ids", [])
+    if not isinstance(previous, list):
+        previous = []
+    ids = {item for item in previous if isinstance(item, str)}
+    ids.update(str(item.pk) for item in projects)
+    # Each chat is bounded to 40 messages. Never silently truncate provenance.
+    if len(ids) > 1000:
+        raise ValueError("Too many projects in this support conversation.")
+    next_state = {**state, "authorized_project_ids": sorted(ids)}
+    if next_state != state:
+        conversation.lookup_context = next_state
+        conversation.save(update_fields=["lookup_context"])
+
+
+def readable_lookup_scope(user, conversation):
+    """Fail closed when memberships backing stored tenant answers are gone."""
+    state = conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
+    raw_ids = state.get("authorized_project_ids", [])
+    if raw_ids:
+        if (not getattr(user, "is_authenticated", False)
+            or not isinstance(raw_ids, list)
+            or len(raw_ids) > 1000
+            or any(not isinstance(value, str) for value in raw_ids)):
+            return False
+        ids = set(raw_ids)
+        accessible_count = Project.objects.filter(
+            pk__in=ids, is_active=True, account__is_active=True,
+            account__memberships__user=user,
+            account__memberships__is_active=True,
+        ).distinct().count()
+        return accessible_count == len(ids)
+    # Legacy unscoped ID answers predate provenance and cannot be
+    # independently reauthorized: refuse their replay, not all public chat.
+    if conversation.user_id and conversation.project_id is None:
+        sensitive = (
+            Q(content__icontains="Project ID:")
+            | Q(content__icontains="Source ID:")
+            | Q(content__icontains="Which project?")
+            | Q(content__icontains="Which project contains the source")
+            | Q(content__icontains="Which source in")
+        )
+        if conversation.messages.filter(role="assistant").filter(sensitive).exists():
+            return False
+    return True
+
+
+def _save_lookup(conversation, kind=None, items=(), project_id=None):
+    if conversation is None:
+        return
+    previous = (
+        conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
+    )
+    # Clearing a pending choice must not clear authorization provenance.
+    state = {}
+    if previous.get("authorized_project_ids"):
+        state["authorized_project_ids"] = previous["authorized_project_ids"]
+    if kind:
+        state.update({
+            "kind": kind,
+            "choices": [str(item.pk) for item in items[:_MAX_ID_CHOICES]],
+        })
+    if state and project_id:
+        state["project_id"] = str(project_id)
+    if conversation.lookup_context != state:
+        conversation.lookup_context = state
+        conversation.save(update_fields=["lookup_context"])
+
+
+def _id_result(item, kind, project):
+    if kind == "project":
+        return (f"**{_safe_label(item.name)}** "
+                f"({_safe_label(item.account.name)}) — Project ID: `{item.pk}`", None)
+    return (f"**{_safe_label(item.name)}** in "
+            f"**{_safe_label(project.name)}** — Source ID: `{item.pk}`", None)
+
+
+def _choose_source(project, conversation, source_name=""):
+    _record_project_scope(conversation, [project])
+    # An explicit UUID remains usable even when the discovery list is capped.
+    identifier = re.search(r"(?<![a-f0-9])[0-9a-f-]{36}(?![a-f0-9])", source_name, re.I)
+    requested = identifier.group(0) if identifier else ""
+    if requested:
+        try:
+            selected_id = uuid.UUID(requested)
+        except ValueError:
+            return ("That Source ID is not valid.", None)
+        source = IncomingSource.objects.filter(
+            project=project, pk=selected_id,
+        ).first()
+        if source:
+            _save_lookup(conversation)
+            return _id_result(source, "source", project)
+        return ("That source is not accessible in the selected project.", None)
+    sources = list(IncomingSource.objects.filter(project=project).order_by(
+        "name", "pk"
+    )[:_MAX_ID_CHOICES + 1])
+    if not sources:
+        _save_lookup(conversation)
+        return (f"No incoming sources found in **{_safe_label(project.name)}**.", None)
+    if len(sources) == 1:
+        _save_lookup(conversation)
+        return _id_result(sources[0], "source", project)
+    matches = [s for s in sources if s.name.strip().casefold() == source_name.casefold()]
+    if len(matches) == 1:
+        _save_lookup(conversation)
+        return _id_result(matches[0], "source", project)
+    if len(sources) > _MAX_ID_CHOICES:
+        # Keep the scoped project for the next UUID-only reply.
+        _save_lookup(conversation, "source_uuid", project_id=project.pk)
+        return ("This project has more than 20 sources. Open Connections to select "
+                "the source, or ask for a source by its UUID.", None)
+    _save_lookup(conversation, "source", sources, project.pk)
+    choices = "\n".join(
+        f"{i}. {_safe_label(source.name)}"
+        for i, source in enumerate(sources, 1)
+    )
+    return (f"Which source in **{_safe_label(project.name)}**?\n\n"
+            f"{choices}\n\nReply with a number, exact unique name, or UUID.", None)
+
+
+def verified_identifier_reply(
+    question, earlier_question, project, user, previous_answer="", conversation=None
+):
+    """Read-only, persisted, membership-scoped project/source ID selection."""
+    if not getattr(user, "is_authenticated", False):
+        return None
+    kind = _id_kind(question)
+    state = conversation.lookup_context if conversation and isinstance(
+        conversation.lookup_context, dict
+    ) else {}
+    projects = _accessible_projects(user)
+
+    # Human escalation must remain reachable even while choosing an ID.
+    # Do not treat this as an invalid numbered or UUID selection.
+    if state and not kind and re.search(
+        r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
+        r"talk to (?:a |an )?(?:person|human|agent)|"
+        r"someone from support|live agent)\b",
+        question, re.I,
+    ):
+        _save_lookup(conversation)
+        return None
+
+    # Any explicit new ID question starts a new lookup; stale choices do not carry over.
+    if state and not kind and state.get("kind") in {
+        "project", "source_project", "source", "source_uuid",
+    }:
+        offered = state.get("choices", [])
+        if state["kind"] in {"project", "source_project"}:
+            selection = _choice(question, projects, offered)
+            if selection and (project is None or project.pk == selection.pk):
+                if state["kind"] == "project":
+                    _record_project_scope(conversation, [selection])
+                    _save_lookup(conversation)
+                    return _id_result(selection, "project", selection)
+                return _choose_source(selection, conversation)
+        else:
+            saved_id = state.get("project_id")
+            selected = (
+                Project.objects.filter(
+                    pk=saved_id,
+                    is_active=True, account__is_active=True,
+                    account__memberships__user=user,
+                    account__memberships__is_active=True,
+                ).select_related("account").first()
+                if isinstance(saved_id, str)
+                and re.fullmatch(r"[0-9a-f-]{36}", saved_id, re.I)
+                else None
+            )
+            if selected and (project is None or project.pk == selected.pk):
+                if state["kind"] == "source_uuid":
+                    if re.search(r"[0-9a-f-]{36}", question, re.I):
+                        return _choose_source(selected, conversation, question)
+                    # UUID lookup is only pending, not a modal interaction:
+                    # unrelated requests must reach normal help/escalation.
+                    _save_lookup(conversation)
+                    return None
+                sources = list(IncomingSource.objects.filter(
+                    project=selected, pk__in=offered[:_MAX_ID_CHOICES],
+                ))
+                selection = _choice(question, sources, offered)
+                if selection:
+                    _save_lookup(conversation)
+                    return _id_result(selection, "source", selected)
+        if len(question.strip()) <= 120 and not re.search(
+            r"^\s*(?:how|why|what|where|can|could|please|help)\b", question, re.I
+        ):
+            return ("I couldn't match that choice. Reply with one of the listed "
+                    "numbers, an exact unique name, or UUID.", None)
+        _save_lookup(conversation)
+
+    if not kind:
+        earlier_kind = _id_kind(earlier_question or "")
+        if earlier_kind and re.search(
+            r"\b(?:give|show|copy|send|tell|here|it|can|could)\b", question, re.I
+        ) or earlier_kind and re.fullmatch(r"[0-9a-f-]{36}", question.strip(), re.I):
+            kind = earlier_kind
+        elif conversation is None and previous_answer.startswith("Which source"):
+            kind = "source"
+        elif conversation is None and previous_answer.startswith("Which project"):
+            kind = "project"
+        else:
+            return None
+    if not projects:
+        _save_lookup(conversation)
+        return ("No accessible projects were found.", None)
+    if project is not None and not Project.objects.filter(
+        pk=project.pk, is_active=True, account__is_active=True,
+        account__memberships__user=user, account__memberships__is_active=True,
+    ).exists():
+        _save_lookup(conversation)
+        return ("This project is not available to your account.", None)
+
+    selected = project
+    if selected is None and len(projects) == 1:
+        selected = projects[0]
+    if selected is None:
+        exact = [p for p in projects if p.name.strip().casefold() == question.strip().casefold()]
+        if len(exact) == 1:
+            selected = exact[0]
+    if selected is None:
+        if len(projects) > _MAX_ID_CHOICES:
+            _save_lookup(conversation)
+            return ("More than 20 projects are available. Open the project in "
+                    "the dashboard to select it for Support.", None)
+        _record_project_scope(conversation, projects)
+        _save_lookup(conversation, "project" if kind == "project" else "source_project", projects)
+        choices = "\n".join(
+            f"{i}. {_safe_label(item.name)} ({_safe_label(item.account.name)})"
+            for i, item in enumerate(projects, 1)
+        )
+        lead = "Which project?" if kind == "project" else "Which project contains the source?"
+        return (f"{lead}\n\n{choices}\n\n"
+                "Reply with a number, exact unique name, or UUID.", None)
+    if kind == "project":
+        _record_project_scope(conversation, [selected])
+        _save_lookup(conversation)
+        return _id_result(selected, "project", selected)
+    if not settings.WEBHOOK_INGRESS_ENABLED:
+        _save_lookup(conversation)
+        return ("Incoming connections are not enabled in this environment.", None)
+    return _choose_source(selected, conversation, question)
 
 
 def verified_reply(question, previous_user_question, project):
