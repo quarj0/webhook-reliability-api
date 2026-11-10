@@ -137,7 +137,7 @@ async function readJSON(response: Response): Promise<Record<string, unknown>> {
 function showAmount(amountMinor: number, currency: string): string {
   try {
     const formatter = new Intl.NumberFormat("en", { style: "currency", currency });
-    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits;
+    const fractionDigits = formatter.resolvedOptions().maximumFractionDigits ?? 2;
     return formatter.format(amountMinor / (10 ** fractionDigits));
   } catch {
     return currency + " " + amountMinor + " minor units";
