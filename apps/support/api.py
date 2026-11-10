@@ -7,7 +7,6 @@ import uuid
 from datetime import timedelta
 
 import httpx
-
 from django.conf import settings
 from django.core import signing
 from django.core.cache import cache
@@ -198,7 +197,7 @@ class SupportChatView(APIView):
                 try:
                     selected_project = resolve_project(request, uuid.UUID(raw_project))
                 except (ValueError, TypeError):
-                    raise serializers.ValidationError({"project_id": "Invalid project ID."})
+                    raise serializers.ValidationError({"project_id": "Invalid project ID."}) from None
             else:
                 selected_project = None
             conversations = (
@@ -233,7 +232,7 @@ class SupportChatView(APIView):
                 try:
                     selected_id = uuid.UUID(raw_project)
                 except (ValueError, TypeError):
-                    raise serializers.ValidationError({"project_id": "Invalid project ID."})
+                    raise serializers.ValidationError({"project_id": "Invalid project ID."}) from None
                 selected_project = resolve_project(request, selected_id)
             else:
                 selected_project = None
