@@ -72,7 +72,7 @@ function payloadFor(action: Action, form: FormValues, snapshot: Snapshot | null)
   const route = snapshot?.routes.find(item => item.id === form.route_id);
   const destination = snapshot?.destinations.find(item => item.id === form.destination_id);
   if (action === "project.update") {
-    if (!snapshot) throw new Error("Project details are unavailable.");
+    if (!snapshot?.project) throw new Error("Project details are unavailable.");
     return { name: form.name, expected_name: snapshot.project.name };
   }
   if (action === "source.create") return {
@@ -132,6 +132,13 @@ function suggestNetHost(currentUrl: string, swapDomain: boolean): string {
 
 async function readJSON(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;
+}
+
+function keyState(key: Snapshot["api_keys"][number]): string {
+  if (key.revoked_at) return "Revoked";
+  if (!key.is_active) return "Inactive";
+  if (key.expires_at && Date.parse(key.expires_at) <= Date.now()) return "Expired";
+  return "Active";
 }
 
 function showAmount(amountMinor: number, currency: string): string {
@@ -208,7 +215,7 @@ export function SupportProjectActions({
     setAction(value);
     const active = snapshot?.destinations.filter(item => item.is_active) ?? [];
     setForm(value === "project.update"
-      ? { ...initial, name: snapshot?.project.name || "" }
+      ? { ...initial, name: snapshot?.project?.name || "" }
       : value === "source.create" && active.length === 1
         ? { ...initial, default_destination: active[0].id }
         : initial);
@@ -347,12 +354,12 @@ export function SupportProjectActions({
         {snapshot?.subscription && (
           <p>{snapshot.subscription.plan_code} · {snapshot.subscription.status}</p>
         )}
-        {snapshot?.api_keys.length ? (
+        {snapshot?.api_keys?.length ? (
           <ul>{snapshot.api_keys.slice(0, 20).map(key => (
             <li key={key.id}>
               <strong>{key.name}</strong>
               <span>{key.masked_key}</span>
-              <span>{key.is_active && !key.revoked_at ? "Active" : "Revoked"}</span>
+              <span>{keyState(key)}</span>
             </li>
           ))}</ul>
         ) : <p>No project API keys found.</p>}
