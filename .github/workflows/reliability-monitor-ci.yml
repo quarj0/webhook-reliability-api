@@ -24,8 +24,6 @@ jobs:
         working-directory: ops/reliability/cloudflare
     env:
       WRANGLER_SEND_METRICS: 'false'
-      XDG_CONFIG_HOME: ${{ runner.temp }}/hookstride-monitor-config
-      WRANGLER_LOG_PATH: ${{ runner.temp }}/hookstride-monitor-logs
     steps:
       - name: Verify separate CI runner user
         working-directory: ${{ github.workspace }}
@@ -44,6 +42,10 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: ops/reliability/cloudflare/package-lock.json
+      - name: Configure temporary Wrangler paths
+        run: |
+          echo "XDG_CONFIG_HOME=$RUNNER_TEMP/hookstride-monitor-config" >> "$GITHUB_ENV"
+          echo "WRANGLER_LOG_PATH=$RUNNER_TEMP/hookstride-monitor-logs" >> "$GITHUB_ENV"
       - run: npm ci --no-audit --no-fund
       - name: Test SQLite evidence and real Worker runtime with simulated receivers
         run: npm test
