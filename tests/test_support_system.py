@@ -15,6 +15,7 @@ from apps.controlplane.models import (
     BillingRecord,
     ControlToken,
     ProjectSubscription,
+    WorkspaceAuditEvent,
 )
 from apps.ingress.models import EventRoute, IncomingSource
 from apps.support.ai import support_chat_url
@@ -1548,6 +1549,66 @@ class SupportAPITests(TestCase):
                 self.assertEqual(response.status_code, 400)
         self.assertEqual(APIKey.objects.count(), 0)
         self.assertEqual(BillingRecord.objects.count(), 0)
+
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True)
+    def test_project_rename_requires_admin_review_and_rechecks_changes(self):
+        member = AccountMembership.objects.get(user=self.user, account=self.account)
+        member.role = AccountMembership.Role.DEVELOPER
+        member.save(update_fields=["role"])
+        body = {
+            "project_id": str(self.project.pk), "action": "project.update",
+            "payload": {"name": "Renamed project", "expected_name": "Demo"},
+        }
+        preview_url = "/control/v1/support/project-actions/preview/"
+        confirm_url = "/control/v1/support/project-actions/confirm/"
+        denied = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(denied.status_code, 403)
+        member.role = AccountMembership.Role.ADMIN
+        member.save(update_fields=["role"])
+        preview = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.assertEqual(preview.json()["preview"]["current_name"], "Demo")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Demo")
+
+        self.project.name = "Changed elsewhere"
+        self.project.save(update_fields=["name"])
+        stale = self.client.post(
+            confirm_url,
+            {**body, "approval_id": preview.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(stale.status_code, 400)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Changed elsewhere")
+
+        body["payload"]["expected_name"] = "Changed elsewhere"
+        valid = self.client.post(
+            preview_url, body, content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(valid.status_code, 200, valid.content)
+        confirmed = self.client.post(
+            confirm_url,
+            {**body, "approval_id": valid.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, "Renamed project")
+        self.assertTrue(WorkspaceAuditEvent.objects.filter(
+            account=self.account, action="project.updated",
+            subject=str(self.project.pk), actor=self.user,
+        ).exists())
+        replay = self.client.post(
+            confirm_url,
+            {**body, "approval_id": valid.json()["approval_id"]},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(replay.status_code, 400)
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_destination_edit_preview_and_confirm(self):
