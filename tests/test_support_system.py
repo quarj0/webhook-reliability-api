@@ -1,5 +1,6 @@
 """Support API security and persistence regressions."""
 
+import base64
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,11 @@ from apps.support.tasks import deliver_support_outbox, prune_support_conversatio
 from apps.webhooks.models import Account, DeliveryAttempt, Endpoint, Event, Project
 
 
-@override_settings(SUPPORT_AI_API_KEY="test-key")
+@override_settings(
+    SUPPORT_AI_API_KEY="test-key",
+    # Isolated fixture only; never use the production encryption key in CI.
+    WEBHOOK_INGRESS_ENCRYPTION_KEY=base64.urlsafe_b64encode(b"x" * 32).decode("ascii"),
+)
 class SupportAPITests(TestCase):
     def setUp(self):
         cache.clear()
