@@ -306,7 +306,14 @@ class SupportAPITests(TestCase):
                 self.assertIsNone(answer)
                 self.assertNotIn("kind", conv.lookup_context)
                 normal = verified_reply(question, "what is my source id", self.project)
-                self.assertIsNotNone(normal)
+                if question.startswith("How"):
+                    # Instructional requests use the reviewed knowledge/model
+                    # path rather than being misclassified as a write action.
+                    self.assertIsNone(normal)
+                    self.assertTrue(retrieve(question))
+                else:
+                    self.assertIsNotNone(normal)
+                    self.assertEqual(normal[1], "ticket")
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_human_support_exits_pending_project_and_source_selections(self):
