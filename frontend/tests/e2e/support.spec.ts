@@ -1023,3 +1023,27 @@ test("saved-project validation blocks premature project selection", async ({ pag
     .toHaveCount(0);
   await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", id);
 });
+
+
+test("a late project-action lookup cannot reopen a prior project's controls", async ({ page }) => {
+  const firstProject = "11111111-1111-4111-8111-111111111111";
+  let releaseLookup: (() => void) | undefined;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await new Promise<void>(resolve => { releaseLookup = resolve; });
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ sources: [], destinations: [], routes: [], activity: [] }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + firstProject);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await expect.poll(() => Boolean(releaseLookup)).toBe(true);
+  // A project-changing navigation must invalidate the pending project-A lookup.
+  await page.evaluate(() => window.history.pushState(null, "", "/support"));
+  await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", "public");
+  releaseLookup?.();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toBeVisible();
+});
