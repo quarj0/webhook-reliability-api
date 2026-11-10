@@ -21,11 +21,12 @@ from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
+from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
+from apps.controlplane.serializers import ControlAPIKeySerializer, ProjectSubscriptionSerializer
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
 from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
 from apps.ingress.verification import valid_match_path
-from apps.webhooks.models import DeliveryAttempt, Endpoint, Event
+from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
 from .models import SupportActionApproval
@@ -45,7 +46,7 @@ class ActionInput(serializers.Serializer):
 
 
 def _project(request, project_id, *, write=False):
-    if not settings.WEBHOOK_INGRESS_ENABLED:
+    if write and not settings.WEBHOOK_INGRESS_ENABLED:
         raise Http404
     project, membership = get_project_membership(request.user, project_id)
     if write:
@@ -530,7 +531,40 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
                 "duration_ms": attempt["duration_ms"] if attempt else None,
                 "hint": diagnostic_hint(event.status, http_status),
             })
+        # Key metadata is read-only and excludes digests, raw values and
+        # signing credentials. Payment history follows the billing API's
+        # owner-only boundary and makes no payment-provider requests.
+        _, membership = get_project_membership(request.user, project.pk)
+        subscription = ProjectSubscription.objects.filter(project=project).first()
+        keys = APIKey.objects.filter(project=project).order_by("-created_at")[:50]
+        billing = None
+        if membership.role == AccountMembership.Role.OWNER and subscription:
+            billing = {
+                "records": [
+                    {
+                        "reference": record.external_id,
+                        "plan_code": record.plan_code,
+                        "amount_minor": record.amount_minor,
+                        "currency": record.currency,
+                        "status": record.status,
+                        "created_at": record.created_at,
+                    }
+                    for record in BillingRecord.objects.filter(
+                        subscription=subscription
+                    ).order_by("-created_at")[:10]
+                ],
+            }
         response = Response({
+            "project": {
+                "id": str(project.pk),
+                "name": project.name,
+                "is_active": project.is_active,
+            },
+            "subscription": (
+                ProjectSubscriptionSerializer(subscription).data if subscription else None
+            ),
+            "api_keys": ControlAPIKeySerializer(keys, many=True).data,
+            "billing": billing,
             "sources": [
                 _source_dict(s)
                 for s in IncomingSource.objects.filter(project=project)[:100]
