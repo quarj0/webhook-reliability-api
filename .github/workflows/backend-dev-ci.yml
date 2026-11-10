@@ -10,6 +10,7 @@ on:
       - 'docker-compose.api-dev.yml'
       - 'deploy/egress/**'
       - 'scripts/hookstride_app_pilot.py'
+      - 'scripts/ci/rootless-docker.sh'
       - 'Dockerfile'
       - 'pyproject.toml'
       - 'uv.lock'
