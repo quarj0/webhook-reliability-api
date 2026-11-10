@@ -65,7 +65,7 @@ def retrieve(question, *, limit=4):
     # scoring. Give an explicit Project ID question its reviewed ID guidance
     # instead of the unrelated API-keys section.
     project_id_question = bool(re.search(
-        r"\\bproject\\s+(?:id|uuid)\\b|\\b(?:id|uuid)\\s+(?:of|for)\\s+(?:my\\s+)?project\\b",
+        r"\bproject\s+(?:id|uuid)\b|\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?project\b",
         question, re.I,
     ))
     candidates = []
