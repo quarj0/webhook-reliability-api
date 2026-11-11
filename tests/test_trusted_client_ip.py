@@ -23,6 +23,7 @@ class TrustedClientIPTests(SimpleTestCase):
         self.assertEqual(self.resolve("10.0.0.2", "8.8.8.8,192.0.2.3", trusted), "8.8.8.8")
         # Forged left prefix cannot override the actual untrusted hop.
         self.assertEqual(self.resolve("10.0.0.2", "1.1.1.1,8.8.8.8", trusted), "8.8.8.8")
+        self.assertEqual(self.resolve("10.0.0.2", "invalid,8.8.8.8", trusted), "8.8.8.8")
         self.assertEqual(
             self.resolve("10.0.0.2", "2001:4860:4860::8888", trusted), "2001:4860:4860::8888"
         )

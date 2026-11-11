@@ -26,13 +26,14 @@ class TrustedClientIPMiddleware:
             chain = request.META.get("HTTP_X_FORWARDED_FOR", "")
             if self.trusted(address) and chain and len(chain) <= 1024:
                 parts = chain.split(",")
-                if len(parts) > 16 or any("%" in part for part in parts):
+                if len(parts) > 16:
                     raise ValueError
-                forwarded = [ip_address(part.strip()) for part in parts]
-                for candidate in reversed(forwarded):
+                for part in reversed(parts):
                     if not self.trusted(address):
                         break
-                    address = candidate
+                    if "%" in part:
+                        raise ValueError
+                    address = ip_address(part.strip())
                 request.META["HOOKSTRIDE_PROXY_PEER_ADDR"] = peer
                 request.META["REMOTE_ADDR"] = str(address)
         except ValueError:
