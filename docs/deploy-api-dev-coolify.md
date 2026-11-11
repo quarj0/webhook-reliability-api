@@ -142,7 +142,11 @@ worker deliberately refuses startup until the extra network is removed.
 
 The hook requires exactly one `worker` with `HOOKSTRIDE_API_DEV=1` and at least
 two internal networks. It disconnects only that worker's non-internal
-networks, restarts it, rechecks topology and runs the egress smoke check.
+networks, starts it, rechecks topology and runs the egress smoke check.
+When an external network is present, it first stops that worker to cancel
+its automatic restart loop. Docker removes live endpoints when a container
+exits; disconnecting during restart can otherwise fail with "not connected"
+even with `--force`. Stop → forced detach → start is tested as one lifecycle.
 It never edits volumes or another service. Do not mount the Docker socket
 into the API or worker. Without `--repair`, it only inspects and exits nonzero
 if an external network remains. A Python equivalent is available for host

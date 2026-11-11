@@ -30,11 +30,16 @@ if [ "$mode" = --inspect ]; then
     [ -z "$external" ]
     exit
 fi
+if [ -n "$external" ]; then
+    # Stop the restart loop first. Docker tears down endpoints on exit; trying
+    # to disconnect during an automatic restart races with endpoint creation.
+    docker stop "$worker" >/dev/null
+fi
 for network in $external; do
-    docker network disconnect "$network" "$worker"
+    docker network disconnect --force "$network" "$worker"
 done
 if [ -n "$external" ]; then
-    docker restart "$worker" >/dev/null
+    docker start "$worker" >/dev/null
 fi
 # Inspect the actual resulting topology again before the network smoke check.
 networks=$(docker inspect --format '{{range $name,$net := .NetworkSettings.Networks}}{{$name}}{{println}}{{end}}' "$worker")
