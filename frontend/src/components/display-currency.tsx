@@ -36,12 +36,12 @@ function useDisplayCurrency() {
   return value;
 }
 export function CurrencyControls() {
-  const { choice, choose, currency, rates, loaded } = useDisplayCurrency();
+  const { choice, choose, rates, loaded } = useDisplayCurrency();
   const id = useId();
   return <div className="currency-controls">
     <label htmlFor={id}>Display currency</label>
     <select id={id} value={choice} onChange={event => { if (validCurrencyChoice(event.target.value)) choose(event.target.value); }}>
-      <option value="auto">Automatic ({currency})</option>
+      <option value="auto">Automatic (by location)</option>
       <option value="GHS">GHS — Ghanaian cedi</option><option value="USD">USD — US dollar</option><option value="EUR">EUR — Euro</option>
     </select>
     <details className="currency-info"><summary>About currency conversion</summary>

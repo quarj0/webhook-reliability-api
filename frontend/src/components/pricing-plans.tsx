@@ -60,7 +60,7 @@ export function PricingPlans() {
             <p className="pricing-footnote">
               Each accepted event is counted once. Automatic retries and
               idempotent duplicates are not charged again; manual replays count.
-              See
+              See{" "}
               <a href="/terms">service terms</a> for refunds, billing and
               fair-use conditions.
             </p>
