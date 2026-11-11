@@ -1,14 +1,14 @@
 {
-  "recorded_at": "2026-11-11T09:27:09.030657+00:00",
+  "recorded_at": "2026-11-11T13:20:48.836352+00:00",
   "scope": "Local synthetic validation and separately deployed public monitoring endpoints; no application production rollout",
   "runtime": {
     "python": "3.14.6",
     "postgresql": "17"
   },
   "backend": {
-    "passed": 611,
+    "passed": 613,
     "subtests_passed": 185,
-    "elapsed_seconds": 37.23
+    "elapsed_seconds": 40.3
   },
   "frontend": {
     "next_build": "passed",
@@ -27,6 +27,12 @@
     },
     "delivery_health": {
       "passed": 2
+    },
+    "runtime_suite": {
+      "passed": 27
+    },
+    "cookie_and_currency_polish": {
+      "passed": 12
     }
   },
   "monitor_tests": {
@@ -116,5 +122,20 @@
     "production network egress",
     "sustained capacity and elapsed availability",
     "independent security review"
-  ]
+  ],
+  "live_soak": {
+    "status": "passed",
+    "minutes": 10,
+    "elapsed_seconds": 600.0,
+    "offered_events_per_second": 0.2,
+    "confirmed": 120,
+    "planned_events": 120,
+    "admission_request_failures": 0,
+    "unknown_or_pending": 0,
+    "scope": "Isolated staging, legacy deployed revision before encryption promotion; continuity at this rate, not high-volume capacity."
+  },
+  "keyring_configuration": {
+    "operator_confirmed_saved": true,
+    "runtime_verified": false
+  }
 }

@@ -7933,3 +7933,6 @@ html[data-theme="dark"] .delivery-health-warning { background: #493920; color: #
   .public-site .site-nav { order: 3; width: 100%; margin-left: 0; justify-content: center; flex-wrap: wrap; }
 }
 
+/* Keep the optional support suggestion from covering first-visit information. */
+body:has([data-cookie-notice]) .hs-support-nudge { display: none; }
+

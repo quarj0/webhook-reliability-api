@@ -48,6 +48,12 @@ The earlier deployed staging workload evidence is recorded separately in
 including generation/polling/drain and 3.879s API p95. This finite workload
 is **not** a sustained production capacity claim. It predates this key rollout.
 
+A subsequent [ten-minute signed staging soak](../ops/reliability/evidence/staging-soak-2026-11-11.json)
+confirmed all 120 events over 600 seconds at 0.2 offered events/sec, with no
+observed admission failures or missing confirmations. This is low-rate
+continuity evidence against the previously deployed staging revision, not
+high-volume capacity or validation of the new encrypted-key rollout.
+
 ## Remaining environment and time gates
 
 | Gate | Next evidence needed |
