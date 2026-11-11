@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.ingress.models import IncomingSource
+from apps.support.billing_context import verified_read_reply
 from apps.webhooks.models import Endpoint, Event, Project
 
 
@@ -368,10 +369,37 @@ def verified_identifier_reply(
     return _choose_source(selected, conversation, question)
 
 
-def verified_reply(question, previous_user_question, project):
+def verified_reply(question, previous_user_question, project, user=None):
     """Return (answer, safe UI action), or None to use documentation/model."""
     text = _normalize_product_words(question).strip()
+    if user is not None and getattr(user, "is_authenticated", False):
+        billing_reply = verified_read_reply(question, project, user)
+        if billing_reply:
+            return billing_reply
     earlier_topic = _topic(previous_user_question or "")
+
+    instructions = bool(re.search(r"\b(?:how|explain|documentation|instructions|guide)\b", text))
+    if not instructions and re.search(r"\b(?:create|add|start)\b.{0,30}\bproject\b", text):
+        return (
+            "I can help create a project in a workspace you administer. "
+            "Open project assistance and choose Create another project, or "
+            "choose Create a project from the project picker. "
+            "Review the workspace and confirm; no purchase is made.",
+            "project_actions" if project is not None else "select_project",
+        )
+    if not instructions and re.search(
+        r"\b(?:send|replay|invite|remove|change|enable|disable|resend|revoke|register|update)\b"
+        r".{0,60}\b(?:test event|event|delivery|member|invitation|role|alert|reference|"
+        r"payload format|slug)\b", text,
+    ):
+        missing = _project_required(project)
+        if missing:
+            return missing
+        return (
+            "Open Project assistance to choose the permitted action and review its exact effect. "
+            "Nothing changes until you confirm. Test events and replay each use one event unit; "
+            "keys and billing remain read-only.", "project_actions",
+        )
 
     if re.search(
         r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"

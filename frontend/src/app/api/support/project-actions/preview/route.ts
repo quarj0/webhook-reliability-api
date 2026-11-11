@@ -15,12 +15,12 @@ export async function POST(request: NextRequest) {
   let body: string;
   try {
     body = await request.text();
-    if (body.length > 2500)
+    if (body.length > 10000)
       return NextResponse.json({ detail: "Action is too large." }, { status: 413 });
     const data = JSON.parse(body) as Record<string, unknown>;
     if (!data || typeof data !== "object" || Array.isArray(data) ||
-        typeof data.project_id !== "string" ||
-        !/^[0-9a-f-]{36}$/i.test(data.project_id) ||
+        !(data.action === "project.create" && data.project_id === null ||
+          typeof data.project_id === "string" && /^[0-9a-f-]{36}$/i.test(data.project_id)) ||
         typeof data.action !== "string" ||
         !data.payload || typeof data.payload !== "object" || Array.isArray(data.payload))
       return NextResponse.json({ detail: "Invalid action." }, { status: 400 });

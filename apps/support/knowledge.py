@@ -11,6 +11,8 @@ from pathlib import Path
 KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
 PUBLIC_DOC_LINKS = {
     "What Hookstride does": "/how-it-works",
+    "Current service status and incident reporting": "/status",
+    "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",
     "Command-line interface (CLI)": "/docs",
     "CLI authentication and console": "/docs",
@@ -27,6 +29,8 @@ PUBLIC_DOC_LINKS = {
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
     "Plans, usage and payments": "/billing-policy",
+    "Display currency and GHS charges": "/billing-policy",
+    "Delivery health and queue status": "/docs",
     "Event allowance and billing measurement": "/billing-policy",
     "Account registration, login and Google sign-in": "/docs",
     "Authenticator, recovery codes and MFA": "/dashboard/security",

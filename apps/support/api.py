@@ -317,11 +317,16 @@ class SupportChatView(APIView):
             usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode else None
         )
-        intent = (
+        from apps.support.billing_context import verified_read_reply
+        billing_read = (
+            verified_read_reply(question, project, request.user)
+            if not blocked and not summary_mode and request.user.is_authenticated else None
+        )
+        intent = billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
             )
-            or verified_reply(question, earlier_user, project)
+            or verified_reply(question, earlier_user, project, user=request.user)
             if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (

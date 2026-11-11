@@ -638,7 +638,7 @@ export function SupportWidget() {
               ))}
             </div>
           ) : showProjectPicker ? (
-            <SupportProjectPicker
+            <SupportProjectPicker onGuardChange={setCredentialGuard}
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
                 // The explicit selection wins over an outstanding restoration.
@@ -823,7 +823,7 @@ export function SupportWidget() {
                   <button type="button" disabled={actionOpening}
                     onClick={() => void openProjectActions()}>
                     {actionOpening ? "Checking project assistance…" :
-                      "Manage connections and diagnose deliveries"}
+                      "Project assistance"}
                   </button>
                 )}
                 {projectId && (

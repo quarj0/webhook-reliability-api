@@ -129,7 +129,7 @@ class SupportActionApproval(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
-    project = models.ForeignKey(Project, on_delete=models.PROTECT)
+    project = models.ForeignKey(Project, null=True, blank=True, on_delete=models.PROTECT)
     action = models.CharField(max_length=40)
     payload_digest = models.CharField(max_length=64)
     expires_at = models.DateTimeField()

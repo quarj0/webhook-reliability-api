@@ -19,7 +19,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.access import ROLE_LEVEL, get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -29,31 +29,53 @@ from apps.controlplane.models import (
 )
 from apps.controlplane.serializers import ControlAPIKeySerializer, ProjectSubscriptionSerializer
 from apps.ingress.control_api import RouteInput, SourceInput, _source_dict
-from apps.ingress.models import EventRoute, IncomingSource, new_source_secret
+from apps.ingress.models import (
+    EndpointDeliveryContract,
+    EventRoute,
+    IncomingSource,
+    ReferenceBinding,
+    new_source_secret,
+)
 from apps.ingress.verification import valid_match_path
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
+from . import user_actions
+from .billing_context import usage_snapshot
 from .models import SupportActionApproval
 
 ACTIONS = frozenset({
     "source.create", "source.update", "source.delete",
     "route.create", "route.update", "route.delete",
     "destination.create", "destination.update", "destination.delete",
-    "project.update",
+    "project.update", *user_actions.ACTION_ROLES,
 })
 
 
 class ActionInput(serializers.Serializer):
-    project_id = serializers.UUIDField()
+    project_id = serializers.UUIDField(required=False, allow_null=True)
     action = serializers.ChoiceField(choices=sorted(ACTIONS))
     payload = serializers.DictField()
     approval_id = serializers.UUIDField(required=False)
 
+    def validate(self, attrs):
+        if len(json.dumps(attrs["payload"], default=str)) > 10000:
+            raise ValidationError("Action is too large.")
+        if attrs["action"] == "project.create":
+            if attrs.get("project_id") is not None:
+                raise ValidationError("Project creation uses a workspace, not an existing project.")
+            attrs["project_id"] = None
+        elif not attrs.get("project_id"):
+            raise ValidationError("Select a project.")
+        return attrs
+
 
 def _project(request, project_id, *, write=False, action=""):
-    if write and not settings.WEBHOOK_INGRESS_ENABLED and action != "project.update":
+    if action == "project.create":
+        return None
+    if write and not settings.WEBHOOK_INGRESS_ENABLED and action.startswith(("source.", "route.")):
         raise Http404
+    project_id = serializers.UUIDField().run_validation(project_id)
     project, membership = get_project_membership(request.user, project_id)
     if write:
         require_role(membership, AccountMembership.Role.DEVELOPER)
@@ -62,7 +84,9 @@ def _project(request, project_id, *, write=False, action=""):
 
 
 
-def _authorize_action(user, project, action):
+def _authorize_action(user, project, action, payload=None):
+    if action in user_actions.ACTION_ROLES:
+        user_actions.authorize(user, project, action, payload)
     if action == "project.update":
         _, membership = get_project_membership(user, project.pk)
         require_role(membership, AccountMembership.Role.ADMIN)
@@ -93,10 +117,12 @@ def _check_expected_destination(endpoint, payload):
         raise ValidationError("Destination details changed. Review them again.")
 
 
-def _validated(project, action, payload):
+def _validated(project, action, payload, *, user=None):
     """Validate typed inputs and enforce a hard project boundary before preview."""
     if not isinstance(payload, dict):
         raise ValidationError("Invalid action fields.")
+    if action in user_actions.ACTION_ROLES:
+        return user_actions.plan(user, project, action, payload).preview
     if action == "project.update":
         if set(payload) != {"name", "expected_name"}:
             raise ValidationError("Unexpected project fields.")
@@ -332,7 +358,9 @@ def _validated(project, action, payload):
     raise ValidationError("Unsupported action.")
 
 
-def _perform(project, action, payload):
+def _perform(project, action, payload, *, request=None):
+    if action in user_actions.ACTION_ROLES:
+        return user_actions.perform(request, project, action, payload)
     if action == "project.update":
         current = Project.objects.select_for_update().get(pk=project.pk)
         if current.name != payload["expected_name"]:
@@ -539,6 +567,37 @@ def diagnostic_hint(status, http_status):
     return "Review the delivery attempts in your project dashboard."
 
 
+def available_actions(membership):
+    level = ROLE_LEVEL[membership.role]
+    actions = []
+    for action in sorted(ACTIONS):
+        required = user_actions.ACTION_ROLES.get(
+            action, AccountMembership.Role.ADMIN if action == "project.update"
+            else AccountMembership.Role.DEVELOPER,
+        )
+        if level < ROLE_LEVEL[required]:
+            continue
+        if not settings.WEBHOOK_INGRESS_ENABLED and (
+            action.startswith(("source.", "route.")) or action in user_actions.INGRESS_ACTIONS
+        ):
+            continue
+        actions.append(action)
+    return actions
+
+
+class SupportWorkspacesView(ControlPlaneAuthenticatedView):
+    @extend_schema(responses={200: dict})
+    def get(self, request):
+        members = AccountMembership.objects.select_related("account").filter(
+            user=request.user, is_active=True, account__is_active=True,
+            role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],
+        ).order_by("account__name")
+        return Response({"workspaces": [
+            {"id": str(m.account_id), "name": m.account.name, "role": m.role}
+            for m in members
+        ]}, headers={"Cache-Control": "private, no-store"})
+
+
 class SupportProjectActionView(ControlPlaneAuthenticatedView):
     """Read-only, redacted dashboard snapshot for an authenticated project."""
 
@@ -591,11 +650,35 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             "project": {
                 "id": str(project.pk),
                 "name": project.name,
+                "slug": project.slug,
                 "is_active": project.is_active,
             },
             "subscription": (
                 ProjectSubscriptionSerializer(subscription).data if subscription else None
             ),
+            "usage": usage_snapshot(project),
+            "role": membership.role,
+            "workspace": {"id": str(project.account_id), "name": project.account.name},
+            "available_actions": available_actions(membership),
+            "team": (
+                user_actions.WorkspaceTeamView().get(request, project.account_id).data
+                if ROLE_LEVEL[membership.role] >= ROLE_LEVEL[AccountMembership.Role.ADMIN]
+                else None
+            ),
+            "alerts": (
+                user_actions.ProjectFailureAlertsView().get(request, project.pk).data
+                if membership.role == AccountMembership.Role.OWNER else None
+            ),
+            "bindings": [
+                {"id": str(item.pk), "source": str(item.source_id),
+                 "endpoint": str(item.endpoint_id), "reference": item.reference}
+                for item in ReferenceBinding.objects.filter(source__project=project)[:100]
+            ] if settings.WEBHOOK_INGRESS_ENABLED else [],
+            "contracts": [
+                {"destination_id": str(item.endpoint_id),
+                 "payload_format": item.payload_format, "field_map": item.field_map}
+                for item in EndpointDeliveryContract.objects.filter(endpoint__project=project)[:100]
+            ] if settings.WEBHOOK_INGRESS_ENABLED else [],
             "api_keys": ControlAPIKeySerializer(keys, many=True).data,
             "billing": billing,
             "sources": [
@@ -611,7 +694,9 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             "destinations": [
                 {"id": str(d.pk), "name": d.name, "url": d.url,
                  "is_active": d.is_active,
-                 "signing_configured": bool(d.signing_secret_ciphertext or d.signing_secret_legacy)}
+                 "signing_configured": any(bool(d.__dict__.get(field)) for field in (
+                     "signing_secret_ciphertext", "signing_secret_legacy", "signing_secret",
+                 ))}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],
             "activity": activity,
@@ -631,8 +716,8 @@ class SupportActionPreviewView(ControlPlaneAuthenticatedView):
         project = _project(
             request, data["project_id"], write=True, action=data["action"]
         )
-        _authorize_action(request.user, project, data["action"])
-        safe = _validated(project, data["action"], data["payload"])
+        _authorize_action(request.user, project, data["action"], data["payload"])
+        safe = _validated(project, data["action"], data["payload"], user=request.user)
         approval = SupportActionApproval.objects.create(
             user=request.user, project=project, action=data["action"],
             payload_digest=_fingerprint(data["action"], data["payload"]),
@@ -660,7 +745,7 @@ class SupportActionConfirmView(ControlPlaneAuthenticatedView):
         project = _project(
             request, data["project_id"], write=True, action=data["action"]
         )
-        _authorize_action(request.user, project, data["action"])
+        _authorize_action(request.user, project, data["action"], data["payload"])
         approval = get_object_or_404(
             SupportActionApproval.objects.select_for_update(),
             pk=data["approval_id"], project=project, user=request.user,
@@ -670,8 +755,8 @@ class SupportActionConfirmView(ControlPlaneAuthenticatedView):
                 or approval.payload_digest != _fingerprint(data["action"], data["payload"])):
             raise ValidationError("Approval is expired, used, or does not match the preview.")
         # Revalidate all roles, permissions, object ownership and dependencies.
-        _validated(project, data["action"], data["payload"])
-        result = _perform(project, data["action"], data["payload"])
+        _validated(project, data["action"], data["payload"], user=request.user)
+        result = _perform(project, data["action"], data["payload"], request=request)
         if data["action"] == "project.update":
             WorkspaceAuditEvent.objects.create(
                 account=project.account, actor=request.user,

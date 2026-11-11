@@ -81,6 +81,20 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
+  // First-project creation also works from Support with account-scoped approval.
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Choose a project", exact: true }).click();
+  await page.getByRole("button", { name: "Create a project", exact: true }).click();
+  const createInSupport = page.getByRole("region", { name: "Create a project in Support" });
+  await createInSupport.getByRole("combobox", { name: "Workspace", exact: true }).selectOption({ label: "Integration Workspace" });
+  await createInSupport.getByLabel("New project name", { exact: true }).fill("Support setup project");
+  await createInSupport.getByLabel("New project slug (optional)", { exact: true }).fill("support-first");
+  await createInSupport.getByRole("button", { name: "Review project creation" }).click();
+  await createInSupport.getByRole("button", { name: "Confirm project creation" }).click();
+  await expect(page.getByRole("heading", { name: "Support setup project.", exact: true })).toBeVisible();
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
+
   await page.getByRole("textbox", { name: "Project name" }).fill(longProject);
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
@@ -106,6 +120,23 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.unroute(overviewRoute);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
+
+  // A failed background refresh must not make old activity appear live.
+  await page.goto("/dashboard/projects/" + projectId + "/events");
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("heading", { name: "Delivery activity", exact: true })).toBeVisible();
+  const activityRoute = "**/api/projects/" + projectId + "/events*";
+  await page.route(activityRoute, route => route.fulfill({ status: 503, body: "Unavailable" }));
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const staleActivity = page.getByText("Live updates are unavailable. Showing the last available activity; updates retry automatically.");
+  await expect(staleActivity).toBeVisible();
+  await expect(page.getByText("No deliveries match the selected filters.")).toBeVisible();
+  await page.setViewportSize({ width: 320, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+  await page.unroute(activityRoute);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(staleActivity).not.toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   // The overview also renders a destination form. Wait for the target route
@@ -219,6 +250,27 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("Source ID:", { timeout: 15_000 });
   await expect(supportPanel).toContainText(createdSource.id!);
+
+  // Exact allowance facts and confirmed Support actions use the real backend.
+  await supportQuestion.fill("How many event units are left in my plan?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Project assistance", exact: true }).click();
+  const userActions = page.getByRole("region", { name: "More confirmed actions" });
+  await expect(userActions).toBeVisible();
+  await userActions.getByLabel("Action", { exact: true }).selectOption("event.test");
+  await userActions.getByLabel("Destination", { exact: true }).selectOption(createdDestination.destination!.id!);
+  await userActions.getByRole("button", { name: "Review this action" }).click();
+  await expect(userActions.getByRole("button", { name: "Confirm this action" })).toBeVisible();
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+  }
+  await userActions.getByRole("button", { name: "Confirm this action" }).click();
+  await expect(userActions.getByText("Event accepted for delivery. Check Activity for the result.", { exact: true })).toBeVisible();
+  await expect(supportPanel).toContainText("999 of 1000 event units remaining");
+  await page.getByRole("button", { name: "Back to chat", exact: false }).click();
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
   // Server recovery works after the browser's conversation token is lost.
   await page.evaluate((id) => sessionStorage.removeItem("hookstride:support:" + id), projectId);

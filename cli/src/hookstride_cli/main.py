@@ -48,6 +48,7 @@ billing_app = typer.Typer(help="Inspect project-isolated billing.")
 incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
 keys_app = typer.Typer(help="Inspect masked project API keys.")
 config_app = typer.Typer(help="Inspect local CLI configuration.")
+actions_app = typer.Typer(help="Review and confirm role-scoped project actions; no AI calls.")
 app.add_typer(auth_app, name="auth")
 app.add_typer(projects_app, name="projects")
 app.add_typer(destinations_app, name="destinations")
@@ -56,6 +57,7 @@ app.add_typer(billing_app, name="billing")
 app.add_typer(incoming_app, name="incoming")
 app.add_typer(keys_app, name="keys")
 app.add_typer(config_app, name="config")
+app.add_typer(actions_app, name="actions")
 
 
 class CLIError(Exception):
@@ -442,14 +444,14 @@ def root(
 
 
 @app.command("status")
-def status(ctx: typer.Context) -> None:
-    """Check whether Hookstride is online."""
+def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
+    """Check API connectivity and dependencies; not delivery-worker health or uptime."""
     session = _session(ctx)
     try:
-        checks = {
-            label: _request(session, f"/{label}/", authenticate=False)
-            for label in ("health", "ready")
-        }
+        paths = {"health": "/health/", "ready": "/ready/"}
+        if pipeline:
+            paths["pipeline"] = "/status/"
+        checks = {label: _request(session, path, authenticate=False) for label, path in paths.items()}
         health = checks["health"]
         readiness = checks["ready"]
         online = (
@@ -457,6 +459,8 @@ def status(ctx: typer.Context) -> None:
             and health.get("status") in {"ok", "healthy"}
             and isinstance(readiness, dict)
             and readiness.get("status") == "ready"
+            and (not pipeline or isinstance(checks.get("pipeline"), dict)
+                 and checks["pipeline"].get("status") == "operational")
             and (
                 not isinstance(readiness.get("checks"), dict)
                 or all(value is True for value in readiness["checks"].values())
@@ -811,6 +815,30 @@ def events_list(
     )
 
 
+@events_app.command("export")
+def events_export(
+    ctx: typer.Context,
+    status_filter: str | None = typer.Option(None, "--status"),
+    origin: str | None = typer.Option(None, "--origin"),
+    event_type: str | None = typer.Option(None, "--type"),
+) -> None:
+    """Export up to 200 matching events and redacted attempts as JSON."""
+    project = _project(ctx)
+    params = {"export_type": "json"}
+    if status_filter:
+        params["status"] = status_filter
+    if origin:
+        params["origin"] = origin
+    if event_type:
+        params["event_type"] = event_type
+    data = _request(_session(ctx), f"/control/v1/projects/{project}/events/export/", params=params)
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise CLIError("The API did not return a JSON event export.")
+    if data.get("truncated"):
+        typer.echo("Export truncated at the server limit. Narrow the filters for a complete export.", err=True)
+    _print(ctx, data)
+
+
 @events_app.command("show")
 def events_show(ctx: typer.Context, event_id: str = typer.Argument(...)) -> None:
     """Inspect an event and its delivery attempts (redacted by the API)."""
@@ -1104,7 +1132,7 @@ def delivery_stats(ctx: typer.Context) -> None:
     _table(
         ctx,
         "Delivery overview",
-        ["Total", "Delivered", "Failed", "Pending", "Success"],
+        ["Total", "Delivered", "Failed", "Pending", "Delivered / all"],
         [
             [
                 counts.get("total"),
@@ -1115,6 +1143,141 @@ def delivery_stats(ctx: typer.Context) -> None:
             ]
         ],
     )
+    _session(ctx).console.print(
+        "Delivered / all includes pending events. Use 'metrics' for completed "
+        "delivery success and current queue health."
+    )
+
+
+@app.command("metrics")
+def delivery_metrics(
+    ctx: typer.Context,
+    days: int = typer.Option(7, "--days", help="Rolling UTC window: 1, 7 or 30 days."),
+) -> None:
+    """Inspect current queue health and delivery results; not service uptime."""
+    if days not in {1, 7, 30}:
+        raise CLIError("Choose --days 1, 7 or 30.")
+    session = _session(ctx)
+    project = _project(ctx)
+    data = _request(
+        session, f"/control/v1/projects/{project}/delivery-metrics/",
+        params={"days": days},
+    )
+    if session.json_output:
+        _print(ctx, data)
+        return
+    events = data.get("events", {})
+    queue = data.get("queue", {})
+    rate = events.get("terminal_success_rate")
+    _table(ctx, f"Delivery results · last {days} days (UTC)",
+           ["Delivered", "Failed", "Waiting", "Recovered", "Completed success"],
+           [[events.get("delivered"), events.get("failed"), events.get("pending"),
+             events.get("recovered_after_retry"), "—" if rate is None else f"{rate}%"]])
+    wait = queue.get("oldest_due_wait_seconds")
+    _table(ctx, "Current queue · all accepted dates",
+           ["Ready", "Scheduled", "In progress", "Longest ready wait"],
+           [[queue.get("due_pending"), queue.get("scheduled_pending"),
+             queue.get("delivering"), "—" if wait is None else f"{wait}s"]])
+    if queue.get("expired_leases", 0):
+        session.console.print("Interrupted deliveries are awaiting recovery. Contact Support if delays persist.")
+    if queue.get("blocked_credentials", 0):
+        session.console.print("Some deliveries are paused because destination credentials are unavailable. Contact Hookstride Support.")
+    session.console.print(
+        "Completed success excludes waiting events. Queue counts include all dates. "
+        "These results are not service uptime or billing usage."
+    )
+
+
+def _action_payload(path: Path) -> dict[str, Any]:
+    try:
+        with path.open("rb") as source:
+            raw = source.read(10001)
+        if len(raw) > 10000:
+            raise ValueError("large")
+        def reject_constant(_value):
+            raise ValueError("Non-finite JSON number")
+        data = json.loads(raw, parse_constant=reject_constant)
+        if not isinstance(data, dict):
+            raise ValueError("object")
+        return data
+    except (OSError, ValueError, UnicodeError):
+        raise CLIError("Use an accessible UTF-8 JSON object file no larger than 10 KB.") from None
+
+
+def _action_body(ctx: typer.Context, action: str, path: Path) -> dict[str, Any]:
+    return {
+        "project_id": None if action == "project.create" else _project(ctx),
+        "action": action, "payload": _action_payload(path),
+    }
+
+
+@actions_app.command("list")
+def actions_list(ctx: typer.Context) -> None:
+    """List actions currently permitted for the selected project and user role."""
+    data = _request(_session(ctx), "/control/v1/support/project-actions/",
+                    params={"project_id": _project(ctx)})
+    actions = data.get("available_actions")
+    if not isinstance(actions, list):
+        raise CLIError("This backend does not advertise confirmed actions yet.")
+    _print_or_table(ctx, {"actions": actions}, "Permitted actions", ["Action"], [[a] for a in actions])
+
+
+@actions_app.command("context")
+def actions_context(ctx: typer.Context) -> None:
+    """Inspect authorized IDs, current settings, usage and masked metadata for action inputs."""
+    data = _request(_session(ctx), "/control/v1/support/project-actions/",
+                    params={"project_id": _project(ctx)})
+    _print(ctx, data)
+
+
+@actions_app.command("workspaces")
+def actions_workspaces(ctx: typer.Context) -> None:
+    """List workspaces where the user may create a project, including the first."""
+    data = _request(_session(ctx), "/control/v1/support/workspaces/")
+    _print_or_table(ctx, data, "Project creation workspaces", ["ID", "Name", "Role"],
+                    [[w.get("id"), w.get("name"), w.get("role")] for w in data.get("workspaces", [])])
+
+
+@actions_app.command("preview")
+def actions_preview(ctx: typer.Context, action: str = typer.Argument(...),
+                    input_file: Path = typer.Option(..., "--input-file")) -> None:
+    """Read a typed JSON payload and preview an action without performing it."""
+    body = _action_body(ctx, action, input_file)
+    data = _request(_session(ctx), "/control/v1/support/project-actions/preview/",
+                    method="POST", json_body=body)
+    _print_or_table(ctx, data, "Review action · no change performed", ["Field", "Value"],
+                    [[key, json.dumps(value, ensure_ascii=False)] for key, value in data.get("preview", {}).items()])
+
+
+@actions_app.command("apply")
+def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
+                  input_file: Path = typer.Option(..., "--input-file"),
+                  confirm: bool = typer.Option(False, "--confirm", help="Explicitly approve the displayed action without a prompt.")) -> None:
+    """Preview, then explicitly confirm one permitted action using a one-use approval."""
+    session = _session(ctx)
+    body = _action_body(ctx, action, input_file)
+    reviewed = _request(session, "/control/v1/support/project-actions/preview/",
+                        method="POST", json_body=body)
+    if not isinstance(reviewed.get("approval_id"), str) or not isinstance(reviewed.get("preview"), dict):
+        raise CLIError("The backend did not return a valid action preview.")
+    # JSON scripts require explicit --confirm; never hide a prompt in stdout.
+    if session.json_output and not confirm:
+        raise CLIError("JSON action execution requires explicit --confirm. Use 'actions preview' first.")
+    if not session.json_output:
+        _table(ctx, "Review before confirming", ["Field", "Value"],
+               [[key, json.dumps(value, ensure_ascii=False)] for key, value in reviewed["preview"].items()])
+    if not confirm and not typer.confirm("Apply this action?", default=False):
+        session.console.print("Cancelled. No action performed.")
+        return
+    result = _request(session, "/control/v1/support/project-actions/confirm/",
+                      method="POST", json_body={**body, "approval_id": reviewed["approval_id"]})
+    if result.get("success") is not True:
+        raise CLIError("The action was not confirmed as completed.")
+    outcome = result.get("result", {})
+    if session.json_output:
+        _print(ctx, outcome)
+    else:
+        _result(ctx, "Event accepted for delivery" if action.startswith("event.") else "Action completed", outcome, secret=outcome.get("one_time_secret"))
 
 
 @config_app.command("show")
