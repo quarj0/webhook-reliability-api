@@ -181,9 +181,9 @@ a durable, HMAC-verified receipt.
 
 This change pins the staging proxy URL to its isolated address, adds a
 fail-closed worker startup route check and supplies a narrowly scoped Coolify
-deployment hook. **The persistent custom start command still needs to be
-configured in the staging resource alongside deployment of this branch.** The
-manual runtime repair alone will not survive Coolify's network regeneration.
+deployment hook. The persistent custom start command has now been saved and deployed in the
+staging resource with PRs #235/#236. The initial manual runtime repair alone
+would not survive Coolify's network regeneration.
 See `deploy-api-dev-coolify.md`. Production Compose was not changed.
 
 ### Functional acceptance after repair
@@ -201,13 +201,14 @@ Usage increased by exactly four for three unique outgoing events plus one
 unique inbound event and its duplicate. Replay is a separate accepted event.
 This proves live staging behavior for these cases; it does not exercise every
 provider, WAF rule, destination, outage duration or production deployment.
-One earlier event was still pending on its pre-repair retry schedule at the
-last reconciliation; it is not counted as a terminal loss or a fresh success.
+At the initial reconciliation, one earlier event was still pending on its
+pre-repair retry schedule; it is not counted as a terminal loss or a fresh success.
 
 ### Capacity measured, including acknowledgement reconciliation
 
-All tests used the exact isolated project and owned receiver. No quotas,
-paid allowances, production data or server throttles were changed. The local
+All tests used the exact isolated project and owned receiver. No quota limits,
+payment/top-up operations, production data or server throttles were changed.
+Synthetic events consumed the existing staging allowance. The local
 ramp is capped at 5000 events, 50 offered/sec and 100 threads. The independent
 Cloudflare runner is capped at 400 events per invocation with a fixed target,
 bounded platform subrequests and transient credentials.
@@ -305,6 +306,53 @@ checks. The aggregate follow-up is in
 `ops/reliability/evidence/staging-2026-11-11.json`. The persistent Coolify start
 hook and backend source promotion are still pending deployment.
 
+## Staging deployment verified — 2026-11-11
+
+PR #235 promoted the changes onto the current `backend-dev` feature set. A
+final combined Docker lifecycle test caught an endpoint-teardown race: the
+startup guard exits quickly, so detaching a network during automatic restart
+fails even with `--force`. PR #236 fixes this by stopping the selected staging
+worker before forced detachment and starting it afterwards. The real Docker
+restart-loop test passed, and the rootless CI job now tests that entire
+sequence through its real Squid smoke check. Both PRs are merged into
+`backend-dev`; expected deployment revision is `2eb049e`. Production `main`
+has not been promoted by this work.
+
+The operator saved the exact Coolify custom start command and reported the
+deployment **PASSED**. Independent live probes then confirmed the new API's
+queue schema and the following behavior:
+
+- NUL strings/keys, a lone surrogate, overflowing JSON numbers and non-ASCII
+  header event types returned **400**, with **zero ingested-event charges**.
+- An endpoint initially had **no delivery contract**. After its first **503**,
+  its format was changed to raw JSON while the event was still pending after
+  one attempt. Its second request retained the original envelope and produced
+  a durable **HMAC-verified 200 receipt**. The endpoint format was restored.
+- A correctly signed inbound overflowing-number body returned **400** before
+  charging. A valid signed incoming event delivered; its duplicate returned
+  the original message and the pair consumed **one** event unit.
+- Final queue measurements after the load test: **zero pending, in flight or
+  expired leases**. The three terminal failures in the project are deliberate
+  synthetic permanent-rejection cases.
+
+The **post-deployment** external test verified **400/400 signed receipts**, with
+no HTTP admission failures or classified runner errors. Its 10/sec target
+completed in **71.504s including generation/polling/drain**: **5.594 confirmed
+receipts/sec**. API admission p50 was **990ms**, p95 **3.879s**; receipt-confirmation
+p95 was **6.903s**. This is the deployed-revision measurement. The earlier 939ms
+API p95 is a prior observation, not the final deployed result. Different
+workloads, runner limits and shared-host activity prevent attribution of that
+variation to one code change or a maximum-capacity claim. Sustained high-volume
+commitments still need controlled profiling and longer soak tests.
+
+The final combined staging suite passed **601 PostgreSQL tests and 178
+subtests**; all four real local-forwarding tests and 121 CLI tests also passed.
+Frontend build/browser, backend CI and the final backend Docker/egress job
+passed. Public monitoring had **118 observations per service**, latest
+**08:20 UTC/Accra**, all four currently up, with no recorded incidents.
+Availability percentages remain withheld pending sufficient window coverage.
+Aggregate deployed evidence: `ops/reliability/evidence/staging-deployed-2026-11-11.json`.
+
 ## Remaining security and release gates
 
 1. **Confirmed: outbound signing secrets remain plaintext at rest.**
@@ -322,9 +370,8 @@ hook and backend source promotion are still pending deployment.
    topology alone does not prove that direct worker egress is impossible.
    Demonstrate deny-by-default routing/firewall rules, DNS rebinding/private
    address denial and trusted client-IP/WAF handling before inbound activation.
-3. **Staging promotion and broader acceptance.** Deploy the reviewed backend
-   fixes to the separate staging branch together with the persistent network
-   hook. Repeat signed delivery after redeploy. Live HMAC receipt, 429/503
+3. **Broader acceptance.** Staging promotion, the persistent isolation hook
+   and post-deployment signed delivery are verified. Live HMAC receipt, 429/503
    recovery, terminal failure, replay linkage and inbound duplicate charging
    have passed. Provider-specific edge cases, extended receiver outage recovery,
    WAF/trusted-client-IP checks and live partial broker failure remain open.

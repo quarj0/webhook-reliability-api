@@ -1,0 +1,148 @@
+{
+  "scope": "isolated staging, operator deployment after PRs 235 and 236; no production deployment",
+  "expected_backend_commit": "2eb049e63005f7a769a8134f95d7f53f6305637f",
+  "operator_reported_deployment": "PASSED",
+  "functional_verification": {
+    "new_queue_metrics_present": true,
+    "invalid_payload_checks": [
+      {
+        "case": "nul_value",
+        "status": 400
+      },
+      {
+        "case": "nul_key",
+        "status": 400
+      },
+      {
+        "case": "lone_surrogate",
+        "status": 400
+      },
+      {
+        "case": "non_ascii_event_type",
+        "status": 400
+      },
+      {
+        "case": "overflow_number",
+        "status": 400
+      }
+    ],
+    "invalid_payloads_charged": 0,
+    "original_contract_present": false,
+    "retry_contract_change": {
+      "changed_before_retry": true,
+      "status": "delivered",
+      "attempt_count": 2,
+      "attempt_statuses": [
+        200,
+        503
+      ]
+    },
+    "verified_receipt": true,
+    "signed_inbound_overflow_status": 400,
+    "inbound_after_promotion": {
+      "delivered": true,
+      "verified_receipt": true,
+      "duplicate_same_message": true,
+      "usage_delta": 1
+    },
+    "queue_after_verification": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 0,
+      "active_leases": 0,
+      "expired_leases": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    }
+  },
+  "post_deployment_capacity": {
+    "run_id": "f041b59d-91e3-4c5b-a6b0-393b1b967b50",
+    "generated_at": "2026-11-11T08:20:40.368Z",
+    "location": "independent-cloudflare-worker",
+    "total": 400,
+    "offered_rate_ceiling": 10,
+    "accepted_confirmed": 400,
+    "receipts_verified": 400,
+    "unknown_or_unconfirmed": 0,
+    "http_admission_failures": {},
+    "runner_request_errors": {},
+    "elapsed_seconds_including_drain": 71.504,
+    "confirmed_per_second_including_drain": 5.594,
+    "admission_ms": {
+      "p50": 990,
+      "p95": 3879
+    },
+    "receipt_confirmation_ms": {
+      "p50": 4026,
+      "p95": 6903
+    },
+    "notes": "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload."
+  },
+  "staging_stats_after_verification": {
+    "total": 5633,
+    "delivered": 5630,
+    "failed": 3,
+    "pending": 0,
+    "success_rate": 99.95
+  },
+  "queue_after_final_capacity": {
+    "pending": 0,
+    "due_pending": 0,
+    "scheduled_pending": 0,
+    "delivering": 0,
+    "active_leases": 0,
+    "expired_leases": 0,
+    "oldest_pending_age_seconds": null,
+    "oldest_due_wait_seconds": null,
+    "oldest_expired_lease_age_seconds": null
+  },
+  "monitor": {
+    "schema_version": 1,
+    "generated_at": "2026-11-11T08:21:23.504Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-11T08:20:00.035Z",
+    "scheduler_lag_seconds": 83,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 118,
+        "missing_or_unknown": 8522,
+        "coverage_percent": 1.37,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 118,
+        "missing_or_unknown": 8522,
+        "coverage_percent": 1.37,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 118,
+        "missing_or_unknown": 8522,
+        "coverage_percent": 1.37,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 118,
+        "missing_or_unknown": 8522,
+        "coverage_percent": 1.37,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "limits": "Finite synthetic workload and public health samples, not a sustained maximum capacity or SLA. Three terminal failures are deliberate receiver 400 cases. Production inbound/security/egress and encryption gates remain open."
+}
