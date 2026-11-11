@@ -290,21 +290,51 @@ class SupportUserActionTests(TestCase):
         UsageMonthly.objects.create(
             project=self.project, period_start=current_period_start(), events_ingested=42
         )
+        for question in (
+            "How many event units are left in my plan?",
+            "How many event units remain?",
+            "How many events remain?",
+            "How many units remain?",
+            "Show remaining event units.",
+            "What is my event-unit balance?",
+            "What remains of my plan?",
+        ):
+            with self.subTest(question=question):
+                model.reset_mock()
+                result = self.client.post(
+                    "/control/v1/support/ai/",
+                    {"message": question, "project_id": str(self.project.pk)},
+                    content_type="application/json",
+                    HTTP_AUTHORIZATION="Bearer " + self.token,
+                )
+                self.assertEqual(result.status_code, 200)
+                answer = b"".join(result.streaming_content).decode()
+                self.assertIn("958", answer)
+                self.assertIn("42", answer)
+                model.assert_not_called()
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 42)
+
+    @patch("apps.support.api.stream_answer")
+    def test_remaining_units_without_selected_project_requests_scope_without_model(self, model):
         result = self.client.post(
             "/control/v1/support/ai/",
-            {
-                "message": "How many event units are left in my plan?",
-                "project_id": str(self.project.pk),
-            },
+            {"message": "How many event units remain?"},
             content_type="application/json",
             HTTP_AUTHORIZATION="Bearer " + self.token,
         )
         self.assertEqual(result.status_code, 200)
         answer = b"".join(result.streaming_content).decode()
-        self.assertIn("958", answer)
-        self.assertIn("42", answer)
+        self.assertIn("Choose a project you can access", answer)
+        self.assertIn("select_project", answer)
         model.assert_not_called()
-        self.assertEqual(UsageMonthly.objects.get().events_ingested, 42)
+        self.assertFalse(UsageMonthly.objects.exists())
+
+    def test_event_metering_question_is_not_answered_as_personal_balance(self):
+        from apps.support.billing_context import verified_read_reply
+
+        self.assertIsNone(verified_read_reply(
+            "How many event units does each retry use?", self.project, self.user
+        ))
 
     def test_invitation_preview_does_not_send_and_confirm_uses_existing_service(self):
         import uuid
