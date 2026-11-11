@@ -64,9 +64,12 @@ PR #242 is deployed at `b1658c0`. Live development public pages and the Support
 panel fit 320, 390, 768 and 1440px with no page errors. Health, database/cache
 readiness and delivery-pipeline readiness passed after deployment. The new
 Support workspace route returns 401 without a control session and also rejects
-the delivery-only project key. Authenticated live Support allowance/preview
-acceptance is requested from the operator; isolated Next/Django/database flows
-already passed. See the [rollout evidence](../ops/reliability/evidence/staging-support-rollout-2026-11-11.json).
+the delivery-only project key. The operator's live question, "How many event
+units remain?", returned a generic model reply instead of verified allowance.
+The earlier isolated flow used different wording. Backend PR #245 corrects
+that routing, and frontend fixture PR #246 tests the exact customer question.
+Live allowance/preview acceptance remains open until the correction is deployed
+and retested. See the [rollout evidence](../ops/reliability/evidence/staging-support-rollout-2026-11-11.json).
 
 At 22:34 UTC, the independent monitor was observed failing after exhausting
 the Cloudflare account's free Durable Object row-read allowance. PR #243's

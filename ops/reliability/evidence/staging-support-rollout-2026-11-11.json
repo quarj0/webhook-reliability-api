@@ -41,7 +41,14 @@
     "fresh_http_status": 503,
     "recovery_verified": false
   },
-  "authenticated_live_support_preview": "operator check requested; not yet confirmed",
+  "authenticated_live_support_preview": {
+    "question": "How many event units remain?",
+    "allowance_result": "Generic model answer instead of verified project facts",
+    "preview": "not yet confirmed",
+    "backend_fix_pr": 245,
+    "frontend_exact_question_regression_pr": 246,
+    "fix_deployed": false
+  },
   "cli": {
     "candidate": "0.3.2",
     "published": "0.3.1",
