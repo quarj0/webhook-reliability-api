@@ -368,6 +368,7 @@ class DeliveryQueueMetricsSerializer(serializers.Serializer):
     delivering = serializers.IntegerField()
     active_leases = serializers.IntegerField()
     expired_leases = serializers.IntegerField()
+    blocked_credentials = serializers.IntegerField()
     oldest_pending_age_seconds = serializers.FloatField(allow_null=True)
     oldest_due_wait_seconds = serializers.FloatField(allow_null=True)
     oldest_expired_lease_age_seconds = serializers.FloatField(allow_null=True)

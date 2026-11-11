@@ -611,7 +611,7 @@ class SupportProjectActionView(ControlPlaneAuthenticatedView):
             "destinations": [
                 {"id": str(d.pk), "name": d.name, "url": d.url,
                  "is_active": d.is_active,
-                 "signing_configured": bool(d.signing_secret)}
+                 "signing_configured": bool(d.signing_secret_ciphertext or d.signing_secret_legacy)}
                 for d in Endpoint.objects.filter(project=project)[:100]
             ],
             "activity": activity,

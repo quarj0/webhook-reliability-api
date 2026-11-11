@@ -9,7 +9,7 @@ from email.utils import parsedate_to_datetime
 import httpx
 from celery import shared_task
 from django.conf import settings
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -67,9 +67,7 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
-def _response_preview(
-    response: httpx.Response, *, deadline: float | None = None
-) -> str:
+def _response_preview(response: httpx.Response, *, deadline: float | None = None) -> str:
     limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
     if limit <= 0:
         return ""
@@ -115,9 +113,7 @@ def _queue_terminal_failure_alert(event: Event) -> None:
     """Publish after commit; outbox reconciler recovers failed publication."""
     from apps.alerts.tasks import enqueue_terminal_failure
 
-    transaction.on_commit(
-        lambda: enqueue_terminal_failure.delay(str(event.id)), robust=True
-    )
+    transaction.on_commit(lambda: enqueue_terminal_failure.delay(str(event.id)), robust=True)
 
 
 def _fail_without_delivery(event: Event, error: str) -> None:
@@ -216,55 +212,66 @@ def deliver_event(self, event_id: str) -> None:
                 credential = ""
                 if snapshot and snapshot.auth_mode != "signed":
                     if contract is not None and contract.auth_mode != snapshot.auth_mode:
-                        raise InvalidDeliveryContract(
-                            "Destination authentication mode changed."
-                        )
-                    credential = (
-                        contract.get_credential() if contract is not None else ""
-                    )
+                        raise InvalidDeliveryContract("Destination authentication mode changed.")
+                    credential = contract.get_credential() if contract is not None else ""
                     if not credential:
-                        raise InvalidDeliveryContract(
-                            "Destination authentication is missing."
-                        )
+                        raise InvalidDeliveryContract("Destination authentication is missing.")
             except InvalidDeliveryContract, ValueError, UnicodeError:
-                _fail_without_delivery(
-                    event, "Destination delivery contract is invalid."
-                )
+                _fail_without_delivery(event, "Destination delivery contract is invalid.")
                 return
-            timestamp = str(int(time.time()))
-            headers = {
-                "Content-Type": "application/json",
-                "User-Agent": "Hookstride/0.3",
-                "X-Webhook-Id": str(event.id),
-                "X-Webhook-Destination": str(event.endpoint_id),
-                "X-Webhook-Event": event.event_type,
-                "X-Webhook-Timestamp": timestamp,
-                "X-Webhook-Signature": _signature(
-                    event.endpoint.signing_secret,
-                    timestamp,
-                    body,
-                ),
-            }
-            if snapshot is not None and snapshot.auth_mode == "bearer":
-                headers["Authorization"] = f"Bearer {credential}"
-            elif snapshot is not None and snapshot.auth_mode == "api_key":
-                headers["X-Api-Key"] = credential
-            endpoint_url = event.endpoint.url
-            project_id = event.endpoint.project_id
-            event.status = Event.Status.DELIVERING
-            event.next_attempt_at = None
-            event.delivery_lease_id = lease_id
-            event.delivery_lease_until = now + timedelta(
-                seconds=_delivery_lease_seconds()
-            )
-            event.save(
-                update_fields=[
-                    "status",
-                    "next_attempt_at",
-                    "delivery_lease_id",
-                    "delivery_lease_until",
-                ]
-            )
+            try:
+                signing_secret = event.endpoint.signing_secret
+            except ValueError, ImproperlyConfigured:
+                # Deployment/key recovery is not a receiver rejection. Keep the
+                # event durable and uncharged for attempts until signing works.
+                event.status = Event.Status.PENDING
+                event.last_error = "Destination signing key unavailable."
+                event.next_attempt_at = now + timedelta(seconds=60)
+                event.delivery_lease_id = None
+                event.delivery_lease_until = None
+                event.save(
+                    update_fields=[
+                        "status",
+                        "last_error",
+                        "next_attempt_at",
+                        "delivery_lease_id",
+                        "delivery_lease_until",
+                    ]
+                )
+                retry_countdown = 60
+            else:
+                timestamp = str(int(time.time()))
+                headers = {
+                    "Content-Type": "application/json",
+                    "User-Agent": "Hookstride/0.3",
+                    "X-Webhook-Id": str(event.id),
+                    "X-Webhook-Destination": str(event.endpoint_id),
+                    "X-Webhook-Event": event.event_type,
+                    "X-Webhook-Timestamp": timestamp,
+                    "X-Webhook-Signature": _signature(
+                        signing_secret,
+                        timestamp,
+                        body,
+                    ),
+                }
+                if snapshot is not None and snapshot.auth_mode == "bearer":
+                    headers["Authorization"] = f"Bearer {credential}"
+                elif snapshot is not None and snapshot.auth_mode == "api_key":
+                    headers["X-Api-Key"] = credential
+                endpoint_url = event.endpoint.url
+                project_id = event.endpoint.project_id
+                event.status = Event.Status.DELIVERING
+                event.next_attempt_at = None
+                event.delivery_lease_id = lease_id
+                event.delivery_lease_until = now + timedelta(seconds=_delivery_lease_seconds())
+                event.save(
+                    update_fields=[
+                        "status",
+                        "next_attempt_at",
+                        "delivery_lease_id",
+                        "delivery_lease_until",
+                    ]
+                )
 
     # A greenlet can now spend seconds waiting on a remote server. Avoid
     # retaining a Neon connection during that wait. The result-write below
@@ -435,9 +442,7 @@ def record_worker_heartbeat() -> None:
     """Prove Beat can publish a job and a worker can execute it."""
     from django.core.cache import cache
 
-    cache.set(
-        "webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180
-    )
+    cache.set("webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180)
 
 
 @shared_task(ignore_result=True)

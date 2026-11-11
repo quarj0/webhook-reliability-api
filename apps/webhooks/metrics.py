@@ -29,6 +29,9 @@ def _queue_snapshot(*, project, now) -> dict:
         due_pending=Count("id", filter=due),
         delivering=Count("id", filter=delivering),
         expired_leases=Count("id", filter=expired),
+        blocked_credentials=Count(
+            "id", filter=pending & Q(last_error="Destination signing key unavailable.")
+        ),
         oldest_pending=Min("created_at", filter=pending),
         oldest_due=Min(Coalesce("next_attempt_at", "created_at"), filter=due),
         oldest_expired=Min(
@@ -46,6 +49,7 @@ def _queue_snapshot(*, project, now) -> dict:
         "delivering": stats["delivering"],
         "active_leases": stats["delivering"] - stats["expired_leases"],
         "expired_leases": stats["expired_leases"],
+        "blocked_credentials": stats["blocked_credentials"],
         "oldest_pending_age_seconds": age(stats["oldest_pending"]),
         "oldest_due_wait_seconds": age(stats["oldest_due"]),
         "oldest_expired_lease_age_seconds": age(stats["oldest_expired"]),

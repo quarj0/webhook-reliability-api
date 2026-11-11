@@ -119,7 +119,14 @@ INSTALLED_APPS = [
     "apps.support",
 ]
 
+# Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
+# means forwarded headers never select the client address. See the edge runbook.
+TRUSTED_PROXY_CIDRS = [
+    value.strip() for value in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",") if value.strip()
+]
+
 MIDDLEWARE = [
+    "apps.security.client_ip.TrustedClientIPMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -458,6 +465,13 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     raise ImproperlyConfigured(
         "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
     )
+
+# Outbound keys use a separate deployment keyring; never derive it from cookies.
+WEBHOOK_SIGNING_KEYS = os.getenv("WEBHOOK_SIGNING_KEYS", "")
+WEBHOOK_SIGNING_ACTIVE_KEY_ID = os.getenv("WEBHOOK_SIGNING_ACTIVE_KEY_ID", "k1")
+WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted")
+# Temporary read compatibility while an existing fleet is upgraded/backfilled.
+WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
