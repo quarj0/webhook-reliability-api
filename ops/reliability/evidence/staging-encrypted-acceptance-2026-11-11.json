@@ -1,0 +1,46 @@
+{
+  "observed_at": "2026-11-11T14:39:07.536854+00:00",
+  "scope": "isolated staging after strict encryption cutover",
+  "outbound": {
+    "event_id": "03b89bc7-6a15-4a73-aace-1a34f639bd36",
+    "verified_receipt": true,
+    "attempt_count": 2,
+    "statuses": [
+      503,
+      200
+    ],
+    "duplicate_same_event": true,
+    "receiver_key_preserved": true
+  },
+  "inbound": {
+    "verified_receipt": true,
+    "event_id": "17a4d4b3-d73f-47f0-87d6-ce38362319a2",
+    "duplicate_same_message": true,
+    "invalid_signature_status": 401
+  },
+  "usage_delta": 2,
+  "queue": {
+    "pending": 0,
+    "due_pending": 0,
+    "scheduled_pending": 0,
+    "delivering": 0,
+    "active_leases": 0,
+    "expired_leases": 0,
+    "blocked_credentials": 0,
+    "oldest_pending_age_seconds": null,
+    "oldest_due_wait_seconds": null,
+    "oldest_expired_lease_age_seconds": null
+  },
+  "inactive_probe_endpoint_id": "5033dcdd-23b8-410c-8dd3-07f349d575ad",
+  "inactive_probe_cleanup_requires_operator": false,
+  "cleanup": {
+    "source": "operator-confirmed staging API terminal output",
+    "removed_test_records": 1,
+    "destinations": 2,
+    "encrypted_rows": 2,
+    "invalid_rows": 0,
+    "legacy_rows": 0,
+    "ready_for_strict_reads": true,
+    "rewrapped": 0
+  }
+}

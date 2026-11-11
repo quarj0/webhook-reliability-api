@@ -1,0 +1,82 @@
+{
+  "completed_all_stages": true,
+  "environment": "isolated-staging",
+  "generated_at": "2026-11-11T14:45:28.215590+00:00",
+  "interpretation": "Observed confirmation includes receipt polling and retry drain. HTTP 429 is an admission/throttle result, not proof of worker saturation. This finite run does not establish an SLA or capacity beyond its duration and workload.",
+  "limits": "At most 5000 synthetic events, 50 offered events/sec and 100 client threads.",
+  "schema_version": 1,
+  "stages": [
+    {
+      "acceptance_error_reasons": {},
+      "acceptance_http_failures": {},
+      "accepted": 120,
+      "admission_request_failures": 0,
+      "ambiguous_acceptance": 0,
+      "concurrency": 3,
+      "confirmed_per_second_including_drain": 0.989,
+      "delivered_confirmed": 120,
+      "elapsed_seconds": 121.38,
+      "environment": "isolated-staging",
+      "external_delivery_elapsed_ms": {
+        "p50": 2354.93,
+        "p95": 2479.99
+      },
+      "failed": 0,
+      "generated_at": "2026-11-11T14:41:18.259041+00:00",
+      "max_submission_rate_per_second": 1.0,
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA.",
+      "receipts_recovering_lost_acceptance": 0,
+      "schema_version": 1,
+      "total": 120,
+      "unknown_or_pending": 0
+    },
+    {
+      "acceptance_error_reasons": {},
+      "acceptance_http_failures": {},
+      "accepted": 600,
+      "admission_request_failures": 0,
+      "ambiguous_acceptance": 0,
+      "concurrency": 15,
+      "confirmed_per_second_including_drain": 4.909,
+      "delivered_confirmed": 600,
+      "elapsed_seconds": 122.22,
+      "environment": "isolated-staging",
+      "external_delivery_elapsed_ms": {
+        "p50": 2339.58,
+        "p95": 2422.3
+      },
+      "failed": 0,
+      "generated_at": "2026-11-11T14:43:20.479318+00:00",
+      "max_submission_rate_per_second": 5.0,
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA.",
+      "receipts_recovering_lost_acceptance": 0,
+      "schema_version": 1,
+      "total": 600,
+      "unknown_or_pending": 0
+    },
+    {
+      "acceptance_error_reasons": {},
+      "acceptance_http_failures": {},
+      "accepted": 960,
+      "admission_request_failures": 0,
+      "ambiguous_acceptance": 0,
+      "concurrency": 24,
+      "confirmed_per_second_including_drain": 7.516,
+      "delivered_confirmed": 960,
+      "elapsed_seconds": 127.73,
+      "environment": "isolated-staging",
+      "external_delivery_elapsed_ms": {
+        "p50": 2393.6,
+        "p95": 3556.63
+      },
+      "failed": 0,
+      "generated_at": "2026-11-11T14:45:28.210499+00:00",
+      "max_submission_rate_per_second": 8.0,
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA.",
+      "receipts_recovering_lost_acceptance": 0,
+      "schema_version": 1,
+      "total": 960,
+      "unknown_or_pending": 0
+    }
+  ]
+}

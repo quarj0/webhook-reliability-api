@@ -1,6 +1,6 @@
 {
-  "recorded_at": "2026-11-11T13:20:48.836352+00:00",
-  "scope": "Local synthetic validation and separately deployed public monitoring endpoints; no application production rollout",
+  "recorded_at": "2026-11-11T14:52:28.872616+00:00",
+  "scope": "Local synthetic validation, deployed staging API/frontend, and separately deployed public monitoring endpoints; no application production rollout",
   "runtime": {
     "python": "3.14.6",
     "postgresql": "17"
@@ -63,44 +63,44 @@
   },
   "monitor_snapshot": {
     "schema_version": 1,
-    "generated_at": "2026-11-11T09:18:48.798Z",
+    "generated_at": "2026-11-11T14:46:30.946Z",
     "probe_type": "external",
     "window_days": 30,
     "interval_seconds": 300,
-    "last_observation_at": "2026-11-11T09:15:00.037Z",
-    "scheduler_lag_seconds": 228,
+    "last_observation_at": "2026-11-11T14:45:00.001Z",
+    "scheduler_lag_seconds": 90,
     "probe_region": "cloudflare-durable-object-weur-placement-hint",
     "services": {
       "frontend": {
         "current": "up",
         "expected": 8640,
-        "observed": 129,
-        "missing_or_unknown": 8511,
-        "coverage_percent": 1.49,
+        "observed": 195,
+        "missing_or_unknown": 8445,
+        "coverage_percent": 2.26,
         "availability_percent": null
       },
       "api": {
         "current": "up",
         "expected": 8640,
-        "observed": 129,
-        "missing_or_unknown": 8511,
-        "coverage_percent": 1.49,
+        "observed": 195,
+        "missing_or_unknown": 8445,
+        "coverage_percent": 2.26,
         "availability_percent": null
       },
       "readiness": {
         "current": "up",
         "expected": 8640,
-        "observed": 129,
-        "missing_or_unknown": 8511,
-        "coverage_percent": 1.49,
+        "observed": 195,
+        "missing_or_unknown": 8445,
+        "coverage_percent": 2.26,
         "availability_percent": null
       },
       "delivery": {
         "current": "up",
         "expected": 8640,
-        "observed": 129,
-        "missing_or_unknown": 8511,
-        "coverage_percent": 1.49,
+        "observed": 195,
+        "missing_or_unknown": 8445,
+        "coverage_percent": 2.26,
         "availability_percent": null
       }
     },
@@ -108,20 +108,40 @@
     "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
   },
   "better_stack": {
-    "recipient": "notifications@hookstride.com",
-    "account_setup": "operator in progress",
-    "incident_and_recovery_email_verified": false
+    "recipient": "support@hookstride.com",
+    "account_setup": "Operator confirmed staging API and freshness monitors healthy; isolated canary failure and recovery emails received",
+    "incident_and_recovery_email_verified": true,
+    "recipient_receives_incoming_email": true,
+    "failure_email_received": true,
+    "failure_email_operator_reported_at": "2026-11-11T13:36:35.625490+00:00",
+    "failure_email_received_at": null,
+    "canary_restored_to_health": true,
+    "recovery_email_received": true,
+    "recovery_email_operator_reported_at": "2026-11-11T13:44:42.525108+00:00",
+    "recovery_email_received_at": null,
+    "canary_healthy_confirmed": true,
+    "scheduler_monitor_configured": true,
+    "scheduler_monitor_operator_confirmed_healthy": true,
+    "monitor_ids": null,
+    "incident_id": null,
+    "canary_interval_seconds_from_operator_screenshot": 180,
+    "configured_regions_verified": false,
+    "scheduler_silence_drill_verified": false
   },
-  "application_deployed": false,
-  "production_inbound_enabled": false,
+  "application_deployed": {
+    "staging_backend_revision": "8a5a3243247a9b3cfb7fb60980647feb34ed63f4",
+    "staging_frontend_revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
+    "frontend_copy_followup_merged_revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
+    "frontend_copy_followup_deployment_verified": true,
+    "production": false
+  },
   "open_gates": [
-    "private keyring provisioning and live encrypted delivery",
-    "independent alert receipt and silence drill",
-    "production backup recovery and RPO/RTO",
-    "deployed WAF/trusted client identity",
-    "production network egress",
-    "sustained capacity and elapsed availability",
-    "independent security review"
+    "production backup recovery and business-approved RPO/RTO",
+    "deployed WAF/trusted client identity and origin ACL",
+    "production network egress validation",
+    "longer representative capacity/soak and elapsed availability coverage",
+    "independent security review before public inbound activation",
+    "actual scheduler-silence drill and timed escalation acknowledgement"
   ],
   "live_soak": {
     "status": "passed",
@@ -136,6 +156,114 @@
   },
   "keyring_configuration": {
     "operator_confirmed_saved": true,
-    "runtime_verified": false
+    "runtime_verified": true,
+    "write_mode": "encrypted",
+    "plaintext_reads": false,
+    "initial_backfill_rewrapped": 2,
+    "final_destinations": 2,
+    "final_encrypted_rows": 2,
+    "final_legacy_rows": 0,
+    "final_invalid_rows": 0,
+    "unused_probe_removed": true,
+    "counts_source": "operator-confirmed staging API terminal output",
+    "live_receiver_key_preserved": true
+  },
+  "production_inbound_activation_changed": false,
+  "inbound_default_enabled": false,
+  "encrypted_live_acceptance": {
+    "artifact": "staging-encrypted-acceptance-2026-11-11.json",
+    "retry_http_statuses": [
+      503,
+      200
+    ],
+    "inbound_invalid_signature_http_status": 401,
+    "duplicate_quota_charge": false,
+    "usage_delta_two_unique_events": 2
+  },
+  "encrypted_capacity": {
+    "artifact": "staging-encrypted-capacity-2026-11-11.json",
+    "queue_artifact": "staging-encrypted-capacity-queue-2026-11-11.json",
+    "stage_seconds": 120,
+    "offered_rates_per_second": [
+      1,
+      5,
+      8
+    ],
+    "accepted": 1680,
+    "confirmed": 1680,
+    "request_failures": 0,
+    "unknown_or_pending": 0,
+    "sampled_max_due_pending": 4,
+    "sampled_max_oldest_due_wait_seconds": 0.89,
+    "sampled_max_expired_leases": 0,
+    "sampled_max_blocked_credentials": 0,
+    "final_queue_empty": true,
+    "sampling_caveat": "15-second observations began during the second stage; maxima are observed samples, not continuous bounds. External elapsed times include receipt polling and drain. This finite synthetic workload does not establish sustained maximum capacity or an SLA."
+  },
+  "rootless_docker_network_ci": {
+    "result": "success",
+    "revision": "8a5a3243247a9b3cfb7fb60980647feb34ed63f4",
+    "run": "https://github.com/quarj0/webhook-reliability-api/actions/runs/43031939191"
+  },
+  "staging_rollout_notes": {
+    "initial_failures": "Two attempts stopped at signing-key configuration checks before migrations because privately entered JSON was malformed; operator corrected the missing quote. No key value recorded.",
+    "new_api_contract_first_verified_at": "2026-11-11T14:16:02+00:00",
+    "downtime_duration_measured": false
+  },
+  "frontend_live_verification": {
+    "url": "https://hookstride-dev.quarjoba.workers.dev",
+    "currency_selectors": [
+      "GHS",
+      "USD",
+      "EUR"
+    ],
+    "manual_preference_persisted": true,
+    "viewports_without_horizontal_overflow": [
+      320,
+      390,
+      768,
+      1024,
+      1440
+    ],
+    "page_errors": 0,
+    "rates_response": {
+      "currency": "GHS",
+      "rates": {
+        "USD": 0.085445,
+        "EUR": 0.076278,
+        "updatedAt": "2026-11-11T00:02:32.000Z"
+      }
+    },
+    "tls_method": "Node TLS-verified request forwarding for the supplied environment proxy CA; no certificate verification disabled",
+    "copy_followup": {
+      "checked_at": "2026-11-11T14:52:05.498Z",
+      "url": "https://hookstride-dev.quarjoba.workers.dev/",
+      "revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
+      "http_status": 200,
+      "automatic_label_correct": true,
+      "automatic_label_unchanged_after_manual_choice": true,
+      "terms_spacing_correct": true,
+      "mobile_width": 390,
+      "no_horizontal_overflow": true,
+      "page_errors": [],
+      "tls_method": "Node TLS-verified route.fetch for supplied environment proxy CA"
+    },
+    "cloudflare_build_id": "594d609a-b821-4888-8892-2b3fb97feedd"
+  },
+  "final_cleanup_verification": {
+    "checked_at": "2026-11-11T14:51:36.238264+00:00",
+    "removed_probe_http_status": 404,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 0,
+      "active_leases": 0,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    }
   }
 }

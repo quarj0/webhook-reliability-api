@@ -12,7 +12,7 @@ Set `WEBHOOK_SIGNING_KEYS` to a JSON object mapping a short key ID to a
 URL-safe base64-encoded **32 random bytes**, with
 `WEBHOOK_SIGNING_ACTIVE_KEY_ID` selecting that ID (default `k1`). Generate
 with a password manager or secret-management command and save directly in
-Coolify's private environment editor for **API, worker and beat**. Never put
+Coolify's private environment editor for **API, worker, beat and migrate**. Never put
 the JSON value in chat, a PR, shell history, logs or source control.
 Keep an access-controlled recovery copy separate from DB backups. Do not use
 Django's `SECRET_KEY` or the ingress encryption key for this purpose.
@@ -21,6 +21,12 @@ The Compose placeholder is optional for a compatible rolling upgrade; default
 encrypted writes **require a keyring at runtime**. Production system checks
 fail without it. Test fixture keys exist only in tests/CI; there is no runtime
 fallback key.
+
+The value must be the complete JSON object, including double quotes around
+both the key ID and its base64 value. A nonempty variable alone does not prove
+it is valid. If startup reports `webhooks.E012`, privately validate JSON syntax,
+the selected key ID and the decoded 32-byte length. Correct the saved value;
+do not generate a replacement for an existing key ID or paste keys into logs.
 
 ## Fleet compatibility and cutover
 
