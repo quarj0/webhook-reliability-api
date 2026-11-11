@@ -12,7 +12,7 @@ supports it. Use the shortest check interval included in the chosen plan;
 confirm two failed checks before alerting and enable recovery notifications.
 Keep a record of the actual interval and detection delay; do not assume a paid
 feature is available. Configure email notifications to
-`notifications@hookstride.com` and complete any recipient verification.
+`support@hookstride.com` and complete any recipient verification.
 Ensure this mailbox is actually read or forwards to an operator.
 
 | Name | URL | What it checks |
@@ -63,7 +63,15 @@ the recipient mail system. Uptime percentages require elapsed observation time.
 
 Record account/team, monitor IDs, enabled regions, interval, notification policy,
 verified recipient, incident/recovery timestamps and operator acknowledgement.
-Never include API tokens or mailbox credentials. Until these exist, alerting
-is **prepared, not verified live**. An independent security review, production
+Never include API tokens or mailbox credentials. On 2026-11-11, the operator
+confirmed the staging API monitor, the `/fresh` monitor, and receipt of both
+failure and recovery emails at `support@hookstride.com` after the canary URL
+drill. The canary screenshot showed a three-minute interval. Exact receipt
+times, monitor/incident IDs and complete region configuration were not supplied;
+there is no measured detection or acknowledgement SLO. Functional detection
+and email recovery are verified by operator report; an actual stopped-scheduler
+drill and escalation timing remain unverified.
+
+An independent security review, production
 network/WAF evidence, measured sustained capacity and backup recovery objectives
 remain separate launch gates.

@@ -3,12 +3,15 @@
 Production inbound remains default-off. This change prepares further gates;
 it does not establish an SLA, sustained maximum capacity or completed launch.
 
-## Implemented and checked locally
+## Implemented and deployed to staging
 
 - Destination HMAC keys use row/project-bound AES-256-GCM wrapping, a versioned
   deployment keyring, explicit scoped backfill/rotation and a guarded rollback.
   Missing keys pause sending without consuming a receiver attempt; queue
-  metrics expose blocked credentials. Actual rollout requires operator secrets.
+  metrics expose blocked credentials. Staging now uses encrypted writes and
+  strict reads: the operator confirmed two encrypted destinations, zero legacy
+  or invalid rows, and removal of the unused rollout probe. The original
+  receiver HMAC keys still verify after backfill. The keyring remains private.
 - Opt-in trusted-proxy chain resolution ignores untrusted forwarded headers.
   Actual edge topology/WAF checks remain required before configuring trust.
 - Ghana sees GHS, euro-area visitors EUR, other/unknown locations USD. Users
@@ -37,11 +40,43 @@ it does not establish an SLA, sustained maximum capacity or completed launch.
   200; `/fail` returns 503. These isolated read-only targets let an operator
   test detection/recovery without stopping any application service.
 - Better Stack is the selected independent provider for production and staging
-  alert acceptance, recipient `notifications@hookstride.com`. No paid plan,
-  account integration or notification receipt is assumed. Follow
+  alert acceptance, recipient `support@hookstride.com`. The operator confirmed
+  failure and recovery mail from the isolated 503→200 canary drill, plus healthy
+  staging API and `/fresh` monitors. The screenshot showed a three-minute
+  canary check interval; exact mail times and monitor IDs were not supplied.
+  No subscription purchase or account integration is assumed. Follow
   [the setup and alert drill](MONITORING_SETUP.md).
 
-The source changes have not yet been deployed to the staging API/frontend.
+Backend PR #237 is deployed on staging at `8a5a324`; frontend PR #238 is
+deployed at `https://hookstride-dev.quarjoba.workers.dev` (`6d4aeba`). PR #239
+adds two small copy corrections on `frontend-dev`. No production application
+deployment or public inbound activation was performed.
+
+The [strict-encryption acceptance run](../ops/reliability/evidence/staging-encrypted-acceptance-2026-11-11.json)
+verified an outgoing 503→200 retry, preserved receiver signing key, a signed
+incoming event routed to the receiver, invalid-signature rejection (401), and
+deduplication without additional quota charges. This tests the isolated staging
+source, not public inbound launch approval.
+
+The [encrypted capacity ramp](../ops/reliability/evidence/staging-encrypted-capacity-2026-11-11.json)
+accepted and delivery-confirmed **1,680/1,680** synthetic events: 120 at 1/sec,
+600 at 5/sec and 960 at 8/sec, each offered over two minutes. No admission
+errors or unknown/pending confirmations remained. The
+[15-second queue observations](../ops/reliability/evidence/staging-encrypted-capacity-queue-2026-11-11.json)
+started during stage two: sampled ready backlog peaked at four and sampled
+oldest ready wait at 0.89s, with no expired leases or blocked credentials.
+The final queue was empty. These sampled maxima are not continuous bounds;
+external elapsed times include receipt polling and drain. This finite workload
+does not establish maximum sustained capacity or an SLA.
+
+Actual deployed frontend checks covered GHS/USD/EUR selection, persisted manual
+preference, dated rates, and no horizontal overflow at 320, 390, 768, 1024 and
+1440px. Local validation included 613 PostgreSQL tests plus 185 subtests,
+runtime/browser suites, real cross-stack flows and both frontend builds.
+The backend-dev rootless Docker/network CI passed. See the
+[combined evidence](../ops/reliability/evidence/product-readiness-2026-11-11.json)
+for exact scope and limitations.
+
 The earlier deployed staging workload evidence is recorded separately in
 [the 400-event result](../ops/reliability/evidence/staging-deployed-2026-11-11.json):
 400 verified confirmations, no observed HTTP failures, 5.594 confirmations/sec
@@ -58,12 +93,11 @@ high-volume capacity or validation of the new encrypted-key rollout.
 
 | Gate | Next evidence needed |
 | --- | --- |
-| Encryption rollout | Private keyring on every staging service, compatible fleet, all-project backfill, strict reads, fresh HMAC-verified live delivery |
 | Production credential recovery | Actual scheduled backups and separately held keyring restored in an isolated environment; business-approved RPO/RTO |
-| Independent alerts | Better Stack monitor IDs/interval/regions and real incident + recovery mail receipt/acknowledgement; separate silence drill |
+| Independent alerts | Record Better Stack monitor/incident IDs, complete region configuration and timed acknowledgement; actual stopped-scheduler drill. Functional failure/recovery emails passed |
 | WAF/client identity | Actual proxy chain and origin ACL, spoofed-header tests, separate-client throttle tests and enabled WAF rules |
 | Production worker isolation | Real production topology/firewall evidence, including external DB reachability; staging network repairs do not certify production |
-| Sustained capacity | Longer controlled staging soak, duplicates/fan-out, connection/queue/backlog observations and reconciliation before escalating |
+| Sustained capacity | Longer representative soak, duplicate/fan-out mixes and connection observations before escalating beyond the verified 8/sec synthetic stage |
 | Availability | Continued 1/7/30-day observation with adequate whole-window coverage; no invented history |
 | Public inbound launch | Independent security review and recorded release approval after the above checks |
 
