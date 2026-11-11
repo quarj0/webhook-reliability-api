@@ -4,6 +4,7 @@ import json
 import logging
 import re
 import uuid
+from datetime import timedelta
 
 import httpx
 from django.conf import settings
@@ -27,7 +28,13 @@ from apps.security.passwordless import digest
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
-from .conversation_assistance import is_summary_request, project_context, verified_reply
+from .conversation_assistance import (
+    is_summary_request,
+    project_context,
+    readable_lookup_scope,
+    verified_identifier_reply,
+    verified_reply,
+)
 from .diagnostics import (
     DIAGNOSTICS_SIGN_IN_REPLY,
     classify_delivery_attempt,
@@ -103,7 +110,10 @@ def conversation_token(conversation):
 
 def get_conversation(request, token, *, project=None):
     try:
-        data = signing.loads(token, salt=SALT, max_age=24 * 3600)
+        data = signing.loads(
+            token, salt=SALT,
+            max_age=30 * 24 * 3600 if request.user.is_authenticated else 24 * 3600,
+        )
         conv = SupportConversation.objects.get(pk=uuid.UUID(data["id"]))
     except (
         signing.BadSignature,
@@ -114,7 +124,7 @@ def get_conversation(request, token, *, project=None):
     ):
         raise PermissionDenied("Conversation expired or unavailable.") from None
     requested_user = request.user.pk if request.user.is_authenticated else None
-    if conv.user_id != requested_user:
+    if conv.user_id != requested_user or not readable_lookup_scope(request.user, conv):
         raise PermissionDenied("Conversation unavailable.")
     # Never attach a previous public or different-project conversation to a project.
     if project is not None and conv.project_id != project.pk:
@@ -163,7 +173,7 @@ def sse(name, data):
 
 
 class ChatInput(serializers.Serializer):
-    message = serializers.CharField(min_length=2, max_length=1200)
+    message = serializers.CharField(min_length=1, max_length=1200)
     conversation = serializers.CharField(required=False, max_length=500)
     project_id = serializers.UUIDField(required=False)
     event_id = serializers.UUIDField(required=False)
@@ -179,7 +189,67 @@ class SupportChatView(APIView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request):
         token = request.query_params.get("conversation", "")
-        if not token or len(token) > 500:
+        if request.query_params.get("history") == "1":
+            if not request.user.is_authenticated:
+                return Response({"conversations": []}, headers={"Cache-Control": "no-store"})
+            raw_project = request.query_params.get("project_id", "")
+            if raw_project:
+                try:
+                    selected_project = resolve_project(request, uuid.UUID(raw_project))
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError(
+                        {"project_id": "Invalid project ID."}
+                    ) from None
+            else:
+                selected_project = None
+            conversations = (
+                SupportConversation.objects.filter(
+                    user=request.user, project=selected_project,
+                    updated_at__gte=timezone.now()
+                    - timedelta(days=settings.SUPPORT_CONVERSATION_RETENTION_DAYS),
+                )
+                .order_by("-updated_at")[:20]
+            )
+            result = []
+            for item in conversations:
+                if not readable_lookup_scope(request.user, item):
+                    continue
+                first = item.messages.filter(role=SupportMessage.Role.USER).order_by(
+                    "created_at"
+                ).values_list("content", flat=True).first() or ""
+                title = "Support conversation" if SECRET_RE.search(first) else first.strip()[:90]
+                result.append({
+                    "conversation": conversation_token(item),
+                    "title": title or "Support conversation",
+                    "updated_at": item.updated_at.isoformat(),
+                })
+            response = Response({"conversations": result})
+            response["Cache-Control"] = "private, no-store"
+            return response
+        if len(token) > 500:
+            return Response({"messages": []})
+        if not token and request.user.is_authenticated:
+            raw_project = request.query_params.get("project_id", "")
+            if raw_project:
+                try:
+                    selected_id = uuid.UUID(raw_project)
+                except (ValueError, TypeError):
+                    raise serializers.ValidationError(
+                        {"project_id": "Invalid project ID."}
+                    ) from None
+                selected_project = resolve_project(request, selected_id)
+            else:
+                selected_project = None
+            recent = SupportConversation.objects.filter(
+                user=request.user, project=selected_project,
+                updated_at__gte=timezone.now() - timedelta(days=30),
+            ).order_by("-updated_at")[:20]
+            latest = next((
+                item for item in recent if readable_lookup_scope(request.user, item)
+            ), None)
+            if latest:
+                token = conversation_token(latest)
+        if not token:
             return Response({"messages": []})
         conv = get_conversation(request, token)
         history = []
@@ -217,6 +287,8 @@ class SupportChatView(APIView):
         token = data.get("conversation")
         if token:
             conv = get_conversation(request, token, project=project)
+            if conv.project_id and project is None:
+                raise PermissionDenied("Select the conversation\x27s project to continue.")
             limit = 40 if request.user.is_authenticated else 24
             if conv.messages.count() >= limit:
                 return Response(
@@ -237,12 +309,24 @@ class SupportChatView(APIView):
             conv.messages.filter(role=SupportMessage.Role.USER)
             .order_by("-created_at").values_list("content", flat=True).first() or ""
         )
+        earlier_answer = (
+            conv.messages.filter(role=SupportMessage.Role.ASSISTANT)
+            .order_by("-created_at").values_list("content", flat=True).first() or ""
+        )
         policy_answer = (
             usage_policy_answer(question, earlier_user)
             if not blocked and not summary_mode else None
         )
-        intent = (
-            verified_reply(question, earlier_user, project)
+        from apps.support.billing_context import verified_read_reply
+        billing_read = (
+            verified_read_reply(question, project, request.user)
+            if not blocked and not summary_mode and request.user.is_authenticated else None
+        )
+        intent = billing_read or (
+            verified_identifier_reply(
+                question, earlier_user, project, request.user, earlier_answer, conv
+            )
+            or verified_reply(question, earlier_user, project, user=request.user)
             if not blocked and not policy_answer and not summary_mode else None
         )
         friendly = (

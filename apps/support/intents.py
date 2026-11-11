@@ -12,8 +12,9 @@ INTRO = (
     "codes, team permissions, subscriptions, payments, usage allowances, "
     "and refund policies. I can explain those secure self-service steps "
     "but cannot perform sensitive changes or ask for your credentials.\n\n"
-    "For destinations and connections, I can inspect permitted project "
-    "details and prepare reviewed changes for your confirmation. "
+    "I can read current allowance, credits and masked key details. For project "
+    "setup, destinations, routing, delivery tests, replay, alerts and permitted "
+    "team changes, I can prepare reviewed actions for your confirmation. "
     "I can also help you create a support ticket for a human review. "
     "What would you like help with?"
 )
@@ -22,8 +23,8 @@ CLI_HELP = (
     "`uv tool install hookstride-cli` (Python 3.11+). Check your version with "
     "`hookstride --version` and available commands with `hookstride --help`.\n\n"
     "For a production account, open the interactive console with "
-    "`hookstride --env production console`. The CLI defaults to development, "
-    "so use `--env production` on account commands with a production-issued "
+    "`hookstride --env production console`. Current releases default to production; "
+    "choose the environment explicitly on account commands and use a matching "
     "**Control API token**. Enter the token inside the console with "
     "`auth login`, never in support chat.\n\n"
     "You can inspect projects, destinations, events, delivery activity, "
@@ -31,7 +32,9 @@ CLI_HELP = (
     "`hookstride --env production projects list` or "
     "`hookstride --env production events list --status failed`. "
     "Available create and update commands depend on the installed release. "
-    "Use `--env dev` only with development account credentials."
+    "Use `--env dev` only with development account credentials. "
+    "The dashboard also provides delivery replay, exports and protected billing "
+    "and credential controls that the CLI does not currently perform."
 )
 ACTION_HELP = (
     "Yes. I can help prepare a destination or connection change in the selected "
@@ -154,6 +157,21 @@ def canned_answer(question):
         text,
     ):
         return INTRO
+    if re.search(
+        r"\b(?:local|localhost|locally)\b", text
+    ) and re.search(r"\b(?:test|testing|forward|forwarding|webhook)\b", text):
+        return (
+            "For local webhook forwarding, use your **development** project and "
+            "a custom incoming source. Start a local receiver, then run:\n\n"
+            "```\n"
+            "hookstride --env dev projects list\n"
+            "hookstride --env dev projects use PROJECT_UUID\n"
+            "hookstride --env dev listen 8000 --path /webhooks --source SOURCE_UUID\n"
+            "```\n\n"
+            "Sign in with a development Control API token first. The forwarding "
+            "feature must be enabled on your development backend. "
+            "Do not use production for local tests."
+        )
     if re.search(
         r"\bcli\b|command[- ]line|terminal|hookstride\s+console",
         text,
