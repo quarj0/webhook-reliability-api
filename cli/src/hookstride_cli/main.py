@@ -1222,6 +1222,14 @@ def actions_list(ctx: typer.Context) -> None:
     _print_or_table(ctx, {"actions": actions}, "Permitted actions", ["Action"], [[a] for a in actions])
 
 
+@actions_app.command("context")
+def actions_context(ctx: typer.Context) -> None:
+    """Inspect authorized IDs, current settings, usage and masked metadata for action inputs."""
+    data = _request(_session(ctx), "/control/v1/support/project-actions/",
+                    params={"project_id": _project(ctx)})
+    _print(ctx, data)
+
+
 @actions_app.command("workspaces")
 def actions_workspaces(ctx: typer.Context) -> None:
     """List workspaces where the user may create a project, including the first."""

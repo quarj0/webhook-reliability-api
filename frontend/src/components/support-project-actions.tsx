@@ -299,7 +299,7 @@ export function SupportProjectActions({
   }
 
   const source = snapshot?.sources.find(item => item.id === form.source_id);
-  if (creatingProject) return <SupportNewProject onBack={() => setCreatingProject(false)}
+  if (creatingProject) return <SupportNewProject onGuardChange={onCredentialGuardChange} onBack={() => setCreatingProject(false)}
     onCreated={id => { window.location.assign("/dashboard/projects/" + id); }} />;
   return (
     <div className="hs-support-project-view">
@@ -372,6 +372,7 @@ export function SupportProjectActions({
           <p>{snapshot.subscription.plan_code} · {snapshot.subscription.status}</p>
         )}
         {snapshot?.usage && <p>
+          Current allowance: {snapshot.usage.effective_plan}{" · "}
           {snapshot.usage.allowance_type === "credits"
             ? `${snapshot.usage.flex_credits_remaining ?? 0} Flex credits remaining`
             : snapshot.usage.events_remaining === null ? "No configured monthly event cap"

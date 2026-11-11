@@ -638,7 +638,7 @@ export function SupportWidget() {
               ))}
             </div>
           ) : showProjectPicker ? (
-            <SupportProjectPicker
+            <SupportProjectPicker onGuardChange={setCredentialGuard}
               onBack={() => setShowProjectPicker(false)}
               onSelect={(id) => {
                 // The explicit selection wins over an outstanding restoration.

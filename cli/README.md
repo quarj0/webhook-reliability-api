@@ -202,6 +202,30 @@ uv run --project cli hookstride --env dev --project PROJECT_UUID actions list
 uv run --project cli hookstride --env dev actions workspaces
 ```
 
+`actions context` shows authorized resource IDs, current settings, remaining
+allowance and masked metadata for preparing inputs. It never retrieves raw
+API keys or stored signing credentials. The response is scoped to your project
+and role; payment history and team details keep their existing permissions.
+
+| Action | Payload fields |
+| --- | --- |
+| `project.create` | `account_id`, `name`, optional `slug` (no project selection needed) |
+| `project.configure` | `name` and/or `slug`, `expected_name`, `expected_slug` |
+| `event.test` | `destination_id` |
+| `event.replay` | `event_id` (delivered or failed) |
+| `binding.create` | `source`, `endpoint`, `reference` |
+| `destination.delivery` | `destination_id`, `payload_format`, `field_map`, `expected_payload_format`, `expected_field_map` |
+| `team.invite` | `email`, `role` |
+| `team.member` | `member_id`, `action` (`role` or `remove`), `expected_role`; `role` for role changes |
+| `team.resend` / `team.revoke` | `invite_id`, `expected_email`, `expected_role` |
+| `alerts.update` | `enabled`, `expected_enabled` (booleans) |
+| `alerts.test` | Empty object |
+
+Expected values come from the current context. Changes between preview and
+confirmation are rechecked. Other existing destination/source/route operations
+are also available when advertised by the backend; the dashboard remains the
+guided interface for those resource-specific forms.
+
 Write a non-secret JSON object to a private local file. For example, a replay
 payload contains `{"event_id":"EVENT_UUID"}`. Then review and explicitly apply:
 

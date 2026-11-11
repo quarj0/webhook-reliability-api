@@ -3,10 +3,11 @@
 import { useEffect, useState, type FormEvent } from "react";
 
 type Workspace = { id: string; name: string; role: string };
-export function SupportNewProject({ onCreated, onBack }: {
-  onCreated: (id: string) => void; onBack: () => void;
+export function SupportNewProject({ onCreated, onBack, onGuardChange }: {
+  onCreated: (id: string) => void; onBack: () => void; onGuardChange?: (locked: boolean) => void;
 }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [loading, setLoading] = useState(true);
   const [account, setAccount] = useState("");
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -17,9 +18,9 @@ export function SupportNewProject({ onCreated, onBack }: {
     const controller = new AbortController();
     void fetch("/api/support/workspaces", { cache: "no-store", signal: controller.signal }).then(async response => {
       const data = await response.json();
-      if (!response.ok) throw new Error("Sign in with permission to create projects in a workspace.");
+      if (!response.ok) throw new Error(response.status === 404 ? "Project creation in Support is not available here yet. Use the dashboard to create a project." : "Sign in with permission to create projects in a workspace.");
       if (!controller.signal.aborted) setWorkspaces(Array.isArray(data.workspaces) ? data.workspaces : []);
-    }).catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Workspaces are unavailable."); });
+    }).catch(reason => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Workspaces are unavailable."); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, []);
   function reset() { setReview(null); setError(""); }
@@ -36,18 +37,21 @@ export function SupportNewProject({ onCreated, onBack }: {
   }
   async function confirm() {
     if (!review) return;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); onGuardChange?.(true);
     try {
       const response = await fetch("/api/support/project-actions/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: null, action: "project.create", payload: review.payload, approval_id: review.id }) });
       const data = await response.json();
       if (!response.ok) throw new Error("Project was not created. Refresh and review again.");
-      setReview(null); onCreated(String(data.result.id));
+      if (typeof data.result?.id !== "string" || !/^[0-9a-f-]{36}$/i.test(data.result.id)) throw new Error("Project result was unavailable. Refresh your projects before retrying.");
+      setReview(null); onCreated(data.result.id);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Project creation failed."); }
-    finally { setBusy(false); }
+    finally { setBusy(false); onGuardChange?.(false); }
   }
   return <section className="hs-support-project-view" aria-label="Create a project in Support">
     <button type="button" className="hs-support-back" disabled={busy} onClick={onBack}>← Back</button>
     <h3>Create a project</h3><p>Choose a workspace you administer. New projects start on Free; no purchase is made.</p>
+    {loading && <p role="status">Loading your workspaces…</p>}
+    {!loading && !error && workspaces.length === 0 && <p>Your current workspace roles do not permit project creation.</p>}
     <form className="hs-support-destination-form" onSubmit={preview}>
       <fieldset disabled={busy} style={{ border: 0, minWidth: 0, padding: 0 }}>
         <label>Workspace<select aria-label="Workspace" required value={account} onChange={e => { setAccount(e.target.value); reset(); }}><option value="">Choose a workspace…</option>{workspaces.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>

@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("support", "0004_supportconversation_lookup_context"),
-        ("webhooks", "0007_endpoint_signing_ciphertext"),
+        ("webhooks", "0001_initial"),
     ]
 
     operations = [

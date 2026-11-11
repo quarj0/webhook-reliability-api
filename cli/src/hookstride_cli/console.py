@@ -27,7 +27,7 @@ from . import main as cli
 # Write actions are intentionally allowlisted, never automatically unlocked.
 ALLOWED_COMMANDS: dict[str, set[str]] = {
     "auth": {"status"},
-    "actions": {"list", "workspaces", "preview", "apply"},
+    "actions": {"list", "context", "workspaces", "preview", "apply"},
     "projects": {"list", "use", "create", "update"},
     "destinations": {"list", "create", "update"},
     "keys": {"list"},
@@ -63,7 +63,7 @@ SAFE_HISTORY_COMMANDS = frozenset(
         "projects list", "destinations list", "keys list", "billing status",
         "billing history", "events list", "incoming sources",
         "incoming routes", "incoming bindings", "incoming registration-keys",
-        "config show", "actions list", "actions workspaces",
+        "config show", "actions list", "actions context", "actions workspaces",
         *(f"show {name}" for name in SHOW_TARGETS),
         "set env dev", "set env production",
     ]

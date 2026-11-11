@@ -6,10 +6,11 @@ import { SupportNewProject } from "@/components/support-new-project";
 type Project = { id: string; name: string; account_name: string; is_active: boolean };
 
 export function SupportProjectPicker({
-  onSelect, onBack,
+  onSelect, onBack, onGuardChange,
 }: {
   onSelect: (projectId: string) => void;
   onBack: () => void;
+  onGuardChange?: (locked: boolean) => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
@@ -42,7 +43,7 @@ export function SupportProjectPicker({
     return () => controller.abort();
   }, []);
 
-  if (creating) return <SupportNewProject onCreated={id => { onSelect(id); window.location.assign("/dashboard/projects/" + id); }} onBack={() => setCreating(false)} />;
+  if (creating) return <SupportNewProject onGuardChange={onGuardChange} onCreated={id => { onSelect(id); window.location.assign("/dashboard/projects/" + id); }} onBack={() => setCreating(false)} />;
 
   return (
     <div className="hs-support-project-view">
