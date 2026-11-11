@@ -2,7 +2,7 @@
 
 Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-Version 0.3.2 includes the event-sending capability and fixes console exits on missing destination IDs. Version 0.3.1 added signed test-event sending with an existing project's delivery API key, and optional delivery-status polling. Project and destination management remain available; billing and credential changes, delivery replay, and destructive operations remain unavailable.
+The published release is 0.3.1 (checked 2026-11-11). It supports signed test-event sending, optional delivery-status polling, and project/destination management. The development 0.3.2 source also fixes missing-argument console exits and adds queue metrics, redacted JSON exports and explicitly confirmed actions. Those additions require a new package release and a compatible backend; existing installations do not receive them automatically. Billing and credential management remain outside the confirmed-action interface.
 
 ## Installation
 
@@ -150,6 +150,82 @@ Project selections are stored separately by environment in `~/.config/hookstride
 ## Documentation
 
 Documentation: https://hookstride.com
+
+## Capability boundaries
+
+The CLI supports project/destination creation and updates, event submission and
+inspection, incoming configuration inspection, billing history and statistics.
+The published 0.3.1 release uses the dashboard for event replay, CSV/JSON
+exports, incoming configuration changes, purchasing, credential management,
+team/security controls and Support tickets. The development confirmed-action
+interface below adds permitted configuration, replay, team and alert actions. Billing output preserves the actual recorded currency; it does not
+convert historical payments into display estimates. `status` checks API and
+dependency readiness. The development source adds `status --pipeline` for the
+worker-readiness check. Neither mode proves signed delivery or historical uptime.
+
+### Unreleased development preview: delivery metrics
+
+The source checkout adds the dashboard's queue-health measurements:
+
+```bash
+uv run --project cli hookstride --env dev --project PROJECT_UUID metrics --days 1
+uv run --project cli hookstride --env dev --project PROJECT_UUID --json metrics --days 7
+```
+
+Windows are 1, 7 or 30 rolling UTC days. Completed delivery success excludes
+waiting events; the current queue includes all accepted dates. `stats` retains
+its existing lifetime response and labels its denominator as delivered/all,
+including pending events. Neither command measures service uptime or quota usage.
+The interactive console supports `metrics --days 7` and `show metrics` too.
+This command needs a backend with the delivery-metrics endpoint. It is not in
+the current PyPI release (0.3.1, checked 2026-11-11); prepare and validate a new
+CLI release before advertising it to installed users.
+
+### Development JSON event export
+
+```bash
+uv run --project cli hookstride --env dev --project PROJECT_UUID --json events export --status failed > ./failed-events.json
+```
+
+This uses the dashboard's tenant-scoped redaction and export rules, including
+recorded attempts. JSON is limited to 200 matching events; the response retains
+`truncated` and `limit`, and the CLI reports truncation on stderr. Narrow status,
+`--origin` or `--type` filters when needed. CSV remains available in the dashboard.
+
+## Unreleased development preview: confirmed actions
+
+The development source exposes the same role-scoped, reviewed actions as Support,
+without making AI calls. Inspect what this backend permits:
+
+```bash
+uv run --project cli hookstride --env dev --project PROJECT_UUID actions list
+uv run --project cli hookstride --env dev actions workspaces
+```
+
+Write a non-secret JSON object to a private local file. For example, a replay
+payload contains `{"event_id":"EVENT_UUID"}`. Then review and explicitly apply:
+
+```bash
+uv run --project cli hookstride --env dev --project PROJECT_UUID actions preview event.replay --input-file ./replay.json
+uv run --project cli hookstride --env dev --project PROJECT_UUID actions apply event.replay --input-file ./replay.json
+```
+
+Apply obtains a fresh five-minute, single-use approval, displays the effect and
+asks for confirmation. Scripts must provide `--confirm`; `--json` execution
+requires that explicit flag. Cancellation never confirms or dispatches the
+operation. First-project creation uses `project.create` with an `account_id`,
+`name` and optional `slug` in the file and does not require a selected project.
+
+Supported actions depend on the current role and backend: project setup,
+destinations, incoming sources/routes, reference registration, delivery format,
+test events/replay, workspace invitations/member access and failure alerts.
+Billing and key-management actions are absent. Normal delivery actions still
+consume the applicable event units; replay does not imply free processing.
+Existing server validation, MFA, tenant isolation, quotas and email throttles
+apply. No command can choose an arbitrary API path. Action payload files and
+commands containing them are never retained in console history. Resource
+creation can return a one-time signing secret outside chat: save it privately
+and do not pipe creation output into logs or public artifacts.
 
 ## Unreleased development preview: local webhook forwarding
 

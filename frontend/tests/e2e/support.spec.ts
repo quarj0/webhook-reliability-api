@@ -325,7 +325,7 @@ test("support previews and confirms an incoming connection without putting secre
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await expect(page.getByRole("heading", { name: "Project assistance" })).toBeVisible();
   await page.getByRole("textbox", { name: "Connection name" }).fill("My incoming app");
@@ -356,7 +356,7 @@ test("support does not expose account controls before backend actions are deploy
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await expect(page.getByText("Project assistance isn't available on this environment yet."))
     .toBeVisible();
@@ -497,7 +497,7 @@ test("support connection preview includes an authorized default destination", as
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await page.getByRole("textbox", { name: "Connection name" }).fill("Incoming");
   await expect(page.getByRole("combobox", { name: /Default destination/ }))
@@ -627,7 +627,7 @@ test("connection and route edit offer review-only controls and no secret rotatio
   });
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
   const actions = page.getByRole("combobox", { name: "Choose an action" });
   await expect(actions).not.toContainText("MFA");
   await expect(actions).not.toContainText("API key");
@@ -1042,7 +1042,7 @@ test("a late project-action lookup cannot reopen a prior project's controls", as
   });
   await page.goto("/docs?support_project_id=" + firstProject);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
   await expect.poll(() => Boolean(releaseLookup)).toBe(true);
   // A project-changing navigation must invalidate the pending project-A lookup.
   await page.evaluate(() => window.history.pushState(null, "", "/support"));
@@ -1076,7 +1076,7 @@ test("a stale project lookup cannot discard a pending destination credential", a
   });
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
   await expect.poll(() => Boolean(releaseLookup)).toBe(true);
   await page.getByRole("button", { name: /Add destination/ }).click();
   await page.getByRole("textbox", { name: "Name" }).fill("Safe receiver");

@@ -27,15 +27,16 @@ from . import main as cli
 # Write actions are intentionally allowlisted, never automatically unlocked.
 ALLOWED_COMMANDS: dict[str, set[str]] = {
     "auth": {"status"},
+    "actions": {"list", "workspaces", "preview", "apply"},
     "projects": {"list", "use", "create", "update"},
     "destinations": {"list", "create", "update"},
     "keys": {"list"},
-    "events": {"list", "show", "send"},
+    "events": {"list", "show", "send", "export"},
     "billing": {"status", "history"},
     "incoming": {"sources", "routes", "bindings", "registration-keys"},
     "config": {"show"},
 }
-ROOT_COMMANDS = {"status", "stats", "listen"}
+ROOT_COMMANDS = {"status", "stats", "metrics", "listen"}
 
 # Aliases that feel like a familiar operator console.
 SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
@@ -51,17 +52,18 @@ SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
     "bindings": ("incoming", "bindings"),
     "registration-keys": ("incoming", "registration-keys"),
     "stats": ("stats",),
+    "metrics": ("metrics",),
     "status": ("status",),
 }
 
 SAFE_HISTORY_COMMANDS = frozenset(
     [
-        "help", "?", "clear", "exit", "quit", "back", "status", "stats",
+        "help", "?", "clear", "exit", "quit", "back", "status", "stats", "metrics",
         "history", "auth login", "auth logout", "auth status",
         "projects list", "destinations list", "keys list", "billing status",
         "billing history", "events list", "incoming sources",
         "incoming routes", "incoming bindings", "incoming registration-keys",
-        "config show",
+        "config show", "actions list", "actions workspaces",
         *(f"show {name}" for name in SHOW_TARGETS),
         "set env dev", "set env production",
     ]
@@ -69,7 +71,7 @@ SAFE_HISTORY_COMMANDS = frozenset(
 COMMAND_COMPLETIONS = sorted(
     {
         *SAFE_HISTORY_COMMANDS,
-        "listen ", "use ", "projects use ", "events show ", "events send ", "events list --status ",
+        "actions preview ", "actions apply ", "metrics --days ", "listen ", "use ", "projects use ", "events show ", "events send ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
         "projects create --name ", "projects update ",
         "destinations create --name ", "destinations update ",
@@ -237,6 +239,8 @@ class HookstrideConsole:
             "[bold]events list --status failed[/bold]   Filter delivery history\n"
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
             "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
+            "[bold]metrics --days 7[/bold]      Inspect queue health and delivery results\n"
+            "[bold]actions list[/bold]          List permitted confirmed actions\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
             "[bold]listen 8000 --path /webhooks --source UUID[/bold]   Local preview (opt-in)\n"

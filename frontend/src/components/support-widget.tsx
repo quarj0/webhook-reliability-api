@@ -823,7 +823,7 @@ export function SupportWidget() {
                   <button type="button" disabled={actionOpening}
                     onClick={() => void openProjectActions()}>
                     {actionOpening ? "Checking project assistance…" :
-                      "Manage connections and diagnose deliveries"}
+                      "Project assistance"}
                   </button>
                 )}
                 {projectId && (

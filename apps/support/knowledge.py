@@ -27,6 +27,8 @@ PUBLIC_DOC_LINKS = {
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
     "Plans, usage and payments": "/billing-policy",
+    "Display currency and GHS charges": "/billing-policy",
+    "Delivery health and queue status": "/docs",
     "Event allowance and billing measurement": "/billing-policy",
     "Account registration, login and Google sign-in": "/docs",
     "Authenticator, recovery codes and MFA": "/dashboard/security",

@@ -56,6 +56,7 @@ from apps.support.assisted_actions import (
     SupportActionConfirmView,
     SupportActionPreviewView,
     SupportProjectActionView,
+    SupportWorkspacesView,
 )
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -119,6 +120,7 @@ urlpatterns = [
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
     ),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
+    path("support/workspaces/", SupportWorkspacesView.as_view(), name="support-workspaces"),
     path("support/project-actions/", SupportProjectActionView.as_view(),
          name="support-project-actions"),
     path("support/project-actions/preview/", SupportActionPreviewView.as_view(),
