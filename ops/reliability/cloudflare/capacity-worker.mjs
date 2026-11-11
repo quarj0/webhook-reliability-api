@@ -34,12 +34,21 @@ async function sample(env, input, index) {
   const { api, receiver } = target(env);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(input.run_id + ":" + index)));
   const probe = Array.from(digest.slice(0, 16), value => value.toString(16).padStart(2, "0")).join("");
-  const started = Date.now();
+  let started = Date.now();
   let eventId = null;
   let status = null;
   let admissionMs = null;
   let admissionError = null;
   try {
+    // Schedule from actual grants, not missed per-batch deadlines. Delayed
+    // batches must not catch up by submitting a burst above the offered rate.
+    const gate = env.RATE_GATES.get(env.RATE_GATES.idFromName(input.run_id));
+    const permit = await gate.fetch("https://rate.internal/grant", {
+      method: "POST", body: JSON.stringify({ rate: input.rate }),
+    });
+    await permit.body?.cancel();
+    if (permit.status !== 200) throw new Error("Invalid rate grant");
+    started = Date.now();
     const response = await fetch(api + "/api/v1/events/", {
       method: "POST", redirect: "manual", signal: AbortSignal.timeout(15000),
       headers: { Authorization: "Bearer " + input.api_key, "Content-Type": "application/json",
@@ -77,6 +86,31 @@ async function sample(env, input, index) {
     await pause(3000);
   }
   return { accepted: Boolean(eventId), delivered: false, ambiguous: !eventId, http_status: status, admission_error: admissionError };
+}
+
+export class CapacityRateGate extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS pacing (id INTEGER PRIMARY KEY, rate REAL NOT NULL, last_grant INTEGER NOT NULL)");
+    this.queue = Promise.resolve();
+  }
+
+  async fetch(request) {
+    const { rate } = await request.json();
+    if (!Number.isFinite(rate) || rate < 1 || rate > 50) return new Response("Invalid rate", { status: 400 });
+    const grant = this.queue.then(async () => {
+      const saved = this.ctx.storage.sql.exec("SELECT rate, last_grant FROM pacing WHERE id=1").toArray()[0];
+      if (saved && saved.rate !== rate) return new Response("Rate conflict", { status: 409 });
+      if (saved) await pause(Math.ceil(1000 / rate) - (Date.now() - saved.last_grant));
+      this.ctx.storage.sql.exec("INSERT OR REPLACE INTO pacing VALUES (1, ?, ?)", rate, Date.now());
+      await this.ctx.storage.setAlarm(Date.now() + 86400000);
+      return new Response(null, { status: 200 });
+    });
+    this.queue = grant.then(() => {}, () => {});
+    return grant;
+  }
+
+  async alarm() { this.ctx.storage.sql.exec("DELETE FROM pacing"); }
 }
 
 export class CapacityBatch extends DurableObject {
@@ -138,12 +172,21 @@ export default {
         headers: { Authorization: "Bearer " + input.api_key, "User-Agent": "Hookstride-Owned-Capacity-Runner/1" } });
       if (checked.status !== 200 || (await json(checked))?.id !== env.TEST_PROJECT_ID) return Response.json({ error: "project_mismatch" }, { status: 409 });
       const started = Date.now();
-      const batches = [];
-      for (let offset = 0; offset < input.total; offset += 10) {
-        const stub = env.BATCHES.get(env.BATCHES.idFromName(input.run_id + ":" + offset));
-        batches.push(stub.fetch("https://capacity.internal/run", { method: "POST", body: JSON.stringify({ ...input, offset, started_at: started }) }).then(json));
+      const results = [];
+      let nextOffset = 0;
+      async function batchLoop() {
+        while (nextOffset < input.total) {
+          const offset = nextOffset;
+          nextOffset += 10;
+          const stub = env.BATCHES.get(env.BATCHES.idFromName(input.run_id + ":" + offset));
+          results.push(await json(await stub.fetch("https://capacity.internal/run", {
+            method: "POST", body: JSON.stringify({ ...input, offset, started_at: started }),
+          })));
+        }
       }
-      const results = await Promise.all(batches);
+      // Bound pending rate grants as well as per-request subrequests. Starting
+      // every batch at once can overload the single pacing object itself.
+      await Promise.all(Array.from({ length: Math.min(6, Math.ceil(input.total / 10)) }, batchLoop));
       const samples = results.flatMap(result => result.samples);
       if (results.some(result => result.error || !Array.isArray(result.samples))) return Response.json({ error: "run_conflict" }, { status: 409 });
       const elapsed = Math.max(1, Math.max(...results.map(result => result.finished_at)) - Math.min(...results.map(result => result.started_at)));
@@ -164,8 +207,13 @@ export default {
           p95: percentile(samples.filter(item => item.delivered).map(item => item.receipt_elapsed_ms), 95) },
         notes: "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload." },
       { headers: { "Cache-Control": "no-store" } });
-    } catch {
-      return Response.json({ error: "inconclusive_test_run" }, { status: 400, headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      const message = String(error?.message).toLowerCase();
+      const reason = message.includes("subrequest") ? "runner_subrequest_limit"
+        : message.includes("overload") || message.includes("too many requests") ? "runner_object_overload"
+        : error?.name === "TimeoutError" || error?.name === "AbortError" ? "runner_timeout"
+        : "runner_error";
+      return Response.json({ error: "inconclusive_test_run", reason }, { status: 400, headers: { "Cache-Control": "no-store" } });
     }
   },
 };

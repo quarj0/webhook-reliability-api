@@ -133,8 +133,11 @@ Observability logging is disabled. Never put the project key in a CLI argument
 or shell history. Verify the project before any event submission.
 
 Each ten-event batch permits five concurrent operations and at most three
-receipt lookups per event, keeping it below the free platform's subrequest
-budget. Batches save only results and timing evidence for 24 hours. Repeating
+receipt lookups per event. At most six batches run together. A separate
+per-run Durable Object spaces grants from actual grant times: delayed batches
+cannot catch up by releasing an unpaced burst. Rate state contains no keys.
+Including a rate grant, each event uses at most five subrequests, so a batch
+uses at most 50. Batches save only results and timing evidence for 24 hours. Repeating
 the same run ID reuses completed evidence; API idempotency keys remain stable
 if an interrupted batch resumes. Do not reuse an ID for different parameters.
 The runner reports actual confirmed throughput including polling/drain, API
@@ -142,3 +145,11 @@ admission latency, HTTP rejections and classified runner errors. A finite
 burst and a short receipt timeout cannot establish sustained capacity or
 terminal event loss. Stop and reconcile unconfirmed events before escalating
 load. The monitor and receiver remain separate from this optional runner.
+
+Admission timing begins after the pacing grant, so limiter waiting is not
+reported as API response latency. End-to-end rate includes generation and
+receipt drain, and can be limited by this runner. Earlier batch-only results
+used a target schedule that could catch up after delays; interpret those as
+finite workload observations, not proof of a smooth offered rate or maximum
+backend capacity. The real-runtime test deliberately delays two batches and
+checks that their combined submissions remain paced.
