@@ -6,7 +6,10 @@ import json
 import re
 import time
 
+from django.core.exceptions import ValidationError
+
 from apps.billing.signatures import verify_paystack_signature
+from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 from .models import IncomingSource
 
@@ -102,6 +105,7 @@ def parse_message(source: IncomingSource, headers, body: bytes):
 
     try:
         data = json.loads(body, parse_constant=reject_non_json_constant)
+        encode_json_payload(data)
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise InvalidPayload("Webhook payload must be valid UTF-8 JSON.") from exc
     if not isinstance(data, dict):
@@ -129,6 +133,10 @@ def parse_message(source: IncomingSource, headers, body: bytes):
 
     if not isinstance(event_type, str) or not (1 <= len(event_type) <= 160):
         raise InvalidPayload("A valid event type is required.")
+    try:
+        validate_event_type(event_type)
+    except ValidationError as exc:
+        raise InvalidPayload(exc.messages[0]) from exc
     if external_id is not None and (
         not isinstance(external_id, str) or not (1 <= len(external_id) <= 255)
     ):

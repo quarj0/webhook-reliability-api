@@ -77,3 +77,54 @@ class StreamingFailureTests(TestCase):
             self.assertRaisesRegex(httpx.ReadTimeout, "delivery time budget"),
         ):
             _response_preview(response, deadline=110.0)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_permanent_status_survives_response_body_failure(self, stream, validate):
+        response = Mock(status_code=400, headers={})
+        response.iter_bytes.side_effect = httpx.ReadTimeout("broken response")
+        stream.return_value.__enter__.return_value = response
+
+        with patch.object(deliver_event, "retry") as retry:
+            deliver_event.run(str(self.event.pk))
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.FAILED)
+        self.assertEqual(self.event.attempt_count, 1)
+        self.assertEqual(self.event.attempts.get().status_code, 400)
+        retry.assert_not_called()
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_retry_after_survives_response_body_failure(self, stream, validate):
+        response = Mock(status_code=429, headers={"Retry-After": "900"})
+        response.iter_bytes.side_effect = httpx.RemoteProtocolError("broken response")
+        stream.return_value.__enter__.return_value = response
+
+        with (
+            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
+            self.assertRaises(Retry),
+        ):
+            deliver_event.run(str(self.event.pk))
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.PENDING)
+        self.assertEqual(self.event.attempts.get().status_code, 429)
+        retry.assert_called_once_with(countdown=900)
+
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_legacy_invalid_event_type_fails_without_network(self, stream, validate):
+        self.event.event_type = "charge\r\nX-Injected: yes"
+        self.event.save(update_fields=["event_type"])
+        response = Mock(status_code=200, headers={})
+        response.iter_bytes.return_value = [b"ok"]
+        stream.return_value.__enter__.return_value = response
+
+        deliver_event.run(str(self.event.pk))
+
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.status, Event.Status.FAILED)
+        self.assertIsNone(self.event.delivery_lease_id)
+        self.assertFalse(self.event.attempts.exists())
+        stream.assert_not_called()

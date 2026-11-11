@@ -15,3 +15,5 @@ dist/
 
 # Generated Vinext dev cache; never commit worker-local state
 .vinext/
+test-results/
+playwright-report/

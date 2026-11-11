@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hookstride-reliability-monitor",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "FRONTEND_ORIGIN": "https://hookstride.com",
+    "API_ORIGIN": "https://api.hookstride.com",
+    "PROBE_REGION": "cloudflare-durable-object-weur-placement-hint"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "MONITOR", "class_name": "ReliabilityMonitor" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReliabilityMonitor"] }],
+  "triggers": { "crons": ["*/5 * * * *"] },
+  "observability": { "enabled": false }
+}

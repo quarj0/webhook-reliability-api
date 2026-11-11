@@ -1,4 +1,4 @@
-# Outbound fan-out (development)
+# Outbound fan-out
 
 The normal `POST /api/v1/events/` API continues to send one event to one
 destination. Applications that need to notify several receivers with the same
@@ -92,4 +92,6 @@ key is not a permanent reservation after its events are pruned.
 - Do not use this endpoint to make unverified upstream payments or identity
   notifications authoritative; your backend must authenticate the upstream
   business action before submitting an event.
-- This feature is currently on the development branches only.
+- The implementation is included in the repository's `main` branch. Confirm
+  the deployed API version and complete staging acceptance before using it
+  with production receivers.
