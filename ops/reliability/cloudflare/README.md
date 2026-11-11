@@ -41,9 +41,18 @@ SQLite writes are append-only at the application level, not cryptographically
 tamperproof. Operator account access and storage recovery must be controlled.
 
 Cloudflare is independent of the backend host, but shared with the website's
-hosting provider. A second provider and operator-owned silence alert are still
-needed to observe a Cloudflare-wide failure independently. Do not interpret
-missing samples as uptime. No email/SMS recipient has been configured here.
+hosting provider. Better Stack is the selected independent alerting provider;
+[staging acceptance and production setup](../../../docs/MONITORING_SETUP.md)
+records the required configuration and real notification drill. Do not interpret
+missing samples as uptime. Account setup and alert receipt remain operator
+acceptance items until evidence is recorded.
+
+`GET /fresh` returns 200 only while persisted observations are no older than
+15 minutes; otherwise 503. It is uncached and never collects on read. An
+external HTTP monitor can therefore detect a dead scheduler even while this
+Worker itself still responds. The isolated `wrangler.canary.jsonc` deployment
+exposes `/health` (200) and `/fail` (503) for changing a disposable Better Stack
+monitor's target during an alert/recovery drill, without interrupting deliveries.
 
 To show the history on the existing status page, configure the frontend
 `HOOKSTRIDE_MONITOR_PUBLIC_REPORT_URL` to the `/report.json` URL. Keep that
@@ -153,3 +162,28 @@ used a target schedule that could catch up after delays; interpret those as
 finite workload observations, not proof of a smooth offered rate or maximum
 backend capacity. The real-runtime test deliberately delays two batches and
 checks that their combined submissions remain paced.
+
+## Bounded signed-delivery soak
+
+`../soak_test.py` uses the same isolated-project preflight and HMAC-verifying
+receiver. Its dry-run defaults to 30 minutes at 0.5 events/sec (900 events).
+It permits 10–60 minutes, 0.1–1 event/sec and an explicit budget no larger than
+5000. Supply the same private runner environment variables as the capacity
+ramp, and an owned output path. Both `--execute` and
+`--confirm-isolated-capacity` are required for live traffic.
+
+```sh
+python ../soak_test.py --api-origin https://api-dev.hookstride.com \
+  --receiver-origin https://hookstride-staging-receiver.addochris993.workers.dev \
+  --project <isolated-project-uuid> --destination <owned-destination-uuid> \
+  --minutes 30 --rate 0.5 --event-budget 1000 --output /secure/path/soak.json
+```
+
+Results checkpoint after each ten-event batch. One schedule spans the entire
+run, so later batches cannot catch up after a slow receiver. Any failed or
+ambiguous admission, HTTP rejection, or missing confirmation stops further
+batches for review; accepted work is allowed to drain. At most eight event
+operations run together; network calls retain their existing bounded timeouts.
+Do not run it from the backend host if testing that host's availability.
+A completed low-rate soak demonstrates only that workload and duration, not
+high-volume maximum capacity, failover or an SLA.

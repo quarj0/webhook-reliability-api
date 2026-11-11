@@ -56,6 +56,8 @@ jobs:
 
       - name: Validate production settings
         env:
+          WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
+          WEBHOOK_SIGNING_KEYS: '{"k1":"dGVzdC1vbmx5LW91dGJvdW5kLWtleS1tYXRlcmlhbCE="}'
           DJANGO_DEBUG: "0"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
           DJANGO_ALLOWED_HOSTS: "api.example.com"

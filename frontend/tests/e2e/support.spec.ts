@@ -121,6 +121,11 @@ test("support offers help once per session and respects dismissal", async ({ pag
   await expect(page.getByRole("button", { name: "Open Hookstride Support" })).toBeVisible();
   // runFor permits hydration effects to schedule the timer before advancing it.
   await page.clock.runFor(16000);
+  // First-visit information takes priority; the suggestion appears after acknowledgement.
+  const notice = page.getByRole("complementary", { name: "Cookie information" });
+  await expect(notice).toBeVisible();
+  await expect(page.getByText("Do you need help?")).toBeHidden();
+  await notice.getByRole("button", { name: "Got it" }).click();
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);

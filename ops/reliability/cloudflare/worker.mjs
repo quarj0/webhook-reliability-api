@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { INTERVAL_MS, MonitorStore, SERVICES } from "./store.mjs";
+import { schedulerFreshness } from "./freshness.mjs";
 import { probe, secureOrigin } from "./probe.mjs";
 
 function monitor(env) {
@@ -62,9 +63,18 @@ export default {
     const url = new URL(request.url);
     const match = /^\/reports\/(1|7|30)\.json$/.exec(url.pathname);
     if (!["GET", "HEAD"].includes(request.method)) return new Response("Method not allowed", { status: 405 });
-    if (url.pathname !== "/report.json" && !match) return new Response("Not found", { status: 404 });
+    if (url.pathname !== "/report.json" && url.pathname !== "/fresh" && !match) return new Response("Not found", { status: 404 });
     const days = match ? Number(match[1]) : 30;
     const response = await monitor(env).fetch(`https://monitor.internal/report?days=${days}`);
+    if (url.pathname === "/fresh") {
+      const report = await response.json();
+      const fresh = schedulerFreshness(report);
+      return new Response(request.method === "HEAD" ? null : JSON.stringify({
+        status: fresh ? "ok" : "stale", last_observation_at: report.last_observation_at,
+      }), { status: fresh ? 200 : 503, headers: {
+        "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+      } });
+    }
     const headers = new Headers(response.headers);
     headers.set("Cache-Control", "public, max-age=30");
     headers.set("X-Content-Type-Options", "nosniff");

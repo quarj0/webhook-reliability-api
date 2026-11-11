@@ -1,0 +1,41 @@
+export type DeliveryQueue = {
+  blocked_credentials?: number;
+  pending: number; due_pending: number; scheduled_pending: number;
+  delivering: number; active_leases: number; expired_leases: number;
+  oldest_pending_age_seconds: number | null;
+  oldest_due_wait_seconds: number | null;
+  oldest_expired_lease_age_seconds: number | null;
+};
+export type DeliveryMetrics = {
+  window: { days: number; start: string; end: string };
+  events: { total: number; delivered: number; failed: number; pending: number;
+    recovered_after_retry: number; terminal_success_rate: number | null };
+  attempts: { total: number; succeeded: number; mean_duration_ms: number | null };
+  queue?: DeliveryQueue;
+};
+export function waitLabel(seconds: number | null) {
+  if (seconds === null || !Number.isFinite(seconds)) return "—";
+  if (seconds < 60) return Math.floor(seconds) + "s";
+  if (seconds < 3600) return Math.floor(seconds / 60) + "m";
+  if (seconds < 86400) return Math.floor(seconds / 3600) + "h";
+  return Math.floor(seconds / 86400) + "d";
+}
+
+export async function readDeliveryMetrics(response: Response | null): Promise<DeliveryMetrics | null> {
+  if (!response?.ok) return null;
+  try {
+    const data = await response.json();
+    const count = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+    if (![1, 7, 30].includes(data?.window?.days) || !Number.isFinite(Date.parse(data.window.end)) ||
+        ![data.events?.total, data.events?.delivered, data.events?.failed, data.events?.pending,
+          data.events?.recovered_after_retry, data.attempts?.total, data.attempts?.succeeded].every(count) ||
+        !(data.events.terminal_success_rate === null || count(data.events.terminal_success_rate)) ||
+        !(data.attempts.mean_duration_ms === null || count(data.attempts.mean_duration_ms))) return null;
+    if (data.queue && ![data.queue.pending, data.queue.due_pending, data.queue.scheduled_pending,
+        data.queue.delivering, data.queue.active_leases, data.queue.expired_leases].every(count)) return null;
+    if (data.queue?.blocked_credentials !== undefined && !count(data.queue.blocked_credentials)) return null;
+    if (data.queue && ![data.queue.oldest_pending_age_seconds, data.queue.oldest_due_wait_seconds,
+        data.queue.oldest_expired_lease_age_seconds].every(value => value === null || count(value))) return null;
+    return data as DeliveryMetrics;
+  } catch { return null; }
+}

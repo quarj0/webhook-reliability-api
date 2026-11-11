@@ -1,0 +1,141 @@
+{
+  "recorded_at": "2026-11-11T13:20:48.836352+00:00",
+  "scope": "Local synthetic validation and separately deployed public monitoring endpoints; no application production rollout",
+  "runtime": {
+    "python": "3.14.6",
+    "postgresql": "17"
+  },
+  "backend": {
+    "passed": 613,
+    "subtests_passed": 185,
+    "elapsed_seconds": 40.3
+  },
+  "frontend": {
+    "next_build": "passed",
+    "vinext_build": "passed",
+    "typecheck": "passed",
+    "copy_guard": "passed",
+    "browser_suite": {
+      "passed": 182,
+      "skipped": 2
+    },
+    "real_cross_stack": {
+      "passed": 2
+    },
+    "currency_workerd_and_logic": {
+      "passed": 9
+    },
+    "delivery_health": {
+      "passed": 2
+    },
+    "runtime_suite": {
+      "passed": 27
+    },
+    "cookie_and_currency_polish": {
+      "passed": 12
+    }
+  },
+  "monitor_tests": {
+    "passed": 13
+  },
+  "backup_rehearsal": {
+    "result": "passed",
+    "scope": "synthetic isolated PostgreSQL dump and restore",
+    "elapsed_seconds": 16.491,
+    "verified": [
+      "migration reverse before ciphertext",
+      "rollback refused after ciphertext",
+      "empty plaintext column after restore",
+      "original receiver HMAC preserved",
+      "missing key fails closed",
+      "restored keyring recovers"
+    ],
+    "production_backup_validated": false
+  },
+  "monitor_deployment": {
+    "version": "f8a4a1f6-00a1-45c3-bed8-f8fcf5d3cc36",
+    "fresh_endpoint_http_status": 200
+  },
+  "canary_deployment": {
+    "version": "108121eb-d1b0-44c1-8558-96d3f9ff5fd8",
+    "health_http_status": 200,
+    "fail_http_status": 503
+  },
+  "monitor_snapshot": {
+    "schema_version": 1,
+    "generated_at": "2026-11-11T09:18:48.798Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-11T09:15:00.037Z",
+    "scheduler_lag_seconds": 228,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 129,
+        "missing_or_unknown": 8511,
+        "coverage_percent": 1.49,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 129,
+        "missing_or_unknown": 8511,
+        "coverage_percent": 1.49,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 129,
+        "missing_or_unknown": 8511,
+        "coverage_percent": 1.49,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 129,
+        "missing_or_unknown": 8511,
+        "coverage_percent": 1.49,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "better_stack": {
+    "recipient": "notifications@hookstride.com",
+    "account_setup": "operator in progress",
+    "incident_and_recovery_email_verified": false
+  },
+  "application_deployed": false,
+  "production_inbound_enabled": false,
+  "open_gates": [
+    "private keyring provisioning and live encrypted delivery",
+    "independent alert receipt and silence drill",
+    "production backup recovery and RPO/RTO",
+    "deployed WAF/trusted client identity",
+    "production network egress",
+    "sustained capacity and elapsed availability",
+    "independent security review"
+  ],
+  "live_soak": {
+    "status": "passed",
+    "minutes": 10,
+    "elapsed_seconds": 600.0,
+    "offered_events_per_second": 0.2,
+    "confirmed": 120,
+    "planned_events": 120,
+    "admission_request_failures": 0,
+    "unknown_or_pending": 0,
+    "scope": "Isolated staging, legacy deployed revision before encryption promotion; continuity at this rate, not high-volume capacity."
+  },
+  "keyring_configuration": {
+    "operator_confirmed_saved": true,
+    "runtime_verified": false
+  }
+}

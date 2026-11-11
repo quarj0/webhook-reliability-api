@@ -31,7 +31,7 @@ export function CookieNotice() {
   if (!visible) return null;
 
   return (
-    <aside className={styles.notice} aria-label="Cookie information">
+    <aside className={styles.notice} aria-label="Cookie information" data-cookie-notice>
       <p>
         Hookstride uses essential cookies to keep sign-in secure and browser
         storage to remember your display preference. We do not currently use

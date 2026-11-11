@@ -191,6 +191,7 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(response.data["queue"], {
             "pending": 3, "due_pending": 2, "scheduled_pending": 1,
             "delivering": 2, "active_leases": 1, "expired_leases": 1,
+            "blocked_credentials": 0,
             "oldest_pending_age_seconds": 40 * 86400.0,
             "oldest_due_wait_seconds": 40 * 86400.0,
             "oldest_expired_lease_age_seconds": 90.0,

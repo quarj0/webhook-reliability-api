@@ -177,6 +177,10 @@ docker compose up -d postgres redis
 uv run python manage.py migrate
 ```
 
+Before creating destinations, privately configure `WEBHOOK_SIGNING_KEYS` in
+`.env` as described in [signing-key operations](docs/SIGNING_KEY_OPERATIONS.md).
+There is no built-in development or production encryption key.
+
 Create or reuse a local account/project and issue a project API key:
 
 ```bash
@@ -245,7 +249,7 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS=60
 WEBHOOK_RECONCILE_BATCH_SIZE=500
 ```
 
-Development can use an in-memory cache; production defaults to the private `redis` service for caching and Celery. A custom Redis endpoint may still be provided via `CACHE_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`. In Coolify, production requires only `DATABASE_URL`, `DJANGO_SECRET_KEY` and `DJANGO_ALLOWED_HOSTS`: the Compose file fixes `DJANGO_DEBUG=0`, and Django refuses to use SQLite in production.
+Development can use an in-memory cache; production defaults to the private `redis` service for caching and Celery. A custom Redis endpoint may still be provided via `CACHE_URL`, `CELERY_BROKER_URL` and `CELERY_RESULT_BACKEND`. In Coolify, production requires `DATABASE_URL`, `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` and a privately provisioned `WEBHOOK_SIGNING_KEYS` keyring: the Compose file fixes `DJANGO_DEBUG=0`, and Django refuses to use SQLite in production.
 
 `POSTGRES_SSLMODE` is optional because local PostgreSQL normally does not use TLS. Set the value required by your production database provider, for example `require` or a stricter mode supported by your deployment.
 
@@ -546,7 +550,9 @@ publish port 8000 on the host.
 resource/project, existing Neon database credentials and `redis_data`
 volume; never delete volumes or create a new database to fix this. Ensure
 `DATABASE_URL`, `DJANGO_ALLOWED_HOSTS`, and `DJANGO_SECRET_KEY` are
-present in Coolify's Environment Variables. No separate `POSTGRES_*`
+present in Coolify's Environment Variables. Provision `WEBHOOK_SIGNING_KEYS`
+for every app service before deploying this revision, then follow the
+[fleet upgrade/backfill runbook](docs/SIGNING_KEY_OPERATIONS.md). No separate `POSTGRES_*`
 variables are needed. See `docs/deploy-coolify.md`.
 
 The service also exposes `GET /status/` to report DB/cache readiness plus
