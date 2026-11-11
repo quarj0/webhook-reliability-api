@@ -29,6 +29,7 @@ export function ActivityResults({
   const [filters, setFilters] = useState<Filters>(initialFilters);
   const [page, setPage] = useState(initialPage);
   const [busy, setBusy] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
@@ -49,6 +50,7 @@ export function ActivityResults({
       const result = (await response.json()) as PageResult<DeliveryEvent>;
       if (controller.signal.aborted) return;
       setEvents(result);
+      setRefreshFailed(false);
       setFilters(nextFilters);
       setPage(nextPage);
       // The search form lives in the server parent and keeps an uncontrolled
@@ -64,6 +66,7 @@ export function ActivityResults({
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
+        setRefreshFailed(true);
         toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
       }
     } finally {
@@ -131,20 +134,28 @@ export function ActivityResults({
       }
       const controller = new AbortController();
       pending = controller;
+      const timeout = window.setTimeout(() => {
+        if (active) setRefreshFailed(true);
+        controller.abort();
+      }, 8_000);
       try {
         const query = queryString(filters, page);
         const response = await fetch(
           "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
           { cache: "no-store", signal: controller.signal },
         );
-        if (!response.ok) return;
+        if (!response.ok) throw new Error("Activity refresh unavailable.");
         const latest = (await response.json()) as PageResult<DeliveryEvent>;
+        if (!Array.isArray(latest.results)) throw new Error("Activity refresh unavailable.");
         if (active && !controller.signal.aborted && Array.isArray(latest.results)) {
           setEvents(latest);
+          setRefreshFailed(false);
         }
       } catch {
         // Preserve the last known good list during transient network failures.
+        if (active && !controller.signal.aborted) setRefreshFailed(true);
       } finally {
+        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };
@@ -232,6 +243,9 @@ export function ActivityResults({
       </nav>
       
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
+      {refreshFailed && <p className="workspace-muted" role="status">
+        Live updates are unavailable. Showing the last available activity; updates retry automatically.
+      </p>}
       {events.results.length ? (
         <div className="workspace-scroll">
           <table className="workspace-table activity-table">

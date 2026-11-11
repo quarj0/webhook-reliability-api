@@ -11,6 +11,8 @@ from pathlib import Path
 KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
 PUBLIC_DOC_LINKS = {
     "What Hookstride does": "/how-it-works",
+    "Current service status and incident reporting": "/status",
+    "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",
     "Command-line interface (CLI)": "/docs",
     "CLI authentication and console": "/docs",
@@ -27,6 +29,8 @@ PUBLIC_DOC_LINKS = {
     "Authentication and account access": "/support",
     "Projects and account data": "/docs",
     "Plans, usage and payments": "/billing-policy",
+    "Display currency and GHS charges": "/billing-policy",
+    "Delivery health and queue status": "/docs",
     "Event allowance and billing measurement": "/billing-policy",
     "Account registration, login and Google sign-in": "/docs",
     "Authenticator, recovery codes and MFA": "/dashboard/security",
@@ -53,8 +57,11 @@ STOP_WORDS = {
 
 
 def _words(value):
-    # Include standalone "id"; otherwise project ID questions rank generic key help first.
-    return set(re.findall(r"[a-z0-9]{3,}|\bid\b", value.lower())) - STOP_WORDS
+    # "ID" is a meaningful product term despite having only two letters.
+    words = set(re.findall(r"[a-z0-9]{3,}", value.lower())) - STOP_WORDS
+    if re.search(r"\bid\b", value, flags=re.I):
+        words.add("id")
+    return words
 
 
 def retrieve(question, *, limit=4):
@@ -62,6 +69,13 @@ def retrieve(question, *, limit=4):
     if not terms:
         return []
     content = KNOWLEDGE_FILE.read_text(encoding="utf-8")
+    # "ID" is two characters and deliberately absent from generic keyword
+    # scoring. Give an explicit Project ID question its reviewed ID guidance
+    # instead of the unrelated API-keys section.
+    project_id_question = bool(re.search(
+        r"\bproject\s+(?:id|uuid)\b|\b(?:id|uuid)\s+(?:of|for)\s+(?:my\s+)?project\b",
+        question, re.I,
+    ))
     candidates = []
     # The file preamble is editorial instructions, never model input.
     for section in re.split(r"(?=^## )", content, flags=re.MULTILINE):
@@ -75,6 +89,8 @@ def retrieve(question, *, limit=4):
         # Topic headings are deliberate editorial tags and rank above
         # incidental mentions in a broad how-to paragraph.
         score = 4 * len(terms & _words(title)) + len(terms & _words(body))
+        if project_id_question and title == "Project ID and project overview":
+            score += 12
         if score:
             candidates.append((score, title, url, body.strip()[:1400]))
     candidates.sort(key=lambda candidate: (-candidate[0], candidate[1]))

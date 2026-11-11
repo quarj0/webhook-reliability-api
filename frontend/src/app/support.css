@@ -189,3 +189,9 @@
   color: #b2eac8;
   border-color: #426a52;
 }
+
+/* Inline reviewed Support forms keep long options within narrow chat panels. */
+.hs-support-destination-form > fieldset { display: flex; flex-direction: column; gap: 12px; }
+.hs-support-destination-form :is(input, select, textarea) { min-width: 0; max-width: 100%; width: 100%; box-sizing: border-box; }
+.hs-support-destination-form :is(select, textarea) { padding: 8px 10px; border: 1px solid #cbd7d0; border-radius: 7px; background: transparent; color: inherit; }
+.hs-support-destination-review dd { overflow-wrap: anywhere; }
