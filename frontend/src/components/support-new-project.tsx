@@ -41,7 +41,7 @@ export function SupportNewProject({ onCreated, onBack, onGuardChange }: {
     try {
       const response = await fetch("/api/support/project-actions/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: null, action: "project.create", payload: review.payload, approval_id: review.id }) });
       const data = await response.json();
-      if (!response.ok) throw new Error("Project was not created. Refresh and review again.");
+      if (!response.ok) throw new Error("Could not confirm project creation. Refresh your projects before trying again.");
       if (typeof data.result?.id !== "string" || !/^[0-9a-f-]{36}$/i.test(data.result.id)) throw new Error("Project result was unavailable. Refresh your projects before retrying.");
       setReview(null); onCreated(data.result.id);
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Project creation failed."); }
