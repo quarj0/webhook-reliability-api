@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryEvent, PageResult, Usage } from "@/lib/types";
@@ -22,9 +23,10 @@ export async function GET(
 
   const root = "/control/v1/projects/" + projectId + "/";
   try {
-    const [usageResponse, eventsResponse] = await Promise.all([
+    const [usageResponse, eventsResponse, metricsResponse] = await Promise.all([
       djangoFetch(root + "usage/", {}, token),
       djangoFetch(root + "events/?page=1", {}, token),
+      djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
     ]);
 
     if (usageResponse.status === 401 || eventsResponse.status === 401)
@@ -47,7 +49,7 @@ export async function GET(
       );
 
     return NextResponse.json(
-      { usage, events: events.results.slice(0, 6) },
+      { usage, events: events.results.slice(0, 6), metrics: await readDeliveryMetrics(metricsResponse) },
       { headers },
     );
   } catch {

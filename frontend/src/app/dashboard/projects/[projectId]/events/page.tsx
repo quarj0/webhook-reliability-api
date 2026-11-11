@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import { ActivityResults } from "@/components/activity-results";
 import { notFound, redirect } from "next/navigation";
 
@@ -17,14 +18,6 @@ type FilterKey =
   | "q" | "status" | "event_type" | "endpoint" | "origin"
   | "source_id" | "http_status" | "from_date" | "to_date";
 type Query = Partial<Record<FilterKey | "page" | "metrics_days", string>>;
-type DeliveryWindowMetrics = {
-  window: { days: number; start: string; end: string };
-  events: {
-    total: number; delivered: number; failed: number; pending: number;
-    recovered_after_retry: number; terminal_success_rate: number | null;
-  };
-  attempts: { total: number; succeeded: number; mean_duration_ms: number | null };
-};
 const filterKeys: FilterKey[] = [
   "q", "status", "event_type", "endpoint", "origin",
   "source_id", "http_status", "from_date", "to_date",
@@ -93,8 +86,8 @@ export default async function EventsPage({
   const sources: IncomingSource[] = sourcesResponse?.ok
     ? ((await sourcesResponse.json()) as { sources: IncomingSource[] }).sources ?? []
     : [];
-  const metrics: DeliveryWindowMetrics | null = metricsResponse?.ok
-    ? await metricsResponse.json() as DeliveryWindowMetrics
+  const metrics: DeliveryMetrics | null = metricsResponse?.ok
+    ? await metricsResponse.json() as DeliveryMetrics
     : null;
   const canExport = ["owner", "admin", "developer"].includes(project.role ?? "");
 
