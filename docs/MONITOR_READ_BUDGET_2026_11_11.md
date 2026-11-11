@@ -29,5 +29,15 @@ Deploying a query fix cannot reset an already exhausted account allowance.
 Do not claim recovery until `/fresh` and the report succeed again and a new
 scheduled observation is persisted. Preserve the missing interval as unknown;
 do not reset or replace the Durable Object. No paid-plan upgrade is requested.
-Better Stack remains the independent alert provider; mailbox receipt for this
-particular incident has not been operator-confirmed.
+Better Stack remains the independent alert provider. The operator confirmed
+receipt of the real incident email at `support@hookstride.com`; no email time or
+incident ID was supplied, so detection latency is not established. Recovery mail
+and resumed monitor samples have not been verified for this incident.
+
+The repair is deployed as Worker version
+`3cbb28c3-d0f9-4011-ac6b-6b141c3661d0`, preserving the existing Durable Object.
+Subsequent live checks still return the intended uncached 503 while account
+storage access remains blocked. The owned synthetic receiver in the same
+account also returns error 1101; its specific exception has not been separately
+traced. A post-deployment staging event was accepted and is pending retries
+after receiver HTTP 500 responses, with no successful receipt yet.
