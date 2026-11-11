@@ -55,7 +55,8 @@ def verified_read_reply(question, project, user):
     )
     remaining = bool(
         re.search(
-            r"\b(?:remaining|left|balance|used|usage|how many|show|check|read|current)\b", text
+            r"\b(?:remain(?:ing|s)?|left|balance|used|usage|how many|show|check|read|current)\b",
+            text,
         )
     )
     if billing and re.search(
@@ -70,10 +71,11 @@ def verified_read_reply(question, project, user):
             "use their protected billing flows.",
             None,
         )
-    if not (
-        (billing and remaining)
-        or re.search(r"\b(?:events?|units?)\b.{0,25}\b(?:left|remaining)\b", text)
-    ):
+    event_balance = (
+        re.search(r"\b(?:events?|units?)\b", text)
+        and re.search(r"\b(?:remain(?:ing|s)?|left|balance)\b", text)
+    )
+    if not ((billing and remaining) or event_balance):
         return None
     if project is None:
         return (
