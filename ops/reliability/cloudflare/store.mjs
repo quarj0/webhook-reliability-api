@@ -1,6 +1,7 @@
 export const INTERVAL_MS = 300_000;
 export const SERVICES = ["frontend", "api", "readiness", "delivery"];
 const DAY_MS = 86_400_000;
+const DAY_SLOTS = DAY_MS / INTERVAL_MS;
 
 export class MonitorStore {
   constructor(sql) {
@@ -16,6 +17,25 @@ export class MonitorStore {
       recorded_at INTEGER NOT NULL
     )`);
     sql.exec("CREATE INDEX IF NOT EXISTS incident_service ON incident_events(service, id DESC)");
+    sql.exec("CREATE INDEX IF NOT EXISTS incident_identity ON incident_events(incident_id, action)");
+    sql.exec("CREATE INDEX IF NOT EXISTS incident_resolved ON incident_events(action, recorded_at, incident_id)");
+    sql.exec("CREATE INDEX IF NOT EXISTS checks_slot ON checks(slot)");
+    sql.exec("CREATE INDEX IF NOT EXISTS checks_measured ON checks(measured_at DESC)");
+    sql.exec(`CREATE TABLE IF NOT EXISTS daily_counts (
+      service TEXT NOT NULL, day INTEGER NOT NULL, result TEXT NOT NULL,
+      n INTEGER NOT NULL, PRIMARY KEY(service, day, result)
+    )`);
+    sql.exec("CREATE INDEX IF NOT EXISTS daily_day ON daily_counts(day)");
+    sql.exec("CREATE TABLE IF NOT EXISTS monitor_meta (name TEXT PRIMARY KEY)");
+    if (!this.rows("SELECT name FROM monitor_meta WHERE name='daily_counts_v1'").length) {
+      // Preserve existing observations; rerunning after an interrupted upgrade
+      // replaces counts rather than double-counting them.
+      sql.exec(`INSERT INTO daily_counts(service, day, result, n)
+        SELECT service, CAST(slot / ${DAY_SLOTS} AS INTEGER), result, COUNT(*)
+        FROM checks GROUP BY service, CAST(slot / ${DAY_SLOTS} AS INTEGER), result
+        ON CONFLICT(service, day, result) DO UPDATE SET n=excluded.n`);
+      sql.exec("INSERT INTO monitor_meta(name) VALUES ('daily_counts_v1')");
+    }
   }
 
   rows(query, ...args) { return this.sql.exec(query, ...args).toArray(); }
@@ -32,7 +52,11 @@ export class MonitorStore {
     const added = this.rows(`INSERT OR IGNORE INTO checks
       (service, slot, measured_at, result, reason, region) VALUES (?, ?, ?, ?, ?, ?)
       RETURNING service`, service, slot, now, result, reason, region);
-    if (!added.length || result === "unknown") return;
+    if (!added.length) return;
+    this.sql.exec(`INSERT INTO daily_counts(service, day, result, n) VALUES (?, ?, ?, 1)
+      ON CONFLICT(service, day, result) DO UPDATE SET n=n+1`,
+    service, Math.floor(slot / DAY_SLOTS), result);
+    if (result === "unknown") return;
     const previous = this.rows("SELECT result FROM checks WHERE service=? AND slot=?", service, slot - 1)[0];
     if (previous?.result !== result) return;
     const latest = this.rows("SELECT * FROM incident_events WHERE service=? ORDER BY id DESC LIMIT 1", service)[0];
@@ -45,6 +69,30 @@ export class MonitorStore {
     }
   }
 
+  latest(now) {
+    return this.rows(`SELECT measured_at, region FROM checks WHERE measured_at<=?
+      ORDER BY measured_at DESC LIMIT 1`, now)[0] ?? null;
+  }
+
+  counts(service, start, end) {
+    const firstDay = Math.ceil(start / DAY_SLOTS);
+    const lastDay = Math.floor((end + 1) / DAY_SLOTS) - 1;
+    const totals = { up: 0, down: 0 };
+    const add = rows => rows.forEach(row => {
+      if (row.result in totals) totals[row.result] += row.n;
+    });
+    add(this.rows(`SELECT result, SUM(n) AS n FROM daily_counts
+      WHERE service=? AND day BETWEEN ? AND ? GROUP BY result`, service, firstDay, lastDay));
+    // Only the two partial boundary days use raw observations. Whole days use
+    // tiny aggregates, so a 30-day report never scans 30 days of samples.
+    for (const [left, right] of [[start, firstDay * DAY_SLOTS - 1], [(lastDay + 1) * DAY_SLOTS, end]]) {
+      if (left > right) continue;
+      add(this.rows(`SELECT result, COUNT(*) AS n FROM checks
+        WHERE service=? AND slot BETWEEN ? AND ? GROUP BY result`, service, left, right));
+    }
+    return totals;
+  }
+
   report(now, days = 30) {
     if (![1, 7, 30].includes(days)) throw new Error("Invalid reporting window");
     const end = Math.floor(now / INTERVAL_MS);
@@ -52,10 +100,7 @@ export class MonitorStore {
     const start = end - expected + 1;
     const services = {};
     for (const service of SERVICES) {
-      const counts = this.rows(`SELECT result, COUNT(*) AS n FROM checks
-        WHERE service=? AND slot BETWEEN ? AND ? GROUP BY result`, service, start, end);
-      const up = counts.find(row => row.result === "up")?.n ?? 0;
-      const down = counts.find(row => row.result === "down")?.n ?? 0;
+      const { up, down } = this.counts(service, start, end);
       const observed = up + down;
       const latest = this.rows(`SELECT slot, result FROM checks
         WHERE service=? AND slot<=? ORDER BY slot DESC LIMIT 1`, service, end)[0];
@@ -75,20 +120,20 @@ export class MonitorStore {
       .map(row => ({ id: row.incident_id, service: row.service,
         opened_at: new Date(row.opened).toISOString(),
         resolved_at: row.resolved === null ? null : new Date(row.resolved).toISOString() }));
-    const latest = this.rows("SELECT MAX(measured_at) AS latest FROM checks WHERE measured_at<=?", now)[0].latest;
-    const region = this.rows("SELECT region FROM checks WHERE measured_at<=? ORDER BY measured_at DESC LIMIT 1", now)[0]?.region ?? null;
+    const latest = this.latest(now);
     return {
       schema_version: 1, generated_at: new Date(now).toISOString(),
       probe_type: "external", window_days: days, interval_seconds: INTERVAL_MS / 1000,
-      last_observation_at: latest === null ? null : new Date(latest).toISOString(),
-      scheduler_lag_seconds: latest === null ? null : Math.max(0, Math.floor((now - latest) / 1000)),
-      probe_region: region, services, incidents,
+      last_observation_at: latest === null ? null : new Date(latest.measured_at).toISOString(),
+      scheduler_lag_seconds: latest === null ? null : Math.max(0, Math.floor((now - latest.measured_at) / 1000)),
+      probe_region: latest?.region ?? null, services, incidents,
       caveat: "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance.",
     };
   }
 
   prune(now) {
     this.sql.exec("DELETE FROM checks WHERE slot < ?", Math.floor((now - 90 * DAY_MS) / INTERVAL_MS));
+    this.sql.exec("DELETE FROM daily_counts WHERE day < ?", Math.floor((now - 90 * DAY_MS) / DAY_MS));
     this.sql.exec(`DELETE FROM incident_events WHERE incident_id IN (
       SELECT incident_id FROM incident_events WHERE action='resolved' AND recorded_at < ?
     )`, now - 365 * DAY_MS);

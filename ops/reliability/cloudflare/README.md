@@ -54,6 +54,16 @@ Worker itself still responds. The isolated `wrangler.canary.jsonc` deployment
 exposes `/health` (200) and `/fail` (503) for changing a disposable Better Stack
 monitor's target during an alert/recovery drill, without interrupting deliveries.
 
+Freshness uses a single indexed observation lookup, rather than calculating
+historical coverage. History uses daily aggregates and only scans raw samples
+at the two partial-day boundaries; reports are reused within the current
+five-minute slot and invalidated when a new observation is committed. Existing
+samples are backfilled transactionally once. Missing slots stay missing.
+Storage failures return an uncached 503, never a healthy response or invented
+availability. The shared account's free-tier quotas still apply; a local
+90-day runtime read-budget test is not a guarantee about all account usage.
+See [the quota incident and validation](../../../docs/MONITOR_READ_BUDGET_2026_11_11.md).
+
 To show the history on the existing status page, configure the frontend
 `HOOKSTRIDE_MONITOR_PUBLIC_REPORT_URL` to the `/report.json` URL. Keep that
 binding in the frontend deployment's source configuration so later deployments
