@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { DeliveryHealth } from "@/components/delivery-health";
+import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
 
 type OverviewSnapshot = {
   usage: Usage;
   events: DeliveryEvent[];
+  metrics?: DeliveryMetrics | null;
 };
 
 const POLL_INTERVAL_MS = 12_000;
@@ -16,18 +19,21 @@ export function DeliveryOverview({
   projectId,
   initialUsage,
   initialEvents,
+  initialMetrics = null,
   monthlyEventQuota,
   planCode,
 }: {
   projectId: string;
   initialUsage: Usage;
   initialEvents: DeliveryEvent[];
+  initialMetrics?: DeliveryMetrics | null;
   monthlyEventQuota: number | null;
   planCode?: string | null;
 }) {
   const [snapshot, setSnapshot] = useState<OverviewSnapshot>({
     usage: initialUsage,
     events: initialEvents,
+    metrics: initialMetrics,
   });
   const [refreshFailed, setRefreshFailed] = useState(false);
 
@@ -39,6 +45,7 @@ export function DeliveryOverview({
       if (!active || document.visibilityState !== "visible" || pending) return;
       const controller = new AbortController();
       pending = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
         const response = await fetch("/api/projects/" + projectId + "/overview", {
           cache: "no-store",
@@ -51,13 +58,14 @@ export function DeliveryOverview({
           throw new Error("Invalid delivery overview response");
         }
         if (active && !controller.signal.aborted) {
-          setSnapshot({ usage: result.usage, events: result.events.slice(0, 6) });
+          setSnapshot({ usage: result.usage, events: result.events.slice(0, 6), metrics: result.metrics ?? null });
           setRefreshFailed(false);
         }
       } catch {
         // Keep the last known good stats and activity when a refresh fails.
-        if (active && !controller.signal.aborted) setRefreshFailed(true);
+        if (active) setRefreshFailed(true);
       } finally {
+        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };
@@ -133,6 +141,7 @@ export function DeliveryOverview({
           </small>
         </div>
       </section>
+      <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
       <section id="activity" className="content-card activity-card">
         <div className="card-head">
           <div>

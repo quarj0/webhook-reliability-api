@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
@@ -48,10 +49,11 @@ export default async function ProjectPage({
   ]);
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
-  const [activityResponse, destinationResponse, apiOrigin] = await Promise.all([
+  const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
     djangoFetch(root + "events/?page=1", {}, token).catch(() => null),
     djangoFetch(root + "destinations/", {}, token).catch(() => null),
     docsApiBaseUrl(),
+    djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
   ]);
   const activity: DeliveryEvent[] = activityResponse?.ok
     ? (
@@ -226,6 +228,7 @@ export default async function ProjectPage({
         projectId={projectId}
         initialUsage={usage}
         initialEvents={activity}
+        initialMetrics={await readDeliveryMetrics(metricsResponse)}
         monthlyEventQuota={project.monthly_event_quota}
         planCode={project.subscription?.plan_code}
       />

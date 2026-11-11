@@ -1,4 +1,5 @@
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -167,3 +168,48 @@ class DeliveryWindowMetricsTests(APITestCase):
         after = (Event.objects.count(), DeliveryAttempt.objects.count(),
                  UsageMonthly.objects.count())
         self.assertEqual(before, after)
+
+    def test_queue_includes_old_work_and_distinguishes_due_from_scheduled_retries(self):
+        now = timezone.now()
+        old = self.event(status=Event.Status.PENDING)
+        scheduled = self.event(status=Event.Status.PENDING)
+        due = self.event(status=Event.Status.PENDING)
+        active = self.event(status=Event.Status.DELIVERING)
+        stale = self.event(status=Event.Status.DELIVERING)
+        self.event(status=Event.Status.DELIVERED, age_days=90)
+        self.event(
+            status=Event.Status.PENDING, destination=self.other_destination, age_days=100
+        )
+        Event.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=40))
+        Event.objects.filter(pk=scheduled.pk).update(next_attempt_at=now + timedelta(hours=1))
+        Event.objects.filter(pk=due.pk).update(next_attempt_at=now - timedelta(seconds=120))
+        Event.objects.filter(pk=active.pk).update(delivery_lease_until=now + timedelta(seconds=45))
+        Event.objects.filter(pk=stale.pk).update(delivery_lease_until=now - timedelta(seconds=90))
+        with patch("apps.webhooks.metrics.timezone.now", return_value=now):
+            response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["queue"], {
+            "pending": 3, "due_pending": 2, "scheduled_pending": 1,
+            "delivering": 2, "active_leases": 1, "expired_leases": 1,
+            "blocked_credentials": 0,
+            "oldest_pending_age_seconds": 40 * 86400.0,
+            "oldest_due_wait_seconds": 40 * 86400.0,
+            "oldest_expired_lease_age_seconds": 90.0,
+        })
+        self.assertIn("before the selected window", response.data["notes"]["queue_scope"])
+        self.assertFalse(UsageMonthly.objects.exists())
+
+    def test_missing_lease_is_recoverable_and_empty_queue_has_no_invented_ages(self):
+        empty = self.client.get("/api/v1/delivery-metrics/", **self.auth).data["queue"]
+        self.assertEqual(empty["expired_leases"], 0)
+        self.assertIsNone(empty["oldest_pending_age_seconds"])
+        self.assertIsNone(empty["oldest_due_wait_seconds"])
+        self.assertIsNone(empty["oldest_expired_lease_age_seconds"])
+        now = timezone.now()
+        event = self.event(status=Event.Status.DELIVERING)
+        Event.objects.filter(pk=event.pk).update(created_at=now - timedelta(seconds=180))
+        with patch("apps.webhooks.metrics.timezone.now", return_value=now):
+            queue = self.client.get("/api/v1/delivery-metrics/", **self.auth).data["queue"]
+        self.assertEqual(queue["active_leases"], 0)
+        self.assertEqual(queue["expired_leases"], 1)
+        self.assertEqual(queue["oldest_expired_lease_age_seconds"], 180.0)

@@ -7,12 +7,53 @@ event, and this module performs no usage or billing writes.
 
 from datetime import timedelta
 
-from django.db.models import Avg, Count, Q
+from django.db.models import Avg, Count, Min, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import DeliveryAttempt, Event
 
 ALLOWED_METRIC_WINDOWS = {"1", "7", "30"}
+
+
+def _queue_snapshot(*, project, now) -> dict:
+    pending = Q(status=Event.Status.PENDING)
+    due = pending & (Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now))
+    delivering = Q(status=Event.Status.DELIVERING)
+    expired = delivering & (
+        Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)
+    )
+    work = Event.objects.filter(endpoint__project=project).filter(pending | delivering)
+    stats = work.aggregate(
+        pending=Count("id", filter=pending),
+        due_pending=Count("id", filter=due),
+        delivering=Count("id", filter=delivering),
+        expired_leases=Count("id", filter=expired),
+        blocked_credentials=Count(
+            "id", filter=pending & Q(last_error="Destination signing key unavailable.")
+        ),
+        oldest_pending=Min("created_at", filter=pending),
+        oldest_due=Min(Coalesce("next_attempt_at", "created_at"), filter=due),
+        oldest_expired=Min(
+            Coalesce("delivery_lease_until", "created_at"), filter=expired
+        ),
+    )
+
+    def age(value):
+        return round(max(0, (now - value).total_seconds()), 2) if value else None
+
+    return {
+        "pending": stats["pending"],
+        "due_pending": stats["due_pending"],
+        "scheduled_pending": stats["pending"] - stats["due_pending"],
+        "delivering": stats["delivering"],
+        "active_leases": stats["delivering"] - stats["expired_leases"],
+        "expired_leases": stats["expired_leases"],
+        "blocked_credentials": stats["blocked_credentials"],
+        "oldest_pending_age_seconds": age(stats["oldest_pending"]),
+        "oldest_due_wait_seconds": age(stats["oldest_due"]),
+        "oldest_expired_lease_age_seconds": age(stats["oldest_expired"]),
+    }
 
 
 def delivery_window_snapshot(*, project, days: int) -> dict:
@@ -71,6 +112,7 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
                 if attempt_stats["mean_duration_ms"] is not None else None
             ),
         },
+        "queue": _queue_snapshot(project=project, now=now),
         "notes": {
             "event_cohort": "Events accepted during the rolling UTC window.",
             "attempt_scope": "Attempts for the selected event cohort, including retries.",
@@ -79,5 +121,11 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
                 "pending events are excluded."
             ),
             "billing": "Read-only measurements; not a billing allowance counter.",
+            "queue_scope": (
+                "All current pending and delivering events in this project, "
+                "including events accepted before the selected window. "
+                "Due wait begins at next_attempt_at, or acceptance for a first send; "
+                "expired lease age begins at lease expiry, or acceptance if missing."
+            ),
         },
     }

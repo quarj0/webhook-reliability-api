@@ -368,6 +368,20 @@ class DeliveryWindowMetricsNotesSerializer(serializers.Serializer):
     attempt_scope = serializers.CharField()
     terminal_success_rate = serializers.CharField()
     billing = serializers.CharField()
+    queue_scope = serializers.CharField()
+
+
+class DeliveryQueueMetricsSerializer(serializers.Serializer):
+    pending = serializers.IntegerField()
+    due_pending = serializers.IntegerField()
+    scheduled_pending = serializers.IntegerField()
+    delivering = serializers.IntegerField()
+    active_leases = serializers.IntegerField()
+    expired_leases = serializers.IntegerField()
+    blocked_credentials = serializers.IntegerField()
+    oldest_pending_age_seconds = serializers.FloatField(allow_null=True)
+    oldest_due_wait_seconds = serializers.FloatField(allow_null=True)
+    oldest_expired_lease_age_seconds = serializers.FloatField(allow_null=True)
 
 
 class DeliveryWindowMetricsSerializer(serializers.Serializer):
@@ -375,4 +389,5 @@ class DeliveryWindowMetricsSerializer(serializers.Serializer):
     window = DeliveryWindowMetricsWindowSerializer()
     events = DeliveryWindowMetricsEventsSerializer()
     attempts = DeliveryWindowMetricsAttemptsSerializer()
+    queue = DeliveryQueueMetricsSerializer()
     notes = DeliveryWindowMetricsNotesSerializer()

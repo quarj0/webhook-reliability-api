@@ -192,7 +192,7 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="9. Taxes, currencies and pricing changes">
         <p>
-          Prices are shown in the payment currency supported for the relevant
+          USD and EUR prices may be shown as estimated equivalents of GHS prices. Checkout charges GHS for the published plans; your bank or card issuer sets the actual conversion rate and may add fees. Reference estimates do not lock an exchange rate. Prices at checkout are shown in the payment currency supported for the relevant
           checkout, currently Ghanaian cedis for the standard catalog. Currency
           conversion, foreign-exchange charges and card-issuer fees may be
           applied by external providers. You are responsible for taxes
