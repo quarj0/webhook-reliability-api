@@ -43,11 +43,16 @@
   },
   "authenticated_live_support_preview": {
     "question": "How many event units remain?",
-    "allowance_result": "Generic model answer instead of verified project facts",
-    "preview": "not yet confirmed",
+    "initial_allowance_result": "Generic model answer instead of verified project facts",
+    "preview": "operator has not confirmed a live preview",
     "backend_fix_pr": 245,
+    "backend_fix_merge": "3f22710f4d7202d5c1708ccfc11a14389c164aeb",
     "frontend_exact_question_regression_pr": 246,
-    "fix_deployed": false
+    "post_fix_operator_result": "Verified Flex credit balance and accepted-event count returned; private financial values omitted",
+    "allowance_read_verified_by_operator": true,
+    "isolated_browser_preview_passed": true,
+    "support_postgres_tests": 104,
+    "support_postgres_subtests": 94
   },
   "cli": {
     "candidate": "0.3.2",

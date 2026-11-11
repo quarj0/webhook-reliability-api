@@ -67,9 +67,12 @@ Support workspace route returns 401 without a control session and also rejects
 the delivery-only project key. The operator's live question, "How many event
 units remain?", returned a generic model reply instead of verified allowance.
 The earlier isolated flow used different wording. Backend PR #245 corrects
-that routing, and frontend fixture PR #246 tests the exact customer question.
-Live allowance/preview acceptance remains open until the correction is deployed
-and retested. See the [rollout evidence](../ops/reliability/evidence/staging-support-rollout-2026-11-11.json).
+that routing and is merged at `3f22710`; frontend fixture PR #246 tests the
+exact customer question. After the staging redeploy request, the operator
+confirmed a verified Flex balance and accepted-event count. The private
+financial values are omitted from this record. Live allowance reading passes;
+the live action preview remains untested, while the isolated browser/database
+preview flow passes. See the [rollout evidence](../ops/reliability/evidence/staging-support-rollout-2026-11-11.json).
 
 At 22:34 UTC, the independent monitor was observed failing after exhausting
 the Cloudflare account's free Durable Object row-read allowance. PR #243's
