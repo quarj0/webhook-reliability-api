@@ -249,6 +249,33 @@ was also inconclusive under its larger per-batch subrequest workload; it is
 excluded from successful capacity claims. Smaller batches and longer bounded
 receipt polling produced the successful independent runs above.
 
+## Follow-up — 2026-11-11, 07:14 UTC / Accra
+
+The independent monitor now reports **104 observed slots per service**, with
+all four currently up and no recorded incidents. Its first automatic slot was
+22:35 UTC on November 10; the latest was 07:10 UTC on November 11. Availability
+percentages remain withheld because coverage of the full reporting window is
+still insufficient. Health samples are not continuously signed canary receipts.
+
+The old pre-repair event delivered at **23:49:46 UTC on November 10** on its
+fifth attempt, without rewriting its retry schedule. Staging reconciliation
+now shows **4303 total, 4300 delivered, 3 deliberately rejected, zero pending**.
+The intentional 400 cases explain the three terminal failures; there is no
+remaining backlog in this observation.
+
+The operator measured three in-process Django submissions: HTTP 201 in
+**2.183s, 0.047s and 0.089s**. These bypass public networking and Gunicorn,
+while exercising persistence and broker publication. Warm application
+acceptance is fast at low concurrency. This does not locate the tail-latency
+bottleneck under load; compare concurrent requests through local Gunicorn
+before changing concurrency or making a higher throughput claim.
+
+All five workflows passed for commit `d326a5a`: backend CI, isolated API/Compose
+checks, frontend CI, full Django/Next.js integration, and Worker runtime/bundle
+checks. The aggregate follow-up is in
+`ops/reliability/evidence/staging-2026-11-11.json`. The persistent Coolify start
+hook and backend source promotion are still pending deployment.
+
 ## Remaining security and release gates
 
 1. **Confirmed: outbound signing secrets remain plaintext at rest.**

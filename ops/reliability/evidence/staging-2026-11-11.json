@@ -1,0 +1,74 @@
+{
+  "observed_at": "2026-11-11T07:14:04.065Z",
+  "monitor": {
+    "schema_version": 1,
+    "generated_at": "2026-11-11T07:14:04.065Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-11T07:10:00.029Z",
+    "scheduler_lag_seconds": 244,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "staging_events": {
+    "total": 4303,
+    "delivered": 4300,
+    "failed": 3,
+    "pending": 0,
+    "success_rate": 99.93
+  },
+  "pre_repair_event_recovery": {
+    "status": "delivered",
+    "attempt_count": 5,
+    "created_at": "2026-11-10T22:37:06.975811Z",
+    "delivered_at": "2026-11-10T23:49:46.430885Z",
+    "next_attempt_at": null
+  },
+  "operator_in_process_acceptance_seconds": [
+    2.183,
+    0.047,
+    0.089
+  ],
+  "operator_in_process_http_statuses": [
+    201,
+    201,
+    201
+  ],
+  "interpretation": "Warm isolated application acceptance is fast at low concurrency; this does not locate the high-concurrency bottleneck or establish an SLA. All three terminal failures are intentional synthetic 400 rejection cases."
+}
