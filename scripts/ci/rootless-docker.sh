@@ -100,6 +100,9 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${hook_worker:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
+  fi
   if [[ "$mode" == backend-dev && "$compose_started" == 1 ]]; then
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml down --remove-orphans --volumes >/dev/null 2>&1 || true
   fi
@@ -226,6 +229,7 @@ case "$mode" in
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
+    hook_worker=""
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed on rootless Docker."
