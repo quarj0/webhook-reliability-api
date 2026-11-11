@@ -114,3 +114,42 @@ test("probes reject redirects, malformed data and oversized response streams", a
   assert.equal((await probe("https://example.com", "ok", async () => new Response("x".repeat(2049)))).result, "down");
   assert.equal((await probe("https://example.com", null, async () => { throw new Error("secret-error"); })).reason, "connection_or_response_error");
 });
+
+test("daily aggregates preserve exact rolling windows across upgrades, gaps and unknown samples", () => {
+  const { store: original, db } = fixture();
+  const start = Math.floor(START / INTERVAL_MS) - 90 * 288;
+  db.prepare(`WITH RECURSIVE slots(n) AS (
+    SELECT ? UNION ALL SELECT n+1 FROM slots WHERE n < ?
+  ) INSERT INTO checks(service, slot, measured_at, result, reason, region)
+    SELECT 'api', n, n*?, CASE WHEN n%11=0 THEN 'unknown' WHEN n%7=0 THEN 'down' ELSE 'up' END,
+    'test', 'test-region' FROM slots WHERE n%13<>0`).run(start, start + 90 * 288, INTERVAL_MS);
+  db.exec("DELETE FROM monitor_meta WHERE name='daily_counts_v1'");
+  const store = new MonitorStore(original.sql);
+  const aggregateSize = db.prepare("SELECT COUNT(*) AS n FROM daily_counts").get().n;
+  assert.ok(aggregateSize < 300);
+  for (const offset of [0, 1, 143, 287]) {
+    const end = Math.floor(START / INTERVAL_MS) + offset;
+    store.record("api", "up", "test", end * INTERVAL_MS, "test-region");
+    store.record("api", "down", "duplicate", end * INTERVAL_MS, "test-region");
+    for (const days of [1, 7, 30]) {
+      const first = end - days * 288 + 1;
+      const expected = { up: 0, down: 0 };
+      for (const row of db.prepare(`SELECT result, COUNT(*) AS n FROM checks
+        WHERE service='api' AND slot BETWEEN ? AND ? GROUP BY result`).all(first, end)) {
+        if (row.result in expected) expected[row.result] = row.n;
+      }
+      assert.deepEqual(store.counts("api", first, end), expected);
+      assert.equal(store.report(end * INTERVAL_MS, days).services.api.observed, expected.up + expected.down);
+    }
+  }
+  const before = store.report(START, 30);
+  assert.deepEqual(new MonitorStore(original.sql).report(START, 30), before);
+  for (const [query, args, index] of [
+    ["SELECT COUNT(*) FROM checks WHERE slot=?", [start], "checks_slot"],
+    ["SELECT measured_at FROM checks WHERE measured_at<=? ORDER BY measured_at DESC LIMIT 1", [START], "checks_measured"],
+    ["DELETE FROM checks WHERE slot<?", [start], "checks_slot"],
+  ]) {
+    const plan = db.prepare("EXPLAIN QUERY PLAN " + query).all(...args).map(row => row.detail).join(" ");
+    assert.ok(plan.includes(index), plan);
+  }
+});
