@@ -7,7 +7,7 @@ test("real Worker runtime persists scheduled observations and refuses public wri
   let requests = 0;
   const runtime = new Miniflare(convertV4MiniflareOptions({
     name: "test-monitor",
-    modules: ["worker.mjs", "store.mjs", "probe.mjs"].map(name => ({
+    modules: ["worker.mjs", "store.mjs", "probe.mjs", "freshness.mjs"].map(name => ({
       type: "ESModule", path: fileURLToPath(new URL("../" + name, import.meta.url)),
     })),
     compatibilityDate: "2026-11-10",
@@ -23,6 +23,7 @@ test("real Worker runtime persists scheduled observations and refuses public wri
     const worker = await runtime.getWorker();
     const empty = await (await worker.fetch("https://monitor.example/report.json")).json();
     assert.equal(empty.services.api.current, "unknown");
+    assert.equal((await worker.fetch("https://monitor.example/fresh")).status, 503);
     await worker.scheduled({ scheduledTime: Date.now(), cron: "*/5 * * * *" });
     const report = await (await worker.fetch("https://monitor.example/report.json")).json();
     assert.equal(report.services.api.current, "up");
@@ -30,6 +31,10 @@ test("real Worker runtime persists scheduled observations and refuses public wri
     assert.equal(report.services.delivery.availability_percent, null);
     assert.equal(report.probe_region, "test-runtime");
     assert.equal(requests, 4);
+    const fresh = await worker.fetch("https://monitor.example/fresh");
+    assert.equal(fresh.status, 200);
+    assert.equal(fresh.headers.get("Cache-Control"), "no-store");
+    assert.equal(requests, 4, "reading freshness must not run probes");
     await worker.scheduled({ scheduledTime: Date.now(), cron: "*/5 * * * *" });
     assert.equal(requests, 4, "a repeated scheduler event must not repeat the same slot");
     assert.equal((await worker.fetch("https://monitor.example/collect", { method: "POST" })).status, 405);
