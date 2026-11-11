@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-import json
 import math
 import time
 import uuid
@@ -20,6 +19,7 @@ from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url
 from .models import DeliveryAttempt, Event
+from .payloads import validate_event_type
 from .security import validate_public_webhook_url
 from .usage import record_delivery_attempt, record_terminal_event
 
@@ -89,21 +89,6 @@ def _response_preview(
             break
 
     return bytes(captured).decode("utf-8", errors="replace")
-
-
-def _event_body(event: Event) -> bytes:
-    envelope = {
-        "id": str(event.id),
-        "type": event.event_type,
-        "created_at": event.created_at.isoformat(),
-        "data": event.payload,
-    }
-    return json.dumps(
-        envelope,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
 
 
 def _signature(secret: str, timestamp: str, body: bytes) -> str:
@@ -200,29 +185,40 @@ def deliver_event(self, event_id: str) -> None:
             return
         else:
             attempt_number = event.attempt_count + 1
+            try:
+                validate_event_type(event.event_type)
+            except ValidationError:
+                _fail_without_delivery(event, "Event type cannot be sent as an HTTP header.")
+                return
+            snapshot = EventDeliverySnapshot.objects.filter(event=event).first()
             contract = None
-            snapshot = None
-            if settings.WEBHOOK_INGRESS_ENABLED:
+            if settings.WEBHOOK_INGRESS_ENABLED or snapshot is not None:
                 contract = EndpointDeliveryContract.objects.filter(
                     endpoint_id=event.endpoint_id
                 ).first()
-                if contract is not None:
-                    snapshot, _ = EventDeliverySnapshot.objects.get_or_create(
-                        event=event,
-                        defaults={
-                            "payload_format": contract.payload_format,
-                            "field_map": contract.field_map,
-                            "auth_mode": contract.auth_mode,
-                        },
-                    )
-            try:
-                body = (
-                    render_body(event, snapshot.payload_format, snapshot.field_map)
-                    if snapshot is not None
-                    else _event_body(event)
+            if snapshot is None:
+                # Freeze the default envelope too: adding a contract later must
+                # not change an already-attempted event's body or authentication.
+                # Older attempted events without a snapshot used that default.
+                use_contract = (
+                    settings.WEBHOOK_INGRESS_ENABLED
+                    and contract is not None
+                    and event.attempt_count == 0
                 )
+                snapshot = EventDeliverySnapshot.objects.create(
+                    event=event,
+                    payload_format=contract.payload_format if use_contract else "envelope",
+                    field_map=contract.field_map if use_contract else {},
+                    auth_mode=contract.auth_mode if use_contract else "signed",
+                )
+            try:
+                body = render_body(event, snapshot.payload_format, snapshot.field_map)
                 credential = ""
                 if snapshot and snapshot.auth_mode != "signed":
+                    if contract is not None and contract.auth_mode != snapshot.auth_mode:
+                        raise InvalidDeliveryContract(
+                            "Destination authentication mode changed."
+                        )
                     credential = (
                         contract.get_credential() if contract is not None else ""
                     )
@@ -304,24 +300,22 @@ def deliver_event(self, event_id: str) -> None:
         ) as response:
             status_code = response.status_code
             response_headers = safe_headers(response.headers, response=True)
-            response_body = _response_preview(
-                response,
-                deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
-            )
             if not 200 <= response.status_code < 300:
                 error = f"Destination returned HTTP {response.status_code}."
                 retryable = _is_retryable_status(response.status_code)
                 if retryable:
                     retry_after = _retry_after_seconds(response)
+            response_body = _response_preview(
+                response,
+                deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+            )
     except ValidationError:
         error = "Destination URL validation failed."
         retryable = False
     except httpx.ReadTimeout:
-        error = "Destination response read timed out."
-        retryable = True
+        error = error or "Destination response read timed out."
     except httpx.HTTPError as exc:
-        error = f"{type(exc).__name__} while contacting destination."
-        retryable = True
+        error = error or f"{type(exc).__name__} while contacting destination."
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
     succeeded = status_code is not None and 200 <= status_code < 300 and not error

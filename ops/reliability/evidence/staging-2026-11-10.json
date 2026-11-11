@@ -1,0 +1,225 @@
+{
+  "scope": "isolated staging only; finite synthetic workloads, not a capacity SLA",
+  "backend_source_fixes_deployed": false,
+  "functional_acceptance": {
+    "retry_once": {
+      "status": "delivered",
+      "attempt_count": 2,
+      "attempt_statuses": [
+        200,
+        503
+      ],
+      "receipt_http_status": 200,
+      "verified_receipt": true,
+      "receiver_attempts": 2
+    },
+    "rate_limit_once": {
+      "status": "delivered",
+      "attempt_count": 2,
+      "attempt_statuses": [
+        200,
+        429
+      ],
+      "receipt_http_status": 200,
+      "verified_receipt": true,
+      "receiver_attempts": 2
+    },
+    "permanent_failure": {
+      "status": "failed",
+      "attempt_count": 1,
+      "attempt_statuses": [
+        400
+      ],
+      "receipt_http_status": 404
+    },
+    "signed_inbound": {
+      "routed": 1,
+      "duplicate_same_message": true,
+      "status": "delivered",
+      "attempt_count": 1,
+      "attempt_statuses": [
+        200
+      ],
+      "receipt_http_status": 200,
+      "verified_receipt": true,
+      "receiver_attempts": 1
+    },
+    "terminal_replay": {
+      "parent_matches": true,
+      "status": "failed",
+      "attempt_count": 1,
+      "attempt_statuses": [
+        400
+      ]
+    }
+  },
+  "usage_delta_four_unique_plus_duplicate": 4,
+  "successful_initial_stages": [
+    {
+      "schema_version": 1,
+      "generated_at": "2026-11-10T22:54:36.938895+00:00",
+      "environment": "isolated-staging",
+      "total": 60,
+      "concurrency": 3,
+      "max_submission_rate_per_second": 1,
+      "accepted": 60,
+      "delivered_confirmed": 60,
+      "failed": 0,
+      "unknown_or_pending": 0,
+      "elapsed_seconds": 61.44,
+      "confirmed_per_second_including_drain": 0.977,
+      "acceptance_http_failures": {},
+      "external_delivery_elapsed_ms": {
+        "p50": 2427.69,
+        "p95": 2543.21
+      },
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA."
+    },
+    {
+      "schema_version": 1,
+      "generated_at": "2026-11-10T22:55:39.499068+00:00",
+      "environment": "isolated-staging",
+      "total": 300,
+      "concurrency": 15,
+      "max_submission_rate_per_second": 5,
+      "accepted": 300,
+      "delivered_confirmed": 300,
+      "failed": 0,
+      "unknown_or_pending": 0,
+      "elapsed_seconds": 62.559,
+      "confirmed_per_second_including_drain": 4.795,
+      "acceptance_http_failures": {},
+      "external_delivery_elapsed_ms": {
+        "p50": 2421.54,
+        "p95": 2589.09
+      },
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA."
+    },
+    {
+      "schema_version": 1,
+      "generated_at": "2026-11-10T22:58:20.551816+00:00",
+      "environment": "isolated-staging",
+      "total": 1200,
+      "concurrency": 60,
+      "max_submission_rate_per_second": 20,
+      "accepted": 1200,
+      "delivered_confirmed": 1200,
+      "failed": 0,
+      "unknown_or_pending": 0,
+      "elapsed_seconds": 161.051,
+      "confirmed_per_second_including_drain": 7.451,
+      "acceptance_http_failures": {},
+      "external_delivery_elapsed_ms": {
+        "p50": 7833.11,
+        "p95": 9211.28
+      },
+      "notes": "End-to-end result includes receiver polling; pending is not terminal failure. These measurements do not establish maximum service capacity or an SLA."
+    }
+  ],
+  "independent_baseline": {
+    "run_id": "c3c96a6e-4143-4679-8b95-515027127f1d",
+    "generated_at": "2026-11-10T23:25:54.197Z",
+    "location": "independent-cloudflare-worker",
+    "total": 100,
+    "offered_rate_ceiling": 20,
+    "accepted_confirmed": 100,
+    "receipts_verified": 100,
+    "unknown_or_unconfirmed": 0,
+    "http_admission_failures": {},
+    "runner_request_errors": {},
+    "elapsed_seconds_including_drain": 16.278,
+    "confirmed_per_second_including_drain": 6.143,
+    "admission_ms": {
+      "p50": 2041,
+      "p95": 3644
+    },
+    "receipt_confirmation_ms": {
+      "p50": 5102,
+      "p95": 6709
+    },
+    "notes": "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload."
+  },
+  "independent_400_event_run": {
+    "run_id": "37a4a051-0fd1-4b21-9195-98402fe667e6",
+    "generated_at": "2026-11-10T23:27:14.177Z",
+    "location": "independent-cloudflare-worker",
+    "total": 400,
+    "offered_rate_ceiling": 20,
+    "accepted_confirmed": 400,
+    "receipts_verified": 400,
+    "unknown_or_unconfirmed": 0,
+    "http_admission_failures": {},
+    "runner_request_errors": {},
+    "elapsed_seconds_including_drain": 51.145,
+    "confirmed_per_second_including_drain": 7.821,
+    "admission_ms": {
+      "p50": 9706,
+      "p95": 14175
+    },
+    "receipt_confirmation_ms": {
+      "p50": 13037,
+      "p95": 17595
+    },
+    "notes": "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload."
+  },
+  "high_pressure_reconciliation": {
+    "offered_total": 3000,
+    "offered_rate_ceiling": 50,
+    "acceptance_acknowledgements": 120,
+    "http_503_admission_failures": 1207,
+    "lost_acknowledgements_reconciled_as_delivered": 1673,
+    "post_ramp_backend_ingested": 3356,
+    "post_ramp_backend_delivered": 3355,
+    "post_ramp_backend_terminal_failures": 0,
+    "post_ramp_backend_old_pending": 1,
+    "post_ramp_receiver_verified_receipts": 3356,
+    "receiver_direct_self_tests_included": 1,
+    "interpretation": "Admission failures do not prove loss of accepted events. No 20/50 sustained throughput claim."
+  },
+  "monitor_observation": {
+    "schema_version": 1,
+    "generated_at": "2026-11-10T23:24:35.255Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-10T23:20:00.036Z",
+    "scheduler_lag_seconds": 275,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 10,
+        "missing_or_unknown": 8630,
+        "coverage_percent": 0.12,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 10,
+        "missing_or_unknown": 8630,
+        "coverage_percent": 0.12,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 10,
+        "missing_or_unknown": 8630,
+        "coverage_percent": 0.12,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 10,
+        "missing_or_unknown": 8630,
+        "coverage_percent": 0.12,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  }
+}

@@ -84,24 +84,26 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
-  // Wait for the client submit handler before filling controlled inputs:
-  // React hydration can otherwise reset values typed into SSR-only fields.
+  // The overview also renders a destination form. Wait for the target route
+  // before filling, otherwise navigation can replace an already-filled form.
+  await expect(page).toHaveURL(new RegExp("/dashboard/projects/" + projectId + "/destinations$"));
+  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
+  // Controlled SSR inputs can lose values typed before hydration. The submit
+  // button already exposes the application's readiness state.
   const addDestination = page.getByRole("button", { name: "Add destination" });
   await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
     "https://receiver.example.test/webhook",
   );
-  await expect(page.getByRole("textbox", { name: "Destination name" }))
-    .toHaveValue("CI Receiver");
+  await expect(page.getByRole("textbox", { name: "Destination name" })).toHaveValue("CI Receiver");
   await expect(page.getByRole("textbox", { name: "HTTPS webhook URL" }))
     .toHaveValue("https://receiver.example.test/webhook");
   const [destinationResponse] = await Promise.all([
     page.waitForResponse(response =>
       response.url().includes("/api/projects/") &&
       response.url().endsWith("/destinations") &&
-      response.request().method() === "POST",
-      { timeout: 30_000 },
+      response.request().method() === "POST", { timeout: 30_000 },
     ),
     addDestination.click(),
   ]);

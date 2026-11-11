@@ -320,6 +320,14 @@ GET  /api/v1/stats/
 GET  /api/v1/delivery-metrics/?days=7
 ```
 
+Delivery metrics include a project-scoped `queue` snapshot: pending work due
+now versus scheduled retries, active versus expired worker leases, and the
+oldest pending/due/expired ages. Queue measurements include **all current
+work**, even when it was accepted before the selected 1/7/30-day reporting
+window. A scheduled retry is not overdue. Empty ages are `null`.
+These measurements perform no billing writes and contain no payloads or
+destination URLs. They complement external monitoring; they are not an SLA.
+
 `/health/` is a lightweight liveness endpoint. `/ready/` verifies database and cache access and returns `503` when dependencies are unavailable.
 
 The developer documentation is available at `/docs/` (also at `/`). It supports endpoint search, copyable cURL/JavaScript/Python examples, and dark mode.
@@ -367,6 +375,11 @@ curl -X POST http://127.0.0.1:8006/api/v1/events/ \
 ```
 
 The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional monthly quota.
+
+Event types must be 1–160 printable ASCII characters, since they also appear
+in HTTP headers. Payload text supports Unicode. Invalid Unicode, null
+characters and non-finite JSON numbers are rejected before persistence or
+quota consumption, including in fan-out and verified inbound requests.
 
 Reusing the same idempotency key with different event data returns `409 Conflict`.
 
@@ -473,6 +486,19 @@ Retries are performed for network failures and transient HTTP responses:
 ```
 
 `Retry-After` is respected when present, capped at 24 hours. Other `4xx` responses are treated as permanent failures and are not repeatedly retried.
+
+A failure while reading an error response's diagnostic body does not change
+that status classification or discard an already-received `Retry-After`.
+An interrupted `2xx` response still follows the existing conservative retry
+policy, so receivers must remain idempotent.
+
+The payload format and authentication mode are fixed on the first delivery
+lease, including the default signed envelope. Later contract changes,
+contract deletion or an inbound feature pause do not change the body of an
+existing retry. Required credentials may rotate within the same auth mode;
+removing them or switching modes fails the old event without sending it
+under a different authentication scheme. Retain the credential encryption
+key while draining such events, even when pausing inbound configuration.
 
 Before sending, a worker claims a short-lived database delivery lease. The database transaction is released before network I/O, so an outbound timeout does not hold a row lock for the duration of the request. If a worker dies, the lease eventually expires and the periodic reconciler can re-enqueue the event. This reduces stuck deliveries while preserving at-least-once semantics.
 
@@ -639,10 +665,32 @@ uv run ruff check .
 uv run pytest
 ```
 
-CI runs system checks, migration checks, warning-free OpenAPI validation, Django deployment checks, linting, the full test suite, and a production Docker build for pull requests and `main`.
+CI runs system checks, migration checks, warning-free OpenAPI validation,
+Django deployment checks, linting and the full test suite on repository branch
+pushes. A successful test job on `main` also gates the production Docker build.
+
+For real database concurrency coverage, use a **disposable PostgreSQL test
+database** whose user can create test databases. SQLite cannot validate row
+locks; PostgreSQL-specific tests are explicitly skipped there:
+
+```bash
+DATABASE_URL="$HOOKSTRIDE_TEST_DATABASE_URL" uv run pytest tests/test_postgres_reliability.py
+```
+
+See
+[`docs/RELIABILITY_AUDIT_2026_11_10.md`](docs/RELIABILITY_AUDIT_2026_11_10.md)
+for the dated capability assessment and unresolved release gates.
 
 ## Product direction
 
 The core delivery engine is provider-agnostic. It can be exposed directly as a SaaS API, placed behind RapidAPI, or reused as the webhook subsystem for a unified payment-gateway API.
 
-This phase deliberately stops at the commercial API backend boundary. A customer-facing dashboard, billing-provider integration, and platform-specific RapidAPI identity/metering can be layered on top without changing the delivery core.
+The repository includes a customer-facing dashboard, prepaid GHS billing,
+a CLI, bounded fan-out, optional incoming routing and delivery contracts.
+Optional features and release tooling in source do not establish that they
+are enabled or independently validated in production.
+
+Operators with access to this repository can run the Docker image and Compose
+deployment on their own infrastructure. That deployment path is distinct from
+offering a licensed, supported public self-hosted edition; see
+[`docs/deploy-coolify.md`](docs/deploy-coolify.md) for the existing operator guide.

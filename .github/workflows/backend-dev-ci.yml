@@ -61,6 +61,7 @@ jobs:
           DJANGO_ALLOWED_HOSTS: api-dev.example.com
           POSTGRES_PASSWORD: ci-only-docker-postgres-password
         run: |
+          sh -n deploy/egress/enforce_worker_isolation.sh
           docker compose -f docker-compose.api-dev.yml config --quiet
           # Coolify must not require a host bind mount for squid.conf.
           docker compose -f docker-compose.api-dev.yml config --format json | uv run python -c 'import json,sys; s=json.load(sys.stdin)["services"]["egress-proxy"]; assert not s.get("volumes"), "Squid bind mounts are incompatible with Coolify"; assert s["build"]["dockerfile"] == "deploy/egress/Dockerfile"'
