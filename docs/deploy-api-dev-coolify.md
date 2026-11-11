@@ -122,7 +122,12 @@ smoke test remains necessary. Production Compose is unchanged.
 
 Coolify's Compose parser can add its resource network even when the source
 Compose lists only internal networks. Configure the **staging resource's**
-Docker Compose **Custom Start Command** alongside deploying this change:
+Docker Compose **Custom Start Command** alongside deploying this change. In
+the Coolify application UI, open **Configuration → General → Build & deploy**
+and find **Custom start command** beside **Custom build command**. Paste the
+following command there and save the setting. It belongs in that input, not
+the Compose YAML. Save without clicking **Reload compose** or **Deploy** until
+the revision containing the hook is ready for promotion:
 
 ```sh
 docker compose --project-name 00gs9wiwos3abeibyfpx8bvn up -d && sh deploy/egress/enforce_worker_isolation.sh 00gs9wiwos3abeibyfpx8bvn --repair
