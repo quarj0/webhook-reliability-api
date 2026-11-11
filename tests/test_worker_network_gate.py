@@ -1,5 +1,6 @@
 """Keep platform-added external networks from silently bypassing staging isolation."""
 
+import json
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -79,3 +80,44 @@ class StagingHostRepairTests(TestCase):
         ):
             with self.assertRaises(ValueError):
                 enforce_worker_isolation.validate_worker(worker, "staging", candidate_networks)
+
+    def test_restarting_worker_is_stopped_before_detaching_its_network(self):
+        # Docker has already removed a restarting container's live endpoints.
+        # Detaching before cancelling that restart loop fails even with --force.
+        names = ["staging_backend", "staging_egress", "staging"]
+        stopped = False
+        running = False
+
+        def daemon(*args):
+            nonlocal stopped, running
+            if args[:2] == ("ps", "-aq"):
+                return "worker-id\n"
+            if args[0] == "inspect":
+                worker = self.worker()
+                worker["NetworkSettings"] = {"Networks": dict.fromkeys(names, {})}
+                return json.dumps([worker])
+            if args[:2] == ("network", "inspect"):
+                return json.dumps(
+                    [{"Name": name, "Internal": name != "staging"} for name in args[2:]]
+                )
+            if args[0] == "stop":
+                stopped = True
+                return "worker-id"
+            if args[:2] == ("network", "disconnect"):
+                if not stopped:
+                    raise RuntimeError("Container is not connected during automatic restart")
+                names.remove(args[-2])
+                return ""
+            if args[0] == "start":
+                self.assertNotIn("staging", names)
+                running = True
+                return "worker-id"
+            if args[0] == "exec":
+                self.assertTrue(running)
+                return "PASS: isolated worker\n"
+            self.fail("Unexpected Docker operation")
+
+        with patch.object(enforce_worker_isolation, "docker", side_effect=daemon):
+            self.assertEqual(
+                enforce_worker_isolation.main(["--compose-project", "staging", "--repair"]), 0
+            )

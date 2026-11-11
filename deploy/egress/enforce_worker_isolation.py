@@ -56,10 +56,12 @@ def main(argv=None):
     print(json.dumps({"worker": ids[0], "external_networks": external, "repair": args.repair}))
     if not args.repair:
         return 1 if external else 0
-    for network in external:
-        docker("network", "disconnect", network, ids[0])
     if external:
-        docker("restart", ids[0])
+        docker("stop", ids[0])
+    for network in external:
+        docker("network", "disconnect", "--force", network, ids[0])
+    if external:
+        docker("start", ids[0])
     # Re-read the actual topology before any acceptance traffic is sent.
     container = json.loads(docker("inspect", ids[0]))[0]
     networks = json.loads(docker("network", "inspect", *container["NetworkSettings"]["Networks"]))
