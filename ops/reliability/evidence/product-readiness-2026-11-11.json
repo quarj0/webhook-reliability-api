@@ -1,5 +1,5 @@
 {
-  "recorded_at": "2026-11-11T14:47:11.255979+00:00",
+  "recorded_at": "2026-11-11T14:52:28.872616+00:00",
   "scope": "Local synthetic validation, deployed staging API/frontend, and separately deployed public monitoring endpoints; no application production rollout",
   "runtime": {
     "python": "3.14.6",
@@ -130,9 +130,9 @@
   },
   "application_deployed": {
     "staging_backend_revision": "8a5a3243247a9b3cfb7fb60980647feb34ed63f4",
-    "staging_frontend_revision": "6d4aeba2890b2566ed5698c140bc8bde51765ec4",
+    "staging_frontend_revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
     "frontend_copy_followup_merged_revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
-    "frontend_copy_followup_deployment_verified": false,
+    "frontend_copy_followup_deployment_verified": true,
     "production": false
   },
   "open_gates": [
@@ -234,6 +234,36 @@
         "updatedAt": "2026-11-11T00:02:32.000Z"
       }
     },
-    "tls_method": "Node TLS-verified request forwarding for the supplied environment proxy CA; no certificate verification disabled"
+    "tls_method": "Node TLS-verified request forwarding for the supplied environment proxy CA; no certificate verification disabled",
+    "copy_followup": {
+      "checked_at": "2026-11-11T14:52:05.498Z",
+      "url": "https://hookstride-dev.quarjoba.workers.dev/",
+      "revision": "0b9a1a5b1af80f2a3d90340384fa800d956e4dfa",
+      "http_status": 200,
+      "automatic_label_correct": true,
+      "automatic_label_unchanged_after_manual_choice": true,
+      "terms_spacing_correct": true,
+      "mobile_width": 390,
+      "no_horizontal_overflow": true,
+      "page_errors": [],
+      "tls_method": "Node TLS-verified route.fetch for supplied environment proxy CA"
+    },
+    "cloudflare_build_id": "594d609a-b821-4888-8892-2b3fb97feedd"
+  },
+  "final_cleanup_verification": {
+    "checked_at": "2026-11-11T14:51:36.238264+00:00",
+    "removed_probe_http_status": 404,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 0,
+      "active_leases": 0,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    }
   }
 }

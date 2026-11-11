@@ -1,6 +1,6 @@
 # Reliability, billing display and dashboard progress — 2026-11-11
 
-Production inbound remains default-off. This change prepares further gates;
+Inbound remains disabled by default. This change prepares further gates;
 it does not establish an SLA, sustained maximum capacity or completed launch.
 
 ## Implemented and deployed to staging
@@ -48,8 +48,8 @@ it does not establish an SLA, sustained maximum capacity or completed launch.
   [the setup and alert drill](MONITORING_SETUP.md).
 
 Backend PR #237 is deployed on staging at `8a5a324`; frontend PR #238 is
-deployed at `https://hookstride-dev.quarjoba.workers.dev` (`6d4aeba`). PR #239
-adds two small copy corrections on `frontend-dev`. No production application
+deployed at `https://hookstride-dev.quarjoba.workers.dev`. PR #239
+adds two small copy corrections, deployed and browser-verified at `0b9a1a5`. No production application
 deployment or public inbound activation was performed.
 
 The [strict-encryption acceptance run](../ops/reliability/evidence/staging-encrypted-acceptance-2026-11-11.json)
