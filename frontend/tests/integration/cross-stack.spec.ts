@@ -26,6 +26,10 @@ function codeFor(secret: string): string {
 
 test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
   test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
+  const longProject = "Staging" + "UnbrokenProjectName".repeat(5);
+  await page.route("**/api/display-currency", route => route.fulfill({ json: {
+    currency: "EUR", rates: { USD: 0.08, EUR: 0.07, updatedAt: new Date().toISOString() },
+  } }));
   const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login?signup=1");
   await page.getByRole("textbox", { name: "Email address" }).fill(email);
@@ -77,11 +81,31 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
-  await page.getByRole("textbox", { name: "Project name" }).fill("Staging");
+  await page.getByRole("textbox", { name: "Project name" }).fill(longProject);
   await page.getByRole("button", { name: "Create project" }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Staging" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
+  await expect(page.getByRole("heading", { name: "Delivery health" })).toBeVisible();
+  await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        "Actual project overview overflow at " + width + " in " + theme + " " +
+          await page.evaluate(() => Array.from(document.querySelectorAll("main *")).filter(n => n.getBoundingClientRect().right > innerWidth + 3).slice(-20).map(n => n.tagName + "." + n.className + ":" + Math.round(n.getBoundingClientRect().width)).join(", "))).toBeLessThanOrEqual(3);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  const overviewRoute = "**/api/projects/" + projectId + "/overview";
+  await page.route(overviewRoute, route => route.abort());
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Updates unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("Showing the last available snapshot. Live updates are paused.")).toBeVisible();
+  await page.unroute(overviewRoute);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   // Ensure the destination form is ready before submitting; controlled
@@ -150,8 +174,33 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await connectionSecret.getByRole("button", { name: "Done" }).click();
 
   await page.getByRole("link", { name: "Billing", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Billing for Staging" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Billing for " + longProject })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
+  const currency = page.getByRole("combobox", { name: "Display currency" });
+  await expect(currency).toBeVisible();
+  await currency.selectOption("USD");
+  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(currency).toHaveValue("USD");
+  let checkoutBody: unknown;
+  await page.route("**/billing/checkout", async route => {
+    checkoutBody = route.request().postDataJSON();
+    await route.fulfill({ status: 503, json: { detail: "Test checkout unavailable" } });
+  });
+  page.once("dialog", async dialog => {
+    expect(dialog.message().replace(/\s/g, " ")).toContain("The charge is GHS 99.00");
+    await dialog.accept();
+  });
+  await page.getByRole("button", { name: "Choose Team" }).click();
+  await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
+  await expect(page.getByText("Test checkout unavailable", { exact: true })).toBeVisible();
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+      "Actual billing overflow at " + width).toBeLessThanOrEqual(3);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
 
   await page.getByRole("link", { name: "Team", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Team & permissions" })).toBeVisible();

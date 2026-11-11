@@ -1,6 +1,8 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice } from "@/components/display-currency";
+import { formatMoney } from "@/lib/display-currency";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -16,7 +18,13 @@ const money = (currency: string, minor: number) =>
     maximumFractionDigits: 2,
   });
 
-export function BillingManager({
+type BillingManagerProps = { projectId: string; initial: BillingResponse; reference?: string; projectLabel?: string };
+
+export function BillingManager(props: BillingManagerProps) {
+  return <DisplayCurrencyProvider><BillingManagerContent {...props} /></DisplayCurrencyProvider>;
+}
+
+function BillingManagerContent({
   projectId,
   initial,
   reference,
@@ -64,7 +72,7 @@ export function BillingManager({
   async function checkout(plan: string) {
     if (
       busy ||
-      !window.confirm("Continue to Paystack for this prepaid purchase?")
+      !window.confirm("Continue to Paystack? The charge is " + formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major) + ". Your bank may apply its own exchange rate and fees.")
     )
       return;
     setBusy(true);
@@ -177,7 +185,7 @@ export function BillingManager({
           <div>
             <h2 id="plan-heading">Choose your plan</h2>
             <p>
-              All prices in Ghanaian cedis (GHS). Payments are prepaid and
+              Checkout is charged in the plan’s settlement currency shown below. Payments are prepaid and
               processed by Paystack. By purchasing you agree to the{" "}
               <Link href="/billing-policy" className="underline">
                 Billing and Refund Policy
@@ -191,6 +199,7 @@ export function BillingManager({
             </p>
           </div>
         </div>
+        <CurrencyControls />
         <div className="workspace-plan-grid billing-plan-options" aria-label="Available plans">
           <article className="workspace-plan billing-plan-row">
             <div className="billing-plan-copy">
@@ -199,7 +208,7 @@ export function BillingManager({
               <p>1,000 accepted events each calendar month. No card required.</p>
             </div>
             <div className="billing-plan-controls">
-              <strong>GHS 0</strong>
+              <strong><DisplayPrice amount={0} /></strong>
               {planCode === "free" ? (
                 <span className="workspace-badge">Your plan</span>
               ) : (
@@ -216,17 +225,13 @@ export function BillingManager({
                   {plan.billing_kind === "credits"
                     ? plan.credits_per_purchase.toLocaleString() + " prepaid event credits per bundle."
                     : plan.monthly_event_quota?.toLocaleString() +
-                      " events per calendar month for a 30-day period."}
+                      " accepted events per calendar month. Access lasts 30 days."}
                 </p>
                 {plan.description && <p className="workspace-muted">{plan.description}</p>}
               </div>
               <div className="billing-plan-controls">
                 <strong>
-                  {plan.currency}{" "}
-                  {plan.amount_major.toLocaleString("en-GB", {
-                    minimumFractionDigits: 2,
-                    maximumFractionDigits: 2,
-                  })}
+                  <DisplayPrice amount={plan.amount_major} settlementCurrency={plan.currency} />
                 </strong>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">Use remaining Flex credits first</span>

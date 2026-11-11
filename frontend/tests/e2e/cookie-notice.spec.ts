@@ -45,3 +45,22 @@ test("privacy notice discloses recipient categories without a hosting inventory"
   await expect(page.getByRole("link", { name: /contact privacy support/i }))
     .toHaveAttribute("href", "/support?topic=privacy#send-message");
 });
+
+
+test("cookie notice and support launcher remain separately clickable", async ({ page }) => {
+  await page.goto("/");
+  const notice = page.getByRole("complementary", { name: "Cookie information" });
+  const support = page.getByRole("button", { name: "Open Hookstride Support" });
+  await expect(notice).toBeVisible();
+  await expect(support).toBeVisible();
+  for (const width of [320, 375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const information = (await notice.boundingBox())!;
+    const launcher = (await support.boundingBox())!;
+    expect(information.y + information.height).toBeLessThanOrEqual(launcher.y - 4);
+  }
+  await notice.getByRole("button", { name: "Got it" }).click();
+  await expect(notice).toHaveCount(0);
+  await support.click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+});
