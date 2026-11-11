@@ -108,6 +108,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  // The overview also has a destination form; wait for the target route.
+  await expect(page).toHaveURL(new RegExp("/dashboard/projects/" + projectId + "/destinations$"));
+  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
   // Ensure the destination form is ready before submitting; controlled
   // values can otherwise be reset when React hydrates the page.
   const addDestination = page.getByRole("button", { name: "Add destination" });
