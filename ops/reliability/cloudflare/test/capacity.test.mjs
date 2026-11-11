@@ -14,13 +14,15 @@ test("capacity runner authenticates, bounds work, checks project, verifies recei
   let posts = 0;
   let mismatch = false;
   const receipts = new Map();
+  const submitted = [];
   const runtime = new Miniflare(convertV4MiniflareOptions({
     name: "test-capacity",
     modules: ["capacity-worker.mjs", "receiver-verification.mjs", "probe.mjs"].map(name => ({
       type: "ESModule", path: fileURLToPath(new URL("../" + name, import.meta.url)),
     })),
     compatibilityDate: "2026-11-10",
-    durableObjects: { BATCHES: { className: "CapacityBatch", useSQLite: true } },
+    durableObjects: { BATCHES: { className: "CapacityBatch", useSQLite: true },
+      RATE_GATES: { className: "CapacityRateGate", useSQLite: true } },
     bindings: { RUNNER_TOKEN: token, API_ORIGIN: "https://api-dev.hookstride.com",
       RECEIVER_ORIGIN: "https://receiver.example", TEST_PROJECT_ID: project, DESTINATION_ID: destination },
     outboundService: async request => {
@@ -32,6 +34,7 @@ test("capacity runner authenticates, bounds work, checks project, verifies recei
         const event = await request.json();
         assert.equal(event.endpoint, destination);
         posts++;
+        submitted.push(Date.now());
         const id = randomUUID();
         receipts.set(event.payload.probe_id, id);
         return Response.json({ id }, { status: 201 });
@@ -71,5 +74,15 @@ test("capacity runner authenticates, bounds work, checks project, verifies recei
     assert.equal(posts, 2);
     assert.equal(JSON.stringify(result).includes(apiKey), false);
     assert.equal(JSON.stringify(result).includes(receiptToken), false);
+    // Invoke two delayed batches directly: all their absolute deadlines are
+    // past, but actual submissions must still share one paced grant stream.
+    const bindings = await runtime.getBindings();
+    const delayed = { ...input, run_id: randomUUID(), total: 12, rate: 20, started_at: Date.now() - 5000 };
+    submitted.length = 0;
+    const batches = [0, 10].map(offset => bindings.BATCHES.get(bindings.BATCHES.idFromName(delayed.run_id + ":" + offset))
+      .fetch("https://batch.internal/run", { method: "POST", body: JSON.stringify({ ...delayed, offset }) }));
+    await Promise.all(batches);
+    assert.equal(submitted.length, 12);
+    assert.ok(submitted.at(-1) - submitted[0] >= 450, "late batches must not catch up in a burst");
   } finally { await runtime.dispose(); }
 });

@@ -212,7 +212,7 @@ ramp is capped at 5000 events, 50 offered/sec and 100 threads. The independent
 Cloudflare runner is capped at 400 events per invocation with a fixed target,
 bounded platform subrequests and transient credentials.
 
-| Runner / workload | Offered ceiling | Verified | Elapsed including drain | Actual confirmed/sec | Confirmation p95 |
+| Runner / workload | Submission target | Verified | Elapsed including drain | Actual confirmed/sec | Confirmation p95 |
 | --- | --- | --- | --- | --- | --- |
 | Codex, 60 events | 1/sec | 60/60 | 61.440s | 0.977 | 2.543s |
 | Codex, 300 events | 5/sec | 300/300 | 62.559s | 4.795 | 2.589s |
@@ -227,6 +227,10 @@ receipt polling and is **not** exact worker queue latency. These finite tests
 demonstrate successful delivery at the observed rates; they do **not** establish
 20 or 50 sustained events/sec, a maximum capacity or an SLA. Higher pressure
 was stopped because admission latency already approached the runner timeout.
+A later diagnostic found that the early batch schedule could catch up in bursts;
+its offered target was not a guaranteed smooth ceiling. Preserve the counts,
+but do not use that latency/rate to infer a backend maximum. See the paced
+follow-up below.
 Resource/DB profiling is needed before choosing worker or database tuning.
 The operator found no configured CPU/memory caps and low utilization in a
 post-run snapshot; that idle observation does not exclude load-time contention.
@@ -269,6 +273,31 @@ while exercising persistence and broker publication. Warm application
 acceptance is fast at low concurrency. This does not locate the tail-latency
 bottleneck under load; compare concurrent requests through local Gunicorn
 before changing concurrency or making a higher throughput claim.
+
+A further warm loopback HTTP diagnostic exercised the real Gunicorn API with
+four clients. All eight warm-up and twenty measured events returned 201. The
+measured burst completed in **0.422s (47.353 acceptances/sec), p95 106ms**.
+This is a short acceptance burst, not sustained signed delivery. It also
+omitted the external runner's idempotency header, so the workloads are not
+identical. No backend concurrency settings were changed based on it.
+
+The external runner now uses a per-run global pacing gate and at most six
+active batches. A real-runtime regression delays two batches and proves they
+cannot catch up in a burst. The paced **100-event pilot** verified every
+receipt, with API admission p95 **648ms**. The paced **400-event validation**
+then verified **400/400 receipts**, with zero HTTP admission failures and zero
+classified runner errors. It took **59.081s including generation/polling/drain**
+(**6.770 verified/sec**); API admission p50 was **278ms**, p95 **939ms**, and
+receipt-confirmation p95 **4.001s**. The target was 10/sec; runner/storage/polling
+limits are included. Neither 10 nor 47 sustained end-to-end events/sec has
+been established. An intermediate overloaded-runner attempt is excluded from
+capacity claims; its acknowledgement timeouts are not treated as event loss.
+
+On the combined staging tree, **599 PostgreSQL tests and 178 subtests passed**
+with one CLI-dependent test initially skipped. Installing the current staging
+CLI allowed all **four real loopback/local-forwarding tests to pass**, including
+that skipped test; **121 staging CLI tests passed**. The combined frontend
+production build and remote full browser integration check also passed.
 
 All five workflows passed for commit `d326a5a`: backend CI, isolated API/Compose
 checks, frontend CI, full Django/Next.js integration, and Worker runtime/bundle

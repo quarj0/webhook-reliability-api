@@ -12,8 +12,14 @@
     "DESTINATION_ID": "778e7914-336d-487e-9d6b-6fc50201a3de"
   },
   "durable_objects": {
-    "bindings": [{ "name": "BATCHES", "class_name": "CapacityBatch" }]
+    "bindings": [
+      { "name": "BATCHES", "class_name": "CapacityBatch" },
+      { "name": "RATE_GATES", "class_name": "CapacityRateGate" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CapacityBatch"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CapacityBatch"] },
+    { "tag": "v2", "new_sqlite_classes": ["CapacityRateGate"] }
+  ],
   "observability": { "enabled": false }
 }
