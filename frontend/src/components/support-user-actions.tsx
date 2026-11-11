@@ -90,8 +90,8 @@ export function SupportUserActions({ projectId, snapshot, onComplete, onGuardCha
       const response = await fetch("/api/support/project-actions/confirm", { method: "POST",
         headers: { "Content-Type": "application/json" }, body: JSON.stringify({ project_id: projectId, action, payload: review.payload, approval_id: review.id }) });
       const data = await response.json();
-      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "The action was not completed. Refresh and review it again.");
-      setReview(null); setValues({}); setAction(""); setDone("Action completed.");
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Could not confirm the action outcome. Refresh activity or settings before trying again.");
+      setReview(null); setValues({}); setAction(""); setDone(action.startsWith("event.") ? "Event accepted for delivery. Check Activity for the result." : "Action completed.");
       await onComplete();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Action failed."); }
     finally { setBusy(false); onGuardChange?.(false); }

@@ -1277,7 +1277,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     if session.json_output:
         _print(ctx, outcome)
     else:
-        _result(ctx, "Action completed", outcome, secret=outcome.get("one_time_secret"))
+        _result(ctx, "Event accepted for delivery" if action.startswith("event.") else "Action completed", outcome, secret=outcome.get("one_time_secret"))
 
 
 @config_app.command("show")
