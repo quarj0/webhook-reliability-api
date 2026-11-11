@@ -100,6 +100,9 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${hook_worker:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
+  fi
   if [[ "$mode" == backend-dev && "$compose_started" == 1 ]]; then
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml down --remove-orphans --volumes >/dev/null 2>&1 || true
   fi
@@ -201,10 +204,32 @@ case "$mode" in
       echo "External worker startup did not fail closed with exit 78." >&2
       exit 1
     fi
-    docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.2 \
-      hookstride-api-dev:ci python deploy/egress/smoke_check.py
+    # Exercise the actual guard -> auto-restart -> deployment-hook sequence.
+    # Separate startup/detach tests miss Docker's endpoint teardown race.
+    docker -H "$DOCKER_HOST" network create --internal "$COMPOSE_PROJECT_NAME"_hook_backend >/dev/null
+    hook_worker="$(docker -H "$DOCKER_HOST" create --restart unless-stopped \
+      --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.2 \
+      --label "com.docker.compose.project=$COMPOSE_PROJECT_NAME" \
+      --label com.docker.compose.service=worker \
+      -e HOOKSTRIDE_API_DEV=1 -e WEBHOOK_EGRESS_PROXY=http://10.240.241.3:3128 \
+      hookstride-api-dev:ci python deploy/egress/start_worker.py sleep 120)"
+    docker -H "$DOCKER_HOST" network connect "$COMPOSE_PROJECT_NAME"_hook_backend "$hook_worker"
+    docker -H "$DOCKER_HOST" network connect "$COMPOSE_PROJECT_NAME"_default "$hook_worker"
+    docker -H "$DOCKER_HOST" start "$hook_worker" >/dev/null
+    observed_restart=0
+    for _ in {1..40}; do
+      if [[ "$(docker -H "$DOCKER_HOST" inspect --format '{{.State.Restarting}}' "$hook_worker")" == true ]]; then
+        observed_restart=1
+        break
+      fi
+      sleep 0.1
+    done
+    [[ "$observed_restart" == 1 ]] || { echo 'Guard did not trigger automatic restart.' >&2; exit 1; }
+    sh deploy/egress/enforce_worker_isolation.sh "$COMPOSE_PROJECT_NAME" --repair
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
+    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
+    hook_worker=""
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed on rootless Docker."

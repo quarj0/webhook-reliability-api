@@ -122,7 +122,12 @@ smoke test remains necessary. Production Compose is unchanged.
 
 Coolify's Compose parser can add its resource network even when the source
 Compose lists only internal networks. Configure the **staging resource's**
-Docker Compose **Custom Start Command** alongside deploying this change:
+Docker Compose **Custom Start Command** alongside deploying this change. In
+the Coolify application UI, open **Configuration → General → Build & deploy**
+and find **Custom start command** beside **Custom build command**. Paste the
+following command there and save the setting. It belongs in that input, not
+the Compose YAML. Save without clicking **Reload compose** or **Deploy** until
+the revision containing the hook is ready for promotion:
 
 ```sh
 docker compose --project-name 00gs9wiwos3abeibyfpx8bvn up -d && sh deploy/egress/enforce_worker_isolation.sh 00gs9wiwos3abeibyfpx8bvn --repair
@@ -137,7 +142,11 @@ worker deliberately refuses startup until the extra network is removed.
 
 The hook requires exactly one `worker` with `HOOKSTRIDE_API_DEV=1` and at least
 two internal networks. It disconnects only that worker's non-internal
-networks, restarts it, rechecks topology and runs the egress smoke check.
+networks, starts it, rechecks topology and runs the egress smoke check.
+When an external network is present, it first stops that worker to cancel
+its automatic restart loop. Docker removes live endpoints when a container
+exits; disconnecting during restart can otherwise fail with "not connected"
+even with `--force`. Stop → forced detach → start is tested as one lifecycle.
 It never edits volumes or another service. Do not mount the Docker socket
 into the API or worker. Without `--repair`, it only inspects and exits nonzero
 if an external network remains. A Python equivalent is available for host
