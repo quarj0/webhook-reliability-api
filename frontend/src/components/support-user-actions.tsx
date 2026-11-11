@@ -32,11 +32,16 @@ export function SupportUserActions({ projectId, snapshot, onComplete, onGuardCha
   if (!available.length) return null;
 
   function field(name: string, value: string) {
-    setValues(current => ({ ...current, [name]: value }));
+    const contract = action === "destination.delivery" && name === "destination_id"
+      ? snapshot.contracts?.find(item => item.destination_id === value) : null;
+    setValues(current => ({ ...current, [name]: value,
+      ...(action === "destination.delivery" && name === "destination_id"
+        ? { payload_format: contract?.payload_format || "envelope", field_map: JSON.stringify(contract?.field_map || {}, null, 2) } : {}),
+    }));
     setReview(null); setError(""); setDone("");
   }
-  function select(name: string, label: string, items: { value: string; label: string }[]) {
-    return <label>{label}<select aria-label={label} required value={values[name] || ""} onChange={e => field(name, e.target.value)}>
+  function select(name: string, label: string, items: { value: string; label: string }[], required = true) {
+    return <label>{label}<select aria-label={label} required={required} value={values[name] || ""} onChange={e => field(name, e.target.value)}>
       <option value="">Choose…</option>{items.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
     </select></label>;
   }
@@ -107,7 +112,8 @@ export function SupportUserActions({ projectId, snapshot, onComplete, onGuardCha
         </>}
         {(action === "event.test" || action === "destination.delivery" || action === "binding.create") && select("destination_id", "Destination", destinations)}
         {action === "event.test" && <p>This sends one synthetic event using the destination's existing signing credentials and uses one event unit.</p>}
-        {action === "event.replay" && <>{select("event_id", "Event to replay", snapshot.activity.filter(e => ["delivered", "failed"].includes(e.status)).map(e => ({ value: e.id, label: e.id + " · " + e.status })))}
+        {action === "event.replay" && <>{select("event_id", "Recent completed event (optional)", snapshot.activity.filter(e => ["delivered", "failed"].includes(e.status)).map(e => ({ value: e.id, label: e.id + " · " + e.status })), false)}
+          <label>Event ID to replay<input required maxLength={36} pattern="[0-9a-fA-F-]{36}" value={values.event_id || ""} onChange={e => field("event_id", e.target.value)} /></label>
           <p>Replay uses one event unit and sends the stored event again. Your receiver must handle duplicates.</p></>}
         {action === "destination.delivery" && <>
           {select("payload_format", "Payload format", ["envelope", "raw", "mapped"].map(value => ({ value, label: value })))}
