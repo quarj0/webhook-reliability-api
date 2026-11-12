@@ -160,3 +160,18 @@ credential changes remain in protected self-service flows. Sending a test or
 replay is a normal metered delivery action, not a billing-management permission.
 The optional incoming flag gates incoming actions only; outgoing destinations
 and delivery tests remain available when the incoming gateway is disabled.
+# Customer history deletion
+
+`DELETE /control/v1/support/ai/` accepts either a signed `conversation` token
+or `clear_history: true`, plus an optional `project_id`. A single deletion
+rechecks ownership and readable project scope. Clearing saved history requires
+authentication and deletes only the caller's conversations in the selected
+project; no project selected means only their unscoped conversations.
+
+Messages are removed with their conversation. Linked human-support tickets are
+retained with their conversation reference cleared; business resources and
+action audit records are unchanged. Deletion also works when the AI service is
+not configured. The browser requires confirmation, invalidates pending restores,
+and clears its active token when that conversation is removed. The frontend
+proxy validates same-origin JSON deletion requests and never chooses an API path
+from customer input.

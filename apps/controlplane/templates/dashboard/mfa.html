@@ -4,6 +4,7 @@
 <title>Account security — Hookstride</title>
 <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
 <link rel="stylesheet" href="{% static 'dashboard/mfa.css' %}">
+<script type="module" src="{% static 'dashboard/pasted-verification.js' %}"></script>
 {% if enrollment %}<script type="module" src="{% static 'dashboard/mfa-setup.js' %}"></script>{% endif %}
 <style>
 .auth-card .secret{font-family:monospace;padding:10px;word-break:break-all;
@@ -39,7 +40,7 @@ W<span>.</span></span> Hookstride</a>
   <form id="confirm">
     <label for="mfa-code">2. Enter the 6-digit code from your app</label>
     <input type="text" id="mfa-code" name="code" inputmode="numeric"
-      minlength="6" maxlength="6" autocomplete="one-time-code" required>
+      minlength="6" maxlength="6" autocomplete="one-time-code" data-paste-verification="totp" required>
     <button type="submit" class="primary-action">Confirm MFA setup</button>
   </form>
 </div>
@@ -69,7 +70,7 @@ W<span>.</span></span> Hookstride</a>
 <form method="post">{% csrf_token %}
 <label for="code">Authenticator code or recovery code</label>
 <input type="text" id="code" name="code" inputmode="text"
-autocomplete="one-time-code" maxlength="32" required autofocus>
+autocomplete="one-time-code" data-paste-verification="mfa" maxlength="32" required autofocus>
 <button class="primary-action" type="submit">Verify and continue →</button>
 </form>
 <div class="mfa-alternatives">
