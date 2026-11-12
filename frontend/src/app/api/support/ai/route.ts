@@ -9,7 +9,7 @@ function validInput(value: unknown): value is Record<string, unknown> {
   const data = value as Record<string, unknown>;
   return (
     typeof data.message === "string" &&
-    data.message.trim().length >= 2 &&
+    data.message.trim().length >= 1 &&
     data.message.length <= 1200 &&
     (data.conversation === undefined ||
       (typeof data.conversation === "string" && data.conversation.length <= 500)) &&
@@ -72,13 +72,26 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
-  if (!conversation || conversation.length > 500) {
-    return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+  const project = request.nextUrl.searchParams.get("project_id") ?? "";
+  const history = request.nextUrl.searchParams.get("history") === "1";
+  if (conversation.length > 500 ||
+      (project && !/^[0-9a-f-]{36}$/i.test(project))) {
+    return NextResponse.json({ detail: "Invalid conversation request." }, { status: 400 });
   }
   try {
     const token = await sessionToken();
+    if (!conversation && !token) {
+      return NextResponse.json(
+        history ? { conversations: [] } : { messages: [] },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const params = new URLSearchParams();
+    if (history) params.set("history", "1");
+    if (conversation && !history) params.set("conversation", conversation);
+    if (project) params.set("project_id", project);
     const response = await djangoFetch(
-      "/control/v1/support/ai/?conversation=" + encodeURIComponent(conversation),
+      "/control/v1/support/ai/?" + params.toString(),
       {},
       token ?? undefined,
     );

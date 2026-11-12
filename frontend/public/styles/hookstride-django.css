@@ -3246,6 +3246,18 @@ code {
   grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}.billing-project-links a{
     justify-content:center;text-align:center;overflow-wrap:anywhere}}
 
+/* Long project names, references and URLs must not widen the workspace. */
+.console-shell :is(.console-content,.console-main,.console-hero,.console-hero>*,.workspace-main,.workspace-heading>*,.workspace-card-head>*,.activity-title,.console-topbar>*,.content-card,.workspace-card,.integration-card,.workspace-field,.workspace-actions>*){min-width:0}
+.console-shell :is(h1,h2,h3,p,dt,dd,label,.workspace-badge,.activity-title strong,.topbar-eyebrow,.hero-eyebrow,.workspace-muted,.console-footer,.step-link){overflow-wrap:anywhere}
+.console-shell :is(input,select,textarea){max-width:100%;min-width:0}
+.console-shell :is(.workspace-button,.workspace-filter-link){white-space:normal;overflow-wrap:anywhere}
+.console-shell .workspace-scroll{max-width:100%;min-width:0}
+@media(max-width:650px){.console-shell :is(.workspace-heading,.workspace-card-head,.console-topbar){flex-wrap:wrap;gap:12px}}
+.console-shell .sidebar-workspace{min-width:0}
+.console-shell .sidebar-workspace>span:last-child{min-width:0;overflow-wrap:anywhere}
+.console-shell .workspace-avatar{flex-shrink:0}
+.console-shell .console-topbar strong{overflow-wrap:anywhere}
+
 
 /* Source: src/styles/legacy-docs.css */
 /* Scoped copy of the production Django documentation stylesheet.
@@ -7867,4 +7879,60 @@ html[data-theme="dark"] .console-shell .destination-actions .destination-action-
 .console-shell .activity-diagnostic p { margin: 6px 0 9px; line-height: 1.6; overflow-wrap: anywhere; }
 .console-shell .activity-diagnostic a { display: inline-block; margin-top: 4px; }
 html[data-theme="dark"] .console-shell .activity-diagnostic { border-left-color: #80bda5; }
+
+/* Keep long identifiers and translated labels inside their layout tracks. */
+.console-shell :is(.console-content,.console-main,.console-hero,.console-hero > *,
+  .workspace-main,.workspace-heading > *, .workspace-card-head > *, .activity-title,
+  .console-topbar > *, .content-card, .workspace-card, .integration-card,
+  .activity-filter-grid > *, .workspace-field, .workspace-actions > *) { min-width: 0; }
+.console-shell :is(h1,h2,h3,p,dt,dd,label,.workspace-badge,.activity-title strong,
+  .topbar-eyebrow,.hero-eyebrow,.workspace-muted,.console-footer,.step-link) { overflow-wrap: anywhere; }
+.console-shell :is(input,select,textarea) { max-width: 100%; min-width: 0; }
+.console-shell :is(.workspace-button,.workspace-filter-link,.workspace-actions a) { white-space: normal; overflow-wrap: anywhere; }
+.console-shell .incoming-secret-editor input { min-width: min(190px,100%); }
+.console-shell .example-window { min-width: 0; max-width: 100%; }
+.console-shell pre { max-width: 100%; overflow-x: auto; }
+.currency-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 18px 0 22px; font-size: 13px; }
+.currency-controls select { min-height: 44px; max-width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); }
+.currency-info { flex: 1 1 220px; min-width: 0; color: var(--muted); }
+.currency-info summary { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.currency-info p { margin: 8px 0 0; max-width: 65ch; overflow-wrap: anywhere; }
+.currency-info a { text-decoration: underline; }
+.display-price { display: inline-flex; flex-direction: column; gap: 4px; max-width: 100%; overflow-wrap: anywhere; }
+.display-price small { display: block; font-size: 12px; font-weight: 400; line-height: 1.5; color: var(--muted); letter-spacing: normal; }
+@media (max-width: 650px) {
+  .console-shell :is(.console-hero,.workspace-heading,.workspace-card-head,.console-topbar) { flex-wrap: wrap; gap: 12px; }
+  .console-shell .console-main { padding-inline: 14px; }
+  .console-shell .workspace-main { padding-inline: 0; }
+  .console-shell .activity-row { grid-template-columns: auto minmax(0,1fr) auto; }
+  .console-shell .activity-date { grid-column: 2; grid-row: 2; text-align: left; }
+  .console-shell .activity-arrow { grid-column: 3; grid-row: 1; }
+  .currency-controls { align-items: stretch; }
+  .currency-info { flex-basis: 100%; }
+}
+.delivery-health { margin: 0 0 22px; padding-block: 18px; border-block: 1px solid var(--line); }
+.delivery-health h2 { font-size: 19px; margin-bottom: 4px; }
+.delivery-health .workspace-card-head p { margin: 0; }
+.delivery-health-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 18px; margin: 18px 0; }
+.delivery-health-grid dt { color: var(--muted); font-size: 12px; }
+.delivery-health-grid dd { font-size: 24px; font-weight: 600; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.delivery-health-warning { color: #99501f; background: #fff3df; padding: 5px 9px; border-radius: 6px; }
+.delivery-health-results { font-size: 13px; margin-bottom: 8px; }
+.delivery-health-caption { font-size: 12px; margin: 0; }
+.delivery-health-caption a { text-decoration: underline; }
+@media(max-width:650px) { .delivery-health-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px; } }
+html[data-theme="dark"] .delivery-health-warning { background: #493920; color: #ffd7a4; }
+/* Workspace identity must wrap inside the fixed-width sidebar. */
+.console-shell .sidebar-workspace { min-width: 0; }
+.console-shell .sidebar-workspace > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.console-shell .workspace-avatar { flex-shrink: 0; }
+.console-shell .console-topbar strong { overflow-wrap: anywhere; }
+@media (min-width: 751px) and (max-width: 1000px) {
+  .public-site .header-inner { flex-wrap: wrap; gap: 14px; padding-block: 12px; }
+  .public-site .header-actions { margin-left: auto; }
+  .public-site .site-nav { order: 3; width: 100%; margin-left: 0; justify-content: center; flex-wrap: wrap; }
+}
+
+/* Keep the optional support suggestion from covering first-visit information. */
+body:has([data-cookie-notice]) .hs-support-nudge { display: none; }
 

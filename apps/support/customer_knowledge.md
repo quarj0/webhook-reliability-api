@@ -33,6 +33,28 @@ routing dependencies must be disabled instead of deleted. Changes to a URL do
 not rotate signing credentials or replay events. Never share credentials,
 signing secrets, or sensitive webhook payloads in support.
 
+## Project ID and project overview
+From Dashboard, each existing project card displays a labeled **Project ID**
+and a **Copy ID** button. Open a project to see the same Project ID on its
+overview, next to its name and details; copy it there too. Project IDs are
+ordinary non-secret resource identifiers, not project API keys or Control
+API management tokens. There is no need to extract the ID from the browser
+URL or create another project. A project ID identifies one project, while
+a Source ID identifies an incoming connection within a project. Always
+check the selected project before managing connections, credentials or events.
+
+## Source IDs and incoming connections
+To locate a Source ID, open the selected project's **Connections** page.
+In **Connect a sender**, existing incoming sources display a labeled
+**Source ID** with a **Copy ID** control. The currently selected source
+also shows its ID in **Confirm a real delivery**, beside the incoming HTTPS
+URL. The Source ID is an ordinary identifier, not a credential. Keep the
+source's signing secret private. There is no separate source-detail page,
+and the project page's browser URL does not contain a source ID.
+The Source ID also appears in the signed incoming HTTPS URL, but users
+should not have to extract it manually. Never invent navigation pages
+or advise customers to find an ID in a non-existent browser route.
+
 ## Incoming webhooks and routing
 Incoming connections let a supported provider send events into Hookstride.
 Use the dashboard or the approved Support form to create, view, rename,
@@ -69,9 +91,8 @@ Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with
 permission to access the selected project. Support can check the project's
 name, workspace, destination count, incoming connection count and selected
-safe delivery status summaries. Project actions such as creating destinations
-and managing incoming connections and routes use separate review forms and
-require explicit confirmation. Support cannot expose other projects,
+safe delivery status summaries. Project setup, destination/routing changes, test deliveries, replay, alerts and
+permitted team changes use separate review forms and require explicit confirmation. Support cannot expose other projects,
 credentials, request bodies, private logs, or customer records.
 
 ## Plans, usage and payments
@@ -87,6 +108,33 @@ successful deliveries count. Billing disputes, refunds, or unexpected payments
 should be handled through a reviewable support ticket for human assistance.
 The assistant cannot issue refunds, change plans or payment settings, or
 perform sensitive account actions such as MFA and API key management.
+
+## Display currency and GHS charges
+Pricing and Billing can show Ghanaian cedis (GHS), US dollars (USD) or euros
+(EUR). Automatic display uses GHS for Ghana, EUR for euro-area countries and
+USD elsewhere or when location is unknown. Customers can choose a different
+display currency. Converted prices are estimates with a reference-rate date;
+GHS plans are still charged in Ghanaian cedis and the exact GHS amount is shown
+before checkout. The customer's bank applies its own conversion rate and may
+charge fees. If reference rates are unavailable or stale, exact GHS prices are
+shown. Changing the display currency does not convert credits, alter plan
+prices or change historical payment/refund currencies. Never promise the
+displayed USD/EUR estimate will equal the final card charge.
+
+## Delivery health and queue status
+The project's overview shows Ready to send, Scheduled, In progress and Longest
+ready wait, plus recovered deliveries and completed results. Scheduled events
+are waiting until their next eligible attempt. Interrupted attempts can await
+automatic recovery; contact Hookstride Support if delays persist. If destination
+credentials are unavailable, contact Support without pasting credentials into
+chat. A Queue clear label means no queued work was observed in that snapshot;
+it does not prove historical availability or receiver reachability. Completed
+delivery success excludes events still waiting and is not a billing allowance
+counter. Live-update failures preserve the last snapshot and mark updates as
+unavailable. Activity provides per-event timelines, HTTP status, duration and
+redacted request/response details; filters and bounded CSV/JSON exports are
+available in the dashboard. CLI stats shows lifetime totals with a different
+denominator; inspect installed help for newer metrics commands.
 
 ## Event allowance and billing measurement
 The published Billing and Refund Policy, section 3 ("What counts as a billable
@@ -122,7 +170,7 @@ Check the installed version with `hookstride --version`, view available
 commands with `hookstride --help`, and upgrade with
 `uv tool upgrade hookstride-cli`.
 
-The CLI defaults to the development environment. For a production account,
+Current CLI releases default to production. For a production account,
 use `hookstride --env production console`, `hookstride --env production status`,
 or `hookstride --env production projects list`. Use `--env dev` only with
 credentials issued for a development account. CLI capabilities depend on the
@@ -142,8 +190,8 @@ Open `hookstride --env production console`, enter `auth login` and provide
 the Control token in the terminal's hidden prompt. Select a project with
 `projects use PROJECT_UUID`; then use `help` and commands such as
 `events show EVENT_UUID`, `events list --status failed`, and
-`billing history` to inspect the current project. The CLI defaults to
-development, so use `--env production` for production credentials.
+`billing history` to inspect the current project. Current releases default to
+production; explicitly use `--env production` for production credentials.
 Only share non-secret command output when asking Support for assistance.
 Account, project and token permissions apply to CLI requests.
 
@@ -159,7 +207,8 @@ for supported request formats and integration examples.
 ## Project administration and team access
 Workspaces contain projects and team memberships. The selected project
 determines the environment, destinations, delivery events, and billing data
-you are viewing. Owners, administrators, developers, and read-only members
+you are viewing. Support offers only the actions your current role permits,
+and checks that role again when you confirm. Owners, administrators, developers, and read-only members
 have different permissions depending on the resource. Each action is
 authorized by the server; support cannot assume the user's role or grant
 access to another project.
@@ -167,14 +216,14 @@ access to another project.
 ## Deliveries, event replay and activity
 Webhook event history records the status and attempts of deliveries, including
 pending, delivering, delivered, or failed outcomes. Eligible failures can be
-retried. Authorized users may replay deliveries where the dashboard offers
-the replay action; replay changes account state and requires an explicit
-user action or confirmation. Receivers must handle possible duplicate
+retried. Authorized users may replay eligible deliveries from the dashboard or a
+confirmed Support action. Test events and replay each use one accepted-event
+unit and require explicit confirmation before dispatch. Receivers must handle possible duplicate
 deliveries safely. Support can explain safe diagnostic summaries but cannot
 disclose raw webhook payloads or private system logs.
 
 ## Billing and account security
-The dashboard shows subscription status, project-scoped usage, payment
+The dashboard shows prepaid plan status, project-scoped usage, payment
 records, and eligible security controls such as credential rotation and MFA
 management. The pricing and billing pages are the authority for current
 entitlements and amounts. Support can explain account features but cannot
@@ -233,13 +282,16 @@ Only the project owner can manage Billing for a selected project. Open that proj
 The project's Billing page lists payment attempts with their references, plans, amounts and verified statuses, as well as provider-confirmed refunds when present. A checkout left unfinished can show Abandoned; pending and failed payments are not successful purchases. If payment succeeded but entitlement is missing, the owner should use the available Verify payment action with the original reference and inspect billing history for that project. Never share card details, payment PINs or login credentials with Support. Refund eligibility is determined by the published Billing and Refund Policy; it depends on verified payment status, usage and applicable terms. Support can explain the policy and help prepare a ticket for human review, but refund eligibility requires an independently verified successful payment and a policy review. Support cannot approve a refund, create a refund, promise an outcome or treat an unsuccessful checkout as refundable.
 
 ## Support assistance and sensitive self-service operations
-Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For authorized destination, connection and route operations, Support may open a review form and request explicit approval before applying permitted changes. It cannot perform API key or management-token issuance, rotation, revocation or deletion; manage MFA or recovery codes; change memberships or ownership; subscribe, change billing or credits; initiate checkout, finalize payment verification or process refunds. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
+Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For project creation and updates, destinations, connections, routes, reference bindings, payload formatting, delivery tests/replay, failure alerts and permitted workspace invitations or member changes, Support can open a review form and require explicit approval. It can read current plan/usage/remaining units or credits and masked key metadata. It cannot issue, reveal, rotate, revoke or delete keys/tokens; manage MFA/recovery codes or ownership transfer; purchase, change billing or credits, verify payments or process refunds. Existing stored signing credentials are used by the normal delivery worker after an approved delivery action, never shown to the assistant. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
 
 ## Current service status and incident reporting
 The public Status page at https://hookstride.com/status shows a point-in-time
-check of the API and delivery worker. It distinguishes operational, degraded and
-unavailable checks. It does not publish audited uptime, historical availability
-or an SLA, and cannot prove that a customer's own receiver is online. A failed
+check of the API and delivery pipeline. It distinguishes operational, degraded and
+unavailable checks. Where independent monitoring history is available, it also
+shows recorded incidents and observation coverage. Missing samples are unknown;
+availability percentages stay hidden until sufficient coverage exists. These
+observations are not audited uptime or an SLA and cannot prove that a customer's
+own receiver is online. A failed
 delivery may occur when the customer's destination is unavailable even while
 Hookstride's own service is operational. For a specific incident, inspect the
 project's Activity > event details, which now includes HTTP-status-based

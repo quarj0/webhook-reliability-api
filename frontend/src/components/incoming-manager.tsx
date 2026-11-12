@@ -80,6 +80,15 @@ export function IncomingManager({
   const ingestOrigin =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
 
+  async function copySourceId(id: string) {
+    try {
+      await navigator.clipboard.writeText(id);
+      toast.success("Source ID copied.");
+    } catch {
+      toast.error("Could not copy. Select the Source ID text manually.");
+    }
+  }
+
   async function act(
     route: string,
     payload: Record<string, unknown>,
@@ -493,7 +502,18 @@ export function IncomingManager({
                 <tr key={src.id}>
                   <td>
                     <strong>{src.name}</strong>
-                    <br />
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="muted text-xs">Source ID</span>
+                      <code className="select-all break-all font-mono text-xs">{src.id}</code>
+                      <button
+                        type="button"
+                        className="text-xs underline underline-offset-2"
+                        aria-label={`Copy Source ID for ${src.name}`}
+                        onClick={() => void copySourceId(src.id)}
+                      >
+                        Copy ID
+                      </button>
+                    </div>
                     <span className="muted text-xs">{src.routing}</span>
                   </td>
                   <td>{src.provider}</td>

@@ -13,3 +13,9 @@ staticfiles
 
 # Cloudflare Next.js/Vinext frontend is deployed independently of the Django API.
 frontend/
+**/node_modules/
+**/.wrangler/
+**/.dev.vars*
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/

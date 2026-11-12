@@ -470,6 +470,10 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             receipt.route_count = len(endpoint_ids)
             receipt.save(update_fields=["route_count"])
 
+            from .local_forwarding import enqueue_verified_message
+
+            enqueue_verified_message(message)
+
         return Response(
             {
                 "id": str(message.id),

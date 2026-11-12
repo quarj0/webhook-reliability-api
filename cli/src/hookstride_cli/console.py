@@ -27,15 +27,16 @@ from . import main as cli
 # Write actions are intentionally allowlisted, never automatically unlocked.
 ALLOWED_COMMANDS: dict[str, set[str]] = {
     "auth": {"status"},
+    "actions": {"list", "context", "workspaces", "preview", "apply"},
     "projects": {"list", "use", "create", "update"},
     "destinations": {"list", "create", "update"},
     "keys": {"list"},
-    "events": {"list", "show", "send"},
+    "events": {"list", "show", "send", "export"},
     "billing": {"status", "history"},
     "incoming": {"sources", "routes", "bindings", "registration-keys"},
     "config": {"show"},
 }
-ROOT_COMMANDS = {"status", "stats"}
+ROOT_COMMANDS = {"status", "stats", "metrics", "listen"}
 
 # Aliases that feel like a familiar operator console.
 SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
@@ -51,17 +52,18 @@ SHOW_TARGETS: dict[str, tuple[str, ...] | None] = {
     "bindings": ("incoming", "bindings"),
     "registration-keys": ("incoming", "registration-keys"),
     "stats": ("stats",),
+    "metrics": ("metrics",),
     "status": ("status",),
 }
 
 SAFE_HISTORY_COMMANDS = frozenset(
     [
-        "help", "?", "clear", "exit", "quit", "back", "status", "stats",
+        "help", "?", "clear", "exit", "quit", "back", "status", "stats", "metrics",
         "history", "auth login", "auth logout", "auth status",
         "projects list", "destinations list", "keys list", "billing status",
         "billing history", "events list", "incoming sources",
         "incoming routes", "incoming bindings", "incoming registration-keys",
-        "config show",
+        "config show", "actions list", "actions context", "actions workspaces",
         *(f"show {name}" for name in SHOW_TARGETS),
         "set env dev", "set env production",
     ]
@@ -69,7 +71,7 @@ SAFE_HISTORY_COMMANDS = frozenset(
 COMMAND_COMPLETIONS = sorted(
     {
         *SAFE_HISTORY_COMMANDS,
-        "use ", "projects use ", "events show ", "events send ", "events list --status ",
+        "actions preview ", "actions apply ", "metrics --days ", "listen ", "use ", "projects use ", "events show ", "events send ", "events list --status ",
         "events list --origin ", "events list --page ", "set project ",
         "projects create --name ", "projects update ",
         "destinations create --name ", "destinations update ",
@@ -83,6 +85,14 @@ def _project_uuid(value: str) -> str:
         return str(uuid.UUID(value))
     except (ValueError, AttributeError):
         raise cli.CLIError("Expected a valid project UUID.") from None
+
+
+def _is_project_uuid(value: str) -> bool:
+    try:
+        _project_uuid(value)
+        return True
+    except cli.CLIError:
+        return False
 
 
 def _saved_project(environment: str) -> str | None:
@@ -106,19 +116,15 @@ def _history_safe(line: str) -> bool:
         return True
     tokens = line.split()
     if len(tokens) == 2 and tokens[0] == "use":
-        try:
-            _project_uuid(tokens[1])
-            return True
-        except cli.CLIError:
-            return False
+        return (tokens[1].isascii() and tokens[1].isdecimal()
+                and len(tokens[1]) <= 6) or _is_project_uuid(tokens[1])
     if len(tokens) == 3 and tokens[:2] in (
         ["projects", "use"], ["set", "project"], ["events", "show"],
     ):
-        try:
-            _project_uuid(tokens[2])
-            return True
-        except cli.CLIError:
-            return False
+        return ((tokens[:2] != ["events", "show"]
+                 and tokens[2].isascii() and tokens[2].isdecimal()
+                 and len(tokens[2]) <= 6)
+                or _is_project_uuid(tokens[2]))
     return False
 
 
@@ -218,7 +224,8 @@ class HookstrideConsole:
             "[bold]show projects[/bold]         List accessible projects\n"
             "[bold]projects create --name N --account UUID[/bold]   Create a project\n"
             "[bold]projects update UUID --name N[/bold]     Rename a project\n"
-            "[bold]use UUID[/bold]              Select a project (also saves preference)\n"
+            "[bold]use 1[/bold]                 Select by number from 'show projects'\n"
+            "[bold]use UUID[/bold]              Or select by full project ID\n"
             "[bold]back[/bold]                  Leave the active project context\n"
             "[bold]set env dev[/bold]           Switch to development API\n"
             "[bold]set env production[/bold]    Switch to production API\n"
@@ -232,8 +239,11 @@ class HookstrideConsole:
             "[bold]events list --status failed[/bold]   Filter delivery history\n"
             "[bold]events show UUID[/bold]      Inspect a delivery and attempts\n"
             "[bold]events send DEST_UUID --wait[/bold]    Send one signed delivery test\n"
+            "[bold]metrics --days 7[/bold]      Inspect queue health and delivery results\n"
+            "[bold]actions list[/bold]          List permitted confirmed actions\n"
             "[bold]show billing[/bold]          View plan and credits\n"
             "[bold]show payments[/bold]         View payment history\n"
+            "[bold]listen 8000 --path /webhooks --source UUID[/bold]   Local preview (opt-in)\n"
             "[bold]show sources[/bold]          Inspect incoming sources\n"
             "[bold]show keys[/bold]             List masked keys\n"
             "[bold]json projects list[/bold]    Print the complete JSON response\n"
@@ -326,7 +336,7 @@ class HookstrideConsole:
         group = args[0]
         action = args[1] if len(args) > 1 else None
         if _requires_project(group, action) and not self.project:
-            raise cli.CLIError("No project selected. Run 'show projects' then 'use UUID'.")
+            raise cli.CLIError("No project selected. Run 'show projects' then 'use 1' or 'use UUID'.")
         if _requires_token(group, action) and not self._current_token():
             raise cli.CLIError("No management token for this environment. Run 'auth login'.")
         if args[:2] == ["events", "show"] and len(args) == 2:
@@ -363,7 +373,9 @@ class HookstrideConsole:
             # Click errors can quote user-provided arguments; don't echo them.
             raise cli.CLIError("Invalid command arguments. Type 'help'.") from None
         if args[:2] == ["projects", "use"]:
-            self.project = _project_uuid(args[2])
+            # The CLI resolves numeric choices against the authorized project
+            # list, validates the project, and persists its *UUID* only.
+            self.project = _saved_project(self.environment)
             self.session.project = self.project
 
     def execute_line(self, line: str) -> bool:
@@ -387,7 +399,7 @@ class HookstrideConsole:
             elif command == "back" and len(parts) == 1:
                 self.project = None
                 self.session.project = None
-                self._write("[dim]Project context cleared. Run 'use UUID' to select one.[/dim]")
+                self._write("[dim]Project context cleared. Run 'show projects' then 'use 1' or 'use UUID'.[/dim]")
             elif command == "set" and len(parts) == 3 and parts[1].lower() == "env":
                 self._set_environment(parts[2].lower())
             elif command == "set" and len(parts) == 3 and parts[1].lower() == "project":
@@ -465,6 +477,8 @@ def _env_hint(token: str | None) -> str:
 def _allowed_cli(parts: list[str]) -> bool:
     if not parts:
         return False
+    if parts[0] == "listen":
+        return True
     if parts[0] in ROOT_COMMANDS:
         return len(parts) == 1
     return (
@@ -476,7 +490,7 @@ def _allowed_cli(parts: list[str]) -> bool:
 
 def _requires_project(group: str, action: str | None) -> bool:
     return group in {
-        "destinations", "keys", "events", "billing", "incoming",
+        "destinations", "keys", "events", "billing", "incoming", "listen",
     } or group == "stats"
 
 

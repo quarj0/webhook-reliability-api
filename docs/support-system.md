@@ -97,10 +97,11 @@ safe HTTP status/transport categories. Raw logs, payloads, headers and arbitrary
 stored error strings are never sent to the model or customer-facing response.
 A visitor without an authorized project receives sign-in guidance.
 
-Creating a destination requires a separate form, explicit user confirmation,
-and the existing project-scoped destination API. The UI handles the one-time
-signing secret outside AI chat history. AI text by itself has no write
-permissions. Other account-changing operations remain disabled in Support.
+Reviewed destination, source and routing changes require separate forms,
+explicit confirmation and the existing project-scoped authorization checks.
+The UI handles a newly issued destination secret outside AI chat history.
+AI text by itself has no write permissions. Billing, credentials, team and
+account-security changes remain in their protected dashboard controls.
 
 ## Branded support emails
 
@@ -132,3 +133,45 @@ Verify production-like Redis rate limiting, correct authentication, private
 project isolation, model failures, failed Resend calls, Celery retries, help
 escalations, and staff authorization. Do not merge to main before real
 backend-dev/frontend-dev integration testing and security review.
+
+## Confirmed user actions (development)
+
+Support reuses the dashboard's existing typed business handlers for project
+creation/name/slug changes, payload-format changes, reference registration,
+delivery replay, team invitations/member changes and failure-alert controls.
+Synthetic test delivery uses the existing quota service and delivery worker;
+no recoverable project API key is required. Existing destination credentials
+are used internally by the worker and never enter model context or chat.
+
+The server advertises role- and feature-scoped capabilities. Every mutation
+requires a five-minute, single-use approval bound to the user, action, payload
+digest and project. First-project creation uses a null project scope with the
+workspace ID bound inside the payload and freshly authorized on confirmation.
+Previews never dispatch events, send invitation/alert emails or consume quota.
+Confirmation rechecks membership, role, resource ownership and stale values.
+Existing handler-specific restrictions (owner/admin boundaries, duplicate
+references, verified alert recipient and resend/test throttles) remain in force.
+
+No generic URL, method or model-supplied API request can execute. Billing and
+key operations are absent from the action registry. Billing reads use the
+current effective intake allowance, including expired Team access and active
+Flex credits; payment history remains owner-only. Ownership transfer, MFA and
+credential changes remain in protected self-service flows. Sending a test or
+replay is a normal metered delivery action, not a billing-management permission.
+The optional incoming flag gates incoming actions only; outgoing destinations
+and delivery tests remain available when the incoming gateway is disabled.
+# Customer history deletion
+
+`DELETE /control/v1/support/ai/` accepts either a signed `conversation` token
+or `clear_history: true`, plus an optional `project_id`. A single deletion
+rechecks ownership and readable project scope. Clearing saved history requires
+authentication and deletes only the caller's conversations in the selected
+project; no project selected means only their unscoped conversations.
+
+Messages are removed with their conversation. Linked human-support tickets are
+retained with their conversation reference cleared; business resources and
+action audit records are unchanged. Deletion also works when the AI service is
+not configured. The browser requires confirmation, invalidates pending restores,
+and clears its active token when that conversation is removed. The frontend
+proxy validates same-origin JSON deletion requests and never chooses an API path
+from customer input.

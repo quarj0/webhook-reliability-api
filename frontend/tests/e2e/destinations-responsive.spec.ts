@@ -4,8 +4,10 @@ import { expect, test } from "@playwright/test";
 // requiring an authenticated production workspace.
 test("destinations use compact actions and responsive rows", async ({ page }) => {
   await page.goto("/login");
-  await page.evaluate(() => {
-    document.body.innerHTML = `
+  // A static CSS fixture must not race the login page's late hydration.
+  const styles = await page.locator('link[rel="stylesheet"]').evaluateAll(nodes =>
+    nodes.map(node => (node as HTMLLinkElement).href));
+  await page.setContent(`<head>${styles.map(href => '<link rel="stylesheet" href="' + href + '">').join("")}</head><body>
       <div class="console-shell">
         <main class="workspace-main">
           <section class="workspace-card destination-list-section">
@@ -45,8 +47,7 @@ test("destinations use compact actions and responsive rows", async ({ page }) =>
             </div>
           </section>
         </main>
-      </div>`;
-  });
+      </div></body>`);
 
   await expect(page.getByRole("link", { name: /Delivery settings/ })).toHaveAttribute(
     "href", /\/delivery$/,

@@ -29,6 +29,12 @@ from apps.ingress.control_api import (
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
+from apps.ingress.forwarding_api import (
+    LocalSessionAckView,
+    LocalSessionListView,
+    LocalSessionPollView,
+    LocalSessionRevokeView,
+)
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
@@ -50,6 +56,7 @@ from apps.support.assisted_actions import (
     SupportActionConfirmView,
     SupportActionPreviewView,
     SupportProjectActionView,
+    SupportWorkspacesView,
 )
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
@@ -73,6 +80,19 @@ from .views import (
 )
 
 urlpatterns = [
+    path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
+        LocalSessionPollView.as_view(),
+    ),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/revoke/",
+        LocalSessionRevokeView.as_view(),
+    ),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/events/<uuid:message_id>/ack/",
+        LocalSessionAckView.as_view(),
+    ),
     path(
         "projects/<uuid:project_id>/alerts/",
         ProjectFailureAlertsView.as_view(), name="control-project-failure-alerts",
@@ -100,6 +120,7 @@ urlpatterns = [
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
     ),
     path("support/ai/", SupportChatView.as_view(), name="support-chat"),
+    path("support/workspaces/", SupportWorkspacesView.as_view(), name="support-workspaces"),
     path("support/project-actions/", SupportProjectActionView.as_view(),
          name="support-project-actions"),
     path("support/project-actions/preview/", SupportActionPreviewView.as_view(),
