@@ -39,6 +39,10 @@ feature flags. This promotion does not authorize public inbound activation.
 4. Preserve production's external database networking. Do not reuse staging's
    network-detachment hook against production. Keep public ingress disabled.
 
+Production Compose does not expose `WEBHOOK_API_RATE` or `BILLING_PLANS_JSON`.
+The application uses its built-in 600/minute project API throttle and GHS plan
+catalog. The operator explicitly requested removal of these unused overrides.
+
 The existing CI workflow builds the production image only on main. A successful
 main CI run can queue Coolify automatically; Cloudflare builds the frontend
 separately. Do not merge before the environment prerequisites are ready.
