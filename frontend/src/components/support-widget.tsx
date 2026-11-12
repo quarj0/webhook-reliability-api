@@ -378,8 +378,14 @@ export function SupportWidget() {
       // Signed conversation tokens can be refreshed. Ask the server whether the
       // active token still exists rather than comparing opaque token encodings.
       if (active && !activeDeleted) {
-        const current = await fetch("/api/support/ai?conversation=" + encodeURIComponent(active), { cache: "no-store" });
-        activeDeleted = !current.ok;
+        try {
+          const current = await fetch("/api/support/ai?conversation=" + encodeURIComponent(active), { cache: "no-store" });
+          activeDeleted = !current.ok;
+        } catch {
+          // Deletion is confirmed. If the active token cannot be checked, clear
+          // its local copy so already-deleted content cannot remain visible.
+          activeDeleted = true;
+        }
       }
       if (liveScope.current !== deletionScope || historyListVersion.current !== version) return;
       if (activeDeleted) resetConversation();

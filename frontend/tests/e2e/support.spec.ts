@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("delete saved conversations only after confirmation and clear the active browser copy", async ({ page }) => {
+for (const interruptedLookup of [false, true]) {
+test("delete saved conversations and clear browser state: " + (interruptedLookup ? "interrupted lookup" : "expired token"), async ({ page }) => {
   let deleted = false;
   let deletes = 0;
   await page.route("**/api/support/ai**", async route => {
@@ -15,7 +16,8 @@ test("delete saved conversations only after confirmation and clear the active br
         conversation: "renewed-history-token", title: "A".repeat(150), updated_at: "2026-11-12T05:00:00Z",
       }] } });
     } else if (deleted) {
-      await route.fulfill({ status: 403, json: { detail: "Conversation unavailable." } });
+      if (interruptedLookup) await route.abort();
+      else await route.fulfill({ status: 403, json: { detail: "Conversation unavailable." } });
     } else {
       await route.fulfill({ json: { conversation: "active-token", messages: [
         { id: "saved", role: "assistant", content: "Private saved response" },
@@ -46,6 +48,7 @@ test("delete saved conversations only after confirmation and clear the active br
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await expect(page.getByText("Private saved response")).toHaveCount(0);
 });
+}
 
 test("clear history is scoped and a failed deletion keeps the saved conversation visible", async ({ page }) => {
   let attempts = 0;
