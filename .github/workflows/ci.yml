@@ -91,9 +91,13 @@ jobs:
         run: uv run pytest
 
   docker:
-    # Production image builds run only after merging into main.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    # The exact candidate topology is rehearsed before main can deploy. Neither
+    # fork/PR code nor the production Docker socket is used on this CI account.
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/production-worker-isolation')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     needs: test
     steps:
@@ -105,5 +109,5 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build production image on isolated Contabo engine
-        run: bash scripts/ci/rootless-docker.sh main
+      - name: Build and rehearse production isolation on disposable rootless engine
+        run: bash scripts/ci/rootless-docker.sh production-isolation

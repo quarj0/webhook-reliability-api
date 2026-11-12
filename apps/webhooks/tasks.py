@@ -10,7 +10,7 @@ import httpx
 from celery import shared_task
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -439,10 +439,21 @@ def reconcile_delivery_queue() -> int:
 
 @shared_task(ignore_result=True)
 def record_worker_heartbeat() -> None:
-    """Prove Beat can publish a job and a worker can execute it."""
+    """Prove Beat, broker, worker and the worker's own database path work."""
     from django.core.cache import cache
 
-    cache.set("webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180)
+    key = "webhook_delivery_worker_heartbeat"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            if cursor.fetchone() != (1,):
+                raise DatabaseError("Worker database probe failed.")
+    except DatabaseError:
+        # API/Beat may reach PostgreSQL while this worker's private path is down.
+        # Do not leave a fresh healthy marker or log connection credentials.
+        cache.delete(key)
+        return
+    cache.set(key, timezone.now().isoformat(), timeout=180)
 
 
 @shared_task(ignore_result=True)

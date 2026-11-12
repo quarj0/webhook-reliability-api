@@ -86,6 +86,13 @@ worker can bypass the proxy through an external network. Public inbound must
 remain disabled while a tested isolation change preserves external PostgreSQL
 access. Do not detach production networks using the staging-only repair hook.
 
+A candidate isolation topology and failover rehearsal are now available in
+[the production worker runbook](PRODUCTION_WORKER_ISOLATION.md). It preserves
+external PostgreSQL through a private, fixed-target TLS pass-through gateway.
+The local rehearsal passes; the production gap remains open until the exact
+candidate passes CI, the required start command is saved, deployment completes,
+and the actual production worker passes the same checks.
+
 One status HTTP 503 was observed during deployment checks; the immediate
 follow-up at 13:11:38 UTC had healthy API, database/cache and pipeline results.
 Neither an exact outage duration nor its cause was measured.

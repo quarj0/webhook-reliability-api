@@ -70,6 +70,9 @@ services:
       timeout: 3s
       retries: 10
     restart: unless-stopped
+    networks:
+      default: {}
+      backend: {}
 
   migrate:
     <<: *app
@@ -119,12 +122,19 @@ services:
 
   worker:
     <<: *app
+    stop_grace_period: 45s
     environment:
       <<: *app-env
       # Outbound support email uses the already restricted egress gateway.
       HTTPS_PROXY: "http://10.240.242.3:3128"
+      HOOKSTRIDE_WORKER_ISOLATION: production
+      # Keep the provider hostname for TLS verification; only TCP routing changes.
+      POSTGRES_CONNECT_HOSTADDR: "10.240.242.4"
+      POSTGRES_CONNECT_PORT: "5432"
     command:
       [
+        "python",
+        "deploy/egress/start_worker.py",
         "celery",
         "-A",
         "config",
@@ -138,10 +148,10 @@ services:
         "-l",
         "info",
       ]
-    # Production uses an external DATABASE_URL, so retain its default network.
-    # The extra internal network connects the worker to a restricted Squid proxy.
+    # Only internal networks. The two gateways have fixed private listeners;
+    # they alone have uplinks, and the DB gateway has one configured TCP target.
     networks:
-      default: {}
+      backend: {}
       egress:
         ipv4_address: 10.240.242.2
     depends_on:
@@ -151,6 +161,31 @@ services:
         condition: service_completed_successfully
       egress-proxy:
         condition: service_healthy
+      database-gateway:
+        condition: service_healthy
+
+  database-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      DATABASE_GATEWAY_BIND_HOST: "10.240.242.4"
+    command: ["python", "deploy/egress/database_gateway.py"]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      proxy_uplink: {}
+      egress:
+        ipv4_address: 10.240.242.4
+    # Checks SQL/TLS through the gateway, not just an open listener.
+    healthcheck:
+      test: ["CMD", "python", "deploy/egress/database_gateway.py", "--check"]
+      interval: 20s
+      timeout: 12s
+      retries: 6
+      start_period: 15s
 
   beat:
     <<: *app
@@ -197,6 +232,8 @@ networks:
     driver: bridge
   proxy_uplink:
     driver: bridge
+  backend:
+    internal: true
   egress:
     internal: true
     ipam:

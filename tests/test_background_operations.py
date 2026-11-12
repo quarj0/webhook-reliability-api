@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import OperationalError
 from django.test import TestCase
 from django.utils import timezone
 
@@ -42,6 +43,20 @@ class BackgroundOperationsTests(TestCase):
         )
         self.assertEqual(self.client.get("/status/").status_code, 503)
         self.assertEqual(self.client.get("/ready/").status_code, 200)
+
+    def test_worker_database_failure_clears_healthy_marker_even_when_api_db_is_ready(self):
+        record_worker_heartbeat.run()
+        with patch(
+            "apps.webhooks.tasks.connection.cursor",
+            side_effect=OperationalError("fixture connection unavailable"),
+        ):
+            record_worker_heartbeat.run()
+        self.assertIsNone(cache.get("webhook_delivery_worker_heartbeat"))
+        response = self.client.get("/status/")
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(response.json()["checks"]["database"])
+        self.assertTrue(response.json()["checks"]["cache"])
+        self.assertFalse(response.json()["checks"]["delivery_pipeline"])
 
     def test_scheduler_has_heartbeat_and_daily_retention(self):
         schedule = settings.CELERY_BEAT_SCHEDULE
