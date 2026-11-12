@@ -252,7 +252,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText(createdSource.id!);
 
   // Exact allowance facts and confirmed Support actions use the real backend.
-  await supportQuestion.fill("How many event units are left in my plan?");
+  await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
   await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
   await page.getByRole("button", { name: "Project assistance", exact: true }).click();
