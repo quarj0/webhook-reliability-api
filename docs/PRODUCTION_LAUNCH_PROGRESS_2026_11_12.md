@@ -58,7 +58,7 @@ results and SHA-256 hashes captured in the task conversation before that
 refresh. GitHub CI/release records and PyPI artifacts remain independently
 available. Do not claim that missing raw files were recovered or rerun.
 
-## Production encryption cutover in progress
+## Production encryption cutover passed
 
 The operator confirmed a production backup and a separately retained wrapping
 keyring recovery copy. Early backfill attempts correctly refused while the
@@ -69,12 +69,26 @@ plaintext compatibility enabled. Staging retains encrypted writes and strict
 reads. The three API stacks have different database connection-target
 fingerprints; no matching target was observed for the older stack.
 
-Next: run the production backfill and dry check, require zero legacy/invalid
-rows, disable plaintext compatibility on all services and verify the running
-settings after deployment. This private acceptance is pending; public health
-cannot certify it. Follow [the production runbook](PRODUCTION_RELEASE_2026_11.md)
+The operator subsequently completed the production backfill: one encrypted
+destination, zero legacy/invalid rows, and a second dry check making no changes.
+The operator then disabled plaintext compatibility and verified the actual
+production worker: encrypted writes, `plaintext reads: False`, one encrypted
+destination and zero legacy/invalid rows. Strict-read acceptance passes. Public
+health alone was not used to certify the private setting. Follow [the production runbook](PRODUCTION_RELEASE_2026_11.md)
 and [signing-key operations](SIGNING_KEY_OPERATIONS.md). Preserve the receiver's
 existing HMAC key and the same wrapping keyring throughout.
+
+## Confirmed production egress gap
+
+The actual worker passed proxy private-address, metadata, HTTP-method and IPv6
+checks, and public HTTPS through Squid. Its direct Internet check failed: the
+worker can bypass the proxy through an external network. Public inbound must
+remain disabled while a tested isolation change preserves external PostgreSQL
+access. Do not detach production networks using the staging-only repair hook.
+
+One status HTTP 503 was observed during deployment checks; the immediate
+follow-up at 13:11:38 UTC had healthy API, database/cache and pipeline results.
+Neither an exact outage duration nor its cause was measured.
 
 ## Remaining external gates
 

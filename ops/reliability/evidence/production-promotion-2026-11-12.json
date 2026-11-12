@@ -153,23 +153,26 @@
     "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
   },
   "private_encryption_cutover": {
-    "status": "Encrypted writes confirmed by operator; backfill and strict-read cutover pending",
+    "status": "Passed: production worker runtime settings and dry check confirmed by operator",
     "backup_and_separate_keyring_recovery_copy": "operator confirmed available",
     "last_reported_write_mode": "encrypted",
     "last_checked_rows": {
       "destinations": 1,
-      "encrypted": 0,
-      "legacy": 1,
+      "encrypted": 1,
+      "legacy": 0,
       "invalid": 0
     },
     "backfill_attempts": "Refused in legacy mode without changes",
-    "next_checks": [
-      "Fresh runtime settings",
-      "Whether the active older API stack shares the production DB",
-      "Backfill then strict-read cutover after all readers are compatible"
-    ],
-    "plaintext_compatibility": "1",
-    "api_stack_db_target_comparison": "Three different fingerprints observed; no matching connection target for the older stack"
+    "next_checks": [],
+    "plaintext_compatibility": "0",
+    "api_stack_db_target_comparison": "Three different fingerprints observed; no matching connection target for the older stack",
+    "backfill_result": {
+      "rewrapped": 1,
+      "dry_check_rewrapped": 0,
+      "ready_for_strict_reads": true,
+      "source": "Operator-confirmed production API terminal output"
+    },
+    "plaintext_reads": false
   },
   "remaining_environment_gates": [
     "Actual production backup restore and agreed recovery objectives",
@@ -177,5 +180,25 @@
     "Trusted proxy, origin restrictions and WAF acceptance",
     "Timed alert acknowledgement and disposable stopped-scheduler drill",
     "Independent inbound security review; public inbound remains default-off"
-  ]
+  ],
+  "production_egress": {
+    "source": "Operator-reported execution in the production worker",
+    "profile": "--production",
+    "private_ipv4_and_metadata_denied": true,
+    "http_get_denied": true,
+    "ipv6_loopback_denied_with_status": 400,
+    "public_https_through_squid": true,
+    "direct_worker_internet_available": true,
+    "gate": "open: worker can bypass Squid; preserve external DB connectivity during remediation"
+  },
+  "deployment_observation": {
+    "single_status_http_503_observed": true,
+    "followup_at_utc": "2026-11-12T13:11:38Z",
+    "followup_health_ready_status_http_codes": [
+      200,
+      200,
+      200
+    ],
+    "scope": "Observed between deployment checks; actual outage duration and cause not measured"
+  }
 }
