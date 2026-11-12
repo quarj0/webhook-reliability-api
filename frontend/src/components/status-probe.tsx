@@ -8,7 +8,7 @@ type StatusResponse = { status: Status; checked_at: string };
 const REFRESH_MS = 30_000;
 
 const descriptions: Record<Status, string> = {
-  operational: "Current service checks are passing.",
+  operational: "The latest service checks passed. Database health may use an earlier sample; see the check time below.",
   degraded: "One or more service checks are reporting a problem.",
   unavailable: "We cannot confirm service health at the moment.",
 };
@@ -53,7 +53,7 @@ export function StatusProbe() {
   useEffect(() => {
     const controller = new AbortController();
     pageSignal.current = controller.signal;
-    void check(controller.signal);
+    const initialCheck = window.setTimeout(() => { void check(controller.signal); }, 0);
 
     const refreshIfActive = () => {
       if (document.visibilityState === "visible" && navigator.onLine) {
@@ -68,6 +68,7 @@ export function StatusProbe() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("online", refreshIfActive);
     return () => {
+      window.clearTimeout(initialCheck);
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("online", refreshIfActive);

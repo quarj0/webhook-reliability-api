@@ -4,6 +4,7 @@ import math
 import os
 from pathlib import Path
 
+from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -517,10 +518,27 @@ if (
 if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
     raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
 
+WEBHOOK_DATABASE_IDLE_MODE = env_optional_bool("WEBHOOK_DATABASE_IDLE_MODE", False)
+WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS = env_optional_int(
+    "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS", 21600
+)
+if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 43200, 86400}:
+    raise ImproperlyConfigured(
+        "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS must be 1800, 3600, 7200, "
+        "21600, 43200 or 86400."
+    )
+# Align frequent database maintenance to the same windows so idle serverless
+# compute can suspend between them. Immediate event publication/retries stay on.
+_database_maintenance_schedule = crontab(minute="*/30")
+
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
-        "schedule": WEBHOOK_RECONCILE_INTERVAL_SECONDS,
+        "schedule": (
+            _database_maintenance_schedule
+            if WEBHOOK_DATABASE_IDLE_MODE
+            else WEBHOOK_RECONCILE_INTERVAL_SECONDS
+        ),
     },
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
@@ -536,15 +554,15 @@ CELERY_BEAT_SCHEDULE = {
     },
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "deliver-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.deliver_failure_alerts",
-        "schedule": 60.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 60.0,
     },
     "reconcile-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.reconcile_failure_alerts",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",

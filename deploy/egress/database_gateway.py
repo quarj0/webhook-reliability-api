@@ -7,6 +7,7 @@ payloads, destination selection or generic proxy protocol is accepted here.
 import argparse
 import asyncio
 import os
+import socket
 import sys
 from contextlib import suppress
 from dataclasses import dataclass
@@ -74,10 +75,20 @@ class DatabaseGateway:
         upstream = None
         copies = []
         try:
+            # A TCP listener probe must not create a database connection.
+            # PostgreSQL clients send their startup/SSL request first; forward
+            # those bytes unchanged once there is actual traffic to relay.
+            first = await asyncio.wait_for(
+                reader.read(64 * 1024), timeout=self.config.connect_timeout
+            )
+            if not first:
+                return
             remote_reader, upstream = await asyncio.wait_for(
                 asyncio.open_connection(self.config.target_host, self.config.target_port),
                 timeout=self.config.connect_timeout,
             )
+            upstream.write(first)
+            await upstream.drain()
 
             async def copy(source, target):
                 while chunk := await asyncio.wait_for(
@@ -148,10 +159,21 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--check-worker", action="store_true")
+    mode.add_argument("--health-check", action="store_true")
     args = parser.parse_args(argv)
     try:
         config = GatewayConfig.from_env()
-        if args.check or args.check_worker:
+        if args.health_check:
+            idle = os.getenv("WEBHOOK_DATABASE_IDLE_MODE", "0").strip().lower()
+            if idle in {"1", "true", "yes", "on"}:
+                with socket.create_connection((config.bind_host, config.bind_port), timeout=3):
+                    pass
+                print("PASS: private PostgreSQL gateway listener (SQL sampled separately)")
+            elif idle in {"0", "false", "no", "off", ""}:
+                check_database(config)
+            else:
+                raise ValueError("Invalid database idle mode.")
+        elif args.check or args.check_worker:
             check_database(config, worker=args.check_worker)
         else:
             asyncio.run(DatabaseGateway(config).serve())

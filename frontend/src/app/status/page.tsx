@@ -20,7 +20,7 @@ export default function StatusPage() {
           <span className="eyebrow">SERVICE STATUS</span>
           <h1>Hookstride service status</h1>
           <p className="status-page-lead">
-            A current check of event acceptance and delivery availability.
+            The latest checks of event acceptance and delivery availability.
             This is not a guarantee that every destination is reachable.
           </p>
           <StatusProbe />
@@ -29,7 +29,8 @@ export default function StatusPage() {
             <h2 id="status-meaning">What this check tells you</h2>
             <p>
               Operational means the service checks needed for event acceptance
-              and delivery are passing at the time of the probe. Individual
+              and delivery passed at the displayed check time. Database checks
+              may use an earlier sample between scheduled probes. Individual
               receiving applications may still fail or respond slowly.
             </p>
           </section>
