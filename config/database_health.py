@@ -34,9 +34,10 @@ def database_health(scope):
         cached = cache.get(key)
         if cached is not None:
             return cached
-        # Claim for the entire window, including failed checks. Concurrent
-        # requests or repeated 503 probes must not wake/retry SQL continuously.
-        if not cache.add(key + ":claimed", True, timeout=timeout):
+        # Bound concurrent cold probes and allow recovery if the probing process
+        # dies. Successful samples stay cached for the whole window; a failure
+        # is retried after one minute so readiness cannot stay stuck for hours.
+        if not cache.add(key + ":claimed", True, timeout=60):
             return sampled
 
     sampled["checked_at"] = now.isoformat()
@@ -47,5 +48,5 @@ def database_health(scope):
     except DatabaseError:
         pass
     if idle:
-        cache.set(key, sampled, timeout=timeout)
+        cache.set(key, sampled, timeout=timeout if sampled["ok"] else 60)
     return sampled

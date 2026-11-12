@@ -58,5 +58,12 @@
     "Default deployment behavior retains live SQL checks until the operator enables idle mode.",
     "Idle SQL probe interval defaults to six hours; maintenance runs every thirty minutes. Real usage can still exhaust the Free allowance.",
     "A local runtime attempt initially failed because Docker cp preserved a host code file mode of 0600; source-only permissions corrected to 0644 before the passing run. No production configuration changed."
-  ]
+  ],
+  "failure_recovery_follow_up": {
+    "change": "Healthy samples retain the configured interval; failed samples and a crashed-probe claim expire after 60 seconds.",
+    "focused_postgresql_tests_passed": 12,
+    "seconds": 2.21,
+    "log_sha256": "1a1e85790799597a6a17b27beae7eeba624a17af21ae1a25004053fadf3bed3d",
+    "note": "Full local suite and Docker rehearsal above preceded this bounded failure-cache change. Exact final candidate CI repeats the full checks."
+  }
 }

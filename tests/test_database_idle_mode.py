@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from time import time
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -44,8 +45,11 @@ class DatabaseIdleModeTests(TestCase):
         with self.assertNumQueries(0):
             record_worker_heartbeat.run()
             self.assertIsNone(cache.get("webhook_delivery_worker_heartbeat"))
-        self.clock.return_value = self.now + timedelta(hours=6)
-        record_worker_heartbeat.run()
+        self.clock.return_value = self.now + timedelta(minutes=1)
+        # Advance the actual cache clock to exercise both failed-sample and
+        # concurrent-probe lease expiry without clearing a healthy sample.
+        with patch("time.time", return_value=time() + 61), self.assertNumQueries(1):
+            record_worker_heartbeat.run()
         self.assertIsNotNone(cache.get("webhook_delivery_worker_heartbeat"))
 
     def test_concurrent_probe_claim_fails_closed_without_duplicate_query(self):

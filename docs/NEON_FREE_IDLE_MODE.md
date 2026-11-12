@@ -32,8 +32,11 @@ idle-mode default), `43200` for twelve hours or `86400` for daily probes. Shorte
 manual refresh, Better Stack and Slack integrations using these health endpoints
 reuse the same samples; no caller can force a fresh SQL probe.
 
-Expect dedicated database failure/recovery detection to take up to the configured
-probe interval. Interrupted broker-publication recovery can take up to 30 minutes,
+Expect dedicated database failure detection to take up to the configured probe
+interval. Once a failure is known, probes retry after a one-minute backoff so a
+recovered database does not remain blocked behind an hours-old failed sample.
+Concurrent checks still share the failed sample during that backoff. Interrupted
+broker-publication recovery can take up to 30 minutes,
 plus queue backlog. Support and failure-alert
 notifications can also wait until the next maintenance window. Ordinary retries
 keep their existing delay schedule. An idle Neon compute can add cold-start
