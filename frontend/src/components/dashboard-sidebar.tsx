@@ -56,7 +56,7 @@ export function DashboardSidebar({
           },
           { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
           { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
-          { label: "Activity", icon: "◴", href: projectBase + "/events" },
+          { label: "Delivery logs", icon: "◴", href: projectBase + "/events" },
         ]
       : []),
     ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),

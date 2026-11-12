@@ -1,6 +1,7 @@
 "use client";
 
 import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice } from "./display-currency";
+import { PlanFeatures } from "./plan-features";
 
 export function PricingPlans() {
   return <DisplayCurrencyProvider>
@@ -22,7 +23,7 @@ export function PricingPlans() {
                 <p className="pricing-price"><DisplayPrice amount={0} /></p>
                 <p>
                   1,000 accepted events each calendar month. Signed delivery,
-                  retries and usage visibility.
+                  retries, logs and replay. No card required.
                 </p>
                 <a className="text-link" href="/login">
                   Start for free →
@@ -57,6 +58,7 @@ export function PricingPlans() {
                 </a>
               </article>
             </div>
+            <PlanFeatures />
             <p className="pricing-footnote">
               Each accepted event is counted once. Automatic retries and
               idempotent duplicates are not charged again; manual replays count.

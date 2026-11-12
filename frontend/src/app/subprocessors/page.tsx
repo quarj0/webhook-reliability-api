@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Service Providers and Subprocessors",
-  description:
-    "The categories of services that may process personal data for Hookstride and how to request further details.",
-  alternates: { canonical: "/subprocessors" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Service Providers and Subprocessors",
+  "The categories of services that may process personal data for Hookstride and how to request further details.",
+  "/subprocessors",
+);
 
 export default function SubprocessorsPage() {
   return (

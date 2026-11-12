@@ -5,6 +5,7 @@ import "./support.css";
 import "./support-admin.css";
 import { ToastProvider } from "@/components/toast-provider";
 import { SupportWidget } from "@/components/support-widget";
+import { siteDescription, socialImage } from "@/lib/public-metadata";
 
 // Keep both Next.js and Vinext/Cloudflare responsive on real mobile browsers.
 export const viewport: Viewport = { width: "device-width", initialScale: 1 };
@@ -17,8 +18,7 @@ export function generateMetadata(): Metadata {
   return {
     title: { default: "Hookstride", template: "%s — Hookstride" },
     metadataBase: new URL("https://hookstride.com"),
-    description:
-      "Reliable webhook delivery for SaaS teams: signed events, automatic retries, and delivery tracking.",
+    description: siteDescription,
     robots: isProductionSite
       ? { index: true, follow: true }
       : { index: false, follow: false },
@@ -26,9 +26,15 @@ export function generateMetadata(): Metadata {
       type: "website",
       siteName: "Hookstride",
       title: "Hookstride — Reliable Webhook Delivery",
-      description:
-        "Send signed webhook events with automatic retries and delivery tracking.",
+      description: siteDescription,
       url: "https://hookstride.com",
+      images: [socialImage],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: "Hookstride — Reliable Webhook Delivery",
+      description: siteDescription,
+      images: [socialImage],
     },
     icons: {
       icon: [{ url: "/mark.svg", type: "image/svg+xml", sizes: "any" }],

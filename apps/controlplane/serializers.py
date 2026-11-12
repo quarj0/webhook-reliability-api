@@ -225,6 +225,7 @@ class APIKeyIssuedResponseSerializer(serializers.Serializer):
 
 
 class ProjectUsageResponseSerializer(serializers.Serializer):
+    allowance = serializers.DictField(read_only=True)
     current = UsageMonthlySerializer()
     history = UsageMonthlySerializer(many=True)
     subscription = ProjectSubscriptionSerializer(allow_null=True)

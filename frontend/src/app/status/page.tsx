@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { PublicShell } from "@/components/public-shell";
@@ -6,11 +7,11 @@ import { StatusProbe } from "@/components/status-probe";
 import { IncidentHistory } from "@/components/incident-history";
 import "./status.css";
 
-export const metadata: Metadata = {
-  title: "Service status",
-  description: "See the current Hookstride API and delivery pipeline health check. Point-in-time status, not a historical uptime guarantee.",
-  alternates: { canonical: "/status" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Service status",
+  "See the current Hookstride API and delivery pipeline health check. Point-in-time status, not a historical uptime guarantee.",
+  "/status",
+);
 
 export default function StatusPage() {
   return (

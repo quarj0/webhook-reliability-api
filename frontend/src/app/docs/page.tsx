@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { DocsShell } from "@/components/docs-shell";
 import { DocsFooter } from "@/components/docs-footer";
@@ -6,12 +7,11 @@ import { ReferenceContent } from "@/components/docs-reference-content";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoDocsExamples } from "@/data/django-docs-examples";
 
-export const metadata: Metadata = {
-  title: "Developer documentation",
-  description:
-    "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
-  alternates: { canonical: "/docs" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Developer documentation",
+  "Hookstride documentation for signed webhook event delivery, retries, security and project setup.",
+  "/docs",
+);
 
 const receiver = `curl -X POST 'https://api.example.com/api/v1/endpoints/' \\
   -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\

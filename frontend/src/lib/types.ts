@@ -38,6 +38,13 @@ export type ApiKey = {
 };
 
 export type Usage = {
+  allowance?: {
+    allowance_type: "credits" | "monthly";
+    event_quota: number | null;
+    events_remaining: number | null;
+    flex_credits_remaining: number | null;
+    effective_plan: string;
+  };
   current: {
     accepted_events?: number;
     event_count?: number;
