@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
-import { ArrowUp, Check, HelpCircle, History, MessageCircle, Plus, X } from "lucide-react";
+import { ArrowUp, Check, HelpCircle, History, MessageCircle, Plus, Trash2, X } from "lucide-react";
 import { SupportMarkdown, safeSupportHref } from "@/components/support-markdown";
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
 import { SupportProjectActions } from "@/components/support-project-actions";
@@ -128,6 +128,7 @@ export function SupportWidget() {
   const [historyItems, setHistoryItems] = useState<HistoryItem[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  const [historyDeleting, setHistoryDeleting] = useState(false);
   const [actionOpening, setActionOpening] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [conversation, setConversation] = useState("");
@@ -187,6 +188,7 @@ export function SupportWidget() {
     setHistoryItems([]);
     setHistoryError("");
     setHistoryLoading(false);
+    setHistoryDeleting(false);
     const key = "hookstride:support:" + scope;
     const fresh = sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : sessionStorage.getItem(key) ?? "";
@@ -247,7 +249,7 @@ export function SupportWidget() {
     initialAction?: "destination.update",
     suggestion = false,
   ) {
-    if (!projectId || busy || ticketBusy || actionOpening) return;
+    if (!projectId || busy || ticketBusy || historyDeleting || actionOpening) return;
     const requestScope = liveScope.current;
     const requestVersion = ++actionOpeningVersion.current;
     setActionOpening(true);
@@ -303,7 +305,7 @@ export function SupportWidget() {
   }
 
   function openDestinationForm() {
-    if (!projectId || busy || ticketBusy) return;
+    if (!projectId || busy || ticketBusy || historyDeleting) return;
     cancelActionLookup();
     setShowTicket(false);
     setShowProjectPicker(false);
@@ -326,7 +328,11 @@ export function SupportWidget() {
   }
 
   function startNewChat() {
-    if (busy || ticketBusy || savedProjectStatus !== "ready") return;
+    if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready") return;
+    resetConversation();
+  }
+
+  function resetConversation() {
     cancelActionLookup();
     // Invalidate any pending history response, so a previous conversation
     // cannot reappear after the user deliberately starts a new chat.
@@ -347,8 +353,56 @@ export function SupportWidget() {
     setCategory("technical");
   }
 
+  async function deleteHistory(item?: HistoryItem, clearAll = false) {
+    if (busy || ticketBusy || historyDeleting || credentialGuardRef.current || savedProjectStatus !== "ready") return;
+    const target = item?.conversation || conversation;
+    if (!clearAll && !target) return;
+    if (!window.confirm(clearAll
+      ? "Delete all your saved conversations in this history? This cannot be undone. Support tickets remain available."
+      : "Delete this conversation? This cannot be undone. Support tickets remain available.")) return;
+    cancelActionLookup();
+    historyRequestVersion.current++;
+    const version = ++historyListVersion.current;
+    const deletionScope = scope;
+    const active = conversation;
+    setHistoryDeleting(true); setHistoryError("");
+    try {
+      const response = await fetch("/api/support/ai", {
+        method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...(clearAll ? { clear_history: true } : { conversation: target }),
+          ...(projectId ? { project_id: projectId } : {}) }),
+      });
+      if (!response.ok) throw new Error("Could not confirm deletion. Refresh history before trying again.");
+      if (liveScope.current !== deletionScope || historyListVersion.current !== version) return;
+      let activeDeleted = clearAll || target === active;
+      // Signed conversation tokens can be refreshed. Ask the server whether the
+      // active token still exists rather than comparing opaque token encodings.
+      if (active && !activeDeleted) {
+        try {
+          const current = await fetch("/api/support/ai?conversation=" + encodeURIComponent(active), { cache: "no-store" });
+          activeDeleted = !current.ok;
+        } catch {
+          // Deletion is confirmed. If the active token cannot be checked, clear
+          // its local copy so already-deleted content cannot remain visible.
+          activeDeleted = true;
+        }
+      }
+      if (liveScope.current !== deletionScope || historyListVersion.current !== version) return;
+      if (activeDeleted) resetConversation();
+      else setHistoryItems(items => items.filter(value => value.conversation !== target));
+      toast.success(clearAll ? "Conversation history deleted." : "Conversation deleted.");
+    } catch (error) {
+      if (liveScope.current === deletionScope && historyListVersion.current === version) {
+        const message = error instanceof Error ? error.message : "Could not confirm deletion. Refresh history before trying again.";
+        setHistoryError(message); toast.error(message);
+      }
+    } finally {
+      if (liveScope.current === deletionScope) setHistoryDeleting(false);
+    }
+  }
+
   async function openHistory() {
-    if (busy || ticketBusy || savedProjectStatus !== "ready") return;
+    if (busy || ticketBusy || historyDeleting || savedProjectStatus !== "ready") return;
     cancelActionLookup();
     const requestVersion = ++historyListVersion.current;
     setShowHistory(true);
@@ -375,7 +429,7 @@ export function SupportWidget() {
   }
 
   async function selectHistory(item: HistoryItem) {
-    if (busy || ticketBusy) return;
+    if (busy || ticketBusy || historyDeleting) return;
     const requestVersion = ++historyRequestVersion.current;
     historyListVersion.current++;
     setHistoryLoading(true);
@@ -598,7 +652,7 @@ export function SupportWidget() {
               {!showTicket && !showDestination && !showActions && (
                 <button type="button" className="hs-support-new-chat"
                   onClick={() => { if (showHistory) setShowHistory(false); else void openHistory(); }}
-                  disabled={busy || ticketBusy}
+                  disabled={busy || ticketBusy || historyDeleting}
                   aria-label={showHistory ? "Back to conversation" : "Conversation history"}
                   title={showHistory ? "Back to conversation" : "Conversation history"}>
                   <History size={15} aria-hidden="true" />
@@ -607,10 +661,16 @@ export function SupportWidget() {
               )}
               {!showTicket && !showDestination && !showActions && (conversation || messages.length > 0) && (
                 <button type="button" className="hs-support-new-chat"
-                  onClick={startNewChat} disabled={busy || ticketBusy}
+                  onClick={startNewChat} disabled={busy || ticketBusy || historyDeleting}
                   aria-label="New chat" title="Start a new conversation">
                   <Plus size={15} aria-hidden="true" />
                   <span>New chat</span>
+                </button>
+              )}
+              {!showTicket && !showDestination && !showActions && conversation && (
+                <button type="button" aria-label="Delete this conversation" title="Delete this conversation"
+                  disabled={busy || ticketBusy || historyDeleting} onClick={() => void deleteHistory()}>
+                  <Trash2 size={15} aria-hidden="true" />
                 </button>
               )}
               <button type="button" onClick={() => {
@@ -627,14 +687,23 @@ export function SupportWidget() {
               {!historyLoading && !historyError && historyItems.length === 0 && (
                 <p>No previous conversations for this project.</p>
               )}
+              {historyItems.length > 0 && <button type="button" className="hs-support-history-clear"
+                disabled={busy || ticketBusy || historyDeleting || historyLoading}
+                onClick={() => void deleteHistory(undefined, true)}>Clear this history</button>}
+              {historyDeleting && <p role="status">Deleting conversation history…</p>}
               {!historyLoading && historyItems.map(item => (
-                <button type="button" key={item.conversation}
-                  className="hs-support-project-choice"
-                  disabled={busy || ticketBusy || historyLoading}
-                  onClick={() => void selectHistory(item)}>
-                  <strong>{item.title}</strong>
-                  <span>{new Date(item.updated_at).toLocaleDateString()}</span>
-                </button>
+                <div key={item.conversation} className="hs-support-history-row">
+                  <button type="button" className="hs-support-project-choice"
+                    disabled={busy || ticketBusy || historyDeleting || historyLoading}
+                    onClick={() => void selectHistory(item)}>
+                    <strong>{item.title}</strong>
+                    <span>{new Date(item.updated_at).toLocaleDateString()}</span>
+                  </button>
+                  <button type="button" className="hs-support-history-delete"
+                    aria-label={"Delete conversation: " + item.title}
+                    disabled={busy || ticketBusy || historyDeleting || historyLoading}
+                    onClick={() => void deleteHistory(item)}><Trash2 size={16} aria-hidden="true" /></button>
+                </div>
               ))}
             </div>
           ) : showProjectPicker ? (
@@ -741,7 +810,7 @@ export function SupportWidget() {
                             messages.slice(0, index).reverse()
                               .find(item => item.role === "user")?.content || "",
                           )}
-                          disabled={busy || ticketBusy || actionOpening}>
+                          disabled={busy || ticketBusy || historyDeleting || actionOpening}>
                           {message.action === "destination" ? "Review destination setup →"
                             : message.action === "destination_edit" ? "Edit receiving endpoint →"
                             : message.action === "project_actions" ? "Open project assistance →"

@@ -2,7 +2,8 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 
@@ -12,16 +13,21 @@ export function RecoveryCodeRotation() {
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
 
 
-  async function rotate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function rotate(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     if (
       !confirm(
         "Replace all current recovery codes? Your saved old codes will stop working immediately.",
       )
-    )
+    ) {
+      submitting.current = false;
       return;
+    }
     setBusy(true);
     
     
@@ -31,7 +37,7 @@ export function RecoveryCodeRotation() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: code.trim() }),
+          body: JSON.stringify({ code: (pastedCode ?? code).trim() }),
           cache: "no-store",
         },
       );
@@ -48,6 +54,7 @@ export function RecoveryCodeRotation() {
     } catch {
       toast.error("Could not connect to the security service.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -97,7 +104,11 @@ export function RecoveryCodeRotation() {
             minLength={6}
             maxLength={32}
             required
+            disabled={busy}
             value={code}
+            onPaste={event => pastedVerification(event, "mfa", value => {
+              setCode(value); void rotate(null, value);
+            })}
             onChange={(event) => setCode(event.target.value)}
             placeholder="Enter a current MFA code"
           />
