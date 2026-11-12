@@ -4,6 +4,11 @@ Status: operator tooling under validation. Production remains on Supabase until
 the explicit cutover below. Two connection strings do not establish replication
 or automatic failover. Public inbound stays disabled.
 
+The current backup recommendation has moved to private Cloudflare R2 with a
+separate Coolify backup resource; use [the current setup guide](COOLIFY_R2_BACKUPS.md)
+for that deployment. The migration and recovery checks below remain applicable.
+The Supabase Storage section describes the earlier alternative.
+
 The selected design uses one writable Neon primary, Neon's configured recovery
 history, and independently encrypted, uniquely named PostgreSQL archives in a
 private Supabase Storage bucket. The old Supabase database remains intact during

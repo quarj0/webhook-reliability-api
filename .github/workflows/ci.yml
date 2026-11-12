@@ -90,6 +90,15 @@ jobs:
       - name: Validate private operator helper syntax
         run: bash -n deploy/database/bootstrap_operator.sh deploy/database/configure_private_env.sh scripts/ci/rootless-docker.sh
 
+      - name: Validate isolated Coolify backup resource
+        env:
+          HOOKSTRIDE_SOURCE_DATABASE_URL: "postgresql://fixture:synthetic-only@db.example.test/app?sslmode=verify-full"
+          HOOKSTRIDE_BACKUP_AGE_RECIPIENT: "age1synthetic-compose-validation-only"
+          HOOKSTRIDE_BACKUP_S3_ENDPOINT: "https://fixture.r2.cloudflarestorage.com"
+          HOOKSTRIDE_BACKUP_S3_ACCESS_KEY_ID: "synthetic-validation-only"
+          HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: "synthetic-validation-only"
+        run: docker compose -f deploy/database/coolify-backup.compose.yml config --quiet
+
       - name: Test
         run: uv run pytest
 
