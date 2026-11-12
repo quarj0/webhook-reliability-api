@@ -3,6 +3,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Verify email — Hookstride</title>
 <link rel="stylesheet" href="{% static 'dashboard/console.css' %}">
+<script type="module" src="{% static 'dashboard/pasted-verification.js' %}"></script>
 <style>
 .auth-card input.code {width:100%;max-width:380px;font-size:1.6rem;letter-spacing:.3em;
 text-align:center;text-transform:uppercase;font-variant-numeric:tabular-nums;
@@ -23,27 +24,11 @@ padding:16px 8px;border:2px solid #9aadb9;border-radius:10px;box-sizing:border-b
 <input type="hidden" name="challenge" value="{{ challenge }}">
 <label for="code">Verification code</label>
 <input id="code" class="code" name="code" maxlength="8" minlength="8"
-autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"
+autocomplete="one-time-code" data-paste-verification="email" autocapitalize="characters" spellcheck="false"
 inputmode="text" pattern="[A-Za-z2-9]{8}" aria-describedby="help" required autofocus>
 <p class="subtext" id="help" role="status" aria-live="polite">Enter the code from your email.</p>
 <button type="submit" id="verify-btn" class="primary-action">Verify and continue →</button>
 </form>
 <p class="auth-switch"><a href="{% url 'console-login' %}">Request another code</a></p>
 </section></main>
-<script>
-(() => {
-  const input = document.getElementById('code');
-  const form = document.getElementById('verify-form');
-  const button = document.getElementById('verify-btn');
-  let submitted = false;
-  input.addEventListener('input', () => {
-    input.value = input.value.toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, '').slice(0, 8);
-    if (input.value.length === 8 && !submitted) {
-      submitted = true;
-      button.disabled = true;
-      form.requestSubmit();
-    }
-  });
-  form.addEventListener('submit', () => { submitted = true; button.disabled = true; });
-})();
-</script></body></html>
+</body></html>

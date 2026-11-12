@@ -182,6 +182,17 @@ class ChatInput(serializers.Serializer):
         return safe_text(value)
 
 
+class ConversationDeleteInput(serializers.Serializer):
+    conversation = serializers.CharField(required=False, max_length=500)
+    clear_history = serializers.BooleanField(default=False)
+    project_id = serializers.UUIDField(required=False)
+
+    def validate(self, data):
+        if bool(data.get("conversation")) == data["clear_history"]:
+            raise serializers.ValidationError("Choose a conversation or clear this history.")
+        return data
+
+
 class SupportChatView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
     permission_classes = [AllowAny]
@@ -269,6 +280,33 @@ class SupportChatView(APIView):
         response = Response({"messages": history, "conversation": token})
         response["Cache-Control"] = "no-store"
         return response
+
+    @extend_schema(request=ConversationDeleteInput, responses=OpenApiTypes.OBJECT)
+    def delete(self, request):
+        form = ConversationDeleteInput(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        project = resolve_project(request, data.get("project_id"))
+        bucket(request, purpose="history-delete", limit=120)
+        with transaction.atomic():
+            if data["clear_history"]:
+                if not request.user.is_authenticated:
+                    raise PermissionDenied("Sign in to clear saved conversation history.")
+                # History is private to the caller and the selected project.
+                # No project selected means only their unscoped conversations.
+                conversations = SupportConversation.objects.filter(
+                    user=request.user, project=project
+                )
+            else:
+                conversation = get_conversation(
+                    request, data["conversation"], project=project
+                )
+                conversations = SupportConversation.objects.filter(pk=conversation.pk)
+            _, deleted = conversations.delete()
+        return Response(
+            {"deleted": deleted.get(SupportConversation._meta.label, 0)},
+            headers={"Cache-Control": "private, no-store"},
+        )
 
     @extend_schema(request=ChatInput, responses=OpenApiTypes.OBJECT)
     def post(self, request):

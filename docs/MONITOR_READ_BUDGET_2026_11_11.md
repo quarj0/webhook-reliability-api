@@ -41,3 +41,18 @@ storage access remains blocked. The owned synthetic receiver in the same
 account also returns error 1101; its specific exception has not been separately
 traced. A post-deployment staging event was accepted and is pending retries
 after receiver HTTP 500 responses, with no successful receipt yet.
+
+## Recovery observed on 2026-11-12
+
+At 05:47 UTC the monitor report and freshness endpoint returned 200 again,
+with a persisted 05:45 sample. The report retained at least the earlier 195
+observations per service; missing slots remained unknown and the 30-day
+availability percentage remained null below the required coverage.
+
+At 05:48 UTC, the original staging event was stored as delivered and its
+HMAC-verified receiver receipt matched. Five worker attempts recorded four
+receiver HTTP 500 responses followed by 200. No replacement event was submitted.
+This verifies retry recovery for this isolated event, not a production RTO.
+The first storage-recovery and delivery times were not measured. Better Stack's
+real recovery email is not yet operator-confirmed. See the
+[redacted recovery evidence](../ops/reliability/evidence/monitor-recovery-2026-11-12.json).

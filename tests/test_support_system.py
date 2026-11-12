@@ -29,6 +29,7 @@ from apps.support.models import (
     SupportActionApproval,
     SupportConversation,
     SupportEmailOutbox,
+    SupportMessage,
     SupportTicket,
 )
 from apps.support.policy import PRIVATE_REPLY, is_private_question, is_safe_answer
@@ -61,6 +62,91 @@ class SupportAPITests(TestCase):
 
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
+
+    def delete_history(self, body, *, authenticated=True):
+        return self.client.delete(
+            "/control/v1/support/ai/", body, content_type="application/json",
+            **(self.auth() if authenticated else {}),
+        )
+
+    @override_settings(SUPPORT_AI_API_KEY="")
+    def test_delete_chat_erases_messages_and_preserves_human_ticket(self):
+        chat = SupportConversation.objects.create(user=self.user, project=self.project)
+        SupportMessage.objects.create(conversation=chat, role="user", content="My question")
+        ticket = SupportTicket.objects.create(
+            user=self.user, project=self.project, conversation=chat,
+            email="member@example.test", subject="Help", description="Ticket remains",
+            category="technical",
+        )
+        token = conversation_token(chat)
+        result = self.delete_history({"conversation": token, "project_id": str(self.project.pk)})
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data["deleted"], 1)
+        self.assertFalse(SupportConversation.objects.filter(pk=chat.pk).exists())
+        self.assertFalse(SupportMessage.objects.filter(conversation_id=chat.pk).exists())
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.conversation_id)
+        self.assertEqual(ticket.description, "Ticket remains")
+        self.assertEqual(self.client.get(
+            "/control/v1/support/ai/", {"conversation": token}, **self.auth()
+        ).status_code, 403)
+
+    def test_delete_chat_rejects_another_user_and_another_project_scope(self):
+        other_user = get_user_model().objects.create_user(username="other-delete@example.test")
+        other = SupportConversation.objects.create(user=other_user, project=self.project)
+        own = SupportConversation.objects.create(user=self.user, project=self.project)
+        second = Project.objects.create(account=self.account, name="Second", slug="delete-second")
+        for body in (
+            {"conversation": conversation_token(other)},
+            {"conversation": conversation_token(own), "project_id": str(second.pk)},
+            {"conversation": "invalid-conversation-token"},
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(self.delete_history(body).status_code, 403)
+        self.assertEqual(SupportConversation.objects.count(), 2)
+
+    def test_clear_history_removes_only_callers_selected_scope(self):
+        second = Project.objects.create(account=self.account, name="Second", slug="clear-second")
+        other_user = get_user_model().objects.create_user(username="other-clear@example.test")
+        for _ in range(2):
+            SupportConversation.objects.create(user=self.user, project=self.project)
+        retained = [
+            SupportConversation.objects.create(user=self.user, project=second),
+            SupportConversation.objects.create(user=other_user, project=self.project),
+            SupportConversation.objects.create(user=self.user),
+        ]
+        result = self.delete_history({"clear_history": True, "project_id": str(self.project.pk)})
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertEqual(result.data["deleted"], 2)
+        self.assertEqual(set(SupportConversation.objects.values_list("pk", flat=True)),
+                         {item.pk for item in retained})
+        result = self.delete_history({"clear_history": True})
+        self.assertEqual(result.data["deleted"], 1)
+        self.assertTrue(SupportConversation.objects.filter(pk=retained[0].pk).exists())
+
+    def test_anonymous_deletion_requires_valid_current_conversation_not_bulk_access(self):
+        chat = SupportConversation.objects.create()
+        result = self.delete_history(
+            {"conversation": conversation_token(chat)}, authenticated=False
+        )
+        self.assertEqual(result.status_code, 200, result.data)
+        self.assertFalse(SupportConversation.objects.filter(pk=chat.pk).exists())
+        self.assertEqual(
+            self.delete_history({"clear_history": True}, authenticated=False).status_code, 403
+        )
+        self.assertEqual(
+            self.delete_history({"conversation": "invalid"}, authenticated=False).status_code, 403
+        )
+
+    def test_history_delete_validates_mode_and_current_membership(self):
+        for body in ({}, {"clear_history": True, "conversation": "both"},
+                     {"clear_history": True, "project_id": "invalid"}):
+            self.assertEqual(self.delete_history(body).status_code, 400)
+        chat = SupportConversation.objects.create(user=self.user, project=self.project)
+        AccountMembership.objects.filter(user=self.user).update(is_active=False)
+        self.assertIn(self.delete_history({"conversation": conversation_token(chat)}).status_code,
+                      (403, 404))
+        self.assertTrue(SupportConversation.objects.filter(pk=chat.pk).exists())
 
     @override_settings(WEBHOOK_INGRESS_ENABLED=True)
     def test_authenticated_project_and_source_id_lookup_is_scoped(self):
