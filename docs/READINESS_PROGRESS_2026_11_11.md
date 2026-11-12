@@ -24,6 +24,12 @@ it does not establish an SLA, sustained maximum capacity or completed launch.
   interrupted attempts, recovered deliveries and terminal results. Failed live
   refreshes preserve the last snapshot and explicitly mark updates unavailable.
   Delivery success is distinguished from service uptime.
+- Support prepares permitted project, destination, routing, delivery, team and
+  failure-alert actions with preview and explicit confirmation. Billing facts
+  are read-only, credential metadata is masked, and confirmation rechecks the
+  user's role. Stored signing credentials are used only inside normal delivery.
+  The CLI 0.3.2 candidate adds the same confirmation protocol, queue metrics,
+  pipeline readiness and bounded redacted JSON export; public PyPI is still 0.3.1.
 - Long names/URLs wrap inside workspace tracks and sidebar identity; tablet
   public navigation wraps. Shared Django/React workspace styles stay synced.
   Currency controls and queue health remain usable at 320–1440px, both themes.
@@ -51,6 +57,37 @@ Backend PR #237 is deployed on staging at `8a5a324`; frontend PR #238 is
 deployed at `https://hookstride-dev.quarjoba.workers.dev`. PR #239
 adds two small copy corrections, deployed and browser-verified at `0b9a1a5`. No production application
 deployment or public inbound activation was performed.
+
+The later Support/CLI rollout is deployed on staging at `c1b914c` (PRs #241
+and #243); the operator confirmed the deployment finished green. Frontend
+PR #242 is deployed at `b1658c0`. Live development public pages and the Support
+panel fit 320, 390, 768 and 1440px with no page errors. Health, database/cache
+readiness and delivery-pipeline readiness passed after deployment. The new
+Support workspace route returns 401 without a control session and also rejects
+the delivery-only project key. The operator's live question, "How many event
+units remain?", returned a generic model reply instead of verified allowance.
+The earlier isolated flow used different wording. Backend PR #245 corrects
+that routing and is merged at `3f22710`; frontend fixture PR #246 tests the
+exact customer question. After the staging redeploy request, the operator
+confirmed a verified Flex balance and accepted-event count. The private
+financial values are omitted from this record. Live allowance reading passes;
+the live action preview remains untested, while the isolated browser/database
+preview flow passes. See the [rollout evidence](../ops/reliability/evidence/staging-support-rollout-2026-11-11.json).
+
+At 22:34 UTC, the independent monitor was observed failing after exhausting
+the Cloudflare account's free Durable Object row-read allowance. PR #243's
+read-efficiency repair is deployed, but `/fresh` still returns 503 until storage
+access recovers. The operator confirmed receipt of the real Better Stack incident
+email at `support@hookstride.com`; its timestamp and incident ID were not supplied.
+This confirms failure notification, not recovery or alert latency. See the
+[quota incident](MONITOR_READ_BUDGET_2026_11_11.md).
+
+One post-deployment synthetic event was accepted and persisted, but the owned
+test receiver in the same Cloudflare account returns HTTP 500 / error 1101.
+The worker recorded the 500 responses and retained the event for retry. Its
+receiver receipt is not verified. Do not count this as a successful end-to-end
+delivery or invalidate the earlier finite capacity evidence below. A new
+receipt-confirmed check remains necessary after the receiver recovers.
 
 The [strict-encryption acceptance run](../ops/reliability/evidence/staging-encrypted-acceptance-2026-11-11.json)
 verified an outgoing 503→200 retry, preserved receiver signing key, a signed
@@ -95,6 +132,8 @@ high-volume capacity or validation of the new encrypted-key rollout.
 | --- | --- |
 | Production credential recovery | Actual scheduled backups and separately held keyring restored in an isolated environment; business-approved RPO/RTO |
 | Independent alerts | Record Better Stack monitor/incident IDs, complete region configuration and timed acknowledgement; actual stopped-scheduler drill. Functional failure/recovery emails passed |
+| Monitor/test receiver recovery | Confirm account storage access, resumed scheduled samples, freshness recovery and a signed synthetic receipt after the current quota outage |
+| Live Support and CLI publication | Confirm authenticated allowance/preview on staging; production promotion and stable CLI 0.3.2 release remain separate actions |
 | WAF/client identity | Actual proxy chain and origin ACL, spoofed-header tests, separate-client throttle tests and enabled WAF rules |
 | Production worker isolation | Real production topology/firewall evidence, including external DB reachability; staging network repairs do not certify production |
 | Sustained capacity | Longer representative soak, duplicate/fan-out mixes and connection observations before escalating beyond the verified 8/sec synthetic stage |

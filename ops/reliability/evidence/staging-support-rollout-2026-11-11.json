@@ -1,0 +1,67 @@
+{
+  "recorded_at": "2026-11-11T23:30:18.843744+00:00",
+  "scope": "Isolated staging; no production rollout or stable CLI release",
+  "backend_revision": "c1b914cedea3a1fc32e4b0c356c88f19879b981d",
+  "frontend_revision": "b1658c06acf978e0205366243095c609742e1fcc",
+  "operator_confirmations": {
+    "staging_deployment": "green, everything passed",
+    "real_better_stack_monitor_incident_email_received": true,
+    "alert_recipient": "support@hookstride.com",
+    "incident_email_time": null
+  },
+  "public_staging_checks": {
+    "health_http_status": 200,
+    "ready_http_status": 200,
+    "database_ready": true,
+    "cache_ready": true,
+    "delivery_pipeline_ready": true,
+    "unauthenticated_new_support_route_http_status": 401,
+    "delivery_key_new_support_route_http_status": 401
+  },
+  "synthetic_delivery": {
+    "checked_at": "2026-11-11T23:27:48.648933+00:00",
+    "operator_deployed_revision": "c1b914c",
+    "event_id": "0b7f0966-9737-40f3-aebb-bb6eaad7cc21",
+    "probe_id": "81d76f547d854786aab0ca3cd3b5ff8d",
+    "acceptance_confirmed": true,
+    "event_read_http_status": 200,
+    "stored_status": "pending",
+    "attempt_count": 2,
+    "attempt_http_statuses": [
+      500,
+      500
+    ],
+    "receiver_read_http_status": 500,
+    "receiver_error_1101": true,
+    "receipt_verified": false
+  },
+  "monitor": {
+    "deployed_version": "3cbb28c3-d0f9-4011-ac6b-6b141c3661d0",
+    "storage_read_quota_error_confirmed": true,
+    "fresh_http_status": 503,
+    "recovery_verified": false
+  },
+  "authenticated_live_support_preview": {
+    "question": "How many event units remain?",
+    "initial_allowance_result": "Generic model answer instead of verified project facts",
+    "preview": "operator has not confirmed a live preview",
+    "backend_fix_pr": 245,
+    "backend_fix_merge": "3f22710f4d7202d5c1708ccfc11a14389c164aeb",
+    "frontend_exact_question_regression_pr": 246,
+    "post_fix_operator_result": "Verified Flex credit balance and accepted-event count returned; private financial values omitted",
+    "allowance_read_verified_by_operator": true,
+    "isolated_browser_preview_passed": true,
+    "support_postgres_tests": 104,
+    "support_postgres_subtests": 94
+  },
+  "cli": {
+    "candidate": "0.3.2",
+    "published": "0.3.1",
+    "staging_pipeline_check_passed": true
+  },
+  "limitations": [
+    "A ready worker and accepted event are not a verified receiver receipt",
+    "The receiver is unavailable in the same Cloudflare account; its specific storage error is not separately traced",
+    "No monitor recovery, whole-window uptime, production topology, backup recovery or public inbound approval is claimed"
+  ]
+}
