@@ -12,8 +12,9 @@ This is independent of deploying the Hookstride API or frontend.
    - Repository: `webhook-reliability-api`
    - Workflow: `publish-hookstride-cli.yml`
    - GitHub environment: `pypi`
-3. In GitHub repository **Settings → Environments**, configure `pypi`
-   with required reviewer approval. Do not put a long-lived PyPI token in secrets.
+3. Use the GitHub repository's `pypi` environment and preserve any configured
+   review requirements. An environment name alone does not establish reviewer
+   protection. Do not put a long-lived PyPI token in secrets.
 
 ## Every CLI release
 

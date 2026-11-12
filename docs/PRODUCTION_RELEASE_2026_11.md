@@ -94,7 +94,7 @@ exact detection/acknowledgement timings remain unmeasured.
 
 After the compatible production API passes acceptance, create a stable
 `cli-v0.3.2` release at the tested main commit. The existing owner-only workflow
-validates, builds and publishes through the protected `pypi` environment and
+validates, builds and publishes through the named `pypi` environment and
 OIDC Trusted Publishing. Observe any required environment review, confirm the
 actual PyPI version, then install from PyPI in a clean environment and run
 `hookstride --version` and read-only production status checks. Do not advertise
