@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "recorded_at": "2026-11-12T13:00:11.282447+00:00",
+  "source_main": "2f556ec5f6e024640d4d2eab6447ae50348f3249",
+  "release_pull_requests": [
+    249,
+    250,
+    251
+  ],
+  "current_public_health": {
+    "api": 200,
+    "dependencies": 200,
+    "pipeline": 200,
+    "monitor_freshness": 200
+  },
+  "cli": {
+    "version": "0.3.2",
+    "release_commit": "9b438de1a4f7005101d6cecdd272743f5664fc2b",
+    "workflow_run": 43177654910,
+    "workflow_conclusion": "success",
+    "fresh_install_check": {
+      "source": "Recorded execution earlier in this task, before the workspace refresh",
+      "python": "3.12",
+      "version_output": "hookstride 0.3.2",
+      "production_health_dependencies_and_pipeline_passed": true
+    },
+    "files": [
+      {
+        "filename": "hookstride_cli-0.3.2-py3-none-any.whl",
+        "sha256": "f0ab201141edc2d673dd1b59eca05a40a6d59822c5c480c7a204a2f0bd6a0b2b"
+      },
+      {
+        "filename": "hookstride_cli-0.3.2.tar.gz",
+        "sha256": "fff1d31dae8630521f2bd9902fe2f9e275e95a3a7e425fd12fb8c4289bb7c31c"
+      }
+    ]
+  },
+  "dependency_audit": {
+    "workflow_run": 43178584076,
+    "conclusion": "success",
+    "backend_packages": 60,
+    "cli_packages": 22,
+    "known_vulnerable_packages": 0,
+    "npm_advisories_all_severities": 0,
+    "execution": "Dedicated unprivileged self-hosted CI runner; no pull-request execution"
+  },
+  "production_ui_checks": {
+    "source": "Recorded execution earlier in this task, before the workspace refresh",
+    "currency_preferences_persisted": true,
+    "historical_status_available": true,
+    "tested_widths": [
+      320,
+      390,
+      768,
+      1440
+    ],
+    "tested_public_paths": [
+      "/",
+      "/status",
+      "/support"
+    ],
+    "page_horizontal_overflow_pixels": 0,
+    "page_errors": 0,
+    "pasted_verification": {
+      "email_mfa_and_recovery_each_submitted_once": true,
+      "scope": "Live client with intercepted authentication responses; successful authentication separately tested against the isolated real backend"
+    },
+    "history_deletion": {
+      "scope": "One owned disposable anonymous production greeting",
+      "delete_status": 200,
+      "old_token_status": 403,
+      "stayed_deleted_after_reload": true,
+      "customer_conversations_modified": false
+    }
+  },
+  "staging_capacity": {
+    "source": "Execution results and hashes recorded in the task conversation before the workspace refresh",
+    "raw_local_artifacts_retained": false,
+    "soak": {
+      "planned": 900,
+      "confirmed": 900,
+      "elapsed_seconds": 1833.973,
+      "offered_rate_limit_per_second": 0.5,
+      "admission_request_failures": 0,
+      "ambiguous_acceptance": 0,
+      "unknown_or_pending": 0,
+      "queue_samples_within_soak": 42,
+      "queue_scope": "Sampled latter portion only",
+      "sampled_peak_pending": 1,
+      "sampled_peak_due_pending": 1,
+      "sampled_peak_delivering": 1,
+      "sampled_expired_leases": 0,
+      "sampled_blocked_credentials": 0
+    },
+    "mixed_fanout": {
+      "fanouts": 10,
+      "distinct_event_units": 20,
+      "metering_delta": 20,
+      "concurrent_duplicates_reused_events": 30,
+      "payload_conflicts_rejected": 10,
+      "verified_receipts": 19,
+      "expected_terminal_http_400_rejections": 1,
+      "recovered_http_503_responses": 4,
+      "recovered_http_429_responses": 4,
+      "final_pending": 0,
+      "final_delivering": 0,
+      "secondary_owned_destination_paused": true
+    },
+    "recorded_raw_sha256": {
+      "soak": "d81b91fb581bc6e2d493a406219cf192d2e745f8e98130a3a2af13cad3cd0814",
+      "queue": "39e6e8fcd981927b2eeee96ed3036f71095efcbe640a85de1e4cd603f6733979",
+      "fanout": "1ee741e6a69d28bd4712f69993a3044820fd5516788f84ec9839f517f8365f66"
+    },
+    "interpretation": "Finite synthetic staging acceptance, not a maximum-capacity or production SLA claim"
+  },
+  "monitor_snapshot": {
+    "generated_at": "2026-11-12T12:59:36.295Z",
+    "window_days": 1,
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 288,
+        "observed": 260,
+        "missing_or_unknown": 28,
+        "coverage_percent": 90.28,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 288,
+        "observed": 260,
+        "missing_or_unknown": 28,
+        "coverage_percent": 90.28,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 288,
+        "observed": 260,
+        "missing_or_unknown": 28,
+        "coverage_percent": 90.28,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 288,
+        "observed": 260,
+        "missing_or_unknown": 28,
+        "coverage_percent": 90.28,
+        "availability_percent": null
+      }
+    },
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "private_encryption_cutover": {
+    "status": "Encrypted writes confirmed by operator; backfill and strict-read cutover pending",
+    "backup_and_separate_keyring_recovery_copy": "operator confirmed available",
+    "last_reported_write_mode": "encrypted",
+    "last_checked_rows": {
+      "destinations": 1,
+      "encrypted": 0,
+      "legacy": 1,
+      "invalid": 0
+    },
+    "backfill_attempts": "Refused in legacy mode without changes",
+    "next_checks": [
+      "Fresh runtime settings",
+      "Whether the active older API stack shares the production DB",
+      "Backfill then strict-read cutover after all readers are compatible"
+    ],
+    "plaintext_compatibility": "1",
+    "api_stack_db_target_comparison": "Three different fingerprints observed; no matching connection target for the older stack"
+  },
+  "remaining_environment_gates": [
+    "Actual production backup restore and agreed recovery objectives",
+    "Production egress/firewall and external DB reachability",
+    "Trusted proxy, origin restrictions and WAF acceptance",
+    "Timed alert acknowledgement and disposable stopped-scheduler drill",
+    "Independent inbound security review; public inbound remains default-off"
+  ]
+}
