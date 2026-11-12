@@ -87,6 +87,9 @@ jobs:
       - name: Lint
         run: uv run ruff check .
 
+      - name: Validate private operator helper syntax
+        run: bash -n deploy/database/bootstrap_operator.sh deploy/database/configure_private_env.sh scripts/ci/rootless-docker.sh
+
       - name: Test
         run: uv run pytest
 
@@ -96,7 +99,8 @@ jobs:
     if: >-
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/production-worker-isolation')
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/production-worker-isolation' ||
+       github.ref == 'refs/heads/ops/neon-primary-migration')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     needs: test

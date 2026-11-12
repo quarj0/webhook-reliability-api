@@ -8,6 +8,7 @@ rootless daemon. No host firewall, production resources or customer DSN is used.
 
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 import time
@@ -18,12 +19,13 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def docker(*args, check=True):
+def docker(*args, check=True, stdin=None):
     return subprocess.run(
         ["docker", *map(str, args)],
         capture_output=True,
         text=True,
         check=check,
+        input=stdin,
         timeout=180,
     )
 
@@ -40,6 +42,7 @@ def wait_for(check, description, seconds=90):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--image", required=True)
+    parser.add_argument("--ops-image")
     args = parser.parse_args()
     project = "hookstride-isolation-lab-" + uuid.uuid4().hex[:10]
     names = {key: project + "-" + key for key in ("uplink", "backend", "egress")}
@@ -93,6 +96,7 @@ def main():
                 alias=None,
                 restart=False,
                 ca_path=None,
+                recovery_tmpfs=False,
             ):
                 flags = [
                     "--name",
@@ -110,6 +114,11 @@ def main():
                     flags += ["--network-alias", alias]
                 if restart:
                     flags += ["--restart", "unless-stopped"]
+                if recovery_tmpfs:
+                    flags += [
+                        "--tmpfs",
+                        "/run/recovery:rw,noexec,nosuid,mode=0700,uid=10001,gid=10001,size=256m",
+                    ]
                 if ca_path:
                     flags += [
                         "--mount",
@@ -264,6 +273,289 @@ def main():
                 "Migration through private gateway failed"
             )
             summary["real_django_migrations_through_private_gateway"] = True
+
+            # A real dump/restore checks the operator's read-only migration
+            # verifier, using only synthetic data and a second owned database.
+            docker("exec", db, "createdb", "-p", "55432", "-U", "gateway_lab", "migration_target")
+            migration_env = {
+                key: value
+                for key, value in env.items()
+                if key
+                not in {
+                    "POSTGRES_CONNECT_HOSTADDR",
+                    "POSTGRES_CONNECT_PORT",
+                    "HOOKSTRIDE_WORKER_ISOLATION",
+                }
+            }
+            migration_env.update(
+                {
+                    "HOOKSTRIDE_SOURCE_DATABASE_URL": dsn,
+                    "HOOKSTRIDE_TARGET_DATABASE_URL": dsn.replace(
+                        "/gateway_lab?", "/migration_target?"
+                    ),
+                }
+            )
+            migration = create(
+                "migration-check",
+                args.ops_image or args.image,
+                ["sleep", "600"],
+                network="uplink",
+                env=migration_env,
+                recovery_tmpfs=True,
+            )
+            docker("cp", folder / "server.crt", migration + ":/tmp/gateway-lab-ca.crt")
+            docker("start", migration)
+            docker(
+                "cp",
+                ROOT / "scripts/ops/database_migration_check.py",
+                migration + ":/app/scripts/ops/database_migration_check.py",
+            )
+            fixture = (
+                "from datetime import date; "
+                "from apps.webhooks.models import Account,Project,Endpoint,Event,UsageMonthly; "
+                "a=Account.objects.create(name='Migration fixture',slug='migration-fixture'); "
+                "p=Project.objects.create(account=a,name='Migration fixture',slug='migration'); "
+                "e=Endpoint.objects.create(project=p,name='Fixture',"
+                "url='https://example.com/fixture'); "
+                "Event.objects.create(endpoint=e,event_type='synthetic.fixture',"
+                "payload={'synthetic':True},status='delivered'); "
+                "UsageMonthly.objects.create(project=p,period_start=date(2026,1,1),events_ingested=7)"
+            )
+            docker("exec", migration, "python", "manage.py", "shell", "-c", fixture)
+            check_command = ["python", "scripts/ops/database_migration_check.py"]
+            docker("exec", migration, *check_command, "preflight")
+            docker(
+                "exec",
+                db,
+                "pg_dump",
+                "-p",
+                "55432",
+                "-U",
+                "gateway_lab",
+                "--format=custom",
+                "--schema=public",
+                "--no-owner",
+                "--no-acl",
+                "--file=/tmp/migration-fixture.dump",
+                "gateway_lab",
+            )
+            catalog = docker(
+                "exec", db, "pg_restore", "--list", "/tmp/migration-fixture.dump"
+            ).stdout
+            selected = (
+                "\n".join(
+                    line
+                    for line in catalog.splitlines()
+                    if not re.match(r"\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+public\s+", line)
+                )
+                + "\n"
+            )
+            docker(
+                "exec", "-i", db, "sh", "-c", "cat > /tmp/migration-fixture.list", stdin=selected
+            )
+            restored = docker(
+                "exec",
+                db,
+                "pg_restore",
+                "-p",
+                "55432",
+                "-U",
+                "gateway_lab",
+                "--single-transaction",
+                "--exit-on-error",
+                "--no-owner",
+                "--no-acl",
+                "--use-list=/tmp/migration-fixture.list",
+                "--dbname=migration_target",
+                "/tmp/migration-fixture.dump",
+                check=False,
+            )
+            assert restored.returncode == 0, restored.stderr
+            compared = docker("exec", migration, *check_command, "compare", check=False)
+            assert compared.returncode == 0, compared.stderr
+            result = json.loads(compared.stdout)
+            assert result["encrypted_destinations"] == 1 and result["receiver_hmac_keys_match"]
+            assert (
+                docker("exec", migration, *check_command, "preflight", check=False).returncode != 0
+            )
+            wrong_key = docker(
+                "exec",
+                "--env",
+                'WEBHOOK_SIGNING_KEYS={"k1":"enp6enp6enp6enp6enp6enp6enp6enp6enp6enp6eno="}',
+                migration,
+                *check_command,
+                "compare",
+                check=False,
+            )
+            assert wrong_key.returncode != 0
+
+            def target_sql(statement):
+                return docker(
+                    "exec",
+                    db,
+                    "psql",
+                    "-p",
+                    "55432",
+                    "-U",
+                    "gateway_lab",
+                    "-d",
+                    "migration_target",
+                    "--set=ON_ERROR_STOP=1",
+                    "-c",
+                    statement,
+                )
+
+            target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=8")
+            assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
+            target_sql("UPDATE public.webhooks_usagemonthly SET events_ingested=7")
+            assert docker("exec", migration, *check_command, "compare").returncode == 0
+            target_sql("SELECT setval('public.django_migrations_id_seq',999999,true)")
+            assert docker("exec", migration, *check_command, "compare", check=False).returncode != 0
+            # The context manager enforces read-only SQL at the server, not just
+            # a convention in the verifier's Python code.
+            readonly = (
+                "from scripts.ops.database_migration_check import database; "
+                "exec(\"with database('HOOKSTRIDE_SOURCE_DATABASE_URL') as c:\\n"
+                " c.execute('CREATE TABLE public.must_not_exist(id int)')\")"
+            )
+            assert docker("exec", migration, "python", "-c", readonly, check=False).returncode != 0
+            summary["real_dump_restore_preserves_encrypted_keys_and_migration_guards"] = True
+            if args.ops_image:
+                docker(
+                    "cp",
+                    ROOT / "scripts/ops/database_archive.py",
+                    migration + ":/app/scripts/ops/database_archive.py",
+                )
+                docker("exec", db, "createdb", "-p", "55432", "-U", "gateway_lab", "archive_target")
+                target = dsn.replace("/gateway_lab?", "/archive_target?")
+                target_env = ["--env", "HOOKSTRIDE_TARGET_DATABASE_URL=" + target]
+                docker("exec", migration, "age-keygen", "--output", "/tmp/fixture-age.key")
+                docker("exec", migration, "age-keygen", "--output", "/tmp/wrong-age.key")
+                recipient = docker(
+                    "exec", migration, "age-keygen", "-y", "/tmp/fixture-age.key"
+                ).stdout.strip()
+                docker(
+                    "cp",
+                    ROOT / "deploy/database/configure_private_env.sh",
+                    migration + ":/tmp/private-config.sh",
+                )
+                configuration = [
+                    "exec",
+                    "--user",
+                    "0",
+                    "-i",
+                    migration,
+                    "bash",
+                    "-x",
+                    "/tmp/private-config.sh",
+                    "migration",
+                ]
+                private_inputs = [dsn, recipient, target, env["WEBHOOK_SIGNING_KEYS"], "k1"]
+                invalid = [*private_inputs[:3], "invalid-private-json", "k1"]
+                refused = docker(*configuration, stdin="\n".join(invalid) + "\n", check=False)
+                assert refused.returncode != 0
+                docker(
+                    "exec",
+                    "--user",
+                    "0",
+                    migration,
+                    "sh",
+                    "-c",
+                    "test ! -e /root/.config/hookstride/database-migration.env",
+                )
+                configured = docker(
+                    *configuration, stdin="\n".join(private_inputs) + "\n", check=False
+                )
+                assert configured.returncode == 0, configured.stderr
+                for value in (dsn, target, env["WEBHOOK_SIGNING_KEYS"], "invalid-private-json"):
+                    assert (
+                        value
+                        not in configured.stdout
+                        + configured.stderr
+                        + refused.stdout
+                        + refused.stderr
+                    )
+                protected = (
+                    "from pathlib import Path; "
+                    "p=Path('/root/.config/hookstride/database-migration.env'); "
+                    "assert p.stat().st_mode & 0o777 == 0o600; "
+                    "assert b'WEBHOOK_SIGNING_KEYS=' in p.read_bytes()"
+                )
+                docker("exec", "--user", "0", migration, "python", "-c", protected)
+                assert (
+                    docker(
+                        *configuration, stdin="\n".join(private_inputs) + "\n", check=False
+                    ).returncode
+                    != 0
+                )
+                summary["private_configuration_hidden_validated_and_not_overwritten"] = True
+                archive_command = ["python", "scripts/ops/database_archive.py"]
+                docker(
+                    "exec",
+                    "--env",
+                    "HOOKSTRIDE_BACKUP_AGE_RECIPIENT=" + recipient,
+                    migration,
+                    *archive_command,
+                    "create",
+                    "/tmp/fixture.dump.age",
+                )
+                identity_env = ["--env", "HOOKSTRIDE_BACKUP_AGE_IDENTITY_FILE=/tmp/fixture-age.key"]
+                failed = docker(
+                    "exec",
+                    *target_env,
+                    "--env",
+                    "HOOKSTRIDE_BACKUP_AGE_IDENTITY_FILE=/tmp/wrong-age.key",
+                    migration,
+                    *archive_command,
+                    "restore",
+                    "/tmp/fixture.dump.age",
+                    check=False,
+                )
+                assert failed.returncode != 0
+                docker("exec", *target_env, migration, *check_command, "preflight")
+                corrupt = (
+                    "from pathlib import Path; p=Path('/tmp/fixture.dump.age'); "
+                    "data=bytearray(p.read_bytes()); data[-3]^=1; "
+                    "Path('/tmp/corrupt.dump.age').write_bytes(data)"
+                )
+                docker("exec", migration, "python", "-c", corrupt)
+                failed = docker(
+                    "exec",
+                    *target_env,
+                    *identity_env,
+                    migration,
+                    *archive_command,
+                    "restore",
+                    "/tmp/corrupt.dump.age",
+                    check=False,
+                )
+                assert failed.returncode != 0
+                docker("exec", *target_env, migration, *check_command, "preflight")
+                restored = docker(
+                    "exec",
+                    *target_env,
+                    *identity_env,
+                    migration,
+                    *archive_command,
+                    "restore",
+                    "/tmp/fixture.dump.age",
+                    check=False,
+                )
+                assert restored.returncode == 0, restored.stderr
+                docker("exec", *target_env, migration, *check_command, "compare")
+                occupied = docker(
+                    "exec",
+                    *target_env,
+                    *identity_env,
+                    migration,
+                    *archive_command,
+                    "restore",
+                    "/tmp/fixture.dump.age",
+                    check=False,
+                )
+                assert occupied.returncode != 0
+                docker("exec", *target_env, migration, *check_command, "compare")
+                summary["age_authenticated_restore_private_tmpfs_and_failure_guards"] = True
 
             worker = create(
                 "worker",

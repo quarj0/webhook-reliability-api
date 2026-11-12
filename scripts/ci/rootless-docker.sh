@@ -20,7 +20,8 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
   exit 1
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
-      "$GITHUB_REF" != refs/heads/fix/production-worker-isolation ]]; then
+      "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
+      "$GITHUB_REF" != refs/heads/ops/neon-primary-migration ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
@@ -190,7 +191,10 @@ case "$mode" in
     ;;
   production-isolation)
     docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
-    python3 scripts/ci/production-isolation-runtime.py --image hookstride-production-isolation:ci
+    docker -H "$DOCKER_HOST" build -f deploy/database/Dockerfile \
+      --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
+    python3 scripts/ci/production-isolation-runtime.py \
+      --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"

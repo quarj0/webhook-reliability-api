@@ -1,0 +1,11 @@
+[Unit]
+Description=Proposed hourly Hookstride backup schedule (enable after recovery acceptance)
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=60
+Unit=hookstride-backup.service
+
+[Install]
+WantedBy=timers.target

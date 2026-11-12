@@ -78,33 +78,53 @@ health alone was not used to certify the private setting. Follow [the production
 and [signing-key operations](SIGNING_KEY_OPERATIONS.md). Preserve the receiver's
 existing HMAC key and the same wrapping keyring throughout.
 
-## Confirmed production egress gap
+## Production worker isolation passed
 
-The actual worker passed proxy private-address, metadata, HTTP-method and IPv6
-checks, and public HTTPS through Squid. Its direct Internet check failed: the
-worker can bypass the proxy through an external network. Public inbound must
-remain disabled while a tested isolation change preserves external PostgreSQL
-access. Do not detach production networks using the staging-only repair hook.
+The initial worker check passed Squid denials and public HTTPS, but failed
+direct Internet isolation. PR #253 corrected the topology while preserving
+external PostgreSQL. At production revision `926486a`, the operator confirmed
+both private-gateway SQL PASS lines and blocked direct worker Internet access.
+The production network acceptance gate is closed for that deployment. Repeat
+the checks after database/provider changes and subsequent deployments.
 
-A candidate isolation topology and failover rehearsal are now available in
-[the production worker runbook](PRODUCTION_WORKER_ISOLATION.md). It preserves
-external PostgreSQL through a private, fixed-target TLS pass-through gateway.
-The local rehearsal passes; the production gap remains open until the exact
-candidate passes CI, the required start command is saved, deployment completes,
-and the actual production worker passes the same checks.
+The [production worker runbook](PRODUCTION_WORKER_ISOLATION.md) describes the
+fixed-target private PostgreSQL gateway, strict startup guard and production
+deployment helper. Exact candidate and main CI, including disposable rootless
+Docker SQL/TLS/failover rehearsals, passed. Git-push Auto deploy has been disabled
+in Coolify after an overlapping early deployment was observed; the authenticated
+CI-gated workflow remains enabled. No cause is assigned to an outage without
+matching diagnostics.
 
 One status HTTP 503 was observed during deployment checks; the immediate
 follow-up at 13:11:38 UTC had healthy API, database/cache and pipeline results.
 Neither an exact outage duration nor its cause was measured.
 
+A separate domain check received API HTTP 503 at 14:22:58 UTC; follow-up public
+checks and the rerun passed. Duration and cause are unknown. At 15:08:51 UTC,
+API health, readiness and pipeline status were all HTTP 200.
+
+The operator configured four healthy production Better Stack monitors (website,
+API health, readiness and pipeline status), with the existing alert policy for
+`support@hookstride.com`. The separate monitor-freshness check remains enabled.
+Detection/acknowledgement times and regions still require recorded evidence.
+
+## Requested database migration
+
+The operator selected a new empty Neon primary and encrypted, uniquely named
+backups in private Supabase Storage. Supabase remains primary until a consistent
+copy, recovered-key verification and coordinated cutover pass. Source/target
+connection strings have not been changed by the tooling. See the
+[migration and backup runbook](NEON_PRIMARY_SUPABASE_BACKUPS.md). An alias-aware
+host check reported three different API database identities; all actual writers
+must still be inventoried before maintenance. Neither a second connection string
+nor a local synthetic restore establishes a working production backup.
+
 ## Remaining external gates
 
 - Restore an actual scheduled production backup with the separately restored
   keyring in isolation, verify signatures, and agree recovery objectives.
-- Run the actual worker's read-only production egress profile and inspect the
-  network/firewall while preserving external database connectivity. The new
-  `python deploy/egress/smoke_check.py --production` uses the production proxy
-  and its existing legacy port policy; it never repairs or detaches networks.
+- Repeat production SQL/TLS, strict encryption and egress acceptance after the
+  Neon cutover; preserve the verified isolation deployment hook.
 - Verify the actual trusted proxy chain, origin restrictions, WAF rules,
   forged-header rejection and independent client throttle budgets.
 - Finish timed alert acknowledgement/region evidence and the disposable
