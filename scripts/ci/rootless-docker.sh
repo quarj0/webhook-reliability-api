@@ -21,7 +21,8 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
-      "$GITHUB_REF" != refs/heads/ops/neon-primary-migration ]]; then
+      "$GITHUB_REF" != refs/heads/ops/neon-primary-migration &&
+      "$GITHUB_REF" != refs/heads/ops/neon-idle-mode ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
   exit 1
 fi
