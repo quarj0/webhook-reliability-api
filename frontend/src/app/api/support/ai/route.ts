@@ -103,3 +103,38 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ detail: "Could not load this conversation." }, { status: 503 });
   }
 }
+
+export async function DELETE(request: NextRequest) {
+  if (!validRequestOrigin(request))
+    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
+  if (!request.headers.get("content-type")?.startsWith("application/json"))
+    return NextResponse.json({ detail: "Expected JSON." }, { status: 415 });
+  let data: Record<string, unknown>;
+  try {
+    const text = await request.text();
+    if (text.length > 2000) return NextResponse.json({ detail: "Request too large." }, { status: 413 });
+    data = JSON.parse(text);
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        (data.project_id !== undefined && (typeof data.project_id !== "string" || !/^[0-9a-f-]{36}$/i.test(data.project_id))) ||
+        !(data.clear_history === true && data.conversation === undefined ||
+          data.clear_history !== true && typeof data.conversation === "string" && data.conversation.length > 0 && data.conversation.length <= 500))
+      return NextResponse.json({ detail: "Invalid deletion request." }, { status: 400 });
+  } catch {
+    return NextResponse.json({ detail: "Invalid deletion request." }, { status: 400 });
+  }
+  try {
+    const token = await sessionToken();
+    if (data.clear_history === true && !token)
+      return NextResponse.json({ detail: "Sign in to clear saved history." }, { status: 401 });
+    const response = await djangoFetch("/control/v1/support/ai/", {
+      method: "DELETE", body: JSON.stringify(data),
+    }, token ?? undefined);
+    return NextResponse.json(await readResponse(response), {
+      status: response.status, headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return NextResponse.json({ detail: "Could not confirm deletion. Refresh history before trying again." }, {
+      status: 503, headers: { "Cache-Control": "no-store" },
+    });
+  }
+}

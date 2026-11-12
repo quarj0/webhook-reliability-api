@@ -75,6 +75,7 @@ form?.addEventListener('submit', async (event) => {
     recovery.hidden = false;
     document.querySelector('.mfa-alternatives').hidden = true;
   } catch (err) {
+    delete form.dataset.verificationSubmitting;
     errorNode.textContent = err.message || 'Invalid code. Please retry.';
     button.disabled = false;
   }

@@ -1,5 +1,73 @@
 import { expect, test } from "@playwright/test";
 
+test("delete saved conversations only after confirmation and clear the active browser copy", async ({ page }) => {
+  let deleted = false;
+  let deletes = 0;
+  await page.route("**/api/support/ai**", async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "DELETE") {
+      deletes++;
+      expect(route.request().postDataJSON().conversation).toBe("renewed-history-token");
+      deleted = true;
+      await route.fulfill({ json: { deleted: 1 } });
+    } else if (url.searchParams.get("history") === "1") {
+      await route.fulfill({ json: { conversations: deleted ? [] : [{
+        conversation: "renewed-history-token", title: "A".repeat(150), updated_at: "2026-11-12T05:00:00Z",
+      }] } });
+    } else if (deleted) {
+      await route.fulfill({ status: 403, json: { detail: "Conversation unavailable." } });
+    } else {
+      await route.fulfill({ json: { conversation: "active-token", messages: [
+        { id: "saved", role: "assistant", content: "Private saved response" },
+      ] } });
+    }
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByText("Private saved response")).toBeVisible();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  const remove = page.getByRole("button", { name: /^Delete conversation:/ });
+  await expect(remove).toBeVisible();
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+    const bounds = await remove.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+  }
+  page.once("dialog", dialog => dialog.dismiss());
+  await remove.click();
+  expect(deletes).toBe(0);
+  page.once("dialog", dialog => dialog.accept());
+  await remove.click();
+  await expect.poll(() => deletes).toBe(1);
+  await expect(page.getByText("Private saved response")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByText("Private saved response")).toHaveCount(0);
+});
+
+test("clear history is scoped and a failed deletion keeps the saved conversation visible", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/support/ai**", async route => {
+    if (route.request().method() === "DELETE") {
+      attempts++;
+      expect(route.request().postDataJSON()).toEqual({ clear_history: true });
+      await route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+    } else if (new URL(route.request().url()).searchParams.get("history") === "1") {
+      await route.fulfill({ json: { conversations: [{ conversation: "history-token", title: "Keep this conversation", updated_at: "2026-11-12T05:00:00Z" }] } });
+    } else await route.fulfill({ json: { messages: [] } });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Clear this history" }).click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByRole("button", { name: /^Keep this conversation/ })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not confirm deletion" }).first()).toBeVisible();
+});
+
 test("Hookstride Support streams grounded answers and feedback", async ({ page }) => {
   const token = "signed-test-conversation";
   await page.route("**/api/support/ai", async (route) => {
@@ -745,7 +813,7 @@ test("support history icon lists and reopens a previous conversation", async ({ 
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByLabel("Conversation history")).toContainText("Where is my source ID?");
-  await page.getByRole("button", { name: /Where is my source ID/ }).click();
+  await page.getByRole("button", { name: /^Where is my source ID/ }).click();
   await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toContainText(
     "Source ID: 11111111-1111-4111-8111-111111111111",
   );

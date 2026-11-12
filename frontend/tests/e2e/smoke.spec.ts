@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pasteCode } from "../helpers/paste-code";
 
 test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
   for (const path of ["/", "/docs", "/docs/reference"]) {
@@ -94,8 +95,7 @@ test("new MFA enrollment renders a scannable QR and downloadable recovery codes"
   await expect(page.getByRole("img", { name: "Authenticator enrollment QR code" })).toBeVisible();
   await expect(page.getByText("JBSWY3DPEHPK3PXP")).toBeVisible();
   await page.getByRole("button", { name: "Switch to dark mode" }).click();
-  await page.getByRole("textbox", { name: "Verification or recovery code" }).fill("123456");
-  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await pasteCode(page.getByRole("textbox", { name: "Verification or recovery code" }), "123456");
   const secretDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
   await expect(secretDialog).toBeVisible();
   await expect(secretDialog.locator("code")).toContainText("0123456789abcdef");

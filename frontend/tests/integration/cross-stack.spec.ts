@@ -2,6 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
 import { expect, test } from "@playwright/test";
+import { pasteCode } from "../helpers/paste-code";
 
 function codeFor(secret: string): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
@@ -52,16 +53,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     } catch { /* The backend email capture has not written its first code yet. */ }
     return verification.length;
   }, { timeout: 15_000 }).toBe(8);
-  await page.getByRole("textbox", { name: "Verification code" }).fill(verification);
-  await page.getByRole("button", { name: /Verify and continue/i }).click();
+  await pasteCode(page.getByRole("textbox", { name: "Verification code" }), verification);
   await expect(page).toHaveURL(/\/mfa/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Set up your authenticator" })).toBeVisible();
 
   const key = page.locator("code");
   await expect(key).toBeVisible();
   const secret = (await key.innerText()).trim();
-  await page.getByRole("textbox", { name: "Verification or recovery code" }).fill(codeFor(secret));
-  await page.getByRole("button", { name: "Verify and continue" }).click();
+  await pasteCode(page.getByRole("textbox", { name: "Verification or recovery code" }), codeFor(secret));
   const recoveryDialog = page.getByRole("dialog", { name: "Save your recovery codes" });
   await expect(recoveryDialog).toBeVisible();
   await expect(recoveryDialog.locator(".hs-secret-dialog-value")).not.toBeEmpty();
@@ -281,6 +280,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Conversation history" }).click();
   await expect(page.getByLabel("Conversation history")).toContainText("what is my project id");
 
+  // Delete the persisted conversation, not just its browser token.
+  await page.getByRole("button", { name: "Back to conversation" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  const savedConversation = await page.evaluate(id => sessionStorage.getItem("hookstride:support:" + id), projectId);
+  expect(Boolean(savedConversation)).toBe(true);
+  const deleted = page.waitForResponse(response => response.url().endsWith("/api/support/ai") && response.request().method() === "DELETE");
+  await page.getByRole("button", { name: "Delete this conversation" }).click();
+  expect((await deleted).status()).toBe(200);
+  const gone = await page.request.get("/api/support/ai?conversation=" + encodeURIComponent(savedConversation!));
+  expect(gone.status()).toBe(403);
+  await expect(restored).not.toContainText(createdSource.id!);
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).not.toContainText(createdSource.id!);
+
   // Even an authenticated, existing cookie must fail when its ciphertext
   // has been modified. The server must not accept the raw or tampered value.
   const midpoint = Math.floor(browserSession!.value.length / 2);
@@ -300,4 +314,8 @@ test("cross-origin browser mutations remain forbidden", async ({ request }) => {
   });
   expect(result.status()).toBe(403);
   expect(await result.json()).toEqual({ detail: "Invalid origin." });
+  const removal = await request.delete("/api/support/ai", {
+    headers: { Origin: "https://untrusted.example.test" }, data: { clear_history: true },
+  });
+  expect(removal.status()).toBe(403);
 });
