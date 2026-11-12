@@ -107,6 +107,31 @@ def test_storage_credentials_are_only_in_the_storage_child_environment():
     assert "PGPASSWORD" not in environment
 
 
+@pytest.mark.parametrize("provider,region", [("Other", "fixture-region"), ("Cloudflare", "auto")])
+def test_provider_choice_preserves_bucket_scoped_credentials_and_verification(provider, region):
+    with patch.dict(
+        "os.environ",
+        {
+            **storage_fixture(),
+            "HOOKSTRIDE_BACKUP_S3_PROVIDER": provider,
+            "HOOKSTRIDE_BACKUP_S3_REGION": region,
+        },
+    ):
+        environment, _ = archive.storage_environment()
+    assert environment["RCLONE_CONFIG_BACKUP_PROVIDER"] == provider
+    assert environment["RCLONE_CONFIG_BACKUP_REGION"] == region
+    assert environment["RCLONE_CONFIG_BACKUP_NO_CHECK_BUCKET"] == "true"
+    assert environment["RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY"] == "fixture-private-secret"
+
+
+def test_unknown_storage_provider_fails_before_any_upload():
+    with (
+        patch.dict("os.environ", {**storage_fixture(), "HOOKSTRIDE_BACKUP_S3_PROVIDER": "bad"}),
+        pytest.raises(archive.checks.CheckFailed, match="supported S3 provider"),
+    ):
+        archive.storage_environment()
+
+
 @pytest.mark.parametrize("corrupt", [False, True])
 def test_upload_verifies_downloaded_bytes_and_keeps_credentials_out_of_arguments(tmp_path, corrupt):
     file = tmp_path / "fixture.dump.age"

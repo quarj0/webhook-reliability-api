@@ -110,8 +110,10 @@ Detection/acknowledgement times and regions still require recorded evidence.
 
 ## Requested database migration
 
-The operator selected a new empty Neon primary and encrypted, uniquely named
-backups in private Supabase Storage. Supabase remains primary until a consistent
+The operator selected a new empty Neon primary and initially chose private
+Supabase Storage for archives. The current recommendation is private Cloudflare
+R2 with a separate Coolify backup resource; see
+[the current setup guide](COOLIFY_R2_BACKUPS.md). Supabase remains primary until a consistent
 copy, recovered-key verification and coordinated cutover pass. Source/target
 connection strings have not been changed by the tooling. See the
 [migration and backup runbook](NEON_PRIMARY_SUPABASE_BACKUPS.md). An alias-aware

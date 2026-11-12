@@ -205,6 +205,9 @@ def storage_environment():
     access = os.environ.get("HOOKSTRIDE_BACKUP_S3_ACCESS_KEY_ID", "")
     secret = os.environ.get("HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY", "")
     region = os.environ.get("HOOKSTRIDE_BACKUP_S3_REGION", "")
+    provider = os.environ.get("HOOKSTRIDE_BACKUP_S3_PROVIDER", "Other")
+    if provider not in {"Other", "Cloudflare"}:
+        raise checks.CheckFailed("Choose the supported S3 provider: Other or Cloudflare.")
     if not all((access, secret, region)):
         raise checks.CheckFailed("Configure private server-only S3 credentials and region.")
     environment = base_environment()
@@ -212,7 +215,7 @@ def storage_environment():
         {
             "RCLONE_CONFIG": "/dev/null",
             "RCLONE_CONFIG_BACKUP_TYPE": "s3",
-            "RCLONE_CONFIG_BACKUP_PROVIDER": "Other",
+            "RCLONE_CONFIG_BACKUP_PROVIDER": provider,
             "RCLONE_CONFIG_BACKUP_ENDPOINT": endpoint,
             "RCLONE_CONFIG_BACKUP_ACCESS_KEY_ID": access,
             "RCLONE_CONFIG_BACKUP_SECRET_ACCESS_KEY": secret,
