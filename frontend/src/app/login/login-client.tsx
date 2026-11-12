@@ -2,7 +2,8 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
@@ -41,12 +42,15 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
 
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   useEffect(() => {
     if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
   }, [googleError]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     
     try {
@@ -61,7 +65,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   email,
                   ...(signup ? { workspace_name: workspaceName.trim() } : {}),
                 }
-              : { challenge, code },
+              : { challenge, code: pastedCode ?? code },
           ),
         },
       );
@@ -90,6 +94,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     } catch {
       toast.error("Could not connect to the authentication service.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -181,7 +186,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   minLength={8}
                   maxLength={8}
                   autoComplete="one-time-code"
+                  disabled={busy}
                   value={code}
+                  onPaste={event => pastedVerification(event, "email", value => {
+                    setCode(value); void submit(null, value);
+                  })}
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase())
                   }
