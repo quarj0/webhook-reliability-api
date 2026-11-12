@@ -121,7 +121,7 @@ jobs:
         run: |
           uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-backend-requirements.txt -o /tmp/hookstride-backend-audit.json
           uvx --python 3.14 pip-audit --no-deps --disable-pip --format json -r /tmp/hookstride-cli-requirements.txt -o /tmp/hookstride-cli-audit.json
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           for name in ("backend", "cli"):
               path = f"/tmp/hookstride-{name}-audit.json"
