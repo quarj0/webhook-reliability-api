@@ -27,6 +27,7 @@ jobs:
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
       DJANGO_ALLOWED_HOSTS: "127.0.0.1,localhost"
       HOOKSTRIDE_E2E_MODE: "1"
+      SUPPORT_AI_API_KEY: "ci-only-no-external-model-calls"
       WEBHOOK_INGRESS_ENABLED: "1"
       WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
     steps:

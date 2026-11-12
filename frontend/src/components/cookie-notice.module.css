@@ -2,7 +2,7 @@
   position: fixed;
   z-index: 90;
   right: max(16px, env(safe-area-inset-right));
-  bottom: max(16px, env(safe-area-inset-bottom));
+  bottom: calc(144px + env(safe-area-inset-bottom, 0px));
   width: min(440px, calc(100vw - 32px));
   display: flex;
   align-items: center;
@@ -50,7 +50,7 @@
   .notice {
     left: 16px;
     right: 16px;
-    bottom: max(12px, env(safe-area-inset-bottom));
+    bottom: calc(144px + env(safe-area-inset-bottom, 0px));
     width: auto;
     align-items: flex-start;
   }

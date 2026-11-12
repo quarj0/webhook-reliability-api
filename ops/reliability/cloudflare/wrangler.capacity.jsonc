@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hookstride-staging-capacity-runner",
+  "main": "capacity-worker.mjs",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "API_ORIGIN": "https://api-dev.hookstride.com",
+    "RECEIVER_ORIGIN": "https://hookstride-staging-receiver.addochris993.workers.dev",
+    "TEST_PROJECT_ID": "1a0f2f03-2341-4aa8-9e66-aeefb863f434",
+    "DESTINATION_ID": "778e7914-336d-487e-9d6b-6fc50201a3de"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "BATCHES", "class_name": "CapacityBatch" },
+      { "name": "RATE_GATES", "class_name": "CapacityRateGate" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["CapacityBatch"] },
+    { "tag": "v2", "new_sqlite_classes": ["CapacityRateGate"] }
+  ],
+  "observability": { "enabled": false }
+}

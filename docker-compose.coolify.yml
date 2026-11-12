@@ -30,8 +30,13 @@ x-app-env: &app-env
   GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
   PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
-  BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
-  # Explicit Coolify opt-in; leave disabled until the encryption key and proxy are ready.
+  # Explicit trusted proxy peers; encrypted destination writes require a private keyring.
+  TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  WEBHOOK_SIGNING_KEYS: "${WEBHOOK_SIGNING_KEYS:-}"
+  WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
+  WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
+  WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "${WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1}"
+  # Inbound remains opt-in after independent review and network/WAF validation.
   WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
   WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
   # Production Squid listens only on this private egress-network address.

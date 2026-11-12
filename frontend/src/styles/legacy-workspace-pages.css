@@ -116,3 +116,15 @@
   flex-direction:column;padding:12px}.billing-project-links{display:grid;
   grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}.billing-project-links a{
     justify-content:center;text-align:center;overflow-wrap:anywhere}}
+
+/* Long project names, references and URLs must not widen the workspace. */
+.console-shell :is(.console-content,.console-main,.console-hero,.console-hero>*,.workspace-main,.workspace-heading>*,.workspace-card-head>*,.activity-title,.console-topbar>*,.content-card,.workspace-card,.integration-card,.workspace-field,.workspace-actions>*){min-width:0}
+.console-shell :is(h1,h2,h3,p,dt,dd,label,.workspace-badge,.activity-title strong,.topbar-eyebrow,.hero-eyebrow,.workspace-muted,.console-footer,.step-link){overflow-wrap:anywhere}
+.console-shell :is(input,select,textarea){max-width:100%;min-width:0}
+.console-shell :is(.workspace-button,.workspace-filter-link){white-space:normal;overflow-wrap:anywhere}
+.console-shell .workspace-scroll{max-width:100%;min-width:0}
+@media(max-width:650px){.console-shell :is(.workspace-heading,.workspace-card-head,.console-topbar){flex-wrap:wrap;gap:12px}}
+.console-shell .sidebar-workspace{min-width:0}
+.console-shell .sidebar-workspace>span:last-child{min-width:0;overflow-wrap:anywhere}
+.console-shell .workspace-avatar{flex-shrink:0}
+.console-shell .console-topbar strong{overflow-wrap:anywhere}

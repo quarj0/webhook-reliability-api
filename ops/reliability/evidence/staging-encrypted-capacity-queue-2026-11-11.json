@@ -1,0 +1,257 @@
+[
+  {
+    "measured_at": "2026-11-11T14:41:56.279826+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0,
+      "oldest_due_wait_seconds": 0,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6067
+  },
+  {
+    "measured_at": "2026-11-11T14:42:11.560048+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6144
+  },
+  {
+    "measured_at": "2026-11-11T14:42:26.825081+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6220
+  },
+  {
+    "measured_at": "2026-11-11T14:42:42.079340+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6296
+  },
+  {
+    "measured_at": "2026-11-11T14:42:57.352303+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 3,
+      "active_leases": 3,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.0,
+      "oldest_due_wait_seconds": 0.0,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6372
+  },
+  {
+    "measured_at": "2026-11-11T14:43:12.627968+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6449
+  },
+  {
+    "measured_at": "2026-11-11T14:43:27.881302+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 4,
+      "active_leases": 4,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.01,
+      "oldest_due_wait_seconds": 0.01,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6536
+  },
+  {
+    "measured_at": "2026-11-11T14:43:43.148475+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 4,
+      "active_leases": 4,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.0,
+      "oldest_due_wait_seconds": 0.0,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6658
+  },
+  {
+    "measured_at": "2026-11-11T14:43:58.409009+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 5,
+      "active_leases": 5,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0,
+      "oldest_due_wait_seconds": 0,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6780
+  },
+  {
+    "measured_at": "2026-11-11T14:44:13.674563+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 4,
+      "active_leases": 4,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.02,
+      "oldest_due_wait_seconds": 0.02,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 6895
+  },
+  {
+    "measured_at": "2026-11-11T14:44:28.950678+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 5,
+      "active_leases": 5,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.01,
+      "oldest_due_wait_seconds": 0.01,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 7017
+  },
+  {
+    "measured_at": "2026-11-11T14:44:44.247710+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 4,
+      "active_leases": 4,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.06,
+      "oldest_due_wait_seconds": 0.06,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 7139
+  },
+  {
+    "measured_at": "2026-11-11T14:44:59.509762+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 1,
+      "due_pending": 1,
+      "scheduled_pending": 0,
+      "delivering": 4,
+      "active_leases": 4,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.06,
+      "oldest_due_wait_seconds": 0.06,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 7262
+  },
+  {
+    "measured_at": "2026-11-11T14:45:14.773315+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 4,
+      "due_pending": 4,
+      "scheduled_pending": 0,
+      "delivering": 2,
+      "active_leases": 2,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": 0.89,
+      "oldest_due_wait_seconds": 0.89,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 7365
+  },
+  {
+    "measured_at": "2026-11-11T14:45:31.044927+00:00",
+    "http_status": 200,
+    "queue": {
+      "pending": 0,
+      "due_pending": 0,
+      "scheduled_pending": 0,
+      "delivering": 0,
+      "active_leases": 0,
+      "expired_leases": 0,
+      "blocked_credentials": 0,
+      "oldest_pending_age_seconds": null,
+      "oldest_due_wait_seconds": null,
+      "oldest_expired_lease_age_seconds": null
+    },
+    "event_cohort_total": 7437
+  }
+]

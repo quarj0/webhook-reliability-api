@@ -9,7 +9,7 @@ function validInput(value: unknown): value is Record<string, unknown> {
   const data = value as Record<string, unknown>;
   return (
     typeof data.message === "string" &&
-    data.message.trim().length >= 2 &&
+    data.message.trim().length >= 1 &&
     data.message.length <= 1200 &&
     (data.conversation === undefined ||
       (typeof data.conversation === "string" && data.conversation.length <= 500)) &&
@@ -72,13 +72,26 @@ export async function POST(request: NextRequest) {
 
 export async function GET(request: NextRequest) {
   const conversation = request.nextUrl.searchParams.get("conversation") ?? "";
-  if (!conversation || conversation.length > 500) {
-    return NextResponse.json({ messages: [] }, { headers: { "Cache-Control": "no-store" } });
+  const project = request.nextUrl.searchParams.get("project_id") ?? "";
+  const history = request.nextUrl.searchParams.get("history") === "1";
+  if (conversation.length > 500 ||
+      (project && !/^[0-9a-f-]{36}$/i.test(project))) {
+    return NextResponse.json({ detail: "Invalid conversation request." }, { status: 400 });
   }
   try {
     const token = await sessionToken();
+    if (!conversation && !token) {
+      return NextResponse.json(
+        history ? { conversations: [] } : { messages: [] },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+    const params = new URLSearchParams();
+    if (history) params.set("history", "1");
+    if (conversation && !history) params.set("conversation", conversation);
+    if (project) params.set("project_id", project);
     const response = await djangoFetch(
-      "/control/v1/support/ai/?conversation=" + encodeURIComponent(conversation),
+      "/control/v1/support/ai/?" + params.toString(),
       {},
       token ?? undefined,
     );
@@ -88,5 +101,40 @@ export async function GET(request: NextRequest) {
     });
   } catch {
     return NextResponse.json({ detail: "Could not load this conversation." }, { status: 503 });
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  if (!validRequestOrigin(request))
+    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
+  if (!request.headers.get("content-type")?.startsWith("application/json"))
+    return NextResponse.json({ detail: "Expected JSON." }, { status: 415 });
+  let data: Record<string, unknown>;
+  try {
+    const text = await request.text();
+    if (text.length > 2000) return NextResponse.json({ detail: "Request too large." }, { status: 413 });
+    data = JSON.parse(text);
+    if (!data || typeof data !== "object" || Array.isArray(data) ||
+        (data.project_id !== undefined && (typeof data.project_id !== "string" || !/^[0-9a-f-]{36}$/i.test(data.project_id))) ||
+        !(data.clear_history === true && data.conversation === undefined ||
+          data.clear_history !== true && typeof data.conversation === "string" && data.conversation.length > 0 && data.conversation.length <= 500))
+      return NextResponse.json({ detail: "Invalid deletion request." }, { status: 400 });
+  } catch {
+    return NextResponse.json({ detail: "Invalid deletion request." }, { status: 400 });
+  }
+  try {
+    const token = await sessionToken();
+    if (data.clear_history === true && !token)
+      return NextResponse.json({ detail: "Sign in to clear saved history." }, { status: 401 });
+    const response = await djangoFetch("/control/v1/support/ai/", {
+      method: "DELETE", body: JSON.stringify(data),
+    }, token ?? undefined);
+    return NextResponse.json(await readResponse(response), {
+      status: response.status, headers: { "Cache-Control": "private, no-store" },
+    });
+  } catch {
+    return NextResponse.json({ detail: "Could not confirm deletion. Refresh history before trying again." }, {
+      status: 503, headers: { "Cache-Control": "no-store" },
+    });
   }
 }

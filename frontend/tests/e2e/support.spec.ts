@@ -1,5 +1,76 @@
 import { expect, test } from "@playwright/test";
 
+for (const interruptedLookup of [false, true]) {
+test("delete saved conversations and clear browser state: " + (interruptedLookup ? "interrupted lookup" : "expired token"), async ({ page }) => {
+  let deleted = false;
+  let deletes = 0;
+  await page.route("**/api/support/ai**", async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "DELETE") {
+      deletes++;
+      expect(route.request().postDataJSON().conversation).toBe("renewed-history-token");
+      deleted = true;
+      await route.fulfill({ json: { deleted: 1 } });
+    } else if (url.searchParams.get("history") === "1") {
+      await route.fulfill({ json: { conversations: deleted ? [] : [{
+        conversation: "renewed-history-token", title: "A".repeat(150), updated_at: "2026-11-12T05:00:00Z",
+      }] } });
+    } else if (deleted) {
+      if (interruptedLookup) await route.abort();
+      else await route.fulfill({ status: 403, json: { detail: "Conversation unavailable." } });
+    } else {
+      await route.fulfill({ json: { conversation: "active-token", messages: [
+        { id: "saved", role: "assistant", content: "Private saved response" },
+      ] } });
+    }
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByText("Private saved response")).toBeVisible();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  const remove = page.getByRole("button", { name: /^Delete conversation:/ });
+  await expect(remove).toBeVisible();
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+    const bounds = await remove.boundingBox();
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
+  }
+  page.once("dialog", dialog => dialog.dismiss());
+  await remove.click();
+  expect(deletes).toBe(0);
+  page.once("dialog", dialog => dialog.accept());
+  await remove.click();
+  await expect.poll(() => deletes).toBe(1);
+  await expect(page.getByText("Private saved response")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("hookstride:support:public"))).toBeNull();
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByText("Private saved response")).toHaveCount(0);
+});
+}
+
+test("clear history is scoped and a failed deletion keeps the saved conversation visible", async ({ page }) => {
+  let attempts = 0;
+  await page.route("**/api/support/ai**", async route => {
+    if (route.request().method() === "DELETE") {
+      attempts++;
+      expect(route.request().postDataJSON()).toEqual({ clear_history: true });
+      await route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+    } else if (new URL(route.request().url()).searchParams.get("history") === "1") {
+      await route.fulfill({ json: { conversations: [{ conversation: "history-token", title: "Keep this conversation", updated_at: "2026-11-12T05:00:00Z" }] } });
+    } else await route.fulfill({ json: { messages: [] } });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Clear this history" }).click();
+  await expect.poll(() => attempts).toBe(1);
+  await expect(page.getByRole("button", { name: /^Keep this conversation/ })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Could not confirm deletion" }).first()).toBeVisible();
+});
+
 test("Hookstride Support streams grounded answers and feedback", async ({ page }) => {
   const token = "signed-test-conversation";
   await page.route("**/api/support/ai", async (route) => {
@@ -121,6 +192,11 @@ test("support offers help once per session and respects dismissal", async ({ pag
   await expect(page.getByRole("button", { name: "Open Hookstride Support" })).toBeVisible();
   // runFor permits hydration effects to schedule the timer before advancing it.
   await page.clock.runFor(16000);
+  // First-visit information takes priority; the suggestion appears after acknowledgement.
+  const notice = page.getByRole("complementary", { name: "Cookie information" });
+  await expect(notice).toBeVisible();
+  await expect(page.getByText("Do you need help?")).toBeHidden();
+  await notice.getByRole("button", { name: "Got it" }).click();
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page.getByRole("button", { name: "Dismiss support suggestion" }).click();
   await expect(page.getByText("Do you need help?")).toHaveCount(0);
@@ -244,6 +320,11 @@ test("destination creation needs a separate form and explicit confirmation", asy
   await expect(credentialDialog).toBeVisible();
   await expect(credentialDialog.locator(".hs-secret-dialog-value"))
     .toHaveText("one-time-test-secret-value");
+  await page.keyboard.press("Escape");
+  await expect(credentialDialog).toBeVisible();
+  await page.mouse.click(10, 10);
+  await expect(credentialDialog).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
   await expect(page.locator(".hs-support-messages")).toHaveCount(0);
   await credentialDialog.getByRole("button", { name: "Done" }).click();
   await expect(credentialDialog).toHaveCount(0);
@@ -315,7 +396,7 @@ test("support previews and confirms an incoming connection without putting secre
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await expect(page.getByRole("heading", { name: "Project assistance" })).toBeVisible();
   await page.getByRole("textbox", { name: "Connection name" }).fill("My incoming app");
@@ -346,7 +427,7 @@ test("support does not expose account controls before backend actions are deploy
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await expect(page.getByText("Project assistance isn't available on this environment yet."))
     .toBeVisible();
@@ -487,7 +568,7 @@ test("support connection preview includes an authorized default destination", as
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page.getByRole("button", {
-    name: "Manage connections and diagnose deliveries",
+    name: "Project assistance",
   }).click();
   await page.getByRole("textbox", { name: "Connection name" }).fill("Incoming");
   await expect(page.getByRole("combobox", { name: /Default destination/ }))
@@ -617,7 +698,7 @@ test("connection and route edit offer review-only controls and no secret rotatio
   });
   await page.goto("/docs?support_project_id=" + projectId);
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page.getByRole("button", { name: "Manage connections and diagnose deliveries" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
   const actions = page.getByRole("combobox", { name: "Choose an action" });
   await expect(actions).not.toContainText("MFA");
   await expect(actions).not.toContainText("API key");
@@ -637,4 +718,454 @@ test("connection and route edit offer review-only controls and no secret rotatio
   await expect(page.getByRole("region", { name: "Review project change" }))
     .toContainText("billing.*");
   expect(confirmationCalls).toBe(0);
+});
+
+test("support closes on outside click without clearing the conversation", async ({ page }) => {
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+  await page.locator("body").click({ position: { x: 30, y: 30 } });
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
+
+test("support recovers latest authenticated conversation after refresh", async ({ page }) => {
+  const token = "restored-conversation-token";
+  let getCount = 0;
+  await page.route("**/api/support/ai?*", async (route) => {
+    getCount++;
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        conversation: token,
+        messages: [
+          { id: "past-1", role: "user", content: "Where is my project ID?" },
+          { id: "past-2", role: "assistant", content: "Project ID: example" },
+        ],
+      }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  await page.reload();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Project ID: example");
+  expect(getCount).toBeGreaterThanOrEqual(2);
+});
+
+test("support removes bogus bash prefix from inline commands", async ({ page }) => {
+  await page.route("**/api/support/ai", async route => {
+    const frames = [
+      "event: start",
+      "data: " + JSON.stringify({ conversation: "format-example", references: [] }),
+      "",
+      "event: delta",
+      "data: " + JSON.stringify({ text: "Run `bash uv tool install hookstride-cli`." }),
+      "",
+      "event: done",
+      "data: " + JSON.stringify({ id: "format-done" }),
+      "", "",
+    ];
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: frames.join("\n"),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("How do I install it?");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-markdown code").last()).toHaveText("uv tool install hookstride-cli");
+});
+
+test("support history icon lists and reopens a previous conversation", async ({ page }) => {
+  await page.route("**/api/support/ai?*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.get("history") === "1") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversations: [{
+            conversation: "previous-signed-conversation",
+            title: "Where is my source ID?",
+            updated_at: "2026-11-09T15:00:00Z",
+          }],
+        }),
+      });
+      return;
+    }
+    if (url.searchParams.get("conversation") === "previous-signed-conversation") {
+      await route.fulfill({
+        status: 200, contentType: "application/json",
+        body: JSON.stringify({
+          conversation: "previous-signed-conversation",
+          messages: [
+            { id: "old-question", role: "user", content: "Where is my source ID?" },
+            { id: "old-answer", role: "assistant", content: "Source ID: 11111111-1111-4111-8111-111111111111" },
+          ],
+        }),
+      });
+      return;
+    }
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ messages: [] }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Conversation history" }).click();
+  await expect(page.getByLabel("Conversation history")).toContainText("Where is my source ID?");
+  await page.getByRole("button", { name: /^Where is my source ID/ }).click();
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toContainText(
+    "Source ID: 11111111-1111-4111-8111-111111111111",
+  );
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:public"),
+  )).toBe("previous-signed-conversation");
+});
+
+
+test("support preserves an ID request when a project is selected", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id: projectId, name: "Production", account_name: "Workspace", is_active: true }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai", async route => {
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"choose-project-test","references":[]}\n\n' +
+        'event: delta\ndata: {"text":"Which project contains the source?"}\n\n' +
+        'event: action\ndata: {"kind":"select_project"}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000023"}\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.getByRole("button", { name: "Choose a project →" })).toBeVisible();
+  await page.getByRole("button", { name: "Choose a project →" }).click();
+  await page.getByRole("button", { name: /Production/ }).click();
+  await expect(question).toHaveValue("what is my source id");
+});
+
+test("support accepts one-character choices without losing the active conversation", async ({ page }) => {
+  const requests: Array<{ message: string; conversation?: string }> = [];
+  await page.route("**/api/support/ai", async route => {
+    const request = route.request().postDataJSON() as { message: string; conversation?: string };
+    requests.push(request);
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: ' + JSON.stringify({
+        conversation: "numeric-choice-test", references: [],
+      }) + '\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({
+          text: request.message === "1" ? "Source ID: selected" : "Which source? 1. Production",
+        }) + '\n\n' +
+        'event: done\ndata: ' + JSON.stringify({
+          id: requests.length === 1
+            ? "00000000-0000-0000-0000-000000000024"
+            : "00000000-0000-0000-0000-000000000025",
+        }) + '\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Which source?");
+  await question.fill("1");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Source ID: selected");
+  expect(requests[1]).toEqual({
+    message: "1", conversation: "numeric-choice-test",
+  });
+});
+
+test("support discards a saved project when membership is no longer available", async ({ page }) => {
+  const staleId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, staleId);
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ projects: [] }),
+    });
+  });
+  await page.goto("/support");
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBeNull();
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toBeVisible();
+});
+
+test("support remains open until an in-flight destination secret is acknowledged", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let release: (() => void) | undefined;
+  await page.route("**/api/projects/" + projectId + "/destinations", async route => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({
+      status: 201,
+      contentType: "application/json",
+      body: JSON.stringify({
+        destination: {
+          id: "22222222-2222-4222-8222-222222222222",
+          name: "Pending", url: "https://example.com/hooks",
+        },
+        signing_secret: "secret-that-must-be-copied",
+      }),
+    });
+  });
+
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Pending");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/hooks");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect.poll(() => Boolean(release)).toBe(true);
+
+  await page.mouse.click(10, 10);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toBeVisible();
+  release?.();
+
+  const dialog = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".hs-secret-dialog-value"))
+    .toHaveText("secret-that-must-be-copied");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await page.mouse.click(10, 10);
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
+
+test("a saved project must be verified before Support can submit a question", async ({ page }) => {
+  const savedId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, savedId);
+  let releaseProject: (() => void) | undefined;
+  await page.route("**/api/support/projects", async route => {
+    await new Promise<void>(resolve => { releaseProject = resolve; });
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{
+          id: savedId, name: "Production", account_name: "Workspace", is_active: true,
+        }],
+      }),
+    });
+  });
+  await page.route("**/api/support/ai?*", async route => {
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ messages: [] }),
+    });
+  });
+  const posted: Array<{ message: string; project_id?: string }> = [];
+  await page.route("**/api/support/ai", async route => {
+    posted.push(route.request().postDataJSON());
+    await route.fulfill({
+      status: 200, contentType: "text/event-stream",
+      body: 'event: start\ndata: ' + JSON.stringify({
+        conversation: "correctly-scoped-token", references: [],
+      }) + '\n\n' +
+        'event: delta\ndata: {"text":"Scoped reply."}\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000026"}\n\n',
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await expect.poll(() => Boolean(releaseProject)).toBe(true);
+  await expect(question).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Send question" })).toBeDisabled();
+  expect(posted).toHaveLength(0);
+  releaseProject?.();
+  await expect(question).toBeEnabled();
+  await question.fill("what is my source id");
+  await page.getByRole("button", { name: "Send question" }).click();
+  await expect(page.locator(".hs-support-messages")).toContainText("Scoped reply.");
+  expect(posted).toEqual([{ message: "what is my source id", project_id: savedId }]);
+});
+
+test("a failed saved-project check cannot silently start a public conversation", async ({ page }) => {
+  const savedId = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript((id) => {
+    sessionStorage.setItem("hookstride:support:selected-project", id);
+  }, savedId);
+  await page.route("**/api/support/projects", async route => {
+    await route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ detail: "Temporary failure" }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  const question = page.getByRole("textbox", { name: "Your support question" });
+  await expect(page.getByRole("alert").filter({
+    hasText: "Could not verify your saved project.",
+  })).toBeVisible();
+  await expect(question).toBeDisabled();
+  await expect.poll(() => page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBe(savedId);
+  await page.getByRole("button", { name: "Continue without a project" }).click();
+  await expect(question).toBeEnabled();
+  expect(await page.evaluate(
+    () => sessionStorage.getItem("hookstride:support:selected-project"),
+  )).toBeNull();
+});
+
+
+test("pending delivery credential survives client-side project navigation", async ({ page }) => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  let release: (() => void) | undefined;
+  await page.route("**/api/projects/" + id + "/destinations", async route => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({ status: 201, contentType: "application/json",
+      body: JSON.stringify({
+        destination: { id: "22222222-2222-4222-8222-222222222222",
+          name: "Navigation test", url: "https://example.com/hooks" },
+        signing_secret: "navigation-test-one-time-secret",
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + id);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Navigation test");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/hooks");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect.poll(() => Boolean(release)).toBe(true);
+  // App Router observes native same-site history navigation.
+  await page.evaluate(() => window.history.pushState(null, "", "/support"));
+  await expect.poll(() => page.locator(".hs-support").getAttribute("data-scope"))
+    .toBe("public");
+  await expect(page.getByRole("heading", { name: "Confirm destination" }))
+    .toBeVisible();
+  release?.();
+  const dialog = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator(".hs-secret-dialog-value"))
+    .toHaveText("navigation-test-one-time-secret");
+  await dialog.getByRole("button", { name: "Done" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Confirm destination" })).toHaveCount(0);
+  await page.mouse.click(10, 10);
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
+});
+
+test("saved-project validation blocks premature project selection", async ({ page }) => {
+  const id = "11111111-1111-4111-8111-111111111111";
+  await page.addInitScript(saved => {
+    sessionStorage.setItem("hookstride:support:selected-project", saved);
+  }, id);
+  let release: (() => void) | undefined;
+  await page.route("**/api/support/projects", async route => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({
+        projects: [{ id, is_active: true, name: "Saved project" }],
+      }),
+    });
+  });
+  await page.goto("/support");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await expect.poll(() => Boolean(release)).toBe(true);
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toBeDisabled();
+  release?.();
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toHaveCount(0);
+  await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", id);
+});
+
+
+test("a late project-action lookup cannot reopen a prior project's controls", async ({ page }) => {
+  const firstProject = "11111111-1111-4111-8111-111111111111";
+  let releaseLookup: (() => void) | undefined;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await new Promise<void>(resolve => { releaseLookup = resolve; });
+    await route.fulfill({
+      status: 200, contentType: "application/json",
+      body: JSON.stringify({ sources: [], destinations: [], routes: [], activity: [] }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + firstProject);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
+  await expect.poll(() => Boolean(releaseLookup)).toBe(true);
+  // A project-changing navigation must invalidate the pending project-A lookup.
+  await page.evaluate(() => window.history.pushState(null, "", "/support"));
+  await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", "public");
+  releaseLookup?.();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Choose a project", exact: true }))
+    .toBeVisible();
+});
+
+
+test("a stale project lookup cannot discard a pending destination credential", async ({ page }) => {
+  const projectId = "11111111-1111-4111-8111-111111111111";
+  let releaseLookup: (() => void) | undefined;
+  let releaseCreation: (() => void) | undefined;
+  await page.route("**/api/support/project-actions?*", async route => {
+    await new Promise<void>(resolve => { releaseLookup = resolve; });
+    await route.fulfill({ status: 200, contentType: "application/json",
+      body: JSON.stringify({ sources: [], routes: [], destinations: [], activity: [] }),
+    });
+  });
+  await page.route("**/api/projects/" + projectId + "/destinations", async route => {
+    await new Promise<void>(resolve => { releaseCreation = resolve; });
+    await route.fulfill({ status: 201, contentType: "application/json",
+      body: JSON.stringify({
+        destination: { id: "22222222-2222-4222-8222-222222222222",
+          name: "Safe receiver", url: "https://example.com/receive" },
+        signing_secret: "credential-after-slow-lookup",
+      }),
+    });
+  });
+  await page.goto("/docs?support_project_id=" + projectId);
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("button", { name: "Project assistance" }).click();
+  await expect.poll(() => Boolean(releaseLookup)).toBe(true);
+  await page.getByRole("button", { name: /Add destination/ }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Safe receiver");
+  await page.getByRole("textbox", { name: "HTTPS receiver URL" })
+    .fill("https://example.com/receive");
+  await page.getByRole("button", { name: "Review destination" }).click();
+  await page.getByRole("button", { name: "Confirm & create" }).click();
+  await expect.poll(() => Boolean(releaseCreation)).toBe(true);
+  releaseLookup?.();
+  await expect(page.getByRole("heading", { name: "Confirm destination" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Project assistance" })).toHaveCount(0);
+  releaseCreation?.();
+  const modal = page.getByRole("dialog", { name: "Save your signing secret" });
+  await expect(modal).toBeVisible();
+  await expect(modal.locator(".hs-secret-dialog-value"))
+    .toHaveText("credential-after-slow-lookup");
+  await modal.getByRole("button", { name: "Done" }).click();
+  await expect(modal).toHaveCount(0);
+  await page.mouse.click(10, 10);
+  await expect(page.getByRole("dialog", { name: "Hookstride Support" })).toHaveCount(0);
 });

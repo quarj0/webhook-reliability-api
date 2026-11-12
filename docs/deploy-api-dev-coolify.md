@@ -81,7 +81,7 @@ avoids that path mismatch and survives redeployment.
 The required environment value is supplied by the Compose stack itself:
 
 ```dotenv
-WEBHOOK_EGRESS_PROXY=http://egress-proxy:3128
+WEBHOOK_EGRESS_PROXY=http://10.240.241.3:3128
 ```
 
 Do **not** add this value to Cloudflare. Do not create a public DNS record or
@@ -102,6 +102,62 @@ If this overlaps an existing Docker/VPS network, change the subnet, both
 service IPs and the Squid source/bind ACLs _together_ before deploying.
 Coolify sometimes adjusts generated Compose networking; verify the **deployed**
 worker has only these internal networks and no unexpected external route.
+
+**Observed deployment failure (2026-11-10):** Coolify attached the worker and
+proxy to an additional, externally routed resource network. The service name
+then resolved to the proxy's address on that network, while Squid listened
+only on `10.240.241.3`. Deliveries failed with `ConnectError`, and the worker
+could also bypass the proxy directly. The Compose proxy URL now uses the fixed
+egress address to avoid that DNS ambiguity. The extra worker network must still
+be removed or prevented by platform configuration; a proxy URL alone does not
+restore isolation. Repeat the runtime smoke test after every redeployment.
+
+### Preserve isolation across Coolify redeployments
+
+The staging worker now starts through `deploy/egress/start_worker.py`. It
+refuses to start Celery if the kernel reports an IPv4 or IPv6 default route,
+or the route tables cannot be read. This prevents a platform-added external
+network from silently enabling proxy bypass. It is a startup check; the live
+smoke test remains necessary. Production Compose is unchanged.
+
+Coolify's Compose parser can add its resource network even when the source
+Compose lists only internal networks. Configure the **staging resource's**
+Docker Compose **Custom Start Command** alongside deploying this change. In
+the Coolify application UI, open **Configuration → General → Build & deploy**
+and find **Custom start command** beside **Custom build command**. Paste the
+following command there and save the setting. It belongs in that input, not
+the Compose YAML. Save without clicking **Reload compose** or **Deploy** until
+the revision containing the hook is ready for promotion:
+
+```sh
+docker compose --project-name 00gs9wiwos3abeibyfpx8bvn up -d && sh deploy/egress/enforce_worker_isolation.sh 00gs9wiwos3abeibyfpx8bvn --repair
+```
+
+This is the verified staging project name, not a production example. For a
+different staging resource, replace both occurrences with its actual Compose
+project label. Coolify injects its generated Compose file and environment-file
+arguments. Run from the repository root in the deployment helper, which needs
+only its existing Docker CLI and POSIX shell. Do not use `up --wait`: the
+worker deliberately refuses startup until the extra network is removed.
+
+The hook requires exactly one `worker` with `HOOKSTRIDE_API_DEV=1` and at least
+two internal networks. It disconnects only that worker's non-internal
+networks, starts it, rechecks topology and runs the egress smoke check.
+When an external network is present, it first stops that worker to cancel
+its automatic restart loop. Docker removes live endpoints when a container
+exits; disconnecting during restart can otherwise fail with "not connected"
+even with `--force`. Stop → forced detach → start is tested as one lifecycle.
+It never edits volumes or another service. Do not mount the Docker socket
+into the API or worker. Without `--repair`, it only inspects and exits nonzero
+if an external network remains. A Python equivalent is available for host
+diagnostics: `python3 deploy/egress/enforce_worker_isolation.py
+--compose-project <staging-project>` (read-only by default).
+
+Validate the custom command in staging and repeat a signed delivery after
+each deployment. If the hook fails, leave ingress disabled and repair the
+topology; do not remove the startup guard or widen Squid's ACL. The runtime
+repair performed on 2026-11-10 passed all smoke checks, but does not itself
+configure this persistent Coolify command.
 
 The Squid policy allows **CONNECT to TCP 443 only**, for the worker source IP,
 and blocks private, loopback, link-local, multicast, documentation and common

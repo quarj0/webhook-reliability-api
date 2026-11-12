@@ -72,9 +72,14 @@ Environment Variables. Required placeholders use `${VARIABLE:?}`.
 | `DATABASE_URL`         | Your existing Neon PostgreSQL URL, including credentials and TLS query options |
 | `DJANGO_ALLOWED_HOSTS` | `api.hookstride.com` (hostname only; no scheme or port)                        |
 | `DJANGO_SECRET_KEY`    | Your existing Django secret, at least 50 characters                            |
+| `WEBHOOK_SIGNING_KEYS` | Private JSON keyring of base64-encoded 32-byte wrapping keys                   |
 
-These are the **only three required Coolify variables**. Keep the existing
-Neon connection string and Django secret: changing them is not necessary.
+The original three variables remain required Compose placeholders. Encrypted
+destination writes additionally require the private signing keyring at runtime.
+Provision it for API, worker and beat **before deploying** this revision. Follow
+[the fleet upgrade and backfill sequence](SIGNING_KEY_OPERATIONS.md), including
+the explicit temporary legacy-write phase if old readers will coexist.
+Keep the existing Neon connection string and Django secret unchanged.
 `DATABASE_URL` must use `postgres://` or `postgresql://` and must
 include a username, password, hostname and database name. Typical Neon
 strings include `?sslmode=require&channel_binding=require`.
@@ -229,10 +234,7 @@ Validate Compose with **dummy values** and build the production Docker image
 ```bash
 DJANGO_SECRET_KEY=dummy-long-secret-string-only-for-compose-validation-123456789 \
 DJANGO_ALLOWED_HOSTS=test.example.com \
-POSTGRES_HOST=example.invalid \
-POSTGRES_DB=test \
-POSTGRES_USER=test \
-POSTGRES_PASSWORD=dummy \
+DATABASE_URL=postgresql://user:dummy@example.invalid/test?sslmode=require \
   docker compose -f docker-compose.coolify.yml config --quiet
 
 docker build -t webhook-reliability-api:release .

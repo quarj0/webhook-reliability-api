@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from pathlib import Path
 from unittest import TestCase
 
 from django.test import SimpleTestCase, override_settings
@@ -90,3 +91,13 @@ class DockerPostgresIsolationTests(TestCase):
                 result = self._settings_import(POSTGRES_PASSWORD=secret)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("at least 16 characters", result.stderr)
+
+    def test_local_forwarding_opt_in_is_dev_only(self):
+        root = Path(__file__).resolve().parents[1]
+        staging = (root / "docker-compose.api-dev.yml").read_text()
+        production = (root / "docker-compose.coolify.yml").read_text()
+        self.assertIn(
+            'WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"',
+            staging,
+        )
+        self.assertNotIn("WEBHOOK_LOCAL_FORWARDING_ENABLED:", production)

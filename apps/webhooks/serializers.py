@@ -1,12 +1,10 @@
-import json
-
-from django.conf import settings
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
+from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
 
 
@@ -284,6 +282,7 @@ class SafeEventDetailSerializer(SafeEventListSerializer):
 
 
 class EventCreateSerializer(serializers.ModelSerializer):
+    event_type = serializers.CharField(max_length=160, validators=[validate_event_type])
     endpoint = serializers.PrimaryKeyRelatedField(
         queryset=Endpoint.objects.none(),
         error_messages={
@@ -314,16 +313,7 @@ class EventCreateSerializer(serializers.ModelSerializer):
             self.fields["endpoint"].queryset = Endpoint.objects.none()
 
     def validate_payload(self, value):
-        encoded = json.dumps(
-            value,
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        if len(encoded) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-            raise serializers.ValidationError(
-                f"Payload exceeds {settings.WEBHOOK_MAX_PAYLOAD_BYTES} bytes."
-            )
-        return value
+        return validate_event_payload(value)
 
 
 class DeliveryStatsEventsSerializer(serializers.Serializer):
@@ -368,6 +358,20 @@ class DeliveryWindowMetricsNotesSerializer(serializers.Serializer):
     attempt_scope = serializers.CharField()
     terminal_success_rate = serializers.CharField()
     billing = serializers.CharField()
+    queue_scope = serializers.CharField()
+
+
+class DeliveryQueueMetricsSerializer(serializers.Serializer):
+    pending = serializers.IntegerField()
+    due_pending = serializers.IntegerField()
+    scheduled_pending = serializers.IntegerField()
+    delivering = serializers.IntegerField()
+    active_leases = serializers.IntegerField()
+    expired_leases = serializers.IntegerField()
+    blocked_credentials = serializers.IntegerField()
+    oldest_pending_age_seconds = serializers.FloatField(allow_null=True)
+    oldest_due_wait_seconds = serializers.FloatField(allow_null=True)
+    oldest_expired_lease_age_seconds = serializers.FloatField(allow_null=True)
 
 
 class DeliveryWindowMetricsSerializer(serializers.Serializer):
@@ -375,4 +379,5 @@ class DeliveryWindowMetricsSerializer(serializers.Serializer):
     window = DeliveryWindowMetricsWindowSerializer()
     events = DeliveryWindowMetricsEventsSerializer()
     attempts = DeliveryWindowMetricsAttemptsSerializer()
+    queue = DeliveryQueueMetricsSerializer()
     notes = DeliveryWindowMetricsNotesSerializer()

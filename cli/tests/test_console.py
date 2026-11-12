@@ -72,6 +72,34 @@ def test_command_completion_includes_allowed_management_commands(shell):
     assert "destinations update " in values
 
 
+def test_numbered_use_in_console_stores_resolved_uuid(shell, monkeypatch):
+    first = "11111111-1111-4111-8111-111111111111"
+    calls = []
+    shell.tokens["dev"] = DEV_TOKEN
+
+    def fake_request(_session, path, **_kwargs):
+        calls.append(path)
+        if path.endswith("/projects/"):
+            return [{"id": PROJECT, "name": "Production"},
+                    {"id": first, "name": "Local Forwarding QA"}]
+        return {"name": "Local Forwarding QA"}
+
+    monkeypatch.setattr(cli, "_request", fake_request)
+    assert shell.execute_line("show projects")
+    assert shell.execute_line("use 1")
+    assert shell.project == first
+    assert shell.session.project == first
+    assert shell_module._saved_project("dev") == first
+    assert shell.execute_line("projects use " + PROJECT)
+    assert shell.project == PROJECT
+    assert shell.execute_line("use 0")
+    assert shell.project == PROJECT
+    assert "Project number must be" in shell.test_output.getvalue()
+    assert shell_module._history_safe("use 1")
+    assert shell_module._history_safe("projects use 2")
+    assert not shell_module._history_safe("use whrctl_secret")
+
+
 def test_history_rejects_secrets_and_arbitrary_input(shell):
     lines = [
         "show projects",

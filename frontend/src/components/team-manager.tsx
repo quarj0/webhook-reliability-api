@@ -2,7 +2,8 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import type {
   TeamInvitation,
   TeamMember,
@@ -32,6 +33,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
   );
 
   const [busy, setBusy] = useState(false);
+  const transferSubmitting = useRef(false);
   const root = "/api/control/workspaces/" + initial.account.id;
   const choices = roles.filter(
     ([value]) => value !== "admin" || initial.role === "owner",
@@ -139,27 +141,29 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     }
   }
 
-  async function transferOwnership(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function transferOwnership(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+    event?.preventDefault();
     const target = members.find((item) => item.id === transferTo);
-    if (busy || !target || target.role === "owner") return;
+    if (busy || transferSubmitting.current || !target || target.role === "owner") return;
     if (target.email.toLowerCase() !== confirmEmail.trim().toLowerCase()) {
       toast.error("Enter the new owner's exact email address.");
       return;
     }
+    transferSubmitting.current = true;
     if (!window.confirm(
       "Transfer ownership to " + target.email +
       "? Your session will end and you will become an administrator.",
-    )) return;
+    )) { transferSubmitting.current = false; return; }
     setBusy(true);
     try {
       await act(root + "/owner/transfer", {
         member_id: target.id,
         confirm_email: confirmEmail.trim(),
-        code: mfaCode.trim(),
+        code: (pastedCode ?? mfaCode).trim(),
       });
       window.location.assign("/login");
     } catch (e) {
+      transferSubmitting.current = false;
       toast.error((e as Error).message);
       setBusy(false);
     }
@@ -356,7 +360,12 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
                   required
                   maxLength={32}
                   autoComplete="one-time-code"
+                  disabled={busy}
                   value={mfaCode}
+                  onPaste={event => pastedVerification(event, "mfa", value => {
+                    setMfaCode(value);
+                    if (transferTo && confirmEmail) void transferOwnership(null, value);
+                  })}
                   onChange={(event) => setMfaCode(event.target.value)}
                   placeholder="Enter a fresh code"
                 />
