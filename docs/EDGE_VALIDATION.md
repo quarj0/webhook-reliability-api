@@ -32,6 +32,10 @@ Staging acceptance must demonstrate:
 - Re-run `deploy/egress/smoke_check.py` inside the actual worker after every
   deployment. Confirm public HTTPS through Squid, private/metadata/IPv6/ports
   denied, and direct Internet blocked. Keep the Coolify isolation hook.
+- In production use `python deploy/egress/smoke_check.py --production`; it selects
+  the production proxy and preserves the explicitly supported legacy custom-port
+  policy. A direct-access failure is evidence to inspect the firewall, not an
+  instruction to detach the external-database network.
 - For production's external PostgreSQL topology, audit DB reachability and
   egress rules separately. Never detach production networks based on staging
   assumptions or open worker Internet access to repair DB connectivity.

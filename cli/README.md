@@ -2,7 +2,7 @@
 
 Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
 
-The published release is 0.3.1 (checked 2026-11-11). It supports signed test-event sending, optional delivery-status polling, and project/destination management. The development 0.3.2 source also fixes missing-argument console exits and adds queue metrics, redacted JSON exports and explicitly confirmed actions. Those additions require a new package release and a compatible backend; existing installations do not receive them automatically. Billing and credential management remain outside the confirmed-action interface.
+Version 0.3.2 adds queue metrics, redacted JSON exports and explicitly confirmed actions, and fixes missing-argument console exits. It also supports signed test-event sending, optional delivery-status polling, and project/destination management. Upgrade an older installation to use the new commands with a compatible backend. Billing and credential management remain outside the confirmed-action interface. Check [PyPI](https://pypi.org/project/hookstride-cli/) for package availability.
 
 ## Installation
 
@@ -155,21 +155,21 @@ Documentation: https://hookstride.com
 
 The CLI supports project/destination creation and updates, event submission and
 inspection, incoming configuration inspection, billing history and statistics.
-The published 0.3.1 release uses the dashboard for event replay, CSV/JSON
-exports, incoming configuration changes, purchasing, credential management,
-team/security controls and Support tickets. The development confirmed-action
-interface below adds permitted configuration, replay, team and alert actions. Billing output preserves the actual recorded currency; it does not
+Version 0.3.2 adds JSON exports and confirmed configuration, replay, team and
+alert actions. Use the dashboard for CSV exports, purchasing, credential
+management, MFA/ownership controls and Support tickets. Billing output
+preserves the actual recorded currency; it does not
 convert historical payments into display estimates. `status` checks API and
-dependency readiness. The development source adds `status --pipeline` for the
+dependency readiness. Version 0.3.2 adds `status --pipeline` for the
 worker-readiness check. Neither mode proves signed delivery or historical uptime.
 
-### Unreleased development preview: delivery metrics
+### Delivery metrics — version 0.3.2
 
-The source checkout adds the dashboard's queue-health measurements:
+Inspect the dashboard's queue-health measurements:
 
 ```bash
-uv run --project cli hookstride --env dev --project PROJECT_UUID metrics --days 1
-uv run --project cli hookstride --env dev --project PROJECT_UUID --json metrics --days 7
+hookstride --project PROJECT_UUID metrics --days 1
+hookstride --project PROJECT_UUID --json metrics --days 7
 ```
 
 Windows are 1, 7 or 30 rolling UTC days. Completed delivery success excludes
@@ -177,14 +177,13 @@ waiting events; the current queue includes all accepted dates. `stats` retains
 its existing lifetime response and labels its denominator as delivered/all,
 including pending events. Neither command measures service uptime or quota usage.
 The interactive console supports `metrics --days 7` and `show metrics` too.
-This command needs a backend with the delivery-metrics endpoint. It is not in
-the current PyPI release (0.3.1, checked 2026-11-11); prepare and validate a new
-CLI release before advertising it to installed users.
+This command needs version 0.3.2 or later and a backend with the delivery-metrics
+endpoint. Select `--env dev` when using a separate development project/token.
 
-### Development JSON event export
+### JSON event export — version 0.3.2
 
 ```bash
-uv run --project cli hookstride --env dev --project PROJECT_UUID --json events export --status failed > ./failed-events.json
+hookstride --project PROJECT_UUID --json events export --status failed > ./failed-events.json
 ```
 
 This uses the dashboard's tenant-scoped redaction and export rules, including
@@ -192,14 +191,14 @@ recorded attempts. JSON is limited to 200 matching events; the response retains
 `truncated` and `limit`, and the CLI reports truncation on stderr. Narrow status,
 `--origin` or `--type` filters when needed. CSV remains available in the dashboard.
 
-## Unreleased development preview: confirmed actions
+## Confirmed actions — version 0.3.2
 
-The development source exposes the same role-scoped, reviewed actions as Support,
+The CLI exposes the same role-scoped, reviewed actions as Support,
 without making AI calls. Inspect what this backend permits:
 
 ```bash
-uv run --project cli hookstride --env dev --project PROJECT_UUID actions list
-uv run --project cli hookstride --env dev actions workspaces
+hookstride --project PROJECT_UUID actions list
+hookstride actions workspaces
 ```
 
 `actions context` shows authorized resource IDs, current settings, remaining
@@ -230,8 +229,8 @@ Write a non-secret JSON object to a private local file. For example, a replay
 payload contains `{"event_id":"EVENT_UUID"}`. Then review and explicitly apply:
 
 ```bash
-uv run --project cli hookstride --env dev --project PROJECT_UUID actions preview event.replay --input-file ./replay.json
-uv run --project cli hookstride --env dev --project PROJECT_UUID actions apply event.replay --input-file ./replay.json
+hookstride --env dev --project PROJECT_UUID actions preview event.replay --input-file ./replay.json
+hookstride --env dev --project PROJECT_UUID actions apply event.replay --input-file ./replay.json
 ```
 
 Apply obtains a fresh five-minute, single-use approval, displays the effect and
@@ -251,12 +250,12 @@ commands containing them are never retained in console history. Resource
 creation can return a one-time signing secret outside chat: save it privately
 and do not pipe creation output into logs or public artifacts.
 
-## Unreleased development preview: local webhook forwarding
+## Server-gated preview: local webhook forwarding
 
-Issue #163 adds an opt-in listener in the source checkout. **This is not a
-published CLI feature or a production availability announcement.** Use a reviewed
-build and a separately configured development backend for verification. Existing
-PyPI installations do not receive the command until a CLI release is published.
+Version 0.3.2 includes the opt-in listener from issue #163. **The server feature
+remains disabled by default; inclusion of the command does not enable it in
+production.** Use a separately configured development backend for verification.
+Older installations must be upgraded to receive the command.
 
 The backend requires the new ingress migration and both
 `WEBHOOK_INGRESS_ENABLED=1` and `WEBHOOK_LOCAL_FORWARDING_ENABLED=1`. Local
