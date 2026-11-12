@@ -19,6 +19,27 @@ from config.settings import (
 
 
 class OptionalEnvironmentTests(unittest.TestCase):
+    def test_idle_mode_aligns_all_frequent_database_maintenance(self):
+        environment = os.environ.copy()
+        environment.update({"WEBHOOK_DATABASE_IDLE_MODE": "1", "DJANGO_DEBUG": "1"})
+        code = (
+            "from config import settings as s; from celery.schedules import crontab; "
+            "assert s.WEBHOOK_DATABASE_IDLE_MODE; "
+            "names = ['reconcile-webhook-delivery-queue', 'deliver-support-notifications', "
+            "'deliver-opted-in-failure-alerts', 'reconcile-opted-in-failure-alerts']; "
+            "assert all(isinstance(s.CELERY_BEAT_SCHEDULE[n]['schedule'], crontab) "
+            "and s.CELERY_BEAT_SCHEDULE[n]['schedule'].minute == {0,30} for n in names); "
+            "assert s.CELERY_BEAT_SCHEDULE['verify-delivery-worker-heartbeat']['schedule']==60"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     @patch.dict(os.environ, {"WEBHOOK_MAX_ATTEMPTS": ""})
     def test_blank_integer_uses_default(self):
         self.assertEqual(env_optional_int("WEBHOOK_MAX_ATTEMPTS", 6), 6)

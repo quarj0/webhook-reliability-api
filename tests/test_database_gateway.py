@@ -37,7 +37,11 @@ def test_production_topology_isolates_worker_without_rerouting_the_control_plane
     gateway_service = services["database-gateway"]
     assert not gateway_service.get("ports")
     assert not gateway_service.get("volumes")
-    assert set(gateway_service["environment"]) == {"DATABASE_URL", "DATABASE_GATEWAY_BIND_HOST"}
+    assert set(gateway_service["environment"]) == {
+        "DATABASE_URL",
+        "DATABASE_GATEWAY_BIND_HOST",
+        "WEBHOOK_DATABASE_IDLE_MODE",
+    }
     assert gateway_service["environment"]["DATABASE_URL"] == worker["environment"]["DATABASE_URL"]
 
 
@@ -159,7 +163,10 @@ def test_production_host_hook_requires_same_healthy_database_before_detach():
 
 class GatewayStreamTests(IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.remote_connections = 0
+
         async def reply(reader, writer):
+            self.remote_connections += 1
             data = await reader.read()
             writer.write(data[::-1])
             await writer.drain()
@@ -209,6 +216,8 @@ class GatewayStreamTests(IsolatedAsyncioTestCase):
         await self.remote.wait_closed()
         self.proxy.config = replace(self.proxy.config, connect_timeout=0.1)
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(b"startup")
+        await writer.drain()
         assert await asyncio.wait_for(reader.read(), 2) == b""
         await gateway.close(writer)
         for _ in range(20):
@@ -220,6 +229,8 @@ class GatewayStreamTests(IsolatedAsyncioTestCase):
     async def test_idle_streams_close_and_release_the_connection_budget(self):
         self.proxy.config = replace(self.proxy.config, idle_timeout=0.05)
         reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        writer.write(b"startup")
+        await writer.drain()
         assert await asyncio.wait_for(reader.read(), 2) == b""
         await gateway.close(writer)
         for _ in range(20):
@@ -227,3 +238,26 @@ class GatewayStreamTests(IsolatedAsyncioTestCase):
                 break
             await asyncio.sleep(0.01)
         assert self.proxy.active == 0
+
+    async def test_listener_probe_does_not_open_an_upstream_database_connection(self):
+        _reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+        await gateway.close(writer)
+        for _ in range(20):
+            if self.proxy.active == 0:
+                break
+            await asyncio.sleep(0.01)
+        assert self.remote_connections == 0
+        assert self.proxy.active == 0
+
+
+def test_idle_gateway_health_is_listener_only_but_explicit_sql_check_remains():
+    with (
+        patch.dict("os.environ", {"DATABASE_URL": DSN, "WEBHOOK_DATABASE_IDLE_MODE": "1"}),
+        patch.object(gateway.socket, "create_connection") as listener,
+        patch.object(gateway, "check_database") as sql,
+    ):
+        assert gateway.main(["--health-check"]) == 0
+        listener.assert_called_once()
+        sql.assert_not_called()
+        assert gateway.main(["--check"]) == 0
+        sql.assert_called_once()

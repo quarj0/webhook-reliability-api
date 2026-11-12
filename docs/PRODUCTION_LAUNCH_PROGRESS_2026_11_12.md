@@ -121,6 +121,15 @@ host check reported three different API database identities; all actual writers
 must still be inventoried before maintenance. Neither a second connection string
 nor a local synthetic restore establishes a working production backup.
 
+The operator chose Neon Free and requested fewer database probes. The optional
+[idle-compute mode](NEON_FREE_IDLE_MODE.md) uses six-hour SQL health samples
+(configurable through daily), with half-hour queue/notification maintenance.
+Normal event acceptance, delivery and retries stay immediate. This reduces idle
+compute use; real traffic can still exhaust the Free allowance. Manual status
+refreshes and monitoring integrations reuse the same samples. Enabling the mode
+and copying the database remain separate operator steps; no provider billing
+upgrade or database-pointer change is implied by this source change.
+
 ## Remaining external gates
 
 - Restore an actual scheduled production backup with the separately restored

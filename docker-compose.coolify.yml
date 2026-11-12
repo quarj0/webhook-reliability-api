@@ -20,6 +20,10 @@ x-app-env: &app-env
   # Coolify may create optional variables with empty values. The :- fallback
   # supplies the application default even when the variable is present but blank.
   WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
+  # Opt in for serverless idle compute. SQL samples are cached; maintenance uses
+  # half-hour windows. Immediate acceptance, delivery and retries stay enabled.
+  WEBHOOK_DATABASE_IDLE_MODE: "${WEBHOOK_DATABASE_IDLE_MODE:-0}"
+  WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS: "${WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS:-21600}"
   # Optional integrations. Secrets are supplied via Coolify, never committed.
   RESEND_API_KEY: "${RESEND_API_KEY:-}"
   AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
@@ -172,6 +176,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:?}
       DATABASE_GATEWAY_BIND_HOST: "10.240.242.4"
+      WEBHOOK_DATABASE_IDLE_MODE: "${WEBHOOK_DATABASE_IDLE_MODE:-0}"
     command: ["python", "deploy/egress/database_gateway.py"]
     security_opt:
       - no-new-privileges:true
@@ -179,9 +184,10 @@ services:
       proxy_uplink: {}
       egress:
         ipv4_address: 10.240.242.4
-    # Checks SQL/TLS through the gateway, not just an open listener.
+    # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
+    # samples and the explicit deployment hook still verify the database route.
     healthcheck:
-      test: ["CMD", "python", "deploy/egress/database_gateway.py", "--check"]
+      test: ["CMD", "python", "deploy/egress/database_gateway.py", "--health-check"]
       interval: 20s
       timeout: 12s
       retries: 6

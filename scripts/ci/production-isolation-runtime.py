@@ -692,6 +692,33 @@ def main():
             docker("exec", api, "python", "manage.py", "shell", "-c", heartbeat)
             wait_for(lambda: status(200), "recovered worker SQL heartbeat", seconds=30)
             summary["gateway_restart_and_repeated_deployment_hook_recover"] = True
+            # Real PostgreSQL through each network route, with the deployed
+            # Redis cache shared between repeated SQL-health calls. The process
+            # heartbeat keeps running while idle SQL results are reused.
+            idle_code = (
+                "from django.test import override_settings; "
+                "from django.test.utils import CaptureQueriesContext; "
+                "from django.db import connection; "
+                "from django.core.cache import cache; "
+                "from config.database_health import database_health; "
+                "cache.clear(); "
+                "profile=override_settings(WEBHOOK_DATABASE_IDLE_MODE=True); profile.enable(); "
+                "scope='idle-runtime'; "
+                "queries=CaptureQueriesContext(connection); queries.__enter__(); "
+                "samples=[database_health(scope) for _ in range(20)]; "
+                "queries.__exit__(None,None,None); "
+                "assert len(queries)==1, len(queries); "
+                "assert all(s['ok'] for s in samples); "
+                "assert len({s['checked_at'] for s in samples})==1; "
+                "print('PASS: repeated idle health probes execute one SQL query')"
+            )
+            for container in (api, worker):
+                docker("exec", container, "python", "manage.py", "shell", "-c", idle_code)
+            docker(
+                "exec", "-e", "WEBHOOK_DATABASE_IDLE_MODE=1", gateway,
+                "python", "deploy/egress/database_gateway.py", "--health-check",
+            )
+            summary["idle_health_samples_shared_on_both_real_database_routes"] = True
             bad = (
                 "import psycopg,os; "
                 "psycopg.connect(os.environ['DATABASE_URL'],host='wrong-host.example.test',"

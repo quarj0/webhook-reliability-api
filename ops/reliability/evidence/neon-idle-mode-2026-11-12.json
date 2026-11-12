@@ -1,0 +1,69 @@
+{
+  "date": "2026-11-12",
+  "scope": "Synthetic local validation of optional Neon Free idle-compute mode",
+  "python": "3.14.6",
+  "postgresql_major": 17,
+  "postgres_suite": {
+    "passed": 700,
+    "skipped": 1,
+    "subtests_passed": 205,
+    "seconds": 40.33,
+    "skip": "CLI virtual environment absent at collection; separately executed after installation"
+  },
+  "cli_live_forwarding": {
+    "passed": 4,
+    "seconds": 8.21
+  },
+  "cloudflare_public_status_runtime": {
+    "passed": 17,
+    "sample_timestamp_preserved": true,
+    "stale_or_missing_samples_fail_closed": true
+  },
+  "frontend_typecheck": true,
+  "changed_frontend_files_lint": true,
+  "ruff": true,
+  "lockfile_check": true,
+  "docker_image": "sha256:b7caaead8f091a7a0069dd24cb34c319d1db35255e862d152236955801e22d20",
+  "docker_rehearsal": {
+    "completed": true,
+    "checks": {
+      "gateway_tls_verify_full_and_channel_binding": true,
+      "real_django_migrations_through_private_gateway": true,
+      "real_dump_restore_preserves_encrypted_keys_and_migration_guards": true,
+      "platform_added_uplink_refused_before_consumer_start": true,
+      "real_deployment_hook_restored_isolation": true,
+      "real_celery_database_task_through_private_gateway": true,
+      "gateway_failure_degrades_pipeline_while_api_db_stays_reachable": true,
+      "unavailable_gateway_prevents_network_mutation": true,
+      "gateway_restart_and_repeated_deployment_hook_recover": true,
+      "idle_health_samples_shared_on_both_real_database_routes": true,
+      "wrong_tls_hostname_rejected": true
+    },
+    "elapsed_seconds": 110.408
+  },
+  "log_sha256": {
+    "neon-idle-full-postgres-final.log": "118d64c9abcfdad0342ec688f08b05aac617c80fa54add5e6e5c448742e2e8d4",
+    "neon-idle-cli-integration.log": "658db2b542809eecfbaae1c319fd0720d6be3c731b49a9d2f8be7fe120915feb",
+    "neon-idle-docker-runtime.log": "267a6c14fef34de73ee82b10aa273d3e26c50868cea7f7a9c9a35e3347ed5aac",
+    "neon-idle-docker-build.log": "33d85564e51e4c13b8a4c96aed09cd9c47e90e6d640ec116c6963a03881a068c"
+  },
+  "operational_limits": {
+    "production_idle_mode_enabled": false,
+    "primary_database_changed": false,
+    "actual_neon_usage_measured": false,
+    "production_backup_restore_verified": false,
+    "public_inbound_enabled": false
+  },
+  "notes": [
+    "Default deployment behavior retains live SQL checks until the operator enables idle mode.",
+    "Idle SQL probe interval defaults to six hours; maintenance runs every thirty minutes. Real usage can still exhaust the Free allowance.",
+    "A local runtime attempt initially failed because Docker cp preserved a host code file mode of 0600; source-only permissions corrected to 0644 before the passing run. No production configuration changed."
+  ],
+  "failure_recovery_follow_up": {
+    "change": "Healthy samples retain the configured interval; failed samples and a crashed-probe claim expire after 60 seconds.",
+    "focused_postgresql_tests_passed": 12,
+    "seconds": 2.21,
+    "log_sha256": "1a1e85790799597a6a17b27beae7eeba624a17af21ae1a25004053fadf3bed3d",
+    "note": "Full local suite and Docker rehearsal above preceded this bounded failure-cache change. Exact final candidate CI repeats the full checks."
+  }
+}

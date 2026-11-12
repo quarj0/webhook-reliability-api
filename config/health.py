@@ -2,11 +2,13 @@ import json
 import secrets
 from datetime import timedelta
 
+from django.conf import settings
 from django.core.cache import cache
-from django.db import connection
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+
+from .database_health import database_health
 
 
 def health(request):
@@ -15,11 +17,10 @@ def health(request):
 
 def readiness(request):
     checks = {"database": False, "cache": False}
-
+    database = {"ok": False, "checked_at": None}
     try:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT 1")
-            checks["database"] = cursor.fetchone()[0] == 1
+        database = database_health("api")
+        checks["database"] = database["ok"]
     except Exception:
         checks["database"] = False
 
@@ -33,7 +34,18 @@ def readiness(request):
 
     ready = all(checks.values())
     return JsonResponse(
-        {"status": "ready" if ready else "not_ready", "checks": checks},
+        {
+            "status": "ready" if ready else "not_ready",
+            "checks": checks,
+            "database_probe": {
+                "mode": "sampled" if settings.WEBHOOK_DATABASE_IDLE_MODE else "live",
+                "checked_at": database["checked_at"],
+                "interval_seconds": (
+                    settings.WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS
+                    if settings.WEBHOOK_DATABASE_IDLE_MODE else 0
+                ),
+            },
+        },
         status=200 if ready else 503,
     )
 
@@ -52,10 +64,29 @@ def operational_status(request):
     except Exception:
         working = False
 
-    checks = json.loads(upstream.content)["checks"]
+    upstream_data = json.loads(upstream.content)
+    if settings.WEBHOOK_DATABASE_IDLE_MODE:
+        try:
+            worker_sample = cache.get("webhook_delivery_worker_database_sample") or {}
+            timestamps = [
+                upstream_data["database_probe"]["checked_at"],
+                worker_sample.get("checked_at"),
+            ]
+            upstream_data["database_probe"]["checked_at"] = (
+                min(timestamps) if all(timestamps) else None
+            )
+            working = working and bool(worker_sample.get("ok"))
+        except Exception:
+            working = False
+            upstream_data["database_probe"]["checked_at"] = None
+    checks = upstream_data["checks"]
     checks["delivery_pipeline"] = working
     operational = all(checks.values())
     return JsonResponse(
-        {"status": "operational" if operational else "degraded", "checks": checks},
+        {
+            "status": "operational" if operational else "degraded",
+            "checks": checks,
+            "database_probe": upstream_data["database_probe"],
+        },
         status=200 if operational else 503,
     )

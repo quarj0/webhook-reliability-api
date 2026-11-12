@@ -109,7 +109,8 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/production-worker-isolation' ||
-       github.ref == 'refs/heads/ops/neon-primary-migration')
+       github.ref == 'refs/heads/ops/neon-primary-migration' ||
+       github.ref == 'refs/heads/ops/neon-idle-mode')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
     needs: test
