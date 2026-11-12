@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev) ;;
-  *) echo "Usage: $0 main|backend-dev" >&2; exit 2 ;;
+  main|backend-dev|production-isolation) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -19,8 +19,13 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
+if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
+      "$GITHUB_REF" != refs/heads/fix/production-worker-isolation ]]; then
+  echo "Refusing production isolation tests from an unexpected branch." >&2
+  exit 1
+fi
 expected_user=gha-hookstride
-if [[ "$mode" == backend-dev ]]; then
+if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
 fi
 if [[ "$(id -un)" != "$expected_user" ]]; then
@@ -71,7 +76,7 @@ fi
 
 # The Dockerfile image build can run without a user manager; dev Squid tests
 # require a running systemd user manager to start rootless containers.
-if [[ "$mode" == backend-dev ]]; then
+if [[ "$mode" != main ]]; then
   hookstride_uid="$(id -u)"
   cgroup_path="/sys/fs/cgroup/user.slice/user-${hookstride_uid}.slice/cgroup.controllers"
   bus_path="/run/user/${hookstride_uid}/bus"
@@ -182,6 +187,10 @@ echo "Verified rootless Docker with private socket and image storage."
 case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
+    ;;
+  production-isolation)
+    docker -H "$DOCKER_HOST" build -t hookstride-production-isolation:ci .
+    python3 scripts/ci/production-isolation-runtime.py --image hookstride-production-isolation:ci
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"

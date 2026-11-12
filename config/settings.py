@@ -196,6 +196,8 @@ elif database_url:
             database_url,
             conn_max_age=env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
             require_ssl=not DEBUG,
+            connect_hostaddr=os.getenv("POSTGRES_CONNECT_HOSTADDR", "").strip(),
+            connect_port=os.getenv("POSTGRES_CONNECT_PORT", "").strip(),
         )
     }
 elif DEBUG and postgres_host:

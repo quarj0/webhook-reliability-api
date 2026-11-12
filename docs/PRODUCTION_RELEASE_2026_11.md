@@ -43,9 +43,13 @@ Production Compose does not expose `WEBHOOK_API_RATE` or `BILLING_PLANS_JSON`.
 The application uses its built-in 600/minute project API throttle and GHS plan
 catalog. The operator explicitly requested removal of these unused overrides.
 
-The existing CI workflow builds the production image only on main. A successful
-main CI run can queue Coolify automatically; Cloudflare builds the frontend
+CI builds the production image and rehearses worker isolation on main and the
+trusted `fix/production-worker-isolation` candidate branch. A successful main
+CI run can queue Coolify automatically; Cloudflare builds the frontend
 separately. Do not merge before the environment prerequisites are ready.
+The later [production isolation runbook](PRODUCTION_WORKER_ISOLATION.md) adds a
+required production Custom Start Command before that topology is promoted;
+do not substitute the staging-only network hook.
 
 ## Deployment and encryption cutover
 
