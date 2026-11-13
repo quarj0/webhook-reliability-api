@@ -4,6 +4,8 @@ import { expect, test } from "@playwright/test";
 // or Paystack network requests.
 test("billing plan rows remain unboxed and readable on phones", async ({ page }) => {
   await page.goto("/login");
+  // Finish app hydration before replacing the body with the isolated CSS fixture.
+  await page.waitForLoadState("networkidle");
   await page.evaluate(() => {
     document.body.innerHTML = `
       <div class="console-shell">

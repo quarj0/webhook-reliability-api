@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
-test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
-  for (const path of ["/", "/docs", "/docs/reference"]) {
+test("public pages have distinct crawlable metadata and social previews", async ({ request }) => {
+  const descriptions = new Set<string>();
+  for (const path of ["/", "/docs", "/docs/reference", "/how-it-works", "/integrations", "/support", "/status"]) {
     const response = await request.get(path);
     expect(response.status(), path).toBe(200);
     expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);
@@ -14,7 +15,21 @@ test("public pages are indexable and canonicalize to hookstride.com", async ({ r
     const expectedCanonical = path === "/" ? "https://hookstride.com" : `https://hookstride.com${path}`;
     expect(canonicalTag, path).toContain(`href="${expectedCanonical}"`);
     expect(canonicalTag, path).not.toContain("voteeasy.net");
+    expect(html, path).toContain('property="og:url" content="' + expectedCanonical + '"');
+    expect(html, path).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html, path).toContain("https://hookstride.com/images/hookstride-social.png");
+    const description = html.match(/<meta\b[^>]*\bname="description"[^>]*content="([^"]+)"/i)?.[1];
+    expect(description, path).toBeTruthy();
+    expect(descriptions.has(description!), path + " must describe its own content").toBe(false);
+    descriptions.add(description!);
+    if (path === "/") {
+      const json = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+      expect(JSON.parse(json!)["@graph"].some((item: { "@type": string }) => item["@type"] === "SoftwareApplication")).toBe(true);
+    }
   }
+  const image = await request.get("/images/hookstride-social.png");
+  expect(image.status()).toBe(200);
+  expect(image.headers()["content-type"]).toContain("image/png");
 });
 
 test("security headers and cross-origin request protection", async ({ request }) => {
@@ -39,7 +54,7 @@ test("security headers and cross-origin request protection", async ({ request })
 
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Your events/i, level: 1 })).toBeVisible();
   await page.getByRole("link", { name: /Create a workspace/i }).first().click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();

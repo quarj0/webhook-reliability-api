@@ -1,12 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import { DocsShell } from "@/components/docs-shell";
 import { DocsFooter } from "@/components/docs-footer";
 import { ReferenceContent } from "@/components/docs-reference-content";
 
-export const metadata: Metadata = {
-  title: "Complete API reference",
-  alternates: { canonical: "/docs/reference" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Complete API reference",
+  "Hookstride API reference for events, destinations, usage, delivery attempts, idempotency and replay.",
+  "/docs/reference",
+);
 
 export default function ReferencePage() {
   return (

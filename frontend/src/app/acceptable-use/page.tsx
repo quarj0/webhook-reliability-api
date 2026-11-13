@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Acceptable Use Policy",
-  description:
-    "Rules for authorized webhook delivery, public endpoints, fair use, security testing and safe integration practices at Hookstride.",
-  alternates: { canonical: "/acceptable-use" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Acceptable Use Policy",
+  "Rules for authorized webhook delivery, public endpoints, fair use, security testing and safe integration practices at Hookstride.",
+  "/acceptable-use",
+);
 
 export default function AcceptableUsePage() {
   return (

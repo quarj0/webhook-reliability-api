@@ -20,6 +20,7 @@ export function DeliveryOverview({
   initialUsage,
   initialEvents,
   initialMetrics = null,
+  initialRefreshFailed = false,
   monthlyEventQuota,
   planCode,
 }: {
@@ -27,6 +28,7 @@ export function DeliveryOverview({
   initialUsage: Usage;
   initialEvents: DeliveryEvent[];
   initialMetrics?: DeliveryMetrics | null;
+  initialRefreshFailed?: boolean;
   monthlyEventQuota: number | null;
   planCode?: string | null;
 }) {
@@ -35,7 +37,7 @@ export function DeliveryOverview({
     events: initialEvents,
     metrics: initialMetrics,
   });
-  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(initialRefreshFailed);
 
   useEffect(() => {
     let active = true;
@@ -93,9 +95,15 @@ export function DeliveryOverview({
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
-  const isFlex = (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
-  const quota = typeof current.event_quota === "number"
-    ? current.event_quota : monthlyEventQuota;
+  const allowance = snapshot.usage.allowance;
+  const isFlex = allowance
+    ? allowance.allowance_type === "credits"
+    : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
+  const quota = allowance ? allowance.event_quota
+    : typeof current.event_quota === "number" ? current.event_quota : monthlyEventQuota;
+  const remaining = allowance
+    ? (isFlex ? allowance.flex_credits_remaining : allowance.events_remaining)
+    : isFlex || quota == null ? null : Math.max(0, quota - total);
   const base = "/dashboard/projects/" + projectId;
   const compactMetric = {
     background: "transparent",
@@ -127,20 +135,24 @@ export function DeliveryOverview({
           <strong style={compactValue}>{failed.toLocaleString()}</strong>
         </div>
         <div style={compactMetric}>
-          <span>{isFlex ? "BILLING MODEL" : "MONTHLY ALLOWANCE"}</span>
+          <span>{isFlex ? "CREDITS REMAINING" : "EVENTS REMAINING"}</span>
           <strong style={compactValue}>
-            {isFlex ? "Flex" : quota == null ? "Unlimited" : quota.toLocaleString()}
+            {remaining != null ? remaining.toLocaleString() : isFlex ? "See billing" : "No monthly cap"}
           </strong>
           <small
             className="workspace-muted"
             style={{ display: "block", fontSize: 11, marginTop: 3 }}
           >
-            {quota != null && !isFlex
-              ? `${Math.min(total, quota).toLocaleString()} of ${quota.toLocaleString()} used`
-              : `${total.toLocaleString()} events this month`}
+            {isFlex ? "Prepaid Flex credits" : quota != null
+              ? `${quota.toLocaleString()} accepted events per calendar month`
+              : "Accepted-event allowance"}
           </small>
         </div>
       </section>
+      <p className="workspace-muted dashboard-usage-note">
+        Accepted events use your allowance. Automatic retries do not. Delivery
+        outcomes may include events accepted in an earlier month.
+      </p>
       <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
       <section id="activity" className="content-card activity-card">
         <div className="card-head">
@@ -154,7 +166,7 @@ export function DeliveryOverview({
             )}
           </div>
           <Link className="step-link" href={base + "/events"}>
-            View all activity ↗
+            View delivery logs ↗
           </Link>
         </div>
         <div className="activity-list">
@@ -184,7 +196,9 @@ export function DeliveryOverview({
             </Link>
           ))}
           {snapshot.events.length === 0 && (
-            <div className="empty-state">Your first event will appear here.</div>
+            <div className="empty-state">{refreshFailed
+              ? "Recent activity is unavailable. Open delivery logs or try again shortly."
+              : "Your first event will appear here."}</div>
           )}
         </div>
       </section>

@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { PublicShell } from "@/components/public-shell";
 import "./integrations.css";
 
-export const metadata: Metadata = {
-  title: "Webhook routing and integrations",
-  description:
-    "See which incoming providers, routing modes and delivery formats Hookstride supports today, with setup guides and current limitations.",
-  alternates: { canonical: "/integrations" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Webhook routing and integrations",
+  "Send application events to HTTPS receivers with Hookstride. Explore outbound delivery, fan-out, API and CLI access, and the limits of optional incoming routing.",
+  "/integrations",
+);
 
 const providers = [
   {
@@ -42,9 +42,14 @@ export default function IntegrationsPage() {
           <span className="eyebrow">INTEGRATIONS &amp; ROUTING</span>
           <h1>Connect the systems you use.</h1>
           <p className="integration-lead">
-            Send events from your backend through the core API, or enable the
-            optional incoming gateway to receive signed provider events and
-            route them to your applications.
+            Send events from your backend to public HTTPS receivers with the
+            API or CLI. Use one destination or the outbound fan-out API to notify
+            several destinations, with independent retries and delivery logs.
+          </p>
+          <p className="integration-lead">
+            Public availability: outbound delivery is available on all plans.
+            Incoming provider routing is not enabled for public use; the incoming
+            sections below document the optional gateway and its limits.
           </p>
           <div className="integration-choices" aria-label="Choose your workflow">
             <article>

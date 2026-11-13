@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
-export const metadata: Metadata = {
-  title: "How Hookstride works",
-  description:
-    "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
-  alternates: { canonical: "/how-it-works" },
-};
+export const metadata: Metadata = publicMetadata(
+  "How Hookstride works",
+  "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
+  "/how-it-works",
+);
 export default function HowPage() {
   return (
     <PublicShell>
@@ -475,6 +475,30 @@ export default function HowPage() {
             <span className="eyebrow">09 / COMMON QUESTIONS</span>
             <h2>Questions developers ask first</h2>
             <div className="explainer-faq">
+              <details>
+                <summary>What does each plan include?</summary>
+                <p>
+                  Free, Team and Flex include the same core delivery features:
+                  HMAC signatures, retries, idempotency, replay, searchable logs,
+                  delivery health, and the API, CLI and dashboard. Workspace
+                  permissions apply on every plan. Free includes 1,000 accepted
+                  events each calendar month. Team is GHS 99 for a 30-day pass,
+                  with 100,000 accepted events per calendar month while active.
+                  Flex is GHS 30 for 10,000 credits that carry forward until used.
+                  Payments do not renew automatically. <a href="/#pricing">Compare pricing</a>.
+                </p>
+              </details>
+              <details>
+                <summary>How is Hookstride different from a full webhook gateway?</summary>
+                <p>
+                  Hookstride focuses on sending application events with signed
+                  delivery, retries and inspectable attempts. Incoming provider
+                  routing is not enabled for public use. Arbitrary transformation
+                  scripts and customer self-hosting are not offered. Choose it
+                  when you want a focused delivery service with prepaid pricing;
+                  check your requirements for complex inbound pipelines.
+                </p>
+              </details>
               <details>
                 <summary>
                   Can Hookstride deliver notification events from a chat app?
