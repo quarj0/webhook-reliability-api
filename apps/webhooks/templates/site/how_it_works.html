@@ -22,6 +22,7 @@
     <h2>Webhooks connect applications. Hookstride makes delivery reliable.</h2>
     <p>A <strong>webhook</strong> is an HTTP request one system sends to another when something happens. For example, a booking platform can notify its scheduling service when a reservation is confirmed, while a messaging app can notify its push-notification service after a message is saved.</p>
     <p>Without a delivery layer, the app must manage failures, timeouts, retry schedules, signatures, and delivery logs. <strong>Hookstride accepts your event, stores it, and delivers a signed HTTP POST to your chosen receiving URL.</strong> It tracks attempts and retries transient failures.</p>
+    <p>Hookstride can also verify signed incoming webhooks from Stripe, Paystack, GitHub and custom HMAC senders, then route matched events to one or more destinations when its incoming gateway is enabled. Your application remains responsible for its business logic.</p>
     <div class="explainer-flow" role="img" aria-label="Your backend sends an event to Hookstride, which delivers it to your receiving application">
       <div><small>EVENT SOURCE</small><strong>Your backend</strong><span>Booking confirmed</span></div>
       <b aria-hidden="true">→</b>
