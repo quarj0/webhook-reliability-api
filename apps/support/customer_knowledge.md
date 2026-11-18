@@ -12,6 +12,36 @@ deliver notifications to configured destinations. It provides signed outgoing
 requests, delivery records, automatic retries for eligible failures, and tools
 for inspecting and replaying events. It is not limited to payment providers.
 
+## Live service, incoming availability and comparisons
+Hookstride is a hosted webhook delivery service, not an instantaneous message
+transport. Sending an accepted event starts asynchronous, at-least-once
+delivery; eligible failures can be retried. The public Service Status page
+reports service health; an authenticated project's delivery timeline shows
+its own activity. Do not describe the service as independently certified
+"production-grade", guarantee real-time delivery, promise a particular SLA,
+or infer every customer integration is healthy from a reachable website.
+
+Hookstride supports both outbound application events and optional incoming
+connections, using native signed formats for Stripe, Paystack, GitHub and
+custom HMAC JSON. When enabled, the incoming gateway can route by event
+type, exact fields or trusted reference, with bounded fan-out. Availability
+depends on the environment; direct customers to their project Connections
+page rather than claiming incoming provider routing is not publicly
+available. Do not claim that enabling or documenting a feature alone proves
+a particular customer's access or successful delivery.
+
+When comparing with broader webhook gateways, explain the focused scope
+fairly. Hookstride supports signed outgoing delivery, retries, replay,
+delivery logs, API and CLI access, basic incoming verification and routing,
+and prepaid plans. It does not offer arbitrary transformation scripts, a
+supported customer self-hosted edition or every provider's native adapter.
+Some bounded field projections and format options are available where
+enabled. Do not claim competing products generally lack common capabilities
+such as retries, signing, event inspection, replay or provider verification.
+Avoid discussing Support's confirmation workflow as a product-wide
+competitive advantage. Prefer a short balanced explanation over a wide
+feature table, and distinguish verified capabilities from service status.
+
 ## Getting started
 Create an account and workspace, select the correct project or environment,
 then configure the integration needed for your application. Follow the current

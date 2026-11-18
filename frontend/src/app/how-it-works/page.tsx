@@ -491,12 +491,14 @@ export default function HowPage() {
               <details>
                 <summary>How is Hookstride different from a full webhook gateway?</summary>
                 <p>
-                  Hookstride focuses on sending application events with signed
-                  delivery, retries and inspectable attempts. Incoming provider
-                  routing is not enabled for public use. Arbitrary transformation
-                  scripts and customer self-hosting are not offered. Choose it
-                  when you want a focused delivery service with prepaid pricing;
-                  check your requirements for complex inbound pipelines.
+                  Hookstride handles outbound application events and supported
+                  incoming webhooks, with signed delivery, automatic retries,
+                  inspectable attempts and replay. Incoming connections can
+                  verify Stripe, Paystack, GitHub and custom HMAC senders and
+                  route events when the gateway is enabled. Unlike broader
+                  gateways, Hookstride does not offer arbitrary transformation
+                  scripts or a supported customer self-hosted edition. It is
+                  designed for focused, prepaid webhook reliability.
                 </p>
               </details>
               <details>
@@ -573,9 +575,10 @@ export default function HowPage() {
                   Not to send your own events. Your checkout API credentials
                   belong on your backend. The optional Stripe incoming
                   connection needs its endpoint signing secret—not its API key.
-                  Paystack is different: its webhook HMAC uses the full-access
-                  Paystack secret API key, so only configure that connection
-                  after reviewing the security implications.
+                  For Paystack, prefer a dedicated endpoint signing secret
+                  where supported. Some legacy Paystack webhooks require the
+                  full-access API secret for signature verification; review
+                  that risk before configuring a legacy connection.
                 </p>
               </details>
               <details>

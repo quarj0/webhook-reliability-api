@@ -47,9 +47,10 @@ export default function IntegrationsPage() {
             several destinations, with independent retries and delivery logs.
           </p>
           <p className="integration-lead">
-            Public availability: outbound delivery is available on all plans.
-            Incoming provider routing is not enabled for public use; the incoming
-            sections below document the optional gateway and its limits.
+            Outbound delivery is available on all plans. Hookstride also
+            supports incoming connections for Stripe, Paystack, GitHub and
+            custom HMAC senders, with routing when the incoming gateway is
+            enabled. Check your project&apos;s Connections page for access.
           </p>
           <div className="integration-choices" aria-label="Choose your workflow">
             <article>
