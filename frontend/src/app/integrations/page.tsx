@@ -7,7 +7,7 @@ import "./integrations.css";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook routing and integrations",
-  "Send application events to HTTPS receivers with Hookstride. Explore outbound delivery, fan-out, API and CLI access, and the limits of optional incoming routing.",
+  "Send signed application events and route verified incoming webhooks with Hookstride. Explore outbound delivery, provider verification, fan-out, the API and CLI.",
   "/integrations",
 );
 
@@ -47,9 +47,11 @@ export default function IntegrationsPage() {
             several destinations, with independent retries and delivery logs.
           </p>
           <p className="integration-lead">
-            Public availability: outbound delivery is available on all plans.
-            Incoming provider routing is not enabled for public use; the incoming
-            sections below document the optional gateway and its limits.
+            Hookstride also supports incoming connections for Stripe, Paystack,
+            GitHub and custom HMAC senders. When the incoming gateway is enabled
+            for your environment, route verified events by type, exact match or
+            trusted reference to one or more destinations. The outgoing API
+            works independently of incoming connections.
           </p>
           <div className="integration-choices" aria-label="Choose your workflow">
             <article>

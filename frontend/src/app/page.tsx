@@ -5,8 +5,8 @@ import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
 
 export const metadata: Metadata = publicMetadata(
-  "Signed Webhook Delivery, Retries, Logs and Replay",
-  "Send signed webhooks from your backend with automatic retries, searchable delivery logs and replay. Free tier and prepaid pricing. API, CLI and dashboard included.",
+  "Webhook Delivery, Incoming Routing, Retries and Replay",
+  "Deliver signed application webhooks, verify supported incoming providers and route events to destinations. Automatic retries, logs, replay, API, CLI and prepaid plans.",
   "/",
 );
 
@@ -28,10 +28,10 @@ export default function HomePage() {
                 <em>Delivered reliably.</em>
               </h1>
               <p>
-                Hookstride delivers webhook events from your backend to your
-                customers and services. Get HMAC-signed requests, automatic
-                retries, searchable logs and replay through one API, CLI and
-                dashboard.
+                Hookstride delivers your application events as signed webhooks,
+                and can verify and route incoming events from supported
+                providers. Use automatic retries, searchable delivery logs,
+                replay and fan-out through an API, CLI and dashboard.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -100,9 +100,10 @@ export default function HomePage() {
               <span className="eyebrow">FROM EVENT TO DELIVERY</span>
               <h2>Send your events. Keep control of your application.</h2>
               <p>
-                Register a public HTTPS receiver, send an event and inspect its
-                delivery. Hookstride handles the retry queue while your
-                application decides what each event means.
+                Register a public HTTPS receiver, send an event or connect a
+                supported incoming sender, and inspect deliveries. Hookstride
+                handles the retry queue and optional incoming routing while
+                your application decides what each event means.
               </p>
             </div>
             <div className="intro-cards">
@@ -130,6 +131,14 @@ export default function HomePage() {
                 </a>
               </article>
             </div>
+            <p className="intro-more">
+              <strong>Receiving provider webhooks?</strong> The optional incoming
+              gateway verifies supported signatures and routes matching events
+              to one or more destinations when enabled.{" "}
+              <a className="text-link" href="/integrations">
+                Explore incoming connections and routing →
+              </a>
+            </p>
           </div>
         </section>
         <section className="section product-intro" id="about">

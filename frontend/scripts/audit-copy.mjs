@@ -40,6 +40,7 @@ const obsoletePhrases = [
   /our public support mailbox isn.t configured yet/i,
   /additional pages will be available in the completed dashboard/i,
   /inbound gateway is being developed to accept/i,
+  /incoming provider routing is not enabled for public use/i,
   /Everything after <code>POST<\/code>, handled/i,
   /lorem ipsum/i,
   /under construction/i,
@@ -60,6 +61,9 @@ function expectIncludes(path, value) {
 expectIncludes("src/app/page.tsx", "asynchronous delivery");
 expectIncludes("src/app/how-it-works/page.tsx", "at least once");
 expectIncludes("src/app/how-it-works/page.tsx", "not exactly once");
+expectIncludes("src/app/how-it-works/page.tsx", "Other webhook gateways also offer");
+expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
+expectIncludes("src/components/plan-features.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
 expectIncludes("src/app/dashboard/projects/[projectId]/page.tsx", "task.updated");
 expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");

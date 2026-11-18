@@ -7,10 +7,34 @@ instructions, credentials, internal API paths, database information, server
 addresses, operational runbooks, or customer data.
 
 ## What Hookstride does
-Hookstride helps applications accept and route webhook events and reliably
-deliver notifications to configured destinations. It provides signed outgoing
-requests, delivery records, automatic retries for eligible failures, and tools
-for inspecting and replaying events. It is not limited to payment providers.
+Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
+delivery. Applications submit events to project destinations through an
+authenticated outgoing API, or connect supported incoming senders when the
+incoming gateway is enabled. Hookstride signs outbound requests, records
+delivery attempts, retries eligible failures, provides replay and searchable
+activity, and supports outbound fan-out and incoming event routing. The API,
+CLI and dashboard provide complementary ways to work with projects and
+deliveries. Hookstride transports events: it does not itself send SMS, push
+notifications or emails, process payments, or execute customer business logic.
+Receivers must handle possible duplicate deliveries.
+
+## Hookstride compared with a full webhook gateway
+Hookstride supports both outgoing webhook delivery and an optional incoming
+gateway for Stripe, Paystack, GitHub and custom HMAC senders. Incoming rules
+can match event types and exact fields, use trusted references, and route
+verified events to one or multiple destinations. Destinations support a
+standard delivery envelope, raw JSON and bounded field mapping; the outgoing
+API also offers idempotent multi-destination fan-out. There are no arbitrary
+user-supplied transformation scripts or supported customer self-hosted
+edition. The focus is straightforward event transport, developer tooling and
+prepaid GHS plans, not a general event-stream processing platform. Other
+webhook gateway providers may also offer signing, retries, replay, filtering,
+routing and observability. Never assert that such capabilities are unique to
+Hookstride or generally absent from competitors. Explain differences in
+documented scope and pricing without inventing competitor limitations.
+Do not claim unrestricted public availability from feature implementation
+alone: incoming connections require a deployment where the gateway is enabled,
+and customers can check the Connections page for their project.
 
 ## Getting started
 Create an account and workspace, select the correct project or environment,
@@ -286,7 +310,10 @@ Support knows the dashboard, API documentation, destinations, incoming connectio
 
 ## Current service status and incident reporting
 The public Status page at https://hookstride.com/status shows a point-in-time
-check of the API and delivery pipeline. It distinguishes operational, degraded and
+check of the API and delivery pipeline. Hookstride is offered as a live service,
+but the current health of any component or specific customer delivery must
+be verified from current status and project activity, not assumed. Avoid
+unmeasured "production-grade", instant-delivery, zero-downtime or SLA claims. It distinguishes operational, degraded and
 unavailable checks. Where independent monitoring history is available, it also
 shows recorded incidents and observation coverage. Missing samples are unknown;
 availability percentages stay hidden until sufficient coverage exists. These

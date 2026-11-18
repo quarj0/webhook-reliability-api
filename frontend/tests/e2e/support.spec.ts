@@ -161,8 +161,12 @@ test("support Markdown renders safely without script execution or external links
         'event: delta\ndata: ' + JSON.stringify({
           text: "## How to configure\n\n**Add a destination** and use `HTTPS`.\n" +
             "- Check the receiver\n- Inspect delivery history\n\n" +
-            "[Public guide](/docs) [Unsafe](javascript:alert(1)) " +
+            "[Public guide](/docs) [Integrations](/integrations) [Status](/status) " +
+            "[Pricing](/#pricing) [Unsafe](javascript:alert(1)) " +
             "[External](https://evil.example/path)\n\n" +
+            "| Feature | Supported |\n| --- | --- |\n" +
+            "| Incoming webhook verification | **Stripe, Paystack, GitHub and custom HMAC** |\n" +
+            "| Unsafe markup | <svg onload=alert(1)> |\n\n" +
             "<img src=x onerror=alert(1)>\n\n" +
             "```js\nconst status = \"ok\";\n```",
         }) + '\n\n' +
@@ -180,6 +184,18 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer.locator("li")).toHaveCount(2);
   await expect(answer.locator("code")).toContainText(["HTTPS", "const status"]);
   await expect(answer.getByRole("link", { name: "Public guide" })).toHaveAttribute("href", "/docs");
+  await expect(answer.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", "/integrations");
+  await expect(answer.getByRole("link", { name: "Status" })).toHaveAttribute("href", "/status");
+  await expect(answer.getByRole("link", { name: "Pricing" })).toHaveAttribute("href", "/#pricing");
+  const table = answer.getByRole("table");
+  await expect(table.getByRole("columnheader")).toContainText(["Feature", "Supported"]);
+  await expect(table.getByRole("row")).toHaveCount(3);
+  await expect(table).toContainText("Incoming webhook verification");
+  await expect(answer.locator("svg")).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 800 });
+  const tableBounds = await answer.locator(".hs-support-table-scroll").boundingBox();
+  expect(tableBounds).not.toBeNull();
+  expect(tableBounds!.x + tableBounds!.width).toBeLessThanOrEqual(360);
   await expect(answer.getByRole("link", { name: "Unsafe" })).toHaveCount(0);
   await expect(answer.getByRole("link", { name: "External" })).toHaveCount(0);
   await expect(answer.locator("img")).toHaveCount(0);
