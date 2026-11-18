@@ -37,6 +37,11 @@
 .hs-support-markdown pre code { padding: 0; background: transparent; white-space: pre; }
 .hs-support-markdown a { color: #20674b; text-decoration: underline; text-underline-offset: 2px; }
 .hs-support-markdown blockquote { border-left: 3px solid #86aa96; padding-left: 10px; }
+.hs-support-table-scroll { max-width: 100%; overflow-x: auto; margin: 0 0 9px; }
+.hs-support-table { width: 100%; min-width: 420px; border-collapse: collapse; font-size: 12px; }
+.hs-support-table :is(th, td) { padding: 7px 9px; border: 1px solid #d5e2da; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.hs-support-table th { background: #e5eee8; font-weight: 750; }
+.hs-support-table tr:nth-child(even) td { background: #f5f9f6; }
 .hs-support-nudge { position: relative; width: 225px; margin: 0 0 10px auto; padding: 13px 34px 12px 14px; border-radius: 10px; border: 1px solid #d5e2da; background: #fff; color: #18392e; box-shadow: 0 6px 18px #001a161b; }
 .hs-support-nudge p { margin: 0 0 8px; font-size: 13px; font-weight: 700; }
 .hs-support-nudge-action { border: 0; background: transparent; color: #1b7052; font-size: 12px; font-weight: 700; padding: 0; cursor: pointer; }
