@@ -69,6 +69,14 @@ export default function HowPage() {
               </strong>{" "}
               It tracks attempts and retries transient failures.
             </p>
+            <p>
+              Hookstride can also verify incoming webhooks from supported
+              providers and route matching events to your applications when
+              the incoming gateway is enabled. Event filters, trusted
+              references and bounded fan-out let teams share integrations
+              without giving Hookstride control of their business logic.{" "}
+              <a href="/integrations">Explore integrations and routing →</a>
+            </p>
             <div
               className="explainer-flow"
               role="img"
@@ -495,7 +503,8 @@ export default function HowPage() {
                   and can receive verified webhooks from Stripe, GitHub,
                   Paystack and custom HMAC senders through its incoming gateway.
                   Incoming routes support event matching, trusted references
-                  and delivery to multiple destinations when enabled. It
+                  and delivery to multiple destinations when enabled. Bounded
+                  field mapping and outbound fan-out are supported too. It
                   emphasizes a focused API, CLI, dashboard and prepaid pricing
                   rather than a general event-streaming platform or unrestricted
                   transformation scripts. Other webhook gateways also offer
