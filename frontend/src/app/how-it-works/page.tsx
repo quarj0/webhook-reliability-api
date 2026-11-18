@@ -491,12 +491,16 @@ export default function HowPage() {
               <details>
                 <summary>How is Hookstride different from a full webhook gateway?</summary>
                 <p>
-                  Hookstride focuses on sending application events with signed
-                  delivery, retries and inspectable attempts. Incoming provider
-                  routing is not enabled for public use. Arbitrary transformation
-                  scripts and customer self-hosting are not offered. Choose it
-                  when you want a focused delivery service with prepaid pricing;
-                  check your requirements for complex inbound pipelines.
+                  Hookstride handles signed, retried outbound event delivery
+                  and can receive verified webhooks from Stripe, GitHub,
+                  Paystack and custom HMAC senders through its incoming gateway.
+                  Incoming routes support event matching, trusted references
+                  and delivery to multiple destinations when enabled. It
+                  emphasizes a focused API, CLI, dashboard and prepaid pricing
+                  rather than a general event-streaming platform or unrestricted
+                  transformation scripts. Other webhook gateways also offer
+                  retries, signatures and replay; compare the specific features
+                  and limits your application needs.
                 </p>
               </details>
               <details>
@@ -573,9 +577,10 @@ export default function HowPage() {
                   Not to send your own events. Your checkout API credentials
                   belong on your backend. The optional Stripe incoming
                   connection needs its endpoint signing secret—not its API key.
-                  Paystack is different: its webhook HMAC uses the full-access
-                  Paystack secret API key, so only configure that connection
-                  after reviewing the security implications.
+                  For Paystack, prefer an endpoint-specific signing secret when
+                  supported; legacy signature integrations may require a
+                  full-access API key. Review that risk before connecting a
+                  legacy sender and never paste secrets into Support.
                 </p>
               </details>
               <details>
