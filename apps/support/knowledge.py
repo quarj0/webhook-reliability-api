@@ -11,6 +11,8 @@ from pathlib import Path
 KNOWLEDGE_FILE = Path(__file__).with_name("customer_knowledge.md")
 PUBLIC_DOC_LINKS = {
     "What Hookstride does": "/how-it-works",
+    "Live status and incoming availability": "/status",
+    "How Hookstride compares with full webhook gateways": "/how-it-works",
     "Current service status and incident reporting": "/status",
     "Supported native providers and delivery formatting": "/integrations",
     "Getting started": "/docs",

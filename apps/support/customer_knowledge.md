@@ -12,7 +12,7 @@ deliver notifications to configured destinations. It provides signed outgoing
 requests, delivery records, automatic retries for eligible failures, and tools
 for inspecting and replaying events. It is not limited to payment providers.
 
-## Live service, incoming availability and comparisons
+## Live status and incoming availability
 Hookstride is a hosted webhook delivery service, not an instantaneous message
 transport. Sending an accepted event starts asynchronous, at-least-once
 delivery; eligible failures can be retried. The public Service Status page
@@ -30,6 +30,7 @@ page rather than claiming incoming provider routing is not publicly
 available. Do not claim that enabling or documenting a feature alone proves
 a particular customer's access or successful delivery.
 
+## How Hookstride compares with full webhook gateways
 When comparing with broader webhook gateways, explain the focused scope
 fairly. Hookstride supports signed outgoing delivery, retries, replay,
 delivery logs, API and CLI access, basic incoming verification and routing,
