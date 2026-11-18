@@ -51,6 +51,25 @@ function isBlock(line: string): boolean {
   return /^(?:#{1,3} |\s*[-*] |\s*\d+\. |> |```)/.test(line);
 }
 
+// Only render well-formed, bounded Markdown tables. Untrusted cell content
+// goes through the same safe inline renderer as paragraphs and lists.
+function tableCells(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes("|")) return null;
+  const cells = trimmed.replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
+  if (cells.length < 2 || cells.length > 8 || cells.some((cell) => cell.length > 300)) return null;
+  return cells;
+}
+
+function startsTable(lines: string[], index: number): boolean {
+  const header = tableCells(lines[index] ?? "");
+  const divider = tableCells(lines[index + 1] ?? "");
+  return Boolean(
+    header && divider && header.length === divider.length &&
+    divider.every((cell) => /^:?-{3,}:?$/.test(cell)),
+  );
+}
+
 export function SupportMarkdown({ content }: { content: string }) {
   const lines = content.replace(/\r\n?/g, "\n").split("\n").slice(0, 200);
   const blocks: ReactNode[] = [];
@@ -65,6 +84,30 @@ export function SupportMarkdown({ content }: { content: string }) {
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
       blocks.push(<pre key={blocks.length} aria-label="Code example"><code>{code.join("\n")}</code></pre>);
+      continue;
+    }
+
+    if (startsTable(lines, i)) {
+      const headers = tableCells(lines[i])!;
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && rows.length < 20) {
+        const cells = tableCells(lines[i]);
+        if (!cells || cells.length !== headers.length) break;
+        rows.push(cells);
+        i++;
+      }
+      blocks.push(
+        <div className="hs-support-table-scroll" key={blocks.length}>
+          <table>
+            <thead><tr>{headers.map((cell, index) =>
+              <th scope="col" key={index}>{inline(cell)}</th>)}</tr></thead>
+            <tbody>{rows.map((cells, rowIndex) =>
+              <tr key={rowIndex}>{cells.map((cell, cellIndex) =>
+                <td key={cellIndex}>{inline(cell)}</td>)}</tr>)}</tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 
@@ -98,7 +141,7 @@ export function SupportMarkdown({ content }: { content: string }) {
 
     const paragraph = [line.trim()];
     i++;
-    while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !isBlock(lines[i]) && !startsTable(lines, i)) {
       paragraph.push(lines[i++].trim());
     }
     blocks.push(<p key={blocks.length}>{inline(paragraph.join(" "))}</p>);

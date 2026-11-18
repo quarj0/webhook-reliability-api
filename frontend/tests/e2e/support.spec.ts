@@ -186,6 +186,34 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer).toContainText("<img src=x onerror=alert(1)>");
 });
 
+test("support renders safe Markdown tables without mobile page overflow", async ({ page }) => {
+  await page.route("**/api/support/ai", async (route) => {
+    const answer = "| Feature | Hookstride | Details |\n" +
+      "| --- | --- | --- |\n" +
+      "| Incoming | Stripe and Paystack | Available where enabled |\n" +
+      "| Docs | [Read docs](/docs) | [External](https://evil.example/path) |";
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: 'event: start\ndata: {"conversation":"table-test","references":[]}\n\n' +
+        'event: delta\ndata: ' + JSON.stringify({ text: answer }) + '\n\n' +
+        'event: done\ndata: {"id":"00000000-0000-0000-0000-000000000100"}\n\n',
+    });
+  });
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/docs");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+  await page.getByRole("textbox", { name: "Your support question" }).fill("Compare webhook features");
+  await page.getByRole("button", { name: "Send question" }).click();
+  const answer = page.locator(".hs-support-markdown").last();
+  await expect(answer.getByRole("table")).toBeVisible();
+  await expect(answer.getByRole("columnheader", { name: "Feature" })).toBeVisible();
+  await expect(answer.getByRole("cell", { name: "Stripe and Paystack" })).toBeVisible();
+  await expect(answer.getByRole("link", { name: "Read docs" })).toHaveAttribute("href", "/docs");
+  await expect(answer.getByRole("link", { name: "External" })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(3);
+});
+
 test("support offers help once per session and respects dismissal", async ({ page }) => {
   await page.clock.install();
   await page.goto("/");

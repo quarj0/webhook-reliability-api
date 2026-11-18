@@ -37,6 +37,13 @@
 .hs-support-markdown pre code { padding: 0; background: transparent; white-space: pre; }
 .hs-support-markdown a { color: #20674b; text-decoration: underline; text-underline-offset: 2px; }
 .hs-support-markdown blockquote { border-left: 3px solid #86aa96; padding-left: 10px; }
+.hs-support-table-scroll { max-width: 100%; overflow-x: auto; margin: 0 0 9px; }
+.hs-support-table-scroll:last-child { margin-bottom: 0; }
+.hs-support-table-scroll table { border-collapse: collapse; width: 100%; min-width: 320px; font-size: 12px; }
+.hs-support-table-scroll th, .hs-support-table-scroll td { padding: 6px 8px; border: 1px solid #cbdad0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.hs-support-table-scroll th { font-weight: 700; background: #e9f2ed; }
+[data-theme="dark"] .hs-support-table-scroll th, .dark .hs-support-table-scroll th { background: #34463c; }
+[data-theme="dark"] .hs-support-table-scroll :is(th, td), .dark .hs-support-table-scroll :is(th, td) { border-color: #51675a; }
 .hs-support-nudge { position: relative; width: 225px; margin: 0 0 10px auto; padding: 13px 34px 12px 14px; border-radius: 10px; border: 1px solid #d5e2da; background: #fff; color: #18392e; box-shadow: 0 6px 18px #001a161b; }
 .hs-support-nudge p { margin: 0 0 8px; font-size: 13px; font-weight: 700; }
 .hs-support-nudge-action { border: 0; background: transparent; color: #1b7052; font-size: 12px; font-weight: 700; padding: 0; cursor: pointer; }
