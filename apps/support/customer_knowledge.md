@@ -18,23 +18,23 @@ deliveries. Hookstride transports events: it does not itself send SMS, push
 notifications or emails, process payments, or execute customer business logic.
 Receivers must handle possible duplicate deliveries.
 
-## Hookstride compared with a full webhook gateway
-Hookstride supports both outgoing webhook delivery and an optional incoming
-gateway for Stripe, Paystack, GitHub and custom HMAC senders. Incoming rules
-can match event types and exact fields, use trusted references, and route
-verified events to one or multiple destinations. Destinations support a
-standard delivery envelope, raw JSON and bounded field mapping; the outgoing
-API also offers idempotent multi-destination fan-out. There are no arbitrary
-user-supplied transformation scripts or supported customer self-hosted
-edition. The focus is straightforward event transport, developer tooling and
-prepaid GHS plans, not a general event-stream processing platform. Other
-webhook gateway providers may also offer signing, retries, replay, filtering,
-routing and observability. Never assert that such capabilities are unique to
-Hookstride or generally absent from competitors. Explain differences in
-documented scope and pricing without inventing competitor limitations.
-Do not claim unrestricted public availability from feature implementation
-alone: incoming connections require a deployment where the gateway is enabled,
-and customers can check the Connections page for their project.
+## Hookstride capabilities and workflows
+Hookstride supports outgoing signed webhook delivery and incoming verification
+for Stripe, Paystack, GitHub and custom HMAC senders when the incoming
+gateway is enabled. Outgoing events have automatic retries for eligible
+failures, idempotent ingestion, searchable logs, delivery attempts and replay.
+Incoming routes support event-type patterns, exact field matching, trusted
+references and one-to-many delivery. An outbound fan-out API supports sending
+one business event to several destinations. Supported delivery formats include
+the standard envelope, raw JSON and bounded field mapping. The dashboard,
+API and CLI provide project, destination and delivery-management workflows.
+Free, Team and Flex offer free or prepaid usage without automatic overage
+billing. Explain Hookstride's actual features and plan limitations clearly.
+Keep product descriptions focused on Hookstride, rather than making unsolicited
+comparisons with other services. Do not promise instant or exactly-once delivery,
+arbitrary user-supplied transformation scripts or customer self-hosting.
+Incoming availability depends on the deployment and account; users can check
+their project's Connections page.
 
 ## Getting started
 Create an account and workspace, select the correct project or environment,
