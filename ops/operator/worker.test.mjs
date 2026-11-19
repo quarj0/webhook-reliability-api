@@ -1,0 +1,59 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import worker from "./worker.mjs";
+
+const origin = "https://ops.hookstride.com";
+const authenticated = path => new Request(origin + path, {
+  headers: { "Cf-Access-Jwt-Assertion": "test-assertion", Cookie: "private-cookie" },
+});
+
+test("alternate hostnames and unsigned requests cannot reach assets or the API", async () => {
+  assert.equal((await worker.fetch(new Request("https://example.workers.dev/"), {})).status, 404);
+  for (const path of ["/", "/app.mjs", "/api/overview"]) {
+    const response = await worker.fetch(new Request(origin + path), {});
+    assert.equal(response.status, 403);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+  }
+});
+
+test("a rejected assertion never reaches the status feed or backup bucket", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.deepEqual(options.headers, {
+      "X-Hookstride-Operator-Assertion": "test-assertion", Accept: "application/json",
+    });
+    assert.equal(options.redirect, "manual");
+    return new Response("Private upstream error", { status: 403 });
+  });
+  const get = t.mock.fn();
+  const response = await worker.fetch(authenticated("/api/overview"), { BACKUPS: { get } });
+  assert.equal(response.status, 403);
+  assert.deepEqual(await response.json(), { error: "operator_access_required" });
+  assert.equal(upstream.mock.callCount(), 1);
+  assert.equal(get.mock.callCount(), 0);
+});
+
+test("returns backup verification only for a verified marker and matching archive", async t => {
+  const archive = "20261119T140001Z-" + "a".repeat(32) + ".dump.age";
+  const verifiedAt = new Date(Date.now() - 60_000).toISOString();
+  t.mock.method(globalThis, "fetch", async url => url.endsWith("/status/")
+    ? Response.json({ checks: { database: true, cache: true, delivery_pipeline: true } })
+    : Response.json({ days: 7 }));
+  const bucket = {
+    async get(key) {
+      assert.equal(key, "ops/last-verified-backup.json");
+      return { size: 200, json: async () => ({ archive, bytes: 195667, completed_at: verifiedAt }) };
+    },
+    async head(key) {
+      assert.equal(key, "postgres/" + archive);
+      return { size: 195667 };
+    },
+  };
+  const response = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
+  const data = await response.json();
+  assert.equal(data.operations.service.state, "operational");
+  assert.deepEqual(data.operations.backup, { state: "verified", verified_at: verifiedAt });
+  assert.equal(JSON.stringify(data).includes(archive), false);
+  bucket.head = async () => null;
+  const missing = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
+  assert.deepEqual((await missing.json()).operations.backup, { state: "unavailable", verified_at: null });
+});

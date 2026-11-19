@@ -1,5 +1,7 @@
 """Backup boundaries preserve encryption, private credentials and fail-closed restore."""
 
+import json
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -52,13 +54,49 @@ def test_wrong_age_identity_prevents_any_target_sql(tmp_path):
 
 def test_failed_backup_upload_does_not_signal_healthy_heartbeat(tmp_path):
     with (
+        patch.dict("os.environ", {"HOOKSTRIDE_BACKUP_PUBLISH_STATUS": "1"}),
         patch.object(archive, "create"),
         patch.object(archive, "upload", side_effect=archive.checks.CheckFailed("Upload failed")),
+        patch.object(archive, "run") as storage,
         patch("httpx.get") as notify,
         pytest.raises(archive.checks.CheckFailed),
     ):
         archive.backup(tmp_path)
     notify.assert_not_called()
+    storage.assert_not_called()
+
+
+def test_backup_marker_is_published_only_after_verified_upload(tmp_path):
+    verified = {"bytes": 42, "uploaded": True, "download_verified": True}
+    marker = {}
+
+    def inspect_marker(command, *, environment):
+        assert command[:2] == ["rclone", "copyto"]
+        assert command[-1] == "backup:private-backups/ops/last-verified-backup.json"
+        assert environment == {"PATH": "/opt/fake"}
+        marker.update(json.loads(Path(command[2]).read_text()))
+
+    with (
+        patch.dict("os.environ", {
+            "HOOKSTRIDE_BACKUP_PUBLISH_STATUS": "1",
+            "HOOKSTRIDE_BACKUP_HEARTBEAT_URL": "",
+        }),
+        patch.object(archive, "create"),
+        patch.object(archive, "upload", return_value=verified) as upload,
+        patch.object(
+            archive, "storage_environment", return_value=({"PATH": "/opt/fake"}, "private-backups")
+        ),
+        patch.object(archive, "run", side_effect=inspect_marker) as write,
+    ):
+        result = archive.backup(tmp_path)
+    assert upload.call_count == write.call_count == 1
+    assert result["archive"].endswith(".dump.age")
+    assert result["download_verified"] is True
+    assert marker == {
+        "archive": result["archive"],
+        "bytes": result["bytes"],
+        "completed_at": result["completed_at"],
+    }
 
 
 def test_existing_archives_are_never_overwritten(tmp_path):
