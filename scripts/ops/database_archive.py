@@ -285,6 +285,18 @@ def backup(folder):
     )
     create(archive)
     result = upload(archive)
+    completed_at = datetime.now(UTC).isoformat()
+    if os.environ.get("HOOKSTRIDE_BACKUP_PUBLISH_STATUS") == "1":
+        environment, bucket = storage_environment()
+        with tempfile.TemporaryDirectory(dir=folder) as metadata_folder:
+            marker = Path(metadata_folder) / "last-verified-backup.json"
+            marker.write_text(json.dumps({
+                "archive": archive.name,
+                "bytes": result["bytes"],
+                "completed_at": completed_at,
+            }))
+            run(["rclone", "copyto", str(marker),
+                 f"backup:{bucket}/ops/last-verified-backup.json"], environment=environment)
     heartbeat = os.environ.get("HOOKSTRIDE_BACKUP_HEARTBEAT_URL", "")
     if heartbeat:
         if urlsplit(heartbeat).scheme != "https":
@@ -305,7 +317,7 @@ def backup(folder):
     result.update(
         {
             "archive": archive.name,
-            "completed_at": datetime.now(UTC).isoformat(),
+            "completed_at": completed_at,
             "heartbeat_configured": bool(heartbeat),
         }
     )
