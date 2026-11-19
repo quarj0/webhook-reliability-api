@@ -601,15 +601,15 @@ class SupportAPITests(TestCase):
                 self.assertIn("event: done", body)
         model.assert_not_called()
 
-    def test_webhook_gateway_comparison_uses_current_approved_capabilities(self):
-        sources = retrieve("How is Hookstride different from a full webhook gateway?")
+    def test_hookstride_capabilities_knowledge_uses_product_focused_copy(self):
+        sources = retrieve("What Hookstride capabilities and workflows are supported?")
         self.assertTrue(sources)
         self.assertEqual(
-            sources[0]["title"], "Hookstride compared with a full webhook gateway"
+            sources[0]["title"], "Hookstride capabilities and workflows"
         )
         self.assertIn("Stripe", sources[0]["excerpt"])
         self.assertIn("fan-out", sources[0]["excerpt"])
-        self.assertIn("Other", sources[0]["excerpt"])
+        self.assertNotIn("Other webhook gateway", sources[0]["excerpt"])
 
     def test_project_id_guidance_is_reviewed_public_knowledge(self):
         sources = retrieve("Where can I find my project ID?")

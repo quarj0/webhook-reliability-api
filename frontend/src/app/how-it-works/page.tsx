@@ -416,24 +416,7 @@ export default function HowPage() {
                 </tbody>
               </table>
             </div>
-            <p className="explainer-note">
-              <strong>Two different paths:</strong> For the standard outgoing
-              API, your provider keys remain in your application. If the{" "}
-              <strong>optional inbound gateway</strong> is enabled, create an
-              incoming source in Hookstride, copy its generated URL into the
-              provider's webhook settings, and enter the provider's correct
-              webhook verification credential in Hookstride. For any other
-              service, verify its webhook in your own backend before submitting
-              an event to Hookstride. A sender you control can instead use the
-              documented Custom HMAC contract; it cannot bypass verification.
-              Inbound gateway production activation requires its security review.
-            </p>
-            <p>
-              <a className="text-link" href="/docs#provider-credentials">
-                See the credential table, source setup and environment-variable
-                examples →
-              </a>
-            </p>
+
           </section>
 
           <section className="explainer-section" id="setup">
@@ -497,19 +480,15 @@ export default function HowPage() {
                 </p>
               </details>
               <details>
-                <summary>How is Hookstride different from a full webhook gateway?</summary>
+                <summary>What can Hookstride do?</summary>
                 <p>
-                  Hookstride handles signed, retried outbound event delivery
-                  and can receive verified webhooks from Stripe, GitHub,
-                  Paystack and custom HMAC senders through its incoming gateway.
-                  Incoming routes support event matching, trusted references
-                  and delivery to multiple destinations when enabled. Bounded
-                  field mapping and outbound fan-out are supported too. It
-                  emphasizes a focused API, CLI, dashboard and prepaid pricing
-                  rather than a general event-streaming platform or unrestricted
-                  transformation scripts. Other webhook gateways also offer
-                  retries, signatures and replay; compare the specific features
-                  and limits your application needs.
+                  Hookstride sends and receives webhooks. It delivers your
+                  application events with HMAC signatures, automatic retries,
+                  searchable logs, replay and idempotency. Incoming connections
+                  verify Stripe, Paystack, GitHub and custom HMAC senders and
+                  route matching events to one or more destinations when enabled.
+                  Manage destinations, routing and delivery activity through
+                  the dashboard, API and CLI, with free and prepaid plans.
                 </p>
               </details>
               <details>

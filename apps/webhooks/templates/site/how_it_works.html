@@ -109,8 +109,7 @@
         <tr><td>Hookstride destination signing secret</td><td>Your receiving backend environment; supplied once when creating a destination in Hookstride</td></tr>
       </tbody>
     </table></div>
-    <p class="explainer-note"><strong>Two different paths:</strong> For the standard outgoing API, your provider keys remain in your application. If the <strong>optional inbound gateway</strong> is enabled, create an incoming source in Hookstride, copy its generated URL into the provider's webhook settings, and enter the provider's correct webhook verification credential in Hookstride. The incoming gateway has built-in signed-source formats. For other services, verify their webhook in your backend and submit a trusted event through Hookstride. Custom HMAC is for senders that can produce its documented signature, not for bypassing a provider's verification. Production inbound activation requires its security review.</p>
-    <p><a class="text-link" href="{% url 'docs' %}#provider-credentials">See the credential table, source setup and environment-variable examples →</a></p>
+
   </section>
 
   <section class="explainer-section" id="setup">
@@ -129,6 +128,7 @@
     <span class="eyebrow">09 / COMMON QUESTIONS</span>
     <h2>Questions developers ask first</h2>
     <div class="explainer-faq">
+      <details><summary>What can Hookstride do?</summary><p>Hookstride sends and receives webhooks. It delivers application events with HMAC signatures, automatic retries, searchable logs, replay and idempotency. Incoming connections verify Stripe, Paystack, GitHub and custom HMAC senders and route matching events to one or more destinations when enabled. Manage destinations, routing and delivery activity through the dashboard, API and CLI, with free and prepaid plans.</p></details>
       <details><summary>Can Hookstride deliver notification events from a chat app?</summary><p>Yes. After the chat server stores a message, it can send <code>message.created</code> to Hookstride to notify a separate notifications backend. The receiving notification backend decides how to contact the user. Hookstride delivers the event; it does not send SMS, email, or push notifications directly.</p></details>
       <details><summary>Do I need to build an entire webhook system?</summary><p>No. You implement your business event and a receiver (or use a receiver that already exists). Hookstride provides the queueing, signed delivery, retries, logging, and replay infrastructure.</p></details>
       <details><summary>Can I put my website's homepage as the destination?</summary><p>Usually not. The destination needs to accept POST requests, verify Hookstride's signature, record and process events, and respond with 2xx. A normal homepage typically does none of those.</p></details>
