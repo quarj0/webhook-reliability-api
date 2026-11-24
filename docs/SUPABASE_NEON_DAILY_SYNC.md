@@ -70,3 +70,14 @@ After isolated restore verification, configure one Coolify scheduled task for
 database-backup at 00:00 UTC: `0 0 * * *`, command as above. Configure a 24-hour
 Better Stack heartbeat with suitable grace, verify alerts, and apply agreed
 retention only after a recoverable archive exists. No automatic failover.
+
+## Local retention
+
+The daily command also checks local encrypted archives older than seven days,
+after a verified R2 upload and successful configured heartbeat. It retains the
+current archive, ignores unrelated files and symbolic links, and deletes an
+eligible local archive only when a fresh download from R2 matches its SHA-256
+digest. Missing or unverifiable remote copies are retained and counted in
+`local_cleanup.retained_unverified`. Investigate nonzero counts. No R2 objects
+are deleted by this command; the bucket lifecycle handles remote retention.
+No additional scheduled task or configuration is required.
