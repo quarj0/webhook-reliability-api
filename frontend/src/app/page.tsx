@@ -102,7 +102,7 @@ export default function HomePage() {
               <p>
                 Register a public HTTPS receiver, send an event or connect a
                 supported incoming sender, and inspect deliveries. Hookstride
-                handles the retry queue and optional incoming routing while
+                handles the retry queue and incoming routing while
                 your application decides what each event means.
               </p>
             </div>
@@ -132,9 +132,9 @@ export default function HomePage() {
               </article>
             </div>
             <p className="intro-more">
-              <strong>Receiving provider webhooks?</strong> The optional incoming
-              gateway verifies supported signatures and routes matching events
-              to one or more destinations when enabled.{" "}
+              <strong>Receiving provider webhooks?</strong> Hookstride verifies
+              incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
+              senders, then routes matching events to one or more destinations.{" "}
               <a className="text-link" href="/integrations">
                 Explore incoming connections and routing →
               </a>

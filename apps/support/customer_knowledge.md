@@ -9,8 +9,7 @@ addresses, operational runbooks, or customer data.
 ## What Hookstride does
 Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
 delivery. Applications submit events to project destinations through an
-authenticated outgoing API, or connect supported incoming senders when the
-incoming gateway is enabled. Hookstride signs outbound requests, records
+authenticated outgoing API, or connect supported incoming senders. Hookstride signs outbound requests, records
 delivery attempts, retries eligible failures, provides replay and searchable
 activity, and supports outbound fan-out and incoming event routing. The API,
 CLI and dashboard provide complementary ways to work with projects and
@@ -20,8 +19,7 @@ Receivers must handle possible duplicate deliveries.
 
 ## Hookstride capabilities and workflows
 Hookstride supports outgoing signed webhook delivery and incoming verification
-for Stripe, Paystack, GitHub and custom HMAC senders when the incoming
-gateway is enabled. Outgoing events have automatic retries for eligible
+for Stripe, Paystack, GitHub and custom HMAC senders. Outgoing events have automatic retries for eligible
 failures, idempotent ingestion, searchable logs, delivery attempts and replay.
 Incoming routes support event-type patterns, exact field matching, trusted
 references and one-to-many delivery. An outbound fan-out API supports sending
@@ -33,8 +31,8 @@ billing. Explain Hookstride's actual features and plan limitations clearly.
 Keep product descriptions focused on Hookstride, rather than making unsolicited
 comparisons with other services. Do not promise instant or exactly-once delivery,
 arbitrary user-supplied transformation scripts or customer self-hosting.
-Incoming availability depends on the deployment and account; users can check
-their project's Connections page.
+On Hookstride, users can configure incoming routing from their project's
+Connections page, subject to project permissions.
 
 ## Getting started
 Create an account and workspace, select the correct project or environment,
@@ -327,8 +325,8 @@ service incidents, without including tokens or raw payloads.
 
 ## Supported native providers and delivery formatting
 The Integrations page at https://hookstride.com/integrations explains the two
-workflows: send events from a backend through the outgoing API, or use the
-optional incoming gateway when enabled. Native incoming verification currently
+workflows: send events from a backend through the outgoing API, or configure
+incoming webhook verification and routing. Native incoming verification currently
 supports Stripe, GitHub, Paystack and signed custom JSON. Stripe uses its
 endpoint-specific signing secret; GitHub uses its webhook secret. For Paystack,
 prefer the provider's dedicated whsec_ webhook signing secret when using its

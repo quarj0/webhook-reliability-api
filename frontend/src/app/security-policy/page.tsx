@@ -38,8 +38,8 @@ export default function SecurityPolicyPage() {
             timestamp.
           </li>
           <li>
-            Signature verification for specifically supported incoming providers
-            when the optional gateway is enabled.
+            Incoming signature verification for Stripe, Paystack, GitHub and
+            custom HMAC senders.
           </li>
           <li>
             Destination URL validation, rate limits and controls to restrict

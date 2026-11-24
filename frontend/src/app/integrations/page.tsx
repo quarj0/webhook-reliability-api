@@ -48,8 +48,8 @@ export default function IntegrationsPage() {
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
-            GitHub and custom HMAC senders. When the incoming gateway is enabled
-            for your environment, route verified events by type, exact match or
+            GitHub and custom HMAC senders. Configure a connection to route
+            verified events by type, exact match or
             trusted reference to one or more destinations. The outgoing API
             works independently of incoming connections.
           </p>
@@ -65,10 +65,10 @@ export default function IntegrationsPage() {
               <Link href="/docs#quickstart">Send your first event →</Link>
             </article>
             <article>
-              <span className="eyebrow">OPTIONAL INCOMING GATEWAY</span>
+              <span className="eyebrow">INCOMING WEBHOOK ROUTING</span>
               <h2>Route a provider&apos;s webhooks</h2>
               <p>
-                When the gateway is enabled, verify a supported sender and route
+                Configure a supported sender to verify and route
                 its events by type or trusted reference. Multiple matching routes
                 can forward to different applications.
               </p>
@@ -80,7 +80,7 @@ export default function IntegrationsPage() {
             <h2 id="providers-title">Incoming signature verification</h2>
             <p>
               These are the incoming signature formats Hookstride can verify
-              directly when its optional gateway is enabled. Applications using
+              directly through its incoming gateway. Applications using
               other providers can still send verified events through the outgoing API.
             </p>
             <div className="integration-table-scroll">
