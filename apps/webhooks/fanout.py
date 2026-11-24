@@ -8,7 +8,7 @@ The request is atomic; it never silently accepts a subset of recipients.
 import hashlib
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
@@ -117,9 +117,18 @@ class EventFanoutView(APIView):
         project = request.auth.project
 
         with transaction.atomic():
-            # Lock the owning project before reading/creating events. This also
-            # serializes concurrent retries with the same project key.
-            project = Project.objects.select_for_update().get(pk=project.pk)
+            if connection.vendor == "postgresql":
+                # Serialize the project's fan-out transactions without locking the
+                # project row. Ingestion can hold the quota lock while needing a
+                # foreign-key lock on that row at commit.
+                lock_name = f"hookstride.outbound.fanout:{project.pk}"
+                digest = hashlib.sha256(lock_name.encode()).digest()
+                lock_key = int.from_bytes(digest[:8], signed=True)
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_key])
+                project.refresh_from_db()
+            else:
+                project = Project.objects.select_for_update().get(pk=project.pk)
             targets = list(Endpoint.objects.filter(
                 id__in=requested_ids, project=project, is_active=True
             ))
