@@ -699,7 +699,7 @@ export default async function DocsPage() {
               </table>
             </div>
             <div className="info-card">
-              <h3>Using Hookstride to send your own events (available now)</h3>
+              <h3>Using Hookstride to send your own events</h3>
               <p>
                 <strong>Example:</strong> ABC Store at <code>shop.example</code>{" "}
                 accepts payments using Stripe. The store keeps its Stripe API
@@ -727,7 +727,7 @@ export default async function DocsPage() {
               </p>
             </div>
             <h3 className="guide-subheading">
-              Optional: forwarding external Stripe or Paystack webhooks
+              Route incoming Stripe or Paystack webhooks
             </h3>
             <p>
               To configure incoming routing, open{" "}

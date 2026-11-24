@@ -1,6 +1,6 @@
 # Hookstride CLI
 
-Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity, and view billing records. It includes an interactive console with the same selected-project commands.
+Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity and incoming sources, and view billing records. It includes an interactive console with the same selected-project commands.
 
 Version 0.3.2 adds queue metrics, redacted JSON exports and explicitly confirmed actions, and fixes missing-argument console exits. It also supports signed test-event sending, optional delivery-status polling, and project/destination management. Upgrade an older installation to use the new commands with a compatible backend. Billing and credential management remain outside the confirmed-action interface. Check [PyPI](https://pypi.org/project/hookstride-cli/) for package availability.
 

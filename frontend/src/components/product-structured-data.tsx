@@ -29,7 +29,7 @@ const product = {
         description: "1,000 accepted events each calendar month.",
         url: "https://hookstride.com/#pricing",
       },
-      featureList: ["HMAC-signed webhook delivery", "Optional incoming provider verification and routing", "Outbound fan-out", "Automatic retries", "Idempotent ingestion", "Delivery logs", "Manual replay", "API, CLI and dashboard"],
+      featureList: ["HMAC-signed webhook delivery", "Incoming signature verification for Stripe, Paystack, GitHub and custom HMAC", "Event-type routing, exact field matching and trusted references", "Multi-destination fan-out", "Durable ingestion", "Automatic retries", "Idempotent ingestion", "Delivery logs", "Manual replay", "API, CLI and dashboard"],
     },
   ],
 };
