@@ -8,6 +8,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { signInDestination, supportTicketDestination } from "@/lib/support-ticket";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = {
@@ -19,20 +20,15 @@ type VerifyResponse = {
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 const googleLoginUrl = "/api/auth/google/start";
 
-function redirectAfterLogin(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
-}
-
 function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
   const signup = params.get("signup") === "1";
+  const next = params.get("next");
+  const ticketDestination = supportTicketDestination(next);
+  const googleHref = signup ? googleLoginUrl + "?intent=signup" :
+    ticketDestination ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination) :
+      googleLoginUrl;
   const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
@@ -83,7 +79,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
         setChallenge(data.challenge);
         setStep("verify");
       } else {
-        const destination = redirectAfterLogin();
+        const destination = signInDestination(next);
         router.replace(
           data.requires_mfa
             ? "/mfa?next=" + encodeURIComponent(destination)
@@ -225,7 +221,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               <div className="auth-divider">or</div>
               <a
                 className="oauth-button"
-                href={signup ? googleLoginUrl + "?intent=signup" : googleLoginUrl}
+                href={googleHref}
               >
                 {signup ? "Create account with Google" : "Continue with Google"}
               </a>

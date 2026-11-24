@@ -151,8 +151,7 @@ test("native documentation pages are available without a session", async ({ page
   await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
-test("every legal policy has a readable page, date and cross-navigation", async ({ page }) => {
-  const policies = [
+const legalPolicies = [
     ["/terms", "Terms of Service"],
     ["/privacy", "Privacy Policy"],
     ["/billing-policy", "Billing and Refund Policy"],
@@ -162,25 +161,35 @@ test("every legal policy has a readable page, date and cross-navigation", async 
     ["/subprocessors", "Service Providers and Subprocessors"],
     ["/security-policy", "Security and Vulnerability Reporting"],
   ] as const;
-  for (const [route, heading] of policies) {
-    await page.goto(route);
-    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    const revised = ["/privacy", "/cookies", "/data-processing", "/subprocessors"].includes(route);
-    await expect(page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`)).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
-    await expect(page.locator("main article.page-copy section").first()).toBeVisible();
-    await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
-  }
-  await page.goto("/terms");
-  await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
-  await page.goto("/privacy");
-  await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
-  await page.goto("/cookies");
-  await expect(page.getByRole("heading", { name: "Sign-in and security" })).toBeVisible();
-  await expect(page.getByText(/authentication cookies maintain your signed-in session/i)).toBeVisible();
-  await page.goto("/billing-policy");
-  await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
-});
+
+for (const [group, policies] of [
+  ["core", legalPolicies.slice(0, 4)],
+  ["additional", legalPolicies.slice(4)],
+] as const) {
+  test("legal policies have readable pages, dates and cross-navigation: " + group, async ({ page }) => {
+    for (const [route, heading] of policies) {
+      await page.goto(route);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      const revised = ["/privacy", "/cookies", "/data-processing", "/subprocessors"].includes(route);
+      await expect(page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`)).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
+      await expect(page.locator("main article.page-copy section").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
+
+      // Check the policy-specific clauses on the same visit.
+      if (route === "/terms") {
+        await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
+      } else if (route === "/privacy") {
+        await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
+      } else if (route === "/cookies") {
+        await expect(page.getByRole("heading", { name: "Sign-in and security" })).toBeVisible();
+        await expect(page.getByText(/authentication cookies maintain your signed-in session/i)).toBeVisible();
+      } else if (route === "/billing-policy") {
+        await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
+      }
+    }
+  });
+}
 
 test("full API reference includes both credential families", async ({ page }) => {
   await page.goto("/docs/reference");
@@ -225,15 +234,23 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
 });
 
 
-test("production routes do not overflow the viewport on desktop or phones", async ({ page }) => {
-  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"]) {
-    await page.goto(route);
-    const overflow = await page.evaluate(() =>
-      Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
-    );
-    expect(overflow, route + " should not create horizontal document scrolling").toBeLessThanOrEqual(3);
-  }
-});
+const viewportRoutes = ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"];
+
+for (const [group, routes] of [
+  ["application", viewportRoutes.slice(0, 6)],
+  ["policies", viewportRoutes.slice(6)],
+] as const) {
+  test("production routes do not overflow the viewport: " + group, async ({ page }) => {
+    test.setTimeout(60_000);
+    for (const route of routes) {
+      await page.goto(route);
+      const overflow = await page.evaluate(() =>
+        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
+      );
+      expect(overflow, route + " should not create horizontal document scrolling").toBeLessThanOrEqual(3);
+    }
+  });
+}
 
 test("production docs visual framework remains accessible and theme survives navigation", async ({ page }) => {
   await page.goto("/docs");

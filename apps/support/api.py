@@ -574,7 +574,7 @@ class SupportTicketView(APIView):
                     "Hookstride support escalation " + ticket.reference,
                     "New support ticket " + ticket.reference
                     + "\nCategory: " + ticket.category + "\nPriority: " + ticket.priority
-                    + "\nReview it in the support management console.",
+                    + "\nReview the ticket and any attached Support chat.",
                 )
             transaction.on_commit(enqueue_notifications)
         result = Response(
@@ -601,6 +601,17 @@ class StaffTicketsView(APIView):
             tickets = tickets.filter(category=category)
         if state and state not in SupportTicket.Status.values:
             raise serializers.ValidationError({"status": "Invalid ticket status."})
+        reference = request.query_params.get("reference", "").strip().upper()
+        if reference:
+            if not re.fullmatch(r"HS-[0-9A-F]{12}", reference):
+                raise serializers.ValidationError({"reference": "Invalid ticket reference."})
+            # A reference is the first 12 hexadecimal digits of the UUID.
+            # Keep the lookup indexed and return all matches if two IDs share a prefix.
+            prefix = reference[3:]
+            tickets = tickets.filter(id__range=(
+                uuid.UUID(hex=prefix + "0" * 20),
+                uuid.UUID(hex=prefix + "f" * 20),
+            ))
         page = serializers.IntegerField(min_value=1, max_value=100000).run_validation(
             request.query_params.get("page", "1")
         )
@@ -651,7 +662,7 @@ class StaffTicketDetailView(APIView):
                 {"role": m.role, "content": m.content}
                 for m in ticket.conversation.messages.all()[:40]
             ]
-        return Response({
+        response = Response({
             "reference": ticket.reference, "email": ticket.email,
             "subject": ticket.subject, "description": ticket.description,
             "category": ticket.category, "status": ticket.status,
@@ -661,6 +672,8 @@ class StaffTicketDetailView(APIView):
                 for n in ticket.notes.all()
             ],
         })
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @extend_schema(
         operation_id="support_admin_ticket_update",

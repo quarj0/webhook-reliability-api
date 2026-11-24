@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { signInDestination } from "@/lib/support-ticket";
 
 
 type MFAStatus = { pending: boolean; enrollment_required?: boolean };
@@ -20,13 +21,7 @@ type Complete = {
 };
 
 function redirectAfterMfa(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
+  return signInDestination(new URLSearchParams(window.location.search).get("next"));
 }
 
 export default function MFAPage() {
@@ -51,7 +46,10 @@ export default function MFAPage() {
         });
         const status = (await response.json()) as MFAStatus;
         if (!status.pending) {
-          router.replace("/login");
+          const destination = redirectAfterMfa();
+          router.replace(
+            destination === "/dashboard" ? "/login" : "/login?next=" + encodeURIComponent(destination),
+          );
           return;
         }
         if (cancelled) return;
