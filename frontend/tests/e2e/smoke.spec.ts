@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
-test("public pages have distinct crawlable metadata and social previews", async ({ request }) => {
+test("public pages have distinct crawlable metadata and social previews", { tag: "@device-independent" }, async ({ request }) => {
   const descriptions = new Set<string>();
   for (const path of ["/", "/docs", "/docs/reference", "/how-it-works", "/integrations", "/support", "/status"]) {
     const response = await request.get(path);
@@ -32,7 +32,7 @@ test("public pages have distinct crawlable metadata and social previews", async 
   expect(image.headers()["content-type"]).toContain("image/png");
 });
 
-test("security headers and cross-origin request protection", async ({ request }) => {
+test("security headers and cross-origin request protection", { tag: "@device-independent" }, async ({ request }) => {
   const home = await request.get("/");
   expect(home.status()).toBe(200);
   const csp = home.headers()["content-security-policy"] ?? "";
@@ -448,18 +448,31 @@ test("theme preference persists across docs, public, auth and browser refresh", 
   await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "light");
 });
 
-test("every page exposes the original Django mark favicon from the root layout", async ({ page, request }) => {
+test("every page exposes the original Django mark favicon from the root layout", { tag: "@device-independent" }, async ({ request }) => {
   const icon = await request.get("/mark.svg");
   expect(icon.ok()).toBeTruthy();
   expect(icon.headers()["content-type"]).toContain("image/svg+xml");
-  const svg = await icon.text();
-  expect(svg).toContain('viewBox="0 0 64 64"');
+  expect(await icon.text()).toContain('viewBox="0 0 64 64"');
   for (const route of ["/", "/docs", "/docs/reference", "/login", "/login?signup=1", "/support"]) {
-    await page.goto(route);
-    await expect(page.locator('head link[rel="icon"][href="/mark.svg"]').first()).toHaveAttribute("type", "image/svg+xml");
-    const resolved = await page.locator('head link[rel="icon"][href="/mark.svg"]').first().evaluate(link => (link as HTMLLinkElement).href);
-    expect(new URL(resolved).pathname).toBe("/mark.svg");
+    const response = await request.get(route);
+    expect(response.ok(), route).toBeTruthy();
+    const html = await response.text();
+    const head = html.match(/<head(?:\s[^>]*)?>([\s\S]*?)<\/head>/i)?.[1] ?? "";
+    const link = (head.match(/<link\b[^>]*>/gi) ?? []).find(
+      value => /\srel=["']icon["']/i.test(value) && /\shref=["']\/mark\.svg["']/i.test(value),
+    );
+    expect(link, route + " must expose the favicon in the HTML head").toBeDefined();
+    expect(link).toMatch(/\stype=["']image\/svg\+xml["']/i);
+    const href = link!.match(/\shref=["']([^"']+)["']/i)![1];
+    expect(new URL(href, response.url()).pathname).toBe("/mark.svg");
   }
+});
+
+test("favicon remains present in the rendered browser head", async ({ page }) => {
+  await page.goto("/");
+  const icon = page.locator('head link[rel="icon"][href="/mark.svg"]').first();
+  await expect(icon).toHaveAttribute("type", "image/svg+xml");
+  expect(new URL(await icon.evaluate(link => (link as HTMLLinkElement).href)).pathname).toBe("/mark.svg");
 });
 
 test("mobile theme toggle is keyboard accessible and does not overflow header", async ({ page }) => {
@@ -643,7 +656,7 @@ test("mobile workspace shell fits viewport and the navigation can expand", async
 });
 
 
-test("live delivery overview rejects unauthenticated and invalid projects", async ({ request }) => {
+test("live delivery overview rejects unauthenticated and invalid projects", { tag: "@device-independent" }, async ({ request }) => {
   const invalid = await request.get("/api/projects/not-a-uuid/overview");
   expect(invalid.status()).toBe(400);
   expect(invalid.headers()["cache-control"]).toContain("no-store");

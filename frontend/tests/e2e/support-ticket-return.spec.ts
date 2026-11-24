@@ -3,7 +3,7 @@ import {
   signInDestination, supportTicketDestination, ticketsMatchingReference,
 } from "../../src/lib/support-ticket";
 
-test("ticket sign-in returns only to a valid local ticket reference", () => {
+test("ticket sign-in returns only to a valid local ticket reference", { tag: "@device-independent" }, () => {
   const path = "/support/tickets/HS-123456789ABC";
   expect(supportTicketDestination(path.toLowerCase())).toBe(path);
   expect(signInDestination(path)).toBe(path);
@@ -23,7 +23,7 @@ test("ticket sign-in returns only to a valid local ticket reference", () => {
   expect(signInDestination(invitation)).toBe(invitation);
 });
 
-test("reference links ignore unrelated tickets from an older API during rollout", () => {
+test("reference links ignore unrelated tickets from an older API during rollout", { tag: "@device-independent" }, () => {
   const other = { reference: "HS-111111111111", id: "other" };
   const expected = { reference: "HS-123456789ABC", id: "expected" };
   expect(ticketsMatchingReference([other], expected.reference)).toEqual([]);

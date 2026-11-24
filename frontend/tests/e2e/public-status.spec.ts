@@ -85,7 +85,7 @@ test("status page fails closed when a probe fails or returns malformed data", as
   await expect(page.getByText("hidden")).toHaveCount(0);
 });
 
-test("public status API returns a bounded shape and does not expose dependencies", async ({ request }) => {
+test("public status API returns a bounded shape and does not expose dependencies", { tag: "@device-independent" }, async ({ request }) => {
   const result = await request.get("/api/public-status");
   expect(result.status()).toBe(200);
   expect(result.headers()["cache-control"]).toContain("no-store");
