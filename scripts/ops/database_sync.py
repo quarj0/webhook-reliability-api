@@ -1,4 +1,4 @@
-"""Refresh a dedicated Supabase recovery database from a read-only Neon snapshot.
+"""Refresh a dedicated Neon recovery database from a read-only Supabase snapshot.
 
 Never run against an application-serving target. No schema changes are applied
 automatically. The full refresh and verification are one target transaction.
@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from scripts.ops import database_archive as archive
 from scripts.ops import database_migration_check as checks
 
-SOURCE = "HOOKSTRIDE_NEON_SYNC_URL"
-TARGET = "HOOKSTRIDE_SOURCE_DATABASE_URL"
+SOURCE = "HOOKSTRIDE_SOURCE_DATABASE_URL"
+TARGET = "HOOKSTRIDE_NEON_SYNC_URL"
 
 
 def require(condition, reason):
@@ -30,15 +30,18 @@ def require(condition, reason):
 def endpoints():
     source = checks.connection_parameters(SOURCE)
     target = checks.connection_parameters(TARGET)
-    ref = os.environ.get("HOOKSTRIDE_SYNC_TARGET_PROJECT", "")
-    require(source["host"].endswith(".neon.tech"),
-            "The source must be an unpooled Neon endpoint.")
+    ref = os.environ.get("HOOKSTRIDE_SYNC_SOURCE_PROJECT", "")
     require(re.fullmatch(r"[a-z0-9]{20}", ref),
-            "Pin the dedicated Supabase recovery project reference.")
-    host, user = target["host"], target["user"]
+            "Pin the Supabase production project reference.")
+    host, user = source["host"], source["user"]
     require(host == f"db.{ref}.supabase.co" or
             (host.endswith(".pooler.supabase.com") and user.endswith("." + ref)),
-            "Target does not match the pinned Supabase recovery project.")
+            "Source does not match the pinned Supabase project.")
+    require(target["host"].endswith(".neon.tech"),
+            "Target must be an unpooled Neon endpoint.")
+    require(target["host"] == os.environ.get("HOOKSTRIDE_SYNC_TARGET_HOST")
+            and target["dbname"] == os.environ.get("HOOKSTRIDE_SYNC_TARGET_DATABASE"),
+            "Target does not match the pinned Neon recovery endpoint and database.")
     return target
 
 
@@ -148,7 +151,7 @@ def refresh(mode):
     params = endpoints()
     if mode != "check":
         require(os.environ.get("HOOKSTRIDE_SYNC_TARGET_DEDICATED") == "1",
-                "Explicitly confirm that Supabase is a private, dedicated recovery database.")
+                "Explicitly confirm that Neon is a private, dedicated recovery database.")
     params["options"] = ("-c default_transaction_read_only=on" if mode == "check"
                          else "-c default_transaction_read_only=off")
     with checks.database(SOURCE) as source, psycopg.connect(**params) as target:
@@ -157,7 +160,12 @@ def refresh(mode):
         require(target.pgconn.ssl_in_use, "Target TLS transport is required.")
         session_settings(source)
         session_settings(target)
+        require(target.info.server_version // 10000 >= source.info.server_version // 10000,
+                "Recovery PostgreSQL is older than production.")
         tables, specs = compatibility(source, target)
+        require(all(source.execute(sql.SQL("SELECT EXISTS(SELECT 1 FROM {})").format(
+            relation(name))).fetchone()[0] for name in ("auth_user", "webhooks_project")),
+            "Source does not contain expected production users and projects.")
         if mode == "check":
             return {"compatible": True, "tables": len(tables),
                     "sequences": len(specs), "read_only": True}
