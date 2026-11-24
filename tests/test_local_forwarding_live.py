@@ -17,12 +17,13 @@ from unittest import skipUnless
 import httpx
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db import close_old_connections, connection, connections
+from django.db import close_old_connections, connection, connections, transaction
 from django.test import LiveServerTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.ingress.local_forwarding import prune_expired_sessions
 from apps.ingress.models import IncomingSource, LocalForwardingDelivery, LocalForwardingSession
 from apps.webhooks.models import Account, Project
 
@@ -177,7 +178,7 @@ class LiveLocalForwardingTest(LiveServerTestCase):
 @override_settings(**SETTINGS)
 class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
     def setUp(self):
-        self.project, self.source, _, self.token = fixture()
+        self.project, self.source, self.control_token, self.token = fixture()
         self.base = f"/control/v1/projects/{self.project.pk}/local-sessions/"
 
     def api_client(self):
@@ -238,6 +239,28 @@ class PostgreSQLLocalConcurrencyTests(TransactionTestCase):
         from apps.webhooks.models import UsageMonthly
 
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 20)
+
+    def test_cleanup_skips_a_locked_session_and_recovers_it_on_next_run(self):
+        expired_at = timezone.now() - timedelta(seconds=1)
+        locked, unlocked = [
+            LocalForwardingSession.objects.create(
+                source=self.source, control_token=self.control_token, expires_at=expired_at,
+            )
+            for _ in range(2)
+        ]
+
+        def prune():
+            try:
+                return prune_expired_sessions()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+            LocalForwardingSession.objects.select_for_update().get(pk=locked.pk)
+            self.assertEqual(pool.submit(prune).result(timeout=5), 1)
+            self.assertTrue(LocalForwardingSession.objects.filter(pk=locked.pk).exists())
+            self.assertFalse(LocalForwardingSession.objects.filter(pk=unlocked.pk).exists())
+        self.assertEqual(prune_expired_sessions(), 1)
 
     def test_simultaneous_short_polls_serialize_without_waiting(self):
         session = (

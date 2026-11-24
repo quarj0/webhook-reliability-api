@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from .models import LocalForwardingDelivery, LocalForwardingSession
@@ -70,3 +71,21 @@ def enqueue_verified_message(message):
                 session.save(update_fields=["revoked_at", "stop_reason"])
             else:
                 LocalForwardingDelivery.objects.get_or_create(session=session, message=message)
+
+
+def prune_expired_sessions():
+    """Delete at most 500 stopped previews; skip sessions locked by ingestion or polling."""
+    now = timezone.now()
+    with transaction.atomic():
+        ids = list(
+            LocalForwardingSession.objects.filter(
+                Q(revoked_at__isnull=False)
+                | Q(expires_at__lte=now)
+                | Q(last_seen_at__lte=now - timedelta(seconds=IDLE_SECONDS))
+            )
+            .select_for_update(skip_locked=True)
+            .order_by("expires_at", "pk")
+            .values_list("pk", flat=True)[:500]
+        )
+        LocalForwardingSession.objects.filter(pk__in=ids).delete()
+    return len(ids)

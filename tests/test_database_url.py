@@ -93,6 +93,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "PAYSTACK_SECRET_KEY:-",
                 "PAYSTACK_WEBHOOK_SECRET:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
+                "WEBHOOK_LOCAL_FORWARDING_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
                 "TRUSTED_PROXY_CIDRS:-",
                 "WEBHOOK_SIGNING_KEYS:-",

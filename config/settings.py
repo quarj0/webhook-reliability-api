@@ -615,3 +615,10 @@ HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip(
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+
+# Schedule bounded preview cleanup only in deployments with both features enabled.
+if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
+    CELERY_BEAT_SCHEDULE["prune-local-forwarding-sessions"] = {
+        "task": "apps.ingress.tasks.prune_local_forwarding_sessions",
+        "schedule": 60.0,
+    }

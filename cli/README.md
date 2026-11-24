@@ -260,9 +260,10 @@ Older installations must be upgraded to receive the command.
 The backend requires the new ingress migration and both
 `WEBHOOK_INGRESS_ENABLED=1` and `WEBHOOK_LOCAL_FORWARDING_ENABLED=1`. Local
 forwarding is disabled by default. Enable it only after reviewing this change;
-do not change production ingress/egress security gates to test it. An operator
-must schedule `python manage.py prune_local_sessions` regularly (for example,
-every minute); it removes at most 500 expired, revoked or idle sessions per run.
+do not change production ingress/egress security gates to test it. The Celery Beat schedule queues cleanup every minute when both feature flags
+are enabled. Verify the worker and scheduler are running. Operators can also
+run `python manage.py prune_local_sessions` manually; each run removes at most
+500 expired, revoked or idle sessions.
 It does not delete incoming events, destinations, or billing records.
 
 From a source checkout, install the CLI's locked development dependencies:
