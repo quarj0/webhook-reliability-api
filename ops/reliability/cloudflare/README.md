@@ -6,9 +6,11 @@ It makes no payment requests and stores no customer event payloads.
 
 ## Monitor
 
-The monitor was deployed on 2026-11-10 to:
+The production monitor is configured for the Hookstride Cloudflare account and custom domain:
 
-`https://hookstride-reliability-monitor.addochris993.workers.dev/report.json`
+`https://monitor.hookstride.com/report.json`
+
+The former deployment in a different account was deleted; deploy only to the pinned production account. A new Durable Object starts with no historical samples; do not backfill unobserved outages.
 
 Reports at `/reports/1.json`, `/reports/7.json` and `/reports/30.json` use the
 same schema as the existing Python monitor. A scheduled trigger and a durable
@@ -30,7 +32,8 @@ Deployment and validation:
 npm ci
 npm test
 npm run check
-# Select the intended account through deployment environment configuration.
+# Confirm the authenticated account matches the account_id in wrangler.jsonc.
+npx wrangler whoami
 npm run deploy
 ```
 
