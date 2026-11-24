@@ -462,6 +462,8 @@ test("mobile theme toggle is keyboard accessible and does not overflow header", 
 
 
 test("Vinext hydration fallback: theme and mobile docs drawer work without React chunks", async ({ page, request }) => {
+  // Allow for multiple navigations on the resource-limited CI runner.
+  test.setTimeout(60_000);
   const script = await request.get("/js/hookstride-interactions.js");
   expect(script.ok()).toBeTruthy();
   expect(script.headers()["content-type"]).toMatch(/javascript/);
