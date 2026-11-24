@@ -43,6 +43,7 @@ export function DestinationManager({
   const [busy, setBusy] = useState(false);
   // Prevent premature native submissions before client event handlers mount.
   const [hydrated, setHydrated] = useState(false);
+  // eslint-disable-next-line react-hooks/set-state-in-effect -- Prevent native form submission before hydration.
   useEffect(() => setHydrated(true), []);
   const base = "/api/projects/" + projectId + "/destinations";
 

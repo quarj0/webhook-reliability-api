@@ -11,12 +11,14 @@ export function CookieNotice() {
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    /* eslint-disable react-hooks/set-state-in-effect -- Browser storage is only available after hydration. */
     try {
       setVisible(window.localStorage.getItem(NOTICE_KEY) !== "acknowledged");
     } catch {
       // Browsers may disable storage. The information remains accessible.
       setVisible(true);
     }
+    /* eslint-enable react-hooks/set-state-in-effect */
   }, []);
 
   function acknowledge() {

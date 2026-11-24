@@ -23,10 +23,15 @@ export default async function SupportInboxPage() {
   if (!token) redirect("/login");
   let tickets: TicketSummary[] = [];
   let nextPage: number | null = null;
+  let response: Response;
   try {
-    const response = await djangoFetch("/control/v1/support/admin/tickets/", {}, token);
-    if (response.status === 401) redirect("/login");
-    if (response.status === 403) return <p role="alert">Support administrator access is required.</p>;
+    response = await djangoFetch("/control/v1/support/admin/tickets/", {}, token);
+  } catch {
+    return <p role="alert">Support tickets are temporarily unavailable.</p>;
+  }
+  if (response.status === 401) redirect("/login");
+  if (response.status === 403) return <p role="alert">Support administrator access is required.</p>;
+  try {
     if (!response.ok) throw new Error("Support inbox unavailable.");
     const body = (await response.json()) as { tickets?: TicketSummary[]; next_page?: number | null };
     tickets = body.tickets ?? [];

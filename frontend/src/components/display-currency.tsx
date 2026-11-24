@@ -13,6 +13,7 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore browser-only currency preferences.
     try { const saved = localStorage.getItem(STORAGE_KEY); if (validCurrencyChoice(saved)) setChoice(saved); } catch { /* storage can be unavailable */ }
     void fetch("/api/display-currency", { signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error("Unavailable");

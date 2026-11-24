@@ -10,9 +10,9 @@ const require = createRequire(import.meta.url);
 function load(path, overrides = {}) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
-  const module = { exports: {} };
-  vm.runInNewContext(compiled, { exports: module.exports, module, require: name => overrides[name] || require(name) });
-  return module.exports;
+  const testModule = { exports: {} };
+  vm.runInNewContext(compiled, { exports: testModule.exports, module: testModule, require: name => overrides[name] || require(name) });
+  return testModule.exports;
 }
 const lib = load("../../src/lib/delivery-metrics.ts");
 const { DeliveryHealth } = load("../../src/components/delivery-health.tsx", {

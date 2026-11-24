@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
 export const metadata: Metadata = publicMetadata(
@@ -476,7 +477,7 @@ export default function HowPage() {
                   events each calendar month. Team is GHS 99 for a 30-day pass,
                   with 100,000 accepted events per calendar month while active.
                   Flex is GHS 30 for 10,000 credits that carry forward until used.
-                  Payments do not renew automatically. <a href="/#pricing">Compare pricing</a>.
+                  Payments do not renew automatically. <Link href="/#pricing">Compare pricing</Link>.
                 </p>
               </details>
               <details>
