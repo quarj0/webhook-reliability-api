@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
-import { signInDestination, supportTicketDestination } from "../../src/lib/support-ticket";
+import {
+  signInDestination, supportTicketDestination, ticketsMatchingReference,
+} from "../../src/lib/support-ticket";
 
 test("ticket sign-in returns only to a valid local ticket reference", () => {
   const path = "/support/tickets/HS-123456789ABC";
@@ -19,4 +21,12 @@ test("ticket sign-in returns only to a valid local ticket reference", () => {
   }
   const invitation = "/app/invitations/accept/?token=" + "A".repeat(32);
   expect(signInDestination(invitation)).toBe(invitation);
+});
+
+test("reference links ignore unrelated tickets from an older API during rollout", () => {
+  const other = { reference: "HS-111111111111", id: "other" };
+  const expected = { reference: "HS-123456789ABC", id: "expected" };
+  expect(ticketsMatchingReference([other], expected.reference)).toEqual([]);
+  expect(ticketsMatchingReference([other, expected], expected.reference)).toEqual([expected]);
+  expect(ticketsMatchingReference([other], null)).toEqual([other]);
 });

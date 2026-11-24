@@ -34,3 +34,10 @@ export type TicketDetail = {
   notes: { content: string; public: boolean; created_at: string }[];
   conversation: { role: string; content: string }[];
 };
+
+export function ticketsMatchingReference<T extends { reference: string }>(
+  tickets: T[], reference: string | null,
+): T[] {
+  // Around a rolling deployment, an older API can ignore the reference filter.
+  return reference ? tickets.filter(ticket => ticket.reference === reference) : tickets;
+}

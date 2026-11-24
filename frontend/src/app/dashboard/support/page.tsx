@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import { SupportTicketManager } from "@/components/support-ticket-manager";
-import { ticketReference, type TicketDetail, type TicketSummary } from "@/lib/support-ticket";
+import {
+  ticketReference, ticketsMatchingReference, type TicketDetail, type TicketSummary,
+} from "@/lib/support-ticket";
 
 export const metadata: Metadata = { title: "Support inbox" };
 export const dynamic = "force-dynamic";
@@ -35,14 +37,17 @@ export default async function SupportInboxPage({ searchParams }: {
     if (!response.ok) throw new Error("Support inbox unavailable.");
     const body = (await response.json()) as { tickets?: TicketSummary[]; next_page?: number | null };
     if (!invalidReference) {
-      tickets = body.tickets ?? [];
+      tickets = ticketsMatchingReference(body.tickets ?? [], reference);
       nextPage = body.next_page ?? null;
     }
     if (reference && tickets.length === 1 && nextPage === null) {
       const selected = await djangoFetch(
         "/control/v1/support/admin/tickets/" + tickets[0].id + "/", {}, token,
       );
-      if (selected.ok) detail = await selected.json() as TicketDetail;
+      if (selected.ok) {
+        const result = await selected.json() as TicketDetail;
+        if (result.reference === reference) detail = result;
+      }
     }
   } catch {
     return <p role="alert">Support tickets are temporarily unavailable.</p>;

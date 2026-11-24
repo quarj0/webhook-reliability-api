@@ -4,7 +4,7 @@ import { FormEvent, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import type { TicketDetail, TicketSummary } from "@/lib/support-ticket";
+import { ticketsMatchingReference, type TicketDetail, type TicketSummary } from "@/lib/support-ticket";
 
 const statusNames: Record<string, string> = {
   open: "Open", in_progress: "In progress", resolved: "Resolved", closed: "Closed",
@@ -57,9 +57,10 @@ export function SupportTicketManager({
       };
       if (!response.ok) throw new Error(body.detail || "Could not load tickets.");
       if (version !== listVersion.current) return;
+      const batch = ticketsMatchingReference(body.tickets ?? [], reference);
       setItems(previous => replace
-        ? (body.tickets ?? [])
-        : [...previous, ...(body.tickets ?? []).filter(
+        ? batch
+        : [...previous, ...batch.filter(
             ticket => !previous.some(existing => existing.id === ticket.id),
           )]);
       setNextPage(body.next_page ?? null);
