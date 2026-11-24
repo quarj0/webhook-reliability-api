@@ -7,7 +7,7 @@ import {
 const DEV = "https://hookstride-dev.quarjoba.workers.dev";
 const DEV_API = "https://api-dev.hookstride.com";
 
-test("public status selects dev backend for the real frontend host", () => {
+test("public status selects dev backend for the real frontend host", { tag: "@device-independent" }, () => {
   expect(publicStatusUrlForHostname("hookstride-dev.quarjoba.workers.dev"))
     .toBe(DEV_API + "/status/");
   expect(resolvePublicStatusTarget({
@@ -16,7 +16,7 @@ test("public status selects dev backend for the real frontend host", () => {
   })).toEqual({ url: DEV_API + "/status/", code: "ready" });
 });
 
-test("Vinext internal request URL still resolves approved Cloudflare binding", () => {
+test("Vinext internal request URL still resolves approved Cloudflare binding", { tag: "@device-independent" }, () => {
   expect(resolvePublicStatusTarget({
     requestHostname: "localhost",
     hostHeader: "localhost:3000",
@@ -29,7 +29,7 @@ test("Vinext internal request URL still resolves approved Cloudflare binding", (
   })).toEqual({ url: DEV_API + "/status/", code: "ready" });
 });
 
-test("dev binding accepts only known legacy dev backend, never production", () => {
+test("dev binding accepts only known legacy dev backend, never production", { tag: "@device-independent" }, () => {
   expect(resolvePublicStatusTarget({
     requestHostname: "localhost",
     hostHeader: null,
@@ -48,7 +48,7 @@ test("dev binding accepts only known legacy dev backend, never production", () =
   })).toEqual({ url: null, code: "configuration_mismatch" });
 });
 
-test("production hosts continue using only the production API", () => {
+test("production hosts continue using only the production API", { tag: "@device-independent" }, () => {
   for (const host of ["hookstride.com", "www.hookstride.com"]) {
     expect(publicStatusUrlForHostname(host))
       .toBe("https://api.hookstride.com/status/");
@@ -61,7 +61,7 @@ test("production hosts continue using only the production API", () => {
   }
 });
 
-test("unknown hosts and conflicting environment bindings fail closed", () => {
+test("unknown hosts and conflicting environment bindings fail closed", { tag: "@device-independent" }, () => {
   for (const hostname of [
     "",
     "preview.hookstride.com",
@@ -93,7 +93,7 @@ test("unknown hosts and conflicting environment bindings fail closed", () => {
   })).toEqual({ url: null, code: "configuration_mismatch" });
 });
 
-test("public status returns a versioned, sanitized response", async ({ request }) => {
+test("public status returns a versioned, sanitized response", { tag: "@device-independent" }, async ({ request }) => {
   const response = await request.get("/api/public-status");
   expect(response.status()).toBe(200);
   expect(response.headers()["x-hookstride-status-route-version"]).toBe("4");
