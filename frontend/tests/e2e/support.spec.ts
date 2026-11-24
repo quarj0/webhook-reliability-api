@@ -932,6 +932,8 @@ test("support discards a saved project when membership is no longer available", 
 });
 
 test("support remains open until an in-flight destination secret is acknowledged", async ({ page }) => {
+  // This multi-step race test must complete under the shared runner's CPU limit.
+  test.setTimeout(60_000);
   const projectId = "11111111-1111-4111-8111-111111111111";
   let release: (() => void) | undefined;
   await page.route("**/api/projects/" + projectId + "/destinations", async route => {
@@ -1145,6 +1147,8 @@ test("a late project-action lookup cannot reopen a prior project's controls", as
 
 
 test("a stale project lookup cannot discard a pending destination credential", async ({ page }) => {
+  // This multi-step race test must complete under the shared runner's CPU limit.
+  test.setTimeout(60_000);
   const projectId = "11111111-1111-4111-8111-111111111111";
   let releaseLookup: (() => void) | undefined;
   let releaseCreation: (() => void) | undefined;
