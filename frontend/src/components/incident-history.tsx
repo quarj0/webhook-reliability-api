@@ -59,6 +59,7 @@ export function IncidentHistory() {
 
   useEffect(() => {
     const controller = new AbortController();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Synchronize with the external monitoring service.
     void load(controller.signal);
     const refreshIfActive = () => {
       if (document.visibilityState === "visible" && navigator.onLine) {
