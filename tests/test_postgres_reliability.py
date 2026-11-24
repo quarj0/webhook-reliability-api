@@ -11,8 +11,10 @@ from django.db import connection, connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
 
+from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.tasks import deliver_event
+from apps.webhooks.usage import consume_event_quota
 
 
 @skipUnless(connection.vendor == "postgresql", "Requires real PostgreSQL row locks")
@@ -71,6 +73,56 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(UsageMonthly.objects.get().events_ingested, 2)
         self.assertEqual(publish.call_count, 2)
         self.assertTrue(all(body["routed"] == 2 for _, body in results))
+
+    @patch("apps.webhooks.fanout.deliver_event.delay")
+    def test_single_ingestion_can_commit_while_fanout_waits_for_quota(self, publish):
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="free", status="active"
+        )
+        single_has_quota = ThreadEvent()
+        fanout_requests_quota = ThreadEvent()
+
+        def hold_single_quota(project):
+            usage = consume_event_quota(project)
+            single_has_quota.set()
+            self.assertTrue(fanout_requests_quota.wait(timeout=5))
+            return usage
+
+        def request_fanout_quota(project):
+            fanout_requests_quota.set()
+            return consume_event_quota(project)
+
+        def submit(path, body, key):
+            try:
+                response = APIClient().post(
+                    path, {**body, "event_type": "test", "payload": {}}, format="json",
+                    HTTP_AUTHORIZATION=f"Bearer {self.key}",
+                    HTTP_IDEMPOTENCY_KEY=key,
+                )
+                return response.status_code
+            finally:
+                connections.close_all()
+
+        with (
+            patch("apps.webhooks.views.consume_event_quota", side_effect=hold_single_quota),
+            patch("apps.webhooks.fanout.consume_event_quota", side_effect=request_fanout_quota),
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            single = pool.submit(
+                submit, "/api/v1/events/", {"endpoint": str(self.targets[0].pk)}, "single"
+            )
+            self.assertTrue(single_has_quota.wait(timeout=5))
+            fanout = pool.submit(
+                submit, "/api/v1/events/fanout/",
+                {"endpoints": [str(target.pk) for target in self.targets]}, "multiple",
+            )
+            self.assertEqual(single.result(timeout=10), 201)
+            self.assertEqual(fanout.result(timeout=10), 201)
+
+        self.assertEqual(UsageMonthly.objects.get().events_ingested, 3)
+        self.assertEqual(Event.objects.count(), 3)
+        self.assertEqual(publish.call_count, 3)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
