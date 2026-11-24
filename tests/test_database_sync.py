@@ -1,7 +1,7 @@
 import pytest
 
-from scripts.ops import database_sync as sync
 from scripts.ops import database_migration_check as checks
+from scripts.ops import database_sync as sync
 
 
 def test_sequence_advances_beyond_copied_ids():
