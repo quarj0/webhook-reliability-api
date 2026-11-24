@@ -12,6 +12,7 @@ FULL_BRANCHES = {
     "refs/heads/ops/neon-primary-migration",
     "refs/heads/ops/neon-idle-mode",
     "refs/heads/ops/ci-optimization",
+    "refs/heads/ops/ci-runner-efficiency",
 }
 
 

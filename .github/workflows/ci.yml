@@ -58,15 +58,15 @@ jobs:
 
       - name: Django system check
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run python manage.py check
+        run: uv run --no-sync python manage.py check
 
       - name: Check migrations
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run python manage.py makemigrations --check --dry-run
+        run: uv run --no-sync python manage.py makemigrations --check --dry-run
 
       - name: Validate OpenAPI schema
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
+        run: uv run --no-sync python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
 
       - name: Validate production settings
         if: steps.scope.outputs.backend_required == 'true'
@@ -84,7 +84,7 @@ jobs:
           DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS: "1"
           DJANGO_SECURE_HSTS_PRELOAD: "1"
           DATABASE_URL: "postgresql://webhooks:ci-only-database-password@localhost:5432/webhooks?sslmode=require"
-        run: uv run python manage.py check --deploy --fail-level WARNING
+        run: uv run --no-sync python manage.py check --deploy --fail-level WARNING
 
       - name: Validate Coolify Compose with only three environment variables
         if: steps.scope.outputs.backend_required == 'true'
@@ -96,15 +96,15 @@ jobs:
 
       - name: Verify offline static asset collection
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
+        run: uv run --no-sync python manage.py collectstatic --settings=config.static_build_settings --noinput
 
       - name: Verify gevent runtime
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run python -c "import gevent; print(gevent.__version__)"
+        run: uv run --no-sync python -c "import gevent; print(gevent.__version__)"
 
       - name: Lint
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Validate private operator helper syntax
         if: steps.scope.outputs.backend_required == 'true'
@@ -122,17 +122,17 @@ jobs:
 
       - name: Test
         if: steps.scope.outputs.backend_required == 'true'
-        run: uv run pytest
+        run: uv run --no-sync pytest
 
   # All production validation belongs to this workflow. The existing Coolify
   # workflow_run gate therefore waits for browser and integration checks too.
   frontend:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/ops/ci-runner-efficiency'
     needs: test
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/ops/ci-runner-efficiency'
     needs: [test, frontend]
     uses: ./.github/workflows/integration-ci.yml
 
@@ -144,7 +144,7 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' && needs.test.result == 'success' &&
       (((github.ref == 'refs/heads/main' ||
-         github.ref == 'refs/heads/ops/ci-optimization') &&
+         github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/ops/ci-runner-efficiency') &&
         needs.frontend.result == 'success' &&
         needs.cross-stack.result == 'success') ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
@@ -163,4 +163,7 @@ jobs:
         run: bash -n scripts/ci/rootless-docker.sh
 
       - name: Build and rehearse production isolation on disposable rootless engine
-        run: bash scripts/ci/rootless-docker.sh production-isolation
+        run: |
+          bash scripts/ci/runner-resources.sh
+          trap 'bash scripts/ci/runner-resources.sh' EXIT
+          bash scripts/ci/rootless-docker.sh production-isolation

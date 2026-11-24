@@ -1,4 +1,4 @@
-# Compile native dependencies only in the builder; keep compilers out of production.
+# Install the locked runtime wheels in a layer independent of application code.
 FROM python:3.14.6-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,19 +8,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 
-# Fallback when a pinned dependency has no compatible wheel.
-# CFFI requires a C compiler and libffi headers for source installations.
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential libffi-dev libssl-dev pkg-config rustc cargo \
-    && rm -rf /var/lib/apt/lists/*
-
 WORKDIR /app
 
-COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --no-install-project
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project --no-build --no-cache
 
+# Gunicorn imports this application from /app. There is no package to install.
 COPY . .
-RUN uv sync --frozen --no-dev
 
 # Compile hashed WhiteNoise assets offline: no live DATABASE_URL, Redis or
 # deploy-time settings are needed. Django's build-only settings do not load
@@ -29,7 +23,7 @@ RUN python manage.py collectstatic \
     --settings=config.static_build_settings \
     --noinput --traceback --verbosity 2
 
-# Runtime contains only application artifacts and libffi runtime, not gcc or headers.
+# Runtime contains the application, its locked dependencies and libffi.
 FROM python:3.14.6-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

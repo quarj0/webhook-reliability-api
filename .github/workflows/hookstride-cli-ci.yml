@@ -30,25 +30,25 @@ jobs:
             echo "::error::CI runner cannot have sudo or Docker-group privileges."
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
       - name: Install standalone CLI and test dependencies
-        run: uv sync --project cli --group dev
+        run: uv sync --project cli --group dev --locked
       - name: Ruff
-        run: uv run --project cli ruff check cli/src cli/tests
+        run: uv run --project cli --no-sync ruff check cli/src cli/tests
       - name: CLI tests
-        run: uv run --project cli pytest -c cli/pyproject.toml -q cli/tests
+        run: uv run --project cli --no-sync pytest -c cli/pyproject.toml -q cli/tests
       - name: Help and version smoke test
         run: |
-          uv run --project cli hookstride --version
-          uv run --project cli hookstride --help
-          uv run --project cli hookstride console --help
-          uv run --project cli hookstride --json config show
+          uv run --project cli --no-sync hookstride --version
+          uv run --project cli --no-sync hookstride --help
+          uv run --project cli --no-sync hookstride console --help
+          uv run --project cli --no-sync hookstride --json config show
       - name: Build and validate distributable CLI package
         run: |
           uv build cli --out-dir dist

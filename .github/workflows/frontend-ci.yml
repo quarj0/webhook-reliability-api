@@ -1,7 +1,7 @@
 name: Next.js frontend CI
 on:
   push:
-    branches: ['**', '!main', '!ops/ci-optimization']
+    branches: ['**', '!main', '!ops/ci-optimization', '!ops/ci-runner-efficiency']
     paths:
       - 'frontend/**'
       - 'apps/controlplane/static/dashboard/workspace-pages.css'
@@ -37,18 +37,22 @@ jobs:
             echo "::error::CI runner cannot have sudo or Docker-group privileges."
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Record runner resources before validation
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/runner-resources.sh
       - name: Determine feature-branch validation scope
         id: scope
         working-directory: ${{ github.workspace }}
         run: python3 scripts/ci/change_scope.py
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
           node-version: '22'
-      - uses: pnpm/action-setup@v4
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.28.7
           run_install: false
@@ -80,7 +84,7 @@ jobs:
         timeout-minutes: 10
         run: pnpm run build:vinext
       - name: Install Chromium
-        run: pnpm exec playwright install chromium
+        run: pnpm exec playwright install --only-shell chromium
       - name: Browser smoke tests (desktop and mobile)
         if: steps.scope.outputs.e2e_only != 'true'
         timeout-minutes: 25
@@ -98,3 +102,7 @@ jobs:
               raise SystemExit('No browser specs selected')
           subprocess.run(['pnpm', 'exec', 'playwright', 'test', *patterns], check=True)
           PYTEST
+      - name: Record runner resources after validation
+        if: always()
+        working-directory: ${{ github.workspace }}
+        run: bash scripts/ci/runner-resources.sh
