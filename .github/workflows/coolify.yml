@@ -79,14 +79,60 @@ jobs:
         run: |
           set -euo pipefail
 
-          response="$(curl --fail --silent --show-error --request POST \
-            --connect-timeout 10 --max-time 90 --retry 2 --retry-delay 3 \
+          # Capture the status and response privately. Never print arbitrary
+          # response bodies, headers, tokens, or deployment URLs to CI logs.
+          umask 077
+          body="$(mktemp)"
+          headers="$(mktemp)"
+          trap 'rm -f "$body" "$headers"' EXIT
+
+          if ! status="$(curl --silent --show-error --request POST \
+            --connect-timeout 10 --max-time 90 \
             --header "Authorization: Bearer $COOLIFY_TOKEN" \
             --header "Accept: application/json" \
-            "$COOLIFY_WEBHOOK")"
+            --output "$body" --dump-header "$headers" \
+            --write-out '%{http_code}' "$COOLIFY_WEBHOOK")"; then
+            echo "::error::Coolify request failed at the transport layer; check connectivity before retrying."
+            exit 1
+          fi
+
+          if [[ ! "$status" =~ ^2[0-9][0-9]$ ]]; then
+            echo "::error::Coolify deployment endpoint returned HTTP $status."
+            message="$(jq -r 'if type == "object" then (.message // "" | strings) else "" end' "$body" 2>/dev/null || true)"
+            case "$message" in
+              "API is disabled.")
+                echo "::error::Coolify REST API access is disabled."
+                ;;
+              "You are not allowed to access the API.")
+                echo "::error::Check Coolify API source-IP restrictions."
+                ;;
+              "Missing required permissions:"*)
+                echo "::error::Coolify rejected the token permissions."
+                ;;
+              "This API token has more access than you have in this team."*)
+                echo "::error::Coolify rejected the token owner's current access."
+                ;;
+              "This API token is limited to selected projects, environments, or resources,"*)
+                echo "::error::Coolify rejected the token resource scope."
+                ;;
+              "Unauthenticated."|"Invalid token.")
+                echo "::error::Coolify rejected token authentication."
+                ;;
+              *)
+                if grep -qi '^cf-mitigated:[[:space:]]*challenge' "$headers"; then
+                  echo "::error::Cloudflare challenge blocked the API request."
+                elif jq -e 'type == "object"' "$body" >/dev/null 2>&1; then
+                  echo "::error::JSON error returned; check Coolify API audit logs, project scope, and permissions."
+                else
+                  echo "::error::Non-JSON error returned; check proxy, Cloudflare security events, and origin logs."
+                fi
+                ;;
+            esac
+            exit 1
+          fi
 
           # A successful HTTP response must also confirm a deployment was queued.
-          if ! jq -e '.deployments | type == "array" and length > 0' <<< "$response" >/dev/null; then
+          if ! jq -e '.deployments | type == "array" and length > 0' "$body" >/dev/null; then
             echo "::error::Coolify did not confirm a queued deployment."
             exit 1
           fi

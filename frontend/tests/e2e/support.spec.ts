@@ -180,7 +180,10 @@ test("support Markdown renders safely without script execution or external links
 
   const answer = page.locator(".hs-support-markdown").last();
   await expect(answer.getByRole("heading", { name: "How to configure" })).toBeVisible();
-  await expect(answer.locator("strong")).toContainText("Add a destination");
+  await expect(answer.locator("strong")).toHaveText([
+    "Add a destination",
+    "Stripe, Paystack, GitHub and custom HMAC",
+  ]);
   await expect(answer.locator("li")).toHaveCount(2);
   await expect(answer.locator("code")).toContainText(["HTTPS", "const status"]);
   await expect(answer.getByRole("link", { name: "Public guide" })).toHaveAttribute("href", "/docs");

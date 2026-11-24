@@ -1,19 +1,27 @@
 name: Django and Next.js integration
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!main', '!ops/ci-optimization']
     paths:
       - 'apps/**'
       - 'config/**'
       - 'frontend/**'
+      - '!frontend/tests/e2e/**/*.spec.ts'
+      - 'manage.py'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '.python-version'
       - 'tests/e2e_devserver.py'
       - '.github/workflows/integration-ci.yml'
+
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-integration-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -22,6 +30,7 @@ jobs:
     # Repository pushes use a separate CI-only runner (never the deploy runner).
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
     env:
       DJANGO_DEBUG: "1"
       DJANGO_SECRET_KEY: "ci-only-not-for-real-data-1234567890-long-secret"
@@ -58,7 +67,7 @@ jobs:
           run_install: false
       - name: Install locked frontend dependencies
         working-directory: frontend
-        run: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Install Chromium
         working-directory: frontend
         run: pnpm exec playwright install chromium
@@ -76,6 +85,7 @@ jobs:
           echo "HOOKSTRIDE_CI_TLS_KEY=$RUNNER_TEMP/hookstride-loopback.key" >> "$GITHUB_ENV"
           echo "NODE_EXTRA_CA_CERTS=$RUNNER_TEMP/hookstride-loopback.crt" >> "$GITHUB_ENV"
       - name: Build Next.js for production-mode integration
+        timeout-minutes: 10
         working-directory: frontend
         env:
           HOOKSTRIDE_BACKEND_ORIGIN: "https://127.0.0.1:8766"
@@ -107,6 +117,7 @@ jobs:
           cat "$RUNNER_TEMP/hookstride-ci-backend.log"
           exit 1
       - name: Cross-stack Chromium test
+        timeout-minutes: 8
         working-directory: frontend
         run: pnpm run e2e:integration
       - name: Stop disposable integration services
