@@ -72,8 +72,8 @@ export default function HowPage() {
             </p>
             <p>
               Hookstride can also verify incoming webhooks from supported
-              providers and route matching events to your applications when
-              the incoming gateway is enabled. Event filters, trusted
+              providers and route matching events to your applications.
+              Event filters, trusted
               references and bounded fan-out let teams share integrations
               without giving Hookstride control of their business logic.{" "}
               <a href="/integrations">Explore integrations and routing →</a>
@@ -377,8 +377,7 @@ export default function HowPage() {
                       <strong>
                         Connections → Incoming sources → Stripe → Signing secret
                       </strong>
-                      , only when the inbound gateway is enabled; otherwise your
-                      own Stripe webhook receiver
+                      , or your own Stripe webhook receiver if you handle verification yourself
                     </td>
                   </tr>
                   <tr>
@@ -487,7 +486,7 @@ export default function HowPage() {
                   application events with HMAC signatures, automatic retries,
                   searchable logs, replay and idempotency. Incoming connections
                   verify Stripe, Paystack, GitHub and custom HMAC senders and
-                  route matching events to one or more destinations when enabled.
+                  route matching events to one or more configured destinations.
                   Manage destinations, routing and delivery activity through
                   the dashboard, API and CLI, with free and prepaid plans.
                 </p>
@@ -552,7 +551,7 @@ export default function HowPage() {
                   the optional <code>POST /api/v1/events/fanout/</code> endpoint
                   with an Idempotency-Key. Each destination receives its own
                   signed, independently retried event and consumes one event
-                  allowance unit. The separately enabled incoming gateway can
+                  allowance unit. The incoming gateway can
                   also route a verified upstream notification to multiple
                   destinations.
                 </p>
@@ -577,7 +576,7 @@ export default function HowPage() {
                   Does Hookstride receive external provider webhooks too?
                 </summary>
                 <p>
-                  Yes, where the optional inbound gateway is enabled. Configure
+                  Yes. Hookstride supports incoming webhook verification and routing. Configure
                   an incoming source, the provider's signing secret, and a route
                   to an active destination. The core events API remains
                   available without incoming connections. The gateway supports

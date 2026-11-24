@@ -730,7 +730,7 @@ export default async function DocsPage() {
               Optional: forwarding external Stripe or Paystack webhooks
             </h3>
             <p>
-              When the inbound gateway is enabled, open{" "}
+              To configure incoming routing, open{" "}
               <Link className="guide-link" href="/dashboard">
                 Dashboard → Connections
               </Link>{" "}

@@ -10,9 +10,8 @@ export function PlanFeatures() {
       </p>
       <p>
         Workspace roles control who can manage destinations, keys, teammates
-        and billing. A paid plan does not change those permissions. Where
-        the incoming gateway is enabled, projects can also verify supported
-        providers and route incoming events to their destinations.
+        and billing. A paid plan does not change those permissions. The incoming gateway
+        supports verified provider webhooks and routing to project destinations.
       </p>
     </div>
   );
