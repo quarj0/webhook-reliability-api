@@ -8,7 +8,10 @@ import fcntl
 import json
 import os
 import re
+import stat
 import sys
+import tempfile
+import time
 from pathlib import Path
 
 import psycopg
@@ -214,19 +217,63 @@ def refresh(mode):
                 "snapshot_verified": True, "committed": mode == "apply"}
 
 
+LOCAL_RETENTION_SECONDS = 7 * 24 * 60 * 60
+ARCHIVE_NAME = re.compile(r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}\.dump\.age")
+
+
+def prune_local_archives(folder, latest, *, now=None):
+    """Remove only aged, regular local archives with a verified remote copy."""
+    require(ARCHIVE_NAME.fullmatch(latest), "Invalid latest archive name.")
+    cutoff = (time.time() if now is None else now) - LOCAL_RETENTION_SECONDS
+    removed = 0
+    retained_unverified = 0
+    for path in folder.iterdir():
+        if path.name == latest or not ARCHIVE_NAME.fullmatch(path.name):
+            continue
+        try:
+            before = path.lstat()
+            if not stat.S_ISREG(before.st_mode) or before.st_mtime >= cutoff:
+                continue
+            archive.require_encrypted(path)
+            with tempfile.TemporaryDirectory(dir=folder) as temp:
+                remote = Path(temp) / path.name
+                archive.fetch(remote)
+                if archive.fingerprint(remote) != archive.fingerprint(path):
+                    retained_unverified += 1
+                    continue
+            # Do not remove a file that changed while the remote was checked.
+            after = path.lstat()
+            if (before.st_ino, before.st_dev, before.st_size, before.st_mtime_ns) != (
+                after.st_ino, after.st_dev, after.st_size, after.st_mtime_ns
+            ):
+                retained_unverified += 1
+                continue
+            path.unlink()
+            removed += 1
+        except Exception:
+            # Local cleanup is best effort; never remove an unverifiable copy.
+            retained_unverified += 1
+    return {"retention_days": 7, "removed": removed,
+            "retained_unverified": retained_unverified}
+
+
+def daily(folder):
+    with (folder / ".sync.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        result = refresh("apply")
+        result["backup"] = archive.backup(folder)
+        require(result["backup"]["uploaded"] and result["backup"]["download_verified"],
+                "Backup did not verify; local archives retained.")
+        result["local_cleanup"] = prune_local_archives(folder, result["backup"]["archive"])
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["check", "rehearse", "apply", "daily"])
     args = parser.parse_args()
     try:
-        if args.mode == "daily":
-            # Serialize recurring refresh+archive on this host.
-            with Path("/backups/.sync.lock").open("a") as lock:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                result = refresh("apply")
-                result["backup"] = archive.backup(Path("/backups"))
-        else:
-            result = refresh(args.mode)
+        result = daily(Path("/backups")) if args.mode == "daily" else refresh(args.mode)
         print(json.dumps(result, sort_keys=True))
         return 0
     except checks.CheckFailed as exc:

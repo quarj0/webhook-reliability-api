@@ -1,3 +1,6 @@
+import os
+import time
+
 import pytest
 
 from scripts.ops import database_migration_check as checks
@@ -61,3 +64,85 @@ def test_write_requires_explicit_confirmation(endpoints, monkeypatch):
     monkeypatch.delenv("HOOKSTRIDE_SYNC_TARGET_DEDICATED", raising=False)
     with pytest.raises(checks.CheckFailed, match="dedicated recovery"):
         sync.refresh("apply")
+
+
+def test_local_retention_preserves_unverified_and_recent_archives(tmp_path, monkeypatch):
+    now = time.time()
+
+    def make(index, days):
+        path = tmp_path / f"20261101T000000Z-{index:032x}.dump.age"
+        path.write_bytes(b"age-encryption.org/v1\nfixture")
+        os.utime(path, (now - days * 86400, now - days * 86400))
+        return path
+
+    old = make(1, 8)
+    missing = make(2, 8)
+    mismatch = make(3, 8)
+    recent = make(4, 6)
+    latest = make(5, 9)
+    other = tmp_path / "other.dump.age"
+    other.write_bytes(b"unrelated")
+    link = tmp_path / f"20261101T000000Z-{6:032x}.dump.age"
+    link.symlink_to(old)
+
+    def fetch(path):
+        if path.name == missing.name:
+            raise checks.CheckFailed("Missing remote")
+        path.write_bytes(
+            b"different" if path.name == mismatch.name else old.read_bytes()
+        )
+
+    # Capture the bytes before pruning, irrespective of directory iteration order.
+    contents = old.read_bytes()
+
+    def remote_fetch(path):
+        if path.name == old.name:
+            path.write_bytes(contents)
+        elif path.name == mismatch.name:
+            path.write_bytes(b"different")
+        else:
+            fetch(path)
+
+    monkeypatch.setattr(sync.archive, "fetch", remote_fetch)
+    result = sync.prune_local_archives(tmp_path, latest.name, now=now)
+    assert result == {"retention_days": 7, "removed": 1, "retained_unverified": 2}
+    assert not old.exists()
+    assert all(p.exists() for p in (missing, mismatch, recent, latest, other))
+    assert link.is_symlink()
+
+
+def test_daily_failure_does_not_prune(tmp_path, monkeypatch):
+    monkeypatch.setattr(sync, "refresh", lambda _: {"committed": True})
+
+    def fail(_):
+        raise checks.CheckFailed("Upload failed")
+
+    monkeypatch.setattr(sync.archive, "backup", fail)
+    monkeypatch.setattr(sync, "prune_local_archives",
+                        lambda *_: pytest.fail("Cleanup must not run"))
+    with pytest.raises(checks.CheckFailed, match="Upload failed"):
+        sync.daily(tmp_path)
+
+
+def test_daily_cleanup_follows_verified_upload(tmp_path, monkeypatch):
+    calls = []
+    name = "20261101T000000Z-" + "a" * 32 + ".dump.age"
+
+    def refresh(mode):
+        calls.append(mode)
+        return {"committed": True}
+
+    def backup(folder):
+        calls.append("backup")
+        return {"archive": name, "uploaded": True, "download_verified": True}
+
+    def prune(folder, latest):
+        calls.append("prune")
+        assert latest == name
+        return {"removed": 0}
+
+    monkeypatch.setattr(sync, "refresh", refresh)
+    monkeypatch.setattr(sync.archive, "backup", backup)
+    monkeypatch.setattr(sync, "prune_local_archives", prune)
+    assert sync.daily(tmp_path)["local_cleanup"] == {"removed": 0}
+    assert calls == ["apply", "backup", "prune"]
