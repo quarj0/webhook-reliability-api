@@ -5,6 +5,11 @@
 .support-inbox-page p { color: inherit; line-height: 1.6; font-size: 13px; }
 .support-inbox { border: 1px solid #dbe3de; border-radius: 10px; overflow: hidden; background: #fff; color: #163025; }
 .support-inbox-toolbar { padding: 14px 18px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center; border-bottom: 1px solid #e2e9e4; font-size: 13px; }
+.support-inbox-search { display: grid; gap: 4px; min-width: 0; }
+.support-inbox-search > div { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.support-inbox-search input { width: 16ch; min-width: 0; border: 1px solid #cbd9cf; border-radius: 6px; padding: 7px; background: inherit; color: inherit; font: inherit; }
+.support-inbox-search button { border: 1px solid #cbd9cf; border-radius: 6px; padding: 7px 10px; background: inherit; color: inherit; font: inherit; cursor: pointer; }
+.support-inbox-detail-title p { overflow-wrap: anywhere; }
 .support-inbox-toolbar select, .support-inbox-form select, .support-inbox-form textarea { border: 1px solid #cbd9cf; border-radius: 6px; padding: 7px 10px; background: #fff; color: #162d23; }
 .support-inbox-main { display: grid; grid-template-columns: minmax(210px, 34%) minmax(0, 1fr); min-height: 450px; }
 .support-inbox-list { border-right: 1px solid #e1e9e4; overflow-y: auto; max-height: 730px; }

@@ -122,6 +122,18 @@ signature is configured separately.
   notes, replies and status updates.
 - The existing `POST /control/v1/support/contact/` remains available.
 
+## Review customer tickets
+
+Open the **Support inbox** in the staff dashboard. Ops links to the same inbox.
+Open a new staff escalation email using **Open support ticket**, or search the
+inbox for the `HS-` reference from an older email. The email link takes you to
+sign-in if needed and returns to that ticket once authenticated.
+
+**Conversation context** shows the attached Support chat, if one exists.
+Tickets submitted without a chat and chats deleted by their owner have no
+transcript. Staff can add an internal note, reply to the customer or update
+the ticket status from the same screen.
+
 ## Release checks
 
 Run `uv run python manage.py makemigrations --check --dry-run`,
