@@ -80,7 +80,8 @@ def guard_tables(db):
           WHERE c.relnamespace='public'::regnamespace
              OR p.relnamespace='public'::regnamespace
         )
-    """).fetchone()[0], "Unsupported foreign keys, triggers, generated columns, rules or inheritance.")
+    """).fetchone()[0],
+        "Unsupported foreign keys, triggers, generated columns, rules or inheritance.")
 
 
 def sequence_specs(db):
@@ -182,10 +183,12 @@ def refresh(mode):
             fields = sql.SQL(", ").join(sql.Identifier(row[1])
                                         for row in columns if row[0] == name)
             query = sql.SQL("COPY {} ({}) ").format(relation(name), fields)
-            with source.cursor().copy(query + sql.SQL("TO STDOUT")) as reader:
-                with target.cursor().copy(query + sql.SQL("FROM STDIN")) as writer:
-                    for block in reader:
-                        writer.write(block)
+            with (
+                source.cursor().copy(query + sql.SQL("TO STDOUT")) as reader,
+                target.cursor().copy(query + sql.SQL("FROM STDIN")) as writer,
+            ):
+                for block in reader:
+                    writer.write(block)
         target.execute("SET CONSTRAINTS ALL IMMEDIATE")
         rows = 0
         for name in tables:
