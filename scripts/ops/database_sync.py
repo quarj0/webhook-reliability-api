@@ -273,10 +273,7 @@ def main():
     parser.add_argument("mode", choices=["check", "rehearse", "apply", "daily"])
     args = parser.parse_args()
     try:
-        if args.mode == "daily":
-            result = daily(Path("/backups"))
-        else:
-            result = refresh(args.mode)
+        result = daily(Path("/backups")) if args.mode == "daily" else refresh(args.mode)
         print(json.dumps(result, sort_keys=True))
         return 0
     except checks.CheckFailed as exc:
