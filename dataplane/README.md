@@ -301,6 +301,29 @@ receipt matches the same delivered event in Go. A successful report has the
 `go_reconciled` stage. A timeout leaves the result unknown so a temporary
 delay is visible without being counted as loss.
 
+### Connect the staging dashboard
+
+To display Go history for the dedicated staging project, set
+`HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN` in the Go configuration refresh and
+the Django staging API secret environments. Generate a dedicated token by
+prefixing the output of `openssl rand -hex 32` with `whdr_`. The refresh
+stores only a project-bound hash. This credential authorizes event listing,
+event lookup, delivery totals and metrics. Intake and replay require a
+project API key.
+
+In the Django staging API, set `HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID` to the
+same project UUID and `HOOKSTRIDE_GO_DASHBOARD_ORIGIN` to the private Go
+API origin reachable **from the Django API container**. Use HTTPS or a
+private local connection. The API publishes on the host's loopback address
+by default, so a separate Django container needs a private route to Go.
+
+Django still checks workspace membership and redacts payload fields in the
+delivery inspector. The selected project's event list, detail, totals and
+metrics come from Go. The staging dashboard's export and replay actions are
+closed for this project, while Go API replay remains available to authorized
+project API keys. A missing Go connection or expired configuration produces a
+delivery history error.
+
 ## Django data-plane retirement
 
 The target keeps Django responsible for accounts, projects, destinations,

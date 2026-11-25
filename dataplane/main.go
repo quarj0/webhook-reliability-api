@@ -59,6 +59,7 @@ func main() {
 	err := writer.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
+		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
 		AND EXISTS (
 			SELECT 1 FROM information_schema.columns
 			WHERE table_schema = 'hookstride_data' AND table_name = 'projects'

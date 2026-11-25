@@ -557,6 +557,9 @@ LOGGING = {
 
 # Exact externally configured origin used for Paystack's Next.js callback.
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
+GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
+GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)

@@ -19,12 +19,25 @@ CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
 CREATE INDEX IF NOT EXISTS api_keys_active_project_idx
     ON hookstride_data.api_keys (project_id) WHERE revoked_at IS NULL;
 
+CREATE TABLE IF NOT EXISTS hookstride_data.dashboard_read_keys (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id),
+    digest bytea NOT NULL UNIQUE CHECK (octet_length(digest) = 32)
+);
+
+CREATE OR REPLACE VIEW hookstride_data.history_keys AS
+    SELECT digest, project_id, expires_at, revoked_at FROM hookstride_data.api_keys
+    UNION ALL
+    SELECT digest, project_id, NULL::timestamptz, NULL::timestamptz
+    FROM hookstride_data.dashboard_read_keys;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
     id uuid NOT NULL,
     active boolean NOT NULL DEFAULT true,
     PRIMARY KEY (project_id, id)
 );
+
+ALTER TABLE hookstride_data.destinations ADD COLUMN IF NOT EXISTS name text NOT NULL DEFAULT '';
 
 CREATE TABLE IF NOT EXISTS hookstride_data.monthly_usage (
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),

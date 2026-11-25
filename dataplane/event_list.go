@@ -33,7 +33,7 @@ type eventListPage struct {
 }
 
 func (a api) listEvents(w http.ResponseWriter, r *http.Request) {
-	digest, ok := keyDigest(r)
+	digest, ok := historyKeyDigest(r)
 	if !ok {
 		writeStoreError(w, errAuthorization)
 		return
@@ -70,7 +70,7 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 		return options, map[string]string{"status": "Invalid event status."}
 	}
 	switch options.origin {
-	case "", "api", "replay":
+	case "", "api", "replay", "incoming":
 	default:
 		return options, map[string]string{"origin": "Unknown source type."}
 	}

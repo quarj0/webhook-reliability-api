@@ -16,12 +16,14 @@ import httpx
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
+from rest_framework.test import APIClient
 
 from apps.controlplane.go_project_sync import read_configuration
-from apps.controlplane.models import ProjectSubscription
+from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 
 
@@ -59,7 +61,7 @@ def test_source_scope_and_eligibility(staging_project):
     assert config.disabled_reason is None
     assert config.limit == 1
     assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
-    assert config.destinations == (dest.id,)
+    assert config.destinations == ((dest.id, dest.name),)
     assert read_configuration(uuid4()).disabled_reason
 
     project.account.is_active = False
@@ -300,3 +302,99 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
     endpoint.save(update_fields=["url"])
     with pytest.raises(CommandError, match="needs HTTPS"):
         call_command("sync_go_project", project=project.id, enable_delivery=True)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dashboard_reads_go_history_without_sharing_credentials(
+    staging_project, go_intake, monkeypatch, settings
+):
+    go, dsn = go_intake
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Booking receiver", url="https://example.com/hook?token=private-url"
+    )
+    _, api_key = APIKey.issue(project=project, name="Fixture")
+    read_token = "whdr_" + "2a" * 32
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", read_token)
+    call_command("sync_go_project", project=project.id)
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
+    settings.GO_DASHBOARD_READ_TOKEN = read_token
+
+    accepted = go.post(
+        "/api/v1/events/",
+        headers={"Authorization": f"Bearer {api_key}"},
+        json={
+            "endpoint": str(endpoint.id),
+            "event_type": "booking.confirmed",
+            "payload": {"token": "private-payload", "room": 42},
+        },
+    )
+    assert accepted.status_code == 201
+    event_id = accepted.json()["id"]
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            """INSERT INTO hookstride_data.delivery_attempts (
+                   event_id, attempt_number, http_status, outcome, event_age_ms,
+                   internal_pre_dispatch_us, receiver_response_us
+               ) VALUES (%s, 1, 204, 'delivered', 2, 3000, 9000)""",
+            (event_id,),
+        )
+        target.execute(
+            "UPDATE hookstride_data.events SET status = 'delivered' WHERE id = %s", (event_id,)
+        )
+        target.execute(
+            "DELETE FROM hookstride_data.delivery_outbox WHERE event_id = %s", (event_id,)
+        )
+
+    users = get_user_model()
+    member = users.objects.create_user(username="member")
+    outsider = users.objects.create_user(username="outsider")
+    AccountMembership.objects.create(
+        account=project.account, user=member, role=AccountMembership.Role.DEVELOPER
+    )
+    control = APIClient()
+
+    def authenticate(user):
+        _, token = ControlToken.issue(
+            user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5)
+        )
+        control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+
+    root = f"/control/v1/projects/{project.id}/"
+    authenticate(outsider)
+    assert control.get(root + "events/").status_code == 404
+    assert control.get(root + "events/" + event_id + "/").status_code == 404
+    authenticate(member)
+    listing = control.get(root + "events/", {"q": "Booking receiver"})
+    assert listing.status_code == 200
+    assert listing.json()["count"] == 1
+    assert listing.json()["results"][0]["destination_name"] == "Booking receiver"
+    assert control.get(root + "events/", {"origin": "incoming"}).json()["count"] == 0
+    assert control.get(root + "events/", {"page": 2}).status_code == 404
+    detail = control.get(root + "events/" + event_id + "/")
+    assert detail.status_code == 200
+    assert detail.json()["payload"] == {"token": "[REDACTED]", "room": 42}
+    assert "private-url" not in detail.content.decode()
+    assert detail.json()["attempts"][0]["receiver_response_ms"] == 9
+    assert control.get(root + "delivery-stats/").json()["events"]["delivered"] == 1
+    assert (
+        control.get(root + "delivery-metrics/").json()["attempts"]["mean_receiver_response_ms"] == 9
+    )
+    assert control.get(root + "events/export/").status_code == 409
+    assert control.post(root + "events/" + event_id + "/replay/").status_code == 409
+
+    api_headers = {"Authorization": f"Bearer {read_token}", "X-Hookstride-Project": str(project.id)}
+    assert go.post("/api/v1/events/", headers=api_headers).status_code == 401
+    assert go.post("/api/v1/events/fanout/", headers=api_headers).status_code == 401
+    assert go.post(f"/api/v1/events/{event_id}/replay/", headers=api_headers).status_code == 401
+    api_headers["X-Hookstride-Project"] = str(uuid4())
+    assert go.get("/api/v1/events/", headers=api_headers).status_code == 401
+
+    rotated = "whdr_" + "3b" * 32
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", rotated)
+    call_command("sync_go_project", project=project.id)
+    assert control.get(root + "events/").status_code == 503
+    assert control.get(root + "events/" + event_id + "/").status_code == 503
+    settings.GO_DASHBOARD_READ_TOKEN = rotated
+    assert control.get(root + "events/").json()["count"] == 1

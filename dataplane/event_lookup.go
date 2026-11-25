@@ -6,15 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-
-	"github.com/jackc/pgx/v5"
 )
 
 //go:embed event_detail.sql
 var eventDetailSQL string
 
 func (a api) lookup(w http.ResponseWriter, r *http.Request) {
-	digest, authorized := keyDigest(r)
+	digest, authorized := historyKeyDigest(r)
 	if !authorized {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeError(w, http.StatusUnauthorized, "invalid API key")
@@ -27,6 +25,9 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 	}
 	record, err := a.reads.lookup(r.Context(), digest, id)
 	if err != nil {
+		if _, customerKey := keyDigest(r); customerKey && errors.Is(err, errAuthorization) {
+			err = errNotFound
+		}
 		writeStoreError(w, err)
 		return
 	}
@@ -35,9 +36,16 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 
 func (s postgresStore) lookup(ctx context.Context, digest [32]byte, id string) (json.RawMessage, error) {
 	var record json.RawMessage
-	err := s.db.QueryRow(ctx, eventDetailSQL, digest[:], id).Scan(&record)
-	if errors.Is(err, pgx.ErrNoRows) {
+	var authorized bool
+	err := s.db.QueryRow(ctx, eventDetailSQL, digest[:], id).Scan(&authorized, &record)
+	if err != nil {
+		return nil, err
+	}
+	if !authorized {
+		return nil, errAuthorization
+	}
+	if record == nil {
 		return nil, errNotFound
 	}
-	return record, err
+	return record, nil
 }

@@ -1,6 +1,6 @@
 WITH authorized AS MATERIALIZED (
     SELECT p.id
-    FROM hookstride_data.api_keys k
+    FROM hookstride_data.history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
@@ -12,8 +12,11 @@ WITH authorized AS MATERIALIZED (
     WHERE ($2::text = '' OR e.status = $2)
       AND ($3::text = '' OR e.event_type = $3)
       AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
-      AND ($5::text = '' OR (e.replayed_from IS NOT NULL) = ($5 = 'replay'))
-      AND ($6::text = '' OR strpos(lower(e.event_type), lower($6)) > 0)
+      AND ($5::text = '' OR ($5 <> 'incoming' AND (e.replayed_from IS NOT NULL) = ($5 = 'replay')))
+      AND ($6::text = '' OR strpos(lower(e.event_type), lower($6)) > 0 OR EXISTS (
+          SELECT 1 FROM hookstride_data.destinations d
+          WHERE d.project_id = e.project_id AND d.id = e.destination_id AND strpos(lower(d.name), lower($6)) > 0
+      ))
       AND ($7::text = '' OR e.id = NULLIF($7, '')::uuid)
       AND ($8::int = 0 OR EXISTS (
           SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
