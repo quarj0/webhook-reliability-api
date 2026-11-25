@@ -225,6 +225,46 @@ starts Go intake, event lookup, and delivery metrics against a dedicated local
 PostgreSQL fixture. The API is published on `127.0.0.1:8088` by default. The
 synthetic worker remains a separate command with an explicit filtering proxy.
 
+## Run the isolated Go staging stack
+
+From the repository root, use `docker-compose.go-staging.yml` for a dedicated
+staging project with Django-managed destinations. The stack runs Go intake,
+the project worker, a private PostgreSQL database with a persistent volume,
+and a Django process that refreshes the project configuration every minute.
+The filtering proxy shares an internal network with the worker and has a
+separate Internet connection. The worker's only other network leads to its
+private database.
+
+Set these values in the staging operator's secret environment:
+
+| Variable | Value |
+| --- | --- |
+| `HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD` | Password for the stack's private Go database |
+| `HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY` | A dedicated Django secret of at least 50 characters for the sync process |
+| `HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL` | TLS PostgreSQL URL for the staging Django database, using a read-only role with access to project, account, key, destination, subscription and usage data |
+| `HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS` | Django staging signing keyring JSON |
+| `HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEY_ID` | Active source key ID when it differs from `k1` |
+| `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID` | Dedicated staging project UUID |
+| `HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY` | Separate base64-encoded 32-byte key for encrypting Go delivery settings |
+
+Use the dedicated project and HTTPS destination requirements above. Run:
+
+```sh
+docker compose -f docker-compose.go-staging.yml up -d --build --wait
+curl -fsS http://127.0.0.1:8089/health/
+```
+
+The API publishes on the host's loopback address. Set
+`HOOKSTRIDE_GO_STAGING_PORT` to change the host port. Use the Go address
+for this project's submissions and delivery lookups. The Django Coolify
+staging application serves its own origin during migration.
+
+The worker waits for the first successful Django refresh. Sync health requires
+a successful refresh within the last two minutes. A failed refresh clears
+the health marker. The five-minute configuration expiry pauses authorization
+and new delivery claims if refreshes stop. A successful refresh allows the
+worker to resume the same queued deliveries.
+
 ## Django data-plane retirement
 
 The target keeps Django responsible for accounts, projects, destinations,

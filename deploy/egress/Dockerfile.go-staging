@@ -1,0 +1,4 @@
+FROM ubuntu/squid:6.6-24.04_beta
+COPY deploy/egress/squid.conf /etc/squid/squid.conf
+# Reuse the strict HTTPS-only policy on the isolated Go staging subnet.
+RUN sed -i 's/10\.240\.241\./10.240.244./g' /etc/squid/squid.conf

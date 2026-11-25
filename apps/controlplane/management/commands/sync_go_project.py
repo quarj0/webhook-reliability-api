@@ -29,7 +29,9 @@ class Command(BaseCommand):
             except ValueError as exc:
                 raise CommandError(str(exc)) from None
         try:
-            with psycopg.connect(dsn, connect_timeout=5) as target:
+            password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
+            connection_options = {"password": password} if password else {}
+            with psycopg.connect(dsn, connect_timeout=5, **connection_options) as target:
                 result = sync_project(target, project_id, key)
         except ProjectSyncConflict as exc:
             raise CommandError(str(exc)) from None

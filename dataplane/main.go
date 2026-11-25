@@ -14,10 +14,19 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 ||
-		(os.Args[1] != "serve" && os.Args[1] != "init-schema" &&
-			os.Args[1] != "deliver-synthetic" && os.Args[1] != "deliver-project") {
-		log.Fatal("usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project}")
+	const usage = "usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project|check-health}"
+	if len(os.Args) != 2 {
+		log.Fatal(usage)
+	}
+	switch os.Args[1] {
+	case "check-health":
+		if err := checkHealth(); err != nil {
+			log.Fatal("Go data plane health check failed")
+		}
+		return
+	case "serve", "init-schema", "deliver-synthetic", "deliver-project":
+	default:
+		log.Fatal(usage)
 	}
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
 	if dsn == "" {

@@ -1,0 +1,147 @@
+name: hookstride-go-staging
+
+x-go: &go
+  image: hookstride-go-staging:local
+  build:
+    context: ./dataplane
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &go-db
+    HOOKSTRIDE_DATA_PLANE_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+    PGPASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hookstride_go
+      POSTGRES_DB: hookstride_go_staging
+      POSTGRES_PASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+    networks: [control-db, worker-db]
+    volumes:
+      - go_staging_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hookstride_go", "-d", "hookstride_go_staging"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  init-schema:
+    <<: *go
+    command: ["init-schema"]
+    networks: [control-db]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  go-api:
+    <<: *go
+    command: ["serve"]
+    environment:
+      <<: *go-db
+      HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
+    networks: [control-db, api-access]
+    ports:
+      - "127.0.0.1:${HOOKSTRIDE_GO_STAGING_PORT:-8089}:8088"
+    healthcheck:
+      test: ["CMD", "/hookstride-data-plane", "check-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  config-sync:
+    image: hookstride-go-staging-sync:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["sh", "deploy/go-staging/refresh-project.sh"]
+    environment:
+      DJANGO_DEBUG: "0"
+      DJANGO_SECRET_KEY: ${HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY:?}
+      DJANGO_ALLOWED_HOSTS: localhost
+      DATABASE_URL: ${HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL:?}
+      POSTGRES_CONN_MAX_AGE: "0"
+      PGCONNECT_TIMEOUT: "5"
+      WEBHOOK_SIGNING_KEYS: ${HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS:?}
+      WEBHOOK_SIGNING_ACTIVE_KEY_ID: ${HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEY_ID:-k1}
+      WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL: postgresql://hookstride_go@postgres:5432/hookstride_go_staging?sslmode=disable
+      HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
+    networks: [control-db, source-uplink]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, time; p = '/tmp/hookstride-go-project-synced'; raise SystemExit(not os.path.isfile(p) or time.time() - os.path.getmtime(p) > 120)"
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 45s
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  go-worker:
+    <<: *go
+    command: ["deliver-project"]
+    environment:
+      <<: *go-db
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
+      HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://10.240.244.3:3128
+    networks:
+      worker-db: {}
+      egress:
+        ipv4_address: 10.240.244.2
+    depends_on:
+      config-sync:
+        condition: service_healthy
+      egress-proxy:
+        condition: service_healthy
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.go-staging
+    networks:
+      proxy-uplink: {}
+      egress:
+        ipv4_address: 10.240.244.3
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+networks:
+  control-db:
+    internal: true
+  worker-db:
+    internal: true
+  api-access: {}
+  source-uplink: {}
+  proxy-uplink: {}
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.244.0/29
+
+volumes:
+  go_staging_data:
