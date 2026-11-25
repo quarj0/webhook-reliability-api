@@ -49,14 +49,18 @@ func main() {
 	}
 	reader := openPool(startup, dsn, 4)
 	defer reader.Close()
+	metrics := openPool(startup, dsn, 2)
+	defer metrics.Close()
 
 	port := os.Getenv("HOOKSTRIDE_DATA_PLANE_PORT")
 	if port == "" {
 		port = "8088"
 	}
 	srv := http.Server{
-		Addr:              "127.0.0.1:" + port,
-		Handler:           api{writes: postgresStore{writer}, reads: postgresStore{reader}}.routes(),
+		Addr: "127.0.0.1:" + port,
+		Handler: api{
+			writes: postgresStore{writer}, reads: postgresStore{reader}, metrics: postgresStore{metrics},
+		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       8 * time.Second,
 		WriteTimeout:      10 * time.Second,

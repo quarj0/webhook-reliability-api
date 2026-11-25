@@ -6,7 +6,7 @@ prototype uses a separate PostgreSQL schema supplied explicitly with
 `HOOKSTRIDE_DATA_PLANE_DATABASE_URL`. Use disposable data for development.
 
 The prototype accepts the existing single-event and fan-out request shapes
-and exposes an API-key-scoped event lookup for reconciliation. It stores only
+and exposes API-key-scoped event lookup and delivery metrics for reconciliation. It stores only
 SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the integration test. Django control-plane sync,
 provider ingress, customer delivery configuration, dashboard integration and
@@ -71,6 +71,21 @@ response headers. The latter includes proxy, TLS and network time. Attempts
 without response headers have no receiver sample. Result writes happen after
 both intervals. Go attempts are available in the prototype database.
 
+## Read-only delivery metrics
+
+`GET /api/v1/delivery-metrics/?days=1` returns metrics for the project associated
+with the bearer API key. It supports windows of 1, 7 and 30 days, with 7 as the
+default. Event outcomes and persisted attempts share one rolling UTC cohort.
+The queue snapshot includes older work and distinguishes ready, scheduled,
+actively leased and interrupted deliveries. Each receiver-response and
+queue-wait metric carries its own sample count. The legacy duration field is
+null because the prototype records the individual phases.
+
+The endpoint has its own two-connection pool, two concurrent request slots and
+a two-second deadline. These limits reserve application capacity for other
+routes when a metrics query is busy. The prototype still shares a PostgreSQL
+server, so production dashboard isolation remains a benchmark requirement.
+
 ## Synthetic outbound worker
 
 Run `init-schema` before `serve` or `deliver-synthetic`. The schema update
@@ -115,6 +130,7 @@ dashboard and adding multi-tenant dispatch.
 - `single_event.go` handles single-event requests.
 - `fanout.go` owns fan-out request formats and response handling.
 - `event_lookup.go` owns event lookup and its project-scoped SQL.
+- `delivery_metrics.go` and `delivery_metrics.sql` own the metrics response and snapshot query.
 - `idempotency.go`, `quota.go` and `outbox.go` own their respective database operations.
 - `store.go` coordinates those operations in one acceptance transaction.
 - `intake.go`, `validation.go` and `http.go` hold shared submission, validation and transport code.

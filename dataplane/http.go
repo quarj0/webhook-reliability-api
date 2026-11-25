@@ -18,8 +18,9 @@ type ingressStore interface {
 }
 
 type api struct {
-	writes ingressStore
-	reads  ingressStore
+	writes  ingressStore
+	reads   ingressStore
+	metrics deliveryMetricsStore
 }
 
 func (a api) routes() http.Handler {
@@ -33,6 +34,7 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
 	mux.HandleFunc("POST /api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
 	mux.HandleFunc("GET /api/v1/events/{id}/{$}", bounded(reads, a.lookup))
+	mux.HandleFunc("GET /api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
 	return mux
 }
 

@@ -40,3 +40,9 @@ validation before a public rollout.
 Flag genuine security and high-impact correctness issues, with file/line
 locations and realistic exploit conditions. Distinguish confirmed problems
 from risks requiring environment validation.
+
+## Codex review findings
+
+Check Codex review threads before merging. Address each finding and verify the
+fix, or record evidence supporting a dismissal. Resolve the thread after the
+verified change or evidence is available, then check again at merge time.
