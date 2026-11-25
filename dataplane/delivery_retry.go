@@ -24,7 +24,7 @@ func (r *deliveryResult) classify(attempt int, retryAfter string, now time.Time)
 	}
 	r.outcome = "failed"
 	switch r.failureType {
-	case "proxy_unavailable", "proxy_tunnel_unconfirmed":
+	case "proxy_unavailable", "proxy_tunnel_unconfirmed", "destination_config_unavailable":
 		r.outcome = "deferred"
 		r.retryDelay = infrastructureDelay + rand.N(infrastructureDelay/5)
 		return

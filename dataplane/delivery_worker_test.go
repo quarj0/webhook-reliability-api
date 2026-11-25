@@ -50,12 +50,12 @@ func TestDeliveryIsolatedDuringStalledReceiver(t *testing.T) {
 	defer receiver.Close()
 	defer unblock()
 
-	slowWorker := deliveryWorker{store, deliveryTarget{
+	slowWorker := deliveryWorker{store: store, target: deliveryTarget{
 		destinationScope{slow.project, slow.endpoints[0]}, receiver.URL + "/slow", []byte("slow-fixture-secret"),
-	}, receiver.Client()}
-	fastWorker := deliveryWorker{store, deliveryTarget{
+	}, client: receiver.Client()}
+	fastWorker := deliveryWorker{store: store, target: deliveryTarget{
 		destinationScope{fast.project, fast.endpoints[0]}, receiver.URL + "/fast", []byte("fast-fixture-secret"),
-	}, receiver.Client()}
+	}, client: receiver.Client()}
 
 	runCtx, stop := context.WithCancel(ctx)
 	stopped := make(chan struct{})
@@ -108,7 +108,7 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store, deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, client: receiver.Client()}
 
 	old, err := store.claimDelivery(ctx, scope, deliveryLease)
 	if err != nil || old == nil {
@@ -214,7 +214,7 @@ func TestDeliveryWorkerPollsExpiredLeaseWithoutWakeup(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store, deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, client: receiver.Client()}
 
 	// Start the worker with no broker, injected wakeup, or forced expiry. Its
 	// normal poll should reclaim this event as soon as the lease expires.
@@ -258,7 +258,7 @@ func TestDeliveryProxyOutageLeavesRetryBudgetIntact(t *testing.T) {
 	defer client.CloseIdleConnections()
 
 	target := deliveryTarget{scope, "https://receiver.invalid/", []byte("fixture-secret")}
-	worker := deliveryWorker{store, target, client}
+	worker := deliveryWorker{store: store, target: target, client: client}
 	runClaim(t, ctx, worker, true)
 	runClaim(t, ctx, worker, false)
 
