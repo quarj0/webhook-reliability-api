@@ -2,19 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: ['**']
-    paths:
-      - 'apps/**'
-      - 'config/**'
-      - 'tests/**'
-      - 'docker-compose.api-dev.yml'
-      - 'deploy/egress/**'
-      - 'scripts/hookstride_app_pilot.py'
-      - 'scripts/ci/rootless-docker.sh'
-      - 'Dockerfile'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.github/workflows/backend-dev-ci.yml'
+    branches: [backend-dev]
   workflow_dispatch:
 
 permissions:
@@ -22,11 +10,11 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   api:
-    # Run checks on the separate CI-only account for every repository push.
+    # Run staging checks on the separate CI-only account.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
@@ -68,6 +56,25 @@ jobs:
           docker compose -f docker-compose.api-dev.yml config --services | sort > "$RUNNER_TEMP/services.txt"
           printf 'api\nbeat\negress-proxy\nmigrate\npostgres\nredis\nworker\n' > "$RUNNER_TEMP/expected.txt"
           diff -u "$RUNNER_TEMP/expected.txt" "$RUNNER_TEMP/services.txt"
+      - name: Validate the actual Coolify staging Compose
+        env:
+          DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          DJANGO_ALLOWED_HOSTS: api-dev.example.com
+          HOOKSTRIDE_FRONTEND_ORIGIN: https://staging.example.com
+        run: |
+          docker compose -f docker-compose.coolify.staging.yml config --quiet
+          docker compose -f docker-compose.coolify.staging.yml config --format json | uv run python -c 'import json,sys; c=json.load(sys.stdin); assert c["networks"]["egress"]["ipam"]["config"][0]["subnet"] == "10.240.243.0/29"; assert c["services"]["worker"]["networks"]["egress"]["ipv4_address"] == "10.240.243.2"; assert c["services"]["egress-proxy"]["networks"]["egress"]["ipv4_address"] == "10.240.243.3"; assert c["services"]["egress-proxy"]["build"]["dockerfile"] == "deploy/egress/Dockerfile.staging"'
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Validate Go data plane
+        working-directory: dataplane
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
       - name: Smoke test dry-run application pilot (no network)
         run: uv run python scripts/hookstride_app_pilot.py
       - name: Lint backend
@@ -95,3 +102,96 @@ jobs:
         run: bash -n scripts/ci/rootless-docker.sh
       - name: Build and verify isolated dev image and egress policy
         run: bash scripts/ci/rootless-docker.sh backend-dev
+
+  deploy-staging:
+    name: Deploy verified backend-dev commit to Coolify
+    needs: [api, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
+    environment: staging
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require successful general CI for the same commit
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          headers=(--header "Authorization: Bearer $GH_TOKEN" --header "Accept: application/vnd.github+json")
+          latest_sha() {
+            curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha'
+          }
+          for attempt in $(seq 1 90); do
+            if [[ "$(latest_sha)" != "$GITHUB_SHA" ]]; then
+              echo "::notice::Skipping stale staging commit."
+              echo "deploy=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            runs="$(curl --fail --silent --show-error --retry 2 "${headers[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=backend-dev&head_sha=$GITHUB_SHA&event=push&per_page=10")"
+            status="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .status // "missing"' <<< "$runs")"
+            if [[ "$status" == completed ]]; then
+              conclusion="$(jq -r '.workflow_runs | sort_by(.run_number,.run_attempt) | last | .conclusion' <<< "$runs")"
+              if [[ "$conclusion" != success ]]; then
+                echo "::error::General CI did not pass for this commit."
+                exit 1
+              fi
+              echo "deploy=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::General CI did not finish within the verification window."
+          exit 1
+
+      - name: Pin and deploy the verified staging revision
+        if: steps.verify.outputs.deploy == 'true'
+        env:
+          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$COOLIFY_STAGING_TOKEN" ]]; then
+            echo "::error::Set COOLIFY_STAGING_TOKEN in the staging environment."
+            exit 1
+          fi
+          api=https://coolify.hookstride.com/api/v1
+          uuid=axsrfycxktwbug2rufla5wyh
+          headers=(--header "Authorization: Bearer $COOLIFY_STAGING_TOKEN" --header "Accept: application/json")
+          latest="$(curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "::notice::Skipping stale staging commit."
+            exit 0
+          fi
+          app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/applications/$uuid")"
+          if ! jq -e --arg uuid "$uuid" '.uuid == $uuid and .git_branch == "backend-dev" and (.docker_compose_location | ltrimstr("/")) == "docker-compose.coolify.staging.yml"' <<< "$app" >/dev/null; then
+            echo "::error::The target is not the expected staging application."
+            exit 1
+          fi
+          unset app
+          # Pin the checked SHA so a newer untested push cannot be deployed.
+          body="$(jq -nc --arg sha "$GITHUB_SHA" '{git_commit_sha:$sha,is_auto_deploy_enabled:false}')"
+          patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"
+          jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
+          response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"
+          deployment="$(jq -er --arg uuid "$uuid" '[.deployments[] | select(.resource_uuid == $uuid) | .deployment_uuid] | if length == 1 then .[0] else error("Expected one staging deployment") end' <<< "$response")"
+          if [[ ! "$deployment" =~ ^[A-Za-z0-9_-]+$ ]]; then exit 1; fi
+          echo "Staging deployment queued for $GITHUB_SHA."
+          for attempt in $(seq 1 100); do
+            result="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/deployments/$deployment")"
+            status="$(jq -er '.status' <<< "$result")"
+            case "$status" in
+              finished)
+                jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' <<< "$result" >/dev/null
+                echo "Coolify completed the verified staging revision."
+                exit 0
+                ;;
+              failed|error|cancelled*) echo "::error::Coolify staging deployment failed or was cancelled."; exit 1 ;;
+            esac
+            unset result
+            sleep 15
+          done
+          echo "::error::Coolify did not confirm deployment completion."
+          exit 1
