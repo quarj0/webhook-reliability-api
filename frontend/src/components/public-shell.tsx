@@ -46,6 +46,24 @@ export function PublicShell({ children }: { children: ReactNode }) {
               Hookstride<span>.</span>
             </Link>
             <p>Reliable delivery for the events that matter.</p>
+            {/* The footer stays dark in both site themes. Match its background. */}
+            <iframe
+              src="https://status.hookstride.com/badge?theme=dark"
+              title="Hookstride production status"
+              width={250}
+              height={30}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              style={{
+                display: "block",
+                border: 0,
+                colorScheme: "normal",
+                maxWidth: "100%",
+                marginTop: 12,
+                flexShrink: 0,
+              }}
+            />
             <a
               className="mt-4 inline-flex"
               href="https://saasearch.io/product/hookstride?utm_source=badge&utm_medium=referral&utm_campaign=featured_badge&ref=saasearch"
