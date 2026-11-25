@@ -4,7 +4,6 @@ import Link from "next/link";
 
 import { PublicShell } from "@/components/public-shell";
 import { StatusProbe } from "@/components/status-probe";
-import { IncidentHistory } from "@/components/incident-history";
 import "./status.css";
 
 export const metadata: Metadata = publicMetadata(
@@ -30,7 +29,6 @@ export default function StatusPage() {
               <a href="https://status.hookstride.com/">View status page →</a>
             </div>
           </section>
-          <IncidentHistory />
           <div className="status-page-links">
             <Link href="/docs">Developer documentation →</Link>
             <Link href="/support?topic=technical">Report an incident →</Link>
