@@ -1,0 +1,33 @@
+"""Validate the rendered Go staging network and service isolation."""
+
+import json
+import sys
+
+compose = json.load(sys.stdin)
+networks = compose["networks"]
+services = compose["services"]
+
+worker = services["go-worker"]
+proxy = services["egress-proxy"]
+api = services["go-api"]
+sync = services["config-sync"]
+postgres = services["postgres"]
+
+assert set(worker["networks"]) == {"worker-db", "egress"}
+assert networks["worker-db"]["internal"] and networks["egress"]["internal"]
+assert networks["control-db"]["internal"]
+assert set(postgres["networks"]) == {"control-db", "worker-db"}
+assert set(proxy["networks"]) == {"proxy-uplink", "egress"}
+assert set(sync["networks"]) == {"control-db", "source-uplink"}
+assert set(api["networks"]) == {"control-db", "api-access"}
+assert networks["egress"]["ipam"]["config"][0]["subnet"] == "10.240.244.0/29"
+assert worker["networks"]["egress"]["ipv4_address"] == "10.240.244.2"
+assert proxy["networks"]["egress"]["ipv4_address"] == "10.240.244.3"
+assert worker["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == "http://10.240.244.3:3128"
+assert "DATABASE_URL" not in worker["environment"]
+assert "PGPASSWORD" not in sync["environment"]
+assert proxy["build"]["dockerfile"] == "deploy/egress/Dockerfile.go-staging"
+assert not proxy.get("volumes")
+assert {name for name, service in services.items() if service.get("ports")} == {"go-api"}
+[port] = api["ports"]
+assert port["host_ip"] == "127.0.0.1" and port["target"] == 8088

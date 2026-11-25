@@ -65,6 +65,18 @@ jobs:
         run: |
           docker compose -f docker-compose.coolify.staging.yml config --quiet
           docker compose -f docker-compose.coolify.staging.yml config --format json | uv run python -c 'import json,sys; c=json.load(sys.stdin); assert c["networks"]["egress"]["ipam"]["config"][0]["subnet"] == "10.240.243.0/29"; assert c["services"]["worker"]["networks"]["egress"]["ipv4_address"] == "10.240.243.2"; assert c["services"]["egress-proxy"]["networks"]["egress"]["ipv4_address"] == "10.240.243.3"; assert c["services"]["egress-proxy"]["build"]["dockerfile"] == "deploy/egress/Dockerfile.staging"'
+      - name: Validate isolated Go staging Compose
+        env:
+          HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD: ci-fixture-password
+          HOOKSTRIDE_GO_STAGING_DJANGO_SECRET_KEY: ci-only-not-a-real-password-and-please-change-for-deploy-1234567890
+          HOOKSTRIDE_GO_STAGING_SOURCE_DATABASE_URL: postgresql://ci:ci-only@db.example.com/staging?sslmode=require
+          HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
+          HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+          HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: 00000000-0000-0000-0000-000000000001
+        run: |
+          set -euo pipefail
+          sh -n deploy/go-staging/refresh-project.sh
+          docker compose -f docker-compose.go-staging.yml config --format json | uv run python scripts/ci/check-go-staging-compose.py
       - uses: actions/setup-go@v6
         with:
           go-version-file: dataplane/go.mod
