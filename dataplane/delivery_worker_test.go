@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestDeliveryIsolatedDuringStalledReceiver(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	slow := seedTenant(t, ctx, pool, 10)
+	fast := seedTenant(t, ctx, pool, 10)
+	slowID := seedDelivery(t, ctx, store, slow)
+	fastID := seedDelivery(t, ctx, store, fast)
+
+	stalled := make(chan struct{})
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	var slowCalls atomic.Int32
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			verifyReceiverSignature(t, r, "slow-fixture-secret", slowID, slow.endpoints[0])
+			if slowCalls.Add(1) == 1 {
+				close(stalled)
+				select {
+				case <-release:
+				case <-r.Context().Done():
+				}
+				w.Header().Set("Retry-After", "60")
+				w.WriteHeader(http.StatusTooManyRequests)
+				return
+			}
+		} else {
+			verifyReceiverSignature(t, r, "fast-fixture-secret", fastID, fast.endpoints[0])
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	defer unblock()
+
+	slowWorker := deliveryWorker{store, deliveryTarget{
+		destinationScope{slow.project, slow.endpoints[0]}, receiver.URL + "/slow", []byte("slow-fixture-secret"),
+	}, receiver.Client()}
+	fastWorker := deliveryWorker{store, deliveryTarget{
+		destinationScope{fast.project, fast.endpoints[0]}, receiver.URL + "/fast", []byte("fast-fixture-secret"),
+	}, receiver.Client()}
+
+	runCtx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		slowWorker.run(runCtx, deliveryParallelism)
+	}()
+	defer func() {
+		stop()
+		unblock()
+		<-stopped
+	}()
+	select {
+	case <-stalled:
+	case <-ctx.Done():
+		t.Fatal("slow receiver never started")
+	}
+
+	runClaim(t, ctx, fastWorker, true)
+	checkAttempt(t, ctx, pool, fastID, 1, http.StatusNoContent, "delivered", "delivered")
+	runClaim(t, ctx, slowWorker, false) // The first claimant still owns the in-flight delivery.
+	unblock()
+	waitForStatus(t, ctx, pool, slowID, "pending")
+	stop()
+	<-stopped
+	checkAttempt(t, ctx, pool, slowID, 1, http.StatusTooManyRequests, "retry", "pending")
+	var remaining float64
+	if err := pool.QueryRow(ctx, `
+		SELECT EXTRACT(EPOCH FROM (available_at-clock_timestamp()))::double precision
+		FROM hookstride_data.delivery_outbox WHERE event_id=$1::uuid`, slowID).Scan(&remaining); err != nil || remaining < 55 || remaining > 60 {
+		t.Fatalf("retry scheduled in %.2f seconds, expected Retry-After of 60 seconds: %v", remaining, err)
+	}
+	runClaim(t, ctx, slowWorker, false)
+	makeDue(t, ctx, pool, slowID)
+	runClaim(t, ctx, slowWorker, true)
+	checkAttempt(t, ctx, pool, slowID, 2, http.StatusNoContent, "delivered", "delivered")
+	runClaim(t, ctx, slowWorker, false)
+}
+
+func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	id := seedDelivery(t, ctx, store, tenant)
+	scope := destinationScope{tenant.project, tenant.endpoints[0]}
+	var receipts atomic.Int32
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyReceiverSignature(t, r, "fixture-secret", id, scope.destination)
+		receipts.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	worker := deliveryWorker{store, deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, receiver.Client()}
+
+	old, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || old == nil {
+		t.Fatalf("initial claim unavailable: %v", err)
+	}
+	outcome, err := worker.dispatch(ctx, *old, time.Now())
+	if err != nil || outcome.outcome != "delivered" {
+		t.Fatalf("receiver did not acknowledge the initial call: %v", err)
+	}
+
+	// Simulate death after the receiver accepted but before the worker persisted
+	// its result. Advance the lease deadline directly to avoid a 30s sleep.
+	runClaim(t, ctx, worker, false)
+	makeDue(t, ctx, pool, id)
+	replacement, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || replacement == nil || replacement.lease == old.lease || replacement.attempt != old.attempt {
+		t.Fatalf("expired lease was not recovered: %v", err)
+	}
+	if written, err := store.finishDelivery(ctx, *old, outcome); written || err != nil {
+		t.Fatalf("old claimant overwrote replacement: written=%v err=%v", written, err)
+	}
+	result, err := worker.dispatch(ctx, *replacement, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wrote, err := store.finishDelivery(ctx, *replacement, result); !wrote || err != nil {
+		t.Fatalf("recovered claimant could not persist result: %v", err)
+	}
+	if receipts.Load() != 2 {
+		t.Fatalf("at-least-once receipt count = %d, want 2 deliveries of the same ID", receipts.Load())
+	}
+	checkAttempt(t, ctx, pool, id, 1, 204, "delivered", "delivered")
+	runClaim(t, ctx, worker, false)
+}
+
+func TestDeliveryTimeoutHasNoReceiverResponseSample(t *testing.T) {
+	release := make(chan struct{})
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer receiver.Close()
+	defer close(release)
+	worker := deliveryWorker{target: deliveryTarget{
+		destinationScope{destination: "destination-fixture"}, receiver.URL, []byte("fixture-secret"),
+	}, client: receiver.Client()}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	result, err := worker.dispatch(ctx, deliveryJob{
+		id: "event-fixture", eventType: "booking.confirmed", createdAt: start,
+		payload: json.RawMessage(`null`), attempt: 1,
+	}, start)
+	if err != nil || result.outcome != "retry" || result.status != nil || result.receiverResponseUS != nil {
+		t.Fatalf("timeout should be retried with no response measurement: %+v %v", result, err)
+	}
+}
+
+func verifyReceiverSignature(t *testing.T, r *http.Request, secret, eventID, destination string) {
+	t.Helper()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
+	stamp := r.Header.Get("X-Webhook-Timestamp")
+	seconds, stampErr := strconv.ParseInt(stamp, 10, 64)
+	want := hmac.New(sha256.New, []byte(secret))
+	want.Write([]byte(stamp + "."))
+	want.Write(body)
+	var envelope struct {
+		ID        string
+		Type      string
+		CreatedAt time.Time `json:"created_at"`
+		Data      struct{ Sequence int }
+	}
+	if err != nil || stampErr != nil || time.Since(time.Unix(seconds, 0)).Abs() > time.Minute ||
+		json.Unmarshal(body, &envelope) != nil || envelope.ID != eventID ||
+		envelope.Type != "booking.confirmed" || envelope.CreatedAt.IsZero() || envelope.Data.Sequence != 1 ||
+		r.Header.Get("X-Webhook-Id") != eventID || r.Header.Get("X-Webhook-Destination") != destination ||
+		r.Header.Get("X-Webhook-Event") != envelope.Type ||
+		!hmac.Equal([]byte(r.Header.Get("X-Webhook-Signature")), []byte("v1="+hex.EncodeToString(want.Sum(nil)))) {
+		t.Error("receiver could not verify the signed Hookstride event")
+	}
+}

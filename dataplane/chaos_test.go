@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -36,7 +35,7 @@ func TestMultiTenantReconciliationAfterProcessKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, schema, pgx.QueryExecModeSimpleProtocol); err != nil {
+	if err := initializeSchema(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
 	tenants := []testTenant{

@@ -10,13 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
-	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "init-schema") {
-		log.Fatal("usage: hookstride-data-plane {serve|init-schema}")
+	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "init-schema" && os.Args[1] != "deliver-synthetic") {
+		log.Fatal("usage: hookstride-data-plane {serve|init-schema|deliver-synthetic}")
 	}
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
 	if dsn == "" {
@@ -27,18 +26,24 @@ func main() {
 	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	if os.Args[1] == "deliver-synthetic" {
+		runSyntheticWorker(ctx, startup, dsn)
+		return
+	}
+
 	writer := openPool(startup, dsn, 12)
 	defer writer.Close()
 	if os.Args[1] == "init-schema" {
-		if _, err := writer.Exec(startup, schema, pgx.QueryExecModeSimpleProtocol); err != nil {
+		if err := initializeSchema(startup, writer); err != nil {
 			log.Fatal("could not initialize the data-plane schema")
 		}
 		return
 	}
 
 	var schemaReady bool
-	err := writer.QueryRow(startup,
-		"SELECT to_regclass('hookstride_data.events') IS NOT NULL").Scan(&schemaReady)
+	err := writer.QueryRow(startup, `
+		SELECT to_regclass('hookstride_data.events') IS NOT NULL
+		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL`).Scan(&schemaReady)
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}

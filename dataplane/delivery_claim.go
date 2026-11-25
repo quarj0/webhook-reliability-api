@@ -1,0 +1,62 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type destinationScope struct {
+	project     string
+	destination string
+}
+
+type deliveryJob struct {
+	id         string
+	eventType  string
+	payload    json.RawMessage
+	createdAt  time.Time
+	lease      string
+	attempt    int
+	eventAgeMS int64
+}
+
+// Once leased, available_at is the expiry and the job is invisible to other
+// claimants until then. There is no database connection held during HTTP.
+func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope, leaseDuration time.Duration) (*deliveryJob, error) {
+	var job deliveryJob
+	err := s.db.QueryRow(ctx, `
+		WITH candidate AS (
+		    SELECT o.event_id
+		    FROM hookstride_data.delivery_outbox o
+		    JOIN hookstride_data.destinations d
+		        ON (d.project_id, d.id) = (o.scope_project, o.scope_destination)
+		    JOIN hookstride_data.projects p ON p.id = o.scope_project
+		    WHERE o.scope_project = $1::uuid AND o.scope_destination = $2::uuid
+		      AND o.available_at <= statement_timestamp() AND d.active AND p.active
+		    ORDER BY o.available_at, o.event_id
+		    LIMIT 1 FOR UPDATE OF o SKIP LOCKED
+		), claimed AS (
+		    UPDATE hookstride_data.delivery_outbox o
+		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
+		    FROM candidate c WHERE o.event_id = c.event_id
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts
+		)
+		UPDATE hookstride_data.events e SET status = 'delivering'
+		FROM claimed c WHERE e.id = c.event_id
+		RETURNING e.id::text, e.event_type, e.payload, e.created_at, c.lease_token::text,
+		          c.completed_attempts + 1,
+		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint`,
+		scope.project, scope.destination, leaseDuration,
+	).Scan(&job.id, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &job, nil
+}

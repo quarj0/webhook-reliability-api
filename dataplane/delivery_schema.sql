@@ -1,0 +1,30 @@
+ALTER TABLE hookstride_data.delivery_outbox
+    ADD COLUMN IF NOT EXISTS scope_project uuid,
+    ADD COLUMN IF NOT EXISTS scope_destination uuid,
+    ADD COLUMN IF NOT EXISTS lease_token uuid,
+    ADD COLUMN IF NOT EXISTS completed_attempts integer NOT NULL DEFAULT 0;
+
+-- Upgrade queued work created before the worker existed.
+UPDATE hookstride_data.delivery_outbox o
+SET scope_project = e.project_id, scope_destination = e.destination_id
+FROM hookstride_data.events e
+WHERE o.event_id = e.id AND (o.scope_project IS NULL OR o.scope_destination IS NULL);
+
+ALTER TABLE hookstride_data.delivery_outbox
+    ALTER COLUMN scope_project SET NOT NULL,
+    ALTER COLUMN scope_destination SET NOT NULL;
+
+CREATE INDEX IF NOT EXISTS delivery_outbox_scope_due_idx
+    ON hookstride_data.delivery_outbox(scope_project, scope_destination, available_at, event_id);
+
+CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
+    event_id uuid NOT NULL REFERENCES hookstride_data.events(id),
+    attempt_number integer NOT NULL CHECK (attempt_number > 0),
+    finished_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    http_status smallint,
+    outcome text NOT NULL CHECK (outcome IN ('delivered', 'retry', 'failed')),
+    event_age_ms bigint NOT NULL CHECK (event_age_ms >= 0),
+    internal_pre_dispatch_us bigint NOT NULL CHECK (internal_pre_dispatch_us >= 0),
+    receiver_response_us bigint CHECK (receiver_response_us >= 0),
+    PRIMARY KEY (event_id, attempt_number)
+);

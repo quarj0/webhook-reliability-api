@@ -1,16 +1,16 @@
 # Go data-plane prototype
 
-This is the first local slice of Hookstride's Go data plane on `backend-dev`.
-Django remains the system used by the existing application. This binary listens
-on loopback and uses a separate PostgreSQL schema supplied explicitly with
+This is the Go data-plane prototype on `backend-dev`. Django remains the system
+used by the existing application. The intake server listens on loopback. The
+prototype uses a separate PostgreSQL schema supplied explicitly with
 `HOOKSTRIDE_DATA_PLANE_DATABASE_URL`. Use disposable data for development.
 
 The prototype accepts the existing single-event and fan-out request shapes
 and exposes an API-key-scoped event lookup for reconciliation. It stores only
 SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the integration test. Django control-plane sync,
-provider ingress, delivery workers, retries, dashboard integration and tunnels
-are future work.
+provider ingress, customer delivery configuration, dashboard integration and
+tunnels are future work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
@@ -61,8 +61,40 @@ second value is an observed network interval, inclusive of proxy, connect
 and TLS delays where applicable. Attempts without response headers and
 older rows have a null receiver timing. `duration_ms` retains its existing
 meaning for legacy clients. The delivery metrics API aggregates each field
-over its own available samples and reports the receiver sample count. Store
-these independent phases in the Go worker as it is built.
+over its own available samples and reports the receiver sample count.
+
+The Go worker stores `event_age_ms` at claim (including earlier retry delays),
+`internal_pre_dispatch_us` from the start of the claim through request signing,
+and nullable `receiver_response_us` from the start of the HTTP request through
+response headers. The latter includes proxy, TLS and network time. Attempts
+without response headers have no receiver sample. Result writes happen after
+both intervals. Go attempts are available in the prototype database.
+
+## Synthetic outbound worker
+
+Run `init-schema` before `serve` or `deliver-synthetic`. The schema update
+backfills existing outbox rows. Stop older prototype processes before applying
+the update. The worker runs separately from intake, with its own database pool
+and four concurrent requests. Each worker process serves one dedicated synthetic
+project and destination.
+
+Configure `HOOKSTRIDE_SYNTHETIC_PROJECT_ID`, `HOOKSTRIDE_SYNTHETIC_DESTINATION_ID`,
+`HOOKSTRIDE_SYNTHETIC_RECEIVER_URL`, and `HOOKSTRIDE_SYNTHETIC_EGRESS_PROXY` for the
+operator-managed fixture. The receiver must use HTTPS on port 443. The egress
+proxy must enforce public-address resolution and connection restrictions. Pass
+`HOOKSTRIDE_SYNTHETIC_SIGNING_SECRET` through the local secret environment and
+configure the same secret on the receiver. The worker uses the configured proxy
+for every request, verifies TLS and treats redirects as terminal. This command
+is for synthetic events and fixtures.
+
+Each job has a 30-second lease and an 8-second HTTP budget. The claim statement
+releases its database connection before the HTTP request starts. The worker
+commits attempt history, event status and retry scheduling together. An expired lease can be reclaimed.
+If a receiver accepts just before the worker dies, the receiver can see the same
+event ID again and should deduplicate it. An interrupted attempt may be absent
+from the persisted history. Successful 2xx responses end delivery. Transport
+errors, 408, 409, 425, 429 and 5xx can receive up to five delayed retries with
+jitter and a bounded `Retry-After`.
 
 ## Source files
 
@@ -72,6 +104,11 @@ these independent phases in the Go worker as it is built.
 - `idempotency.go`, `quota.go` and `outbox.go` own their respective database operations.
 - `store.go` coordinates those operations in one acceptance transaction.
 - `intake.go`, `validation.go` and `http.go` hold shared submission, validation and transport code.
+- `delivery_claim.go` and `delivery_result.go` own leases and atomic result writes.
+- `delivery_request.go` builds the signed event envelope.
+- `delivery_retry.go` owns the retry policy.
+- `delivery_worker.go` runs bounded dispatch and records separate timing intervals.
+- `delivery_config.go` wires the synthetic receiver and its egress transport.
 
 ## Verify in a disposable database
 
@@ -95,6 +132,12 @@ lookups and PostgreSQL outbox and usage counts. It also checks cross-tenant
 denial, idempotency conflicts, rollback on an outbox write failure and
 all-or-nothing fan-out at the quota boundary.
 This test covers a Go process failure while PostgreSQL remains available.
+
+The worker tests use separate tenant receivers with real TLS and independently
+verify each signature. They exercise delivery for one tenant while the other
+receiver stalls, retry scheduling, and recovery after an acknowledged receiver
+response whose result was never persisted. The tests also check replay with the
+same event ID, stale lease rejection, and a missing receiver timing on timeout.
 
 The earlier multi-tenant run acknowledged 57 requests. Its record probe
 failed before requesting any event because a Control token was missing, and

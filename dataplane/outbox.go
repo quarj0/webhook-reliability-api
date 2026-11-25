@@ -20,8 +20,8 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 		    FROM jsonb_to_recordset($2::jsonb) AS d(endpoint uuid, event_type text, payload jsonb)
 		    RETURNING id, destination_id, event_type, status
 		), queued AS (
-		    INSERT INTO hookstride_data.delivery_outbox (event_id)
-		    SELECT id FROM inserted
+		    INSERT INTO hookstride_data.delivery_outbox (event_id, scope_project, scope_destination)
+		    SELECT id, $1::uuid, destination_id FROM inserted
 		    RETURNING event_id
 		)
 		SELECT id::text, destination_id::text, event_type, status
