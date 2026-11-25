@@ -21,6 +21,17 @@ and their fingerprints are independent of destination order. The receipt
 table is independent of event payload retention. Fan-out charges one unit per
 destination. A quota shortage rejects the entire request.
 
+The Go replay endpoint is `POST /api/v1/events/{id}/replay/`. It queues a new
+event with a new delivery ID and stores the original ID in `replayed_from`.
+Only delivered and failed events for the authenticated project can be
+replayed, and the destination must be active. Replay consumes one quota unit.
+Retry the same POST with the same `Idempotency-Key` to retrieve its original
+acceptance without creating another replay. The prototype returns the compact
+Go event representation for new submissions and replays. Event lookup includes
+the payload, replay lineage and recorded attempts. It reports the recorded
+internal and receiver timings separately. Receiver response bodies are excluded,
+and the legacy aggregate duration is null.
+
 ## Architecture and targets
 
 | Django control plane | Go data plane |
@@ -264,6 +275,22 @@ a successful refresh within the last two minutes. A failed refresh clears
 the health marker. The five-minute configuration expiry pauses authorization
 and new delivery claims if refreshes stop. A successful refresh allows the
 worker to resume the same queued deliveries.
+
+On the staging host, run the synthetic check against the loopback API and
+an owned HMAC-verifying receiver. Set `HOOKSTRIDE_TEST_API_KEY` and
+`HOOKSTRIDE_TEST_RECEIPT_TOKEN` through the staging secret environment:
+
+```sh
+python ops/reliability/synthetic.py --execute --confirm-test-project --require-go \
+  --api-origin http://127.0.0.1:8089 \
+  --destination "$HOOKSTRIDE_TEST_DESTINATION_ID" \
+  --receiver-origin "$HOOKSTRIDE_TEST_RECEIVER_ORIGIN"
+```
+
+The probe checks the Go runtime before sending and verifies that a signed
+receipt matches the same delivered event in Go. A successful report has the
+`go_reconciled` stage. A timeout leaves the result unknown so a temporary
+delay is visible without being counted as loss.
 
 ## Django data-plane retirement
 

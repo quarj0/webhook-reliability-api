@@ -111,3 +111,62 @@ class CapacityTransportTests(unittest.TestCase):
             )
         self.assertEqual(redirected["stage"], "acceptance")
         self.assertEqual(requests, ["https://api-dev.example.com/api/v1/events/"])
+
+    def test_go_probe_reconciles_an_independently_verified_receipt(self):
+        go = {"X-Hookstride-Data-Plane": "go"}
+        paths = []
+
+        def server(request):
+            paths.append(request.url.path)
+            if request.url.path == "/health/":
+                self.assertNotIn("Authorization", request.headers)
+                return httpx.Response(200, headers=go, json={"runtime": "go"})
+            if request.method == "POST":
+                return httpx.Response(201, headers=go, json={"id": EVENT_ID})
+            if request.url.host == "receiver.example.com":
+                return httpx.Response(
+                    200, json={"received": True, "event_id": EVENT_ID, "verified": True}
+                )
+            return httpx.Response(200, headers=go, json={
+                "id": EVENT_ID, "endpoint": DESTINATION, "event_type": synthetic.EVENT_TYPE,
+                "status": "delivered",
+            })
+
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "http://127.0.0.1:8089",
+                "https://receiver.example.com",
+                DESTINATION,
+                "test-only",
+                "test-only",
+                opener=opener,
+                require_go=True,
+            )
+        self.assertEqual(result["stage"], "go_reconciled")
+        self.assertEqual(result["event_id"], EVENT_ID)
+        self.assertEqual(paths[-1], f"/api/v1/events/{EVENT_ID}/")
+
+    def test_go_probe_does_not_submit_to_django(self):
+        def server(request):
+            self.assertEqual(request.url.path, "/health/")
+            return httpx.Response(200, json={"status": "ok"})
+
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "https://api-dev.example.com",
+                "https://receiver.example.com",
+                DESTINATION,
+                "test-only",
+                "test-only",
+                opener=opener,
+                require_go=True,
+            )
+        self.assertEqual(result["stage"], "go_runtime")
+
+    def test_go_probe_http_origin_is_limited_to_explicit_loopback(self):
+        self.assertEqual(
+            synthetic.probe_api_origin("http://127.0.0.1:8089", True), "http://127.0.0.1:8089"
+        )
+        for invalid in ("http://api-dev.example.com:8089", "http://127.0.0.1:8089/a"):
+            with self.assertRaises(ValueError):
+                synthetic.probe_api_origin(invalid, True)

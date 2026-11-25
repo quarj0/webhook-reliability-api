@@ -12,7 +12,8 @@ import sys
 import time
 import uuid
 from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from monitor import secure_origin
 
@@ -22,6 +23,59 @@ EVENT_TYPE = "hookstride.synthetic.delivery"
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
+
+
+def probe_api_origin(value, require_go):
+    parsed = urlsplit(value)
+    if (
+        require_go
+        and parsed.scheme == "http"
+        and parsed.hostname in {"127.0.0.1", "::1"}
+        and parsed.port
+        and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
+        and parsed.path in ("", "/")
+    ):
+        return value.rstrip("/")
+    return secure_origin(value)
+
+
+def go_response(response):
+    return response.headers.get("X-Hookstride-Data-Plane") == "go"
+
+
+def go_is_running(opener, origin):
+    try:
+        with opener.open(Request(origin + "/health/"), timeout=5) as response:
+            if response.status == 200 and go_response(response):
+                return json.loads(response.read(2048)).get("runtime") == "go"
+    except (URLError, OSError, ValueError, AttributeError):
+        pass
+    return False
+
+
+def reconcile_go_event(opener, origin, headers, event_id, destination):
+    request = Request(origin + f"/api/v1/events/{event_id}/", headers=headers)
+    try:
+        with opener.open(request, timeout=5) as response:
+            item = json.loads(response.read(4096))
+            if (
+                response.status != 200 or not go_response(response)
+                or item.get("id") != event_id or item.get("endpoint") != destination
+                or item.get("event_type") != EVENT_TYPE
+            ):
+                return "mismatch"
+            if item.get("status") == "delivered":
+                return "delivered"
+            if item.get("status") == "failed":
+                return "mismatch"
+    except HTTPError as exc:
+        if exc.code == 404:
+            return "missing"
+        if exc.code in (401, 403):
+            return "mismatch"
+    except (URLError, OSError, ValueError, AttributeError):
+        pass
+    return "pending"
 
 
 def send_and_verify(
@@ -34,9 +88,14 @@ def send_and_verify(
     poll_seconds=45,
     opener=None,
     sleep=time.sleep,
+    require_go=False,
 ):
     """Never include tokens or provider HTTP responses in errors/return values."""
+    api_opener = opener
+    if api_opener is None and require_go and urlsplit(api_origin).scheme == "http":
+        api_opener = build_opener(ProxyHandler({}), NoRedirect())
     opener = opener or build_opener(NoRedirect())
+    api_opener = api_opener or opener
     probe_id = uuid.uuid4().hex
     destination_id = str(uuid.UUID(destination_id))
     body = json.dumps(
@@ -60,6 +119,7 @@ def send_and_verify(
     )
     acceptance_confirmed = False
     event_id = None
+    awaiting_go_record = False
 
     def outcome(result, stage, **extra):
         return {
@@ -71,8 +131,12 @@ def send_and_verify(
             **extra,
         }
 
+    if require_go and not go_is_running(api_opener, api_origin):
+        return outcome("failed", "go_runtime")
     try:
-        with opener.open(req, timeout=10) as response:
+        with api_opener.open(req, timeout=10) as response:
+            if require_go and not go_response(response):
+                return outcome("failed", "go_runtime")
             if response.status not in (200, 201):
                 return outcome("failed", "acceptance")
             item = json.loads(response.read(4096))
@@ -118,8 +182,22 @@ def send_and_verify(
                         received_id == event_id
                         or (not acceptance_confirmed and payload.get("verified") is True)
                     ):
-                        return outcome("delivered", "receiver", event_id=received_id)
-                    return outcome("failed", "receipt_mismatch")
+                        if not require_go:
+                            return outcome("delivered", "receiver", event_id=received_id)
+                        if payload.get("verified") is not True:
+                            return outcome("failed", "receipt_mismatch")
+                        event_id = received_id
+                        record = reconcile_go_event(
+                            api_opener, api_origin, {"Authorization": "Bearer " + api_key},
+                            received_id, destination_id,
+                        )
+                        if record == "delivered":
+                            return outcome("delivered", "go_reconciled")
+                        if record in {"missing", "mismatch"}:
+                            return outcome("failed", "go_record_" + record)
+                        awaiting_go_record = True
+                    else:
+                        return outcome("failed", "receipt_mismatch")
         except HTTPError as exc:
             if exc.code != 404:
                 return outcome("failed", "receiver_lookup")
@@ -128,6 +206,8 @@ def send_and_verify(
         sleep(min(2, max(0, deadline - time.monotonic())))
     # A 45s timeout does not necessarily mean terminal failure: normal retries
     # can later succeed. Record an unknown result, never a fabricated failure.
+    if awaiting_go_record:
+        return outcome("unknown", "go_record_pending")
     return outcome(
         "unknown", "pending_delivery" if acceptance_confirmed else "ambiguous_acceptance"
     )
@@ -141,6 +221,7 @@ def main(argv=None):
     p.add_argument("--execute", action="store_true")
     p.add_argument("--confirm-test-project", action="store_true")
     p.add_argument("--poll-seconds", type=int, default=45)
+    p.add_argument("--require-go", action="store_true")
     args = p.parse_args(argv)
     if not args.execute:
         print(
@@ -156,13 +237,19 @@ def main(argv=None):
         p.error("Set isolated HOOKSTRIDE_TEST_API_KEY and HOOKSTRIDE_TEST_RECEIPT_TOKEN.")
     if args.poll_seconds < 1 or args.poll_seconds > 120:
         p.error("--poll-seconds must be between 1 and 120")
+    try:
+        api_origin = probe_api_origin(args.api_origin, args.require_go)
+        receiver_origin = secure_origin(args.receiver_origin)
+    except ValueError:
+        p.error("Use HTTPS origins or an explicit loopback Go API address with --require-go.")
     result = send_and_verify(
-        secure_origin(args.api_origin),
-        secure_origin(args.receiver_origin),
+        api_origin,
+        receiver_origin,
         args.destination,
         api_key,
         receipt_key,
         poll_seconds=args.poll_seconds,
+        require_go=args.require_go,
     )
     print(json.dumps(result, sort_keys=True))
     return 0 if result["result"] == "delivered" else 1

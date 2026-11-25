@@ -54,6 +54,7 @@ class BoundedResponse:
     def __init__(self, response):
         self.response = response
         self.status = response.status_code
+        self.headers = response.headers
 
     def read(self, size):
         result = bytearray()

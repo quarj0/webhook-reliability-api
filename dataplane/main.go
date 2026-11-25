@@ -63,6 +63,11 @@ func main() {
 			SELECT 1 FROM information_schema.columns
 			WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
 				AND column_name = 'config_expires_at'
+		)
+		AND (
+			SELECT count(*) = 2 FROM information_schema.columns
+			WHERE table_schema = 'hookstride_data' AND table_name = 'events'
+				AND column_name IN ('replayed_from', 'idempotency_key')
 		)`).Scan(&schemaReady)
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
