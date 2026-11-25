@@ -31,6 +31,8 @@ services:
   init-schema:
     <<: *go
     command: ["init-schema"]
+    # Coolify defaults an omitted restart policy to unless-stopped.
+    restart: "no"
     networks: [control-db]
     depends_on:
       postgres:

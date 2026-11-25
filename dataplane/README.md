@@ -279,6 +279,10 @@ The API publishes on the host's loopback address. Set
 for this project's submissions and delivery lookups. The Django Coolify
 staging application serves its own origin during migration.
 
+`init-schema` runs once and exits successfully before the API and config sync
+start. Keep its `restart: "no"` policy explicit so Coolify leaves the completed
+container stopped.
+
 The worker waits for the first successful Django refresh. Sync health requires
 a successful refresh within the last two minutes. A failed refresh clears
 the health marker. The five-minute configuration expiry pauses authorization
