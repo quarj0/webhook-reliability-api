@@ -8,9 +8,9 @@ type StatusResponse = { status: Status; checked_at: string };
 const REFRESH_MS = 30_000;
 
 const descriptions: Record<Status, string> = {
-  operational: "The latest service checks passed. Database health may use an earlier sample; see the check time below.",
-  degraded: "One or more service checks are reporting a problem.",
-  unavailable: "We cannot confirm service health at the moment.",
+  operational: "Service health checks passed.",
+  degraded: "Some service checks are failing.",
+  unavailable: "Service health could not be confirmed.",
 };
 
 function validSnapshot(value: unknown): value is StatusResponse {
@@ -83,8 +83,7 @@ export function StatusProbe() {
     <section className="status-current" aria-label="Current operational status">
       <div className="status-current-heading">
         <div>
-          <span className="eyebrow">CURRENT CHECK</span>
-          <h2>API &amp; delivery pipeline</h2>
+          <h2>Service health</h2>
         </div>
         <button type="button" disabled={checking}
           onClick={() => { if (pageSignal.current) void check(pageSignal.current); }}
@@ -99,14 +98,17 @@ export function StatusProbe() {
           <strong>{!state ? "Checking service…" :
             state === "operational" ? "Operational" :
             state === "degraded" ? "Degraded" : "Status unavailable"}</strong>
-          <p>{state ? descriptions[state] : "Requesting the latest health check."}</p>
+          <p>{state ? descriptions[state] : "Checking service health."}</p>
         </div>
       </div>
       <p className="status-checked-at">
         {snapshot ? "Last checked " +
           new Date(snapshot.checked_at).toLocaleString("en-GB", {
             timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
-          }) + " UTC" : "No current result yet."}
+          }) + " UTC" : "Awaiting first check."}
+      </p>
+      <p className="status-checked-at">
+        Checks cover this environment; some results may be cached. They do not verify individual webhook deliveries.
       </p>
     </section>
   );
