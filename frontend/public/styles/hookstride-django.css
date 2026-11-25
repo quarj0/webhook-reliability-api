@@ -7947,3 +7947,23 @@ html[data-theme="dark"] .delivery-health-warning { background: #493920; color: #
 /* Keep the optional support suggestion from covering first-visit information. */
 body:has([data-cookie-notice]) .hs-support-nudge { display: none; }
 
+/* Dashboard upgrade: sidebar account group, status notes, project health line */
+.console-nav .nav-group-label {
+  display: block;
+  padding: 22px 14px 8px;
+  font: 700 9px ui-monospace, monospace;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: #8199a7;
+}
+.activity-table .activity-status-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.setup-step .project-health {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+

@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { ReplayButton } from "@/components/replay-button";
 import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
 import { djangoFetch } from "@/lib/backend";
+import { deliveryTimeLabel } from "@/lib/delivery-time";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryEventDetail, Project } from "@/lib/types";
 
@@ -63,7 +64,7 @@ export default async function EventDetailPage({
           <p className="kicker">DELIVERY INSPECTOR</p>
           <h1>{event.event_type}</h1>
           <p>{project.name} · {new Date(event.created_at).toLocaleString("en-GB", {
-            timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+            timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
           })} UTC</p>
         </div>
         <div className="workspace-actions">
@@ -82,6 +83,12 @@ export default async function EventDetailPage({
           <div><dt>Endpoint</dt><dd>{event.endpoint_url}</dd></div>
           <div><dt>Origin</dt><dd>{event.origin}</dd></div>
           <div><dt>Attempts</dt><dd>{event.attempt_count}</dd></div>
+          {event.delivered_at && (
+            <div><dt>Delivered in</dt><dd>{deliveryTimeLabel(event.created_at, event.delivered_at)}</dd></div>
+          )}
+          {event.status === "failed" && !event.next_attempt_at && (
+            <div><dt>Retries</dt><dd>None scheduled · stopped after {event.attempt_count} {event.attempt_count === 1 ? "attempt" : "attempts"}</dd></div>
+          )}
           <div><dt>API key</dt><dd>
             {event.api_key_identifier
               ? event.api_key_name + " · " + event.api_key_identifier
@@ -144,7 +151,7 @@ export default async function EventDetailPage({
               <div>
                 <strong>Attempt {attempt.attempt_number}</strong>
                 <small>{new Date(attempt.created_at).toLocaleString("en-GB", {
-                  timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+                  timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
                 })} UTC</small>
               </div>
               <div>

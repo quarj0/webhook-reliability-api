@@ -6,8 +6,21 @@ import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 
 import { djangoFetch } from "@/lib/backend";
+import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
+
+function ProjectHealthLine({ metrics }: { metrics: DeliveryMetrics | null }) {
+  if (!metrics) return null;
+  const { total, failed } = metrics.events;
+  if (total === 0) return <p className="workspace-muted project-health">No events in the last 24 hours</p>;
+  return (
+    <p className={"project-health " + (failed > 0 ? "delivery-health-warning" : "workspace-muted")}>
+      Last 24 hours: {total.toLocaleString()} {total === 1 ? "event" : "events"} ·{" "}
+      {failed.toLocaleString()} failed
+    </p>
+  );
+}
 
 export default async function DashboardPage() {
   const token = await sessionToken();
@@ -38,6 +51,25 @@ export default async function DashboardPage() {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
+
+  // 24-hour delivery health per project, so a failing project is visible
+  // before opening it. Best effort: a slow or failed lookup just hides the line.
+  let health: Record<string, DeliveryMetrics | null> = {};
+  if (!loadError && projects.length) {
+    const entries = await Promise.all(projects.slice(0, 12).map(async (project) => {
+      try {
+        const response = await djangoFetch(
+          "/control/v1/projects/" + project.id + "/delivery-metrics/?days=1",
+          { signal: AbortSignal.timeout(3000) },
+          token,
+        );
+        return [project.id, await readDeliveryMetrics(response)] as const;
+      } catch {
+        return [project.id, null] as const;
+      }
+    }));
+    health = Object.fromEntries(entries);
+  }
 
   return (
     <div>
@@ -75,6 +107,7 @@ export default async function DashboardPage() {
                     {project.account_name} · {project.role || "Member"} ·{" "}
                     {project.subscription?.plan_code || "Free"}
                   </p>
+                  <ProjectHealthLine metrics={health[project.id] ?? null} />
                     <span className="step-link">
                       Open project <ArrowRight size={13} className="inline" />
                     </span>

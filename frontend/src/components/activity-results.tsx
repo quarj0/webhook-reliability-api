@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { deliveryTimeLabel } from "@/lib/delivery-time";
 import type { DeliveryEvent, PageResult } from "@/lib/types";
 
 const statuses = ["", "pending", "delivering", "delivered", "failed"] as const;
@@ -252,7 +253,7 @@ export function ActivityResults({
             <thead>
               <tr>
                 <th>Event</th><th>Origin</th><th>Destination</th>
-                <th>Status</th><th>Attempts</th><th>Created (UTC)</th>
+                <th>Status</th><th>Attempts</th><th>Delivery time</th><th>Created (UTC)</th>
               </tr>
             </thead>
             <tbody>
@@ -272,11 +273,22 @@ export function ActivityResults({
                   <td data-label="Destination">{event.destination_name}</td>
                   <td data-label="Status">
                     <span className={"activity-status status-" + event.status}>{event.status}</span>
+                    {event.status === "failed" && !event.next_attempt_at && (
+                      <small className="workspace-muted activity-status-note">No retries scheduled</small>
+                    )}
+                    {event.status === "pending" && event.next_attempt_at && (
+                      <small className="workspace-muted activity-status-note">
+                        Retry scheduled {new Date(event.next_attempt_at).toLocaleTimeString("en-GB", {
+                          timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit",
+                        })} UTC
+                      </small>
+                    )}
                   </td>
                   <td data-label="Attempts">{event.attempt_count}</td>
+                  <td data-label="Delivery time">{deliveryTimeLabel(event.created_at, event.delivered_at)}</td>
                   <td data-label="Created">
                     {new Date(event.created_at).toLocaleString("en-GB", {
-                      timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+                      timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
                     })}
                   </td>
                 </tr>
