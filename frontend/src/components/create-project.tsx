@@ -52,8 +52,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         <div>
           <h2 id="create-project-heading">Create project</h2>
           <p>
-            Create another independent project inside a workspace you
-            administer.
+            Create a project in a workspace you administer.
           </p>
         </div>
         <span className="workspace-badge">Project isolation</span>
