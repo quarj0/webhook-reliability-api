@@ -137,6 +137,7 @@ def _fail_without_delivery(event: Event, error: str) -> None:
 
 @shared_task(bind=True, max_retries=None)
 def deliver_event(self, event_id: str) -> None:
+    processing_started = time.monotonic()
     lease_id = uuid.uuid4()
     retry_countdown = None
     attempt_number = None
@@ -283,6 +284,8 @@ def deliver_event(self, event_id: str) -> None:
 
     started = time.monotonic()
     status_code = None
+    internal_pre_dispatch_ms = None
+    receiver_response_ms = None
     response_body = ""
     response_headers = {}
     error = ""
@@ -295,6 +298,8 @@ def deliver_event(self, event_id: str) -> None:
         validate_public_webhook_url(
             endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
         )
+        receiver_started = time.monotonic()
+        internal_pre_dispatch_ms = max(0, round((receiver_started - processing_started) * 1000))
         with httpx.stream(
             "POST",
             endpoint_url,
@@ -305,6 +310,7 @@ def deliver_event(self, event_id: str) -> None:
             trust_env=False,
             proxy=settings.WEBHOOK_EGRESS_PROXY or None,
         ) as response:
+            receiver_response_ms = max(0, round((time.monotonic() - receiver_started) * 1000))
             status_code = response.status_code
             response_headers = safe_headers(response.headers, response=True)
             if not 200 <= response.status_code < 300:
@@ -341,6 +347,8 @@ def deliver_event(self, event_id: str) -> None:
             attempt_number=attempt_number,
             status_code=status_code,
             duration_ms=duration_ms,
+            internal_pre_dispatch_ms=internal_pre_dispatch_ms,
+            receiver_response_ms=receiver_response_ms,
             request_method="POST",
             request_url=safe_url(endpoint_url),
             request_headers=safe_headers(headers),

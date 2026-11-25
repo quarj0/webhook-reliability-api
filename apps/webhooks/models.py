@@ -297,6 +297,8 @@ class DeliveryAttempt(models.Model):
     attempt_number = models.PositiveIntegerField()
     status_code = models.PositiveSmallIntegerField(null=True, blank=True)
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
+    internal_pre_dispatch_ms = models.PositiveIntegerField(null=True, blank=True)
+    receiver_response_ms = models.PositiveIntegerField(null=True, blank=True)
     request_method = models.CharField(max_length=8, blank=True)
     request_url = models.CharField(max_length=600, blank=True)
     request_headers = models.JSONField(default=dict, blank=True)

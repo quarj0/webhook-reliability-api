@@ -20,6 +20,50 @@ and their fingerprints are independent of destination order. The receipt
 table is independent of event payload retention. Fan-out charges one unit per
 destination. A quota shortage rejects the entire request.
 
+## Architecture and targets
+
+| Django control plane | Go data plane |
+| --- | --- |
+| Authentication, accounts and projects | Event ingestion and API key validation |
+| Billing and quota policy | Runtime quota enforcement and rate limiting |
+| Destination management | Incoming routing, signature verification and fan-out |
+| Dashboard API | Durable queuing, delivery, retry scheduling and delivery telemetry |
+
+Django owns configuration and entitlement policy. The Go data plane applies
+the effective policy during acceptance and publishes delivery state for the
+dashboard to read. Keep dashboard queries isolated from delivery backlog in
+the tested capacity envelope. Give long-lived local forwarding and future
+tunnel connections their own resource limits.
+
+| Measure | Target |
+| --- | --- |
+| Regional ingestion p50 | < 10 ms |
+| Regional ingestion p95 | < 30 ms |
+| Regional ingestion p99 | < 50 ms |
+| Initial sustained acceptance | 10,000 events/sec |
+| Next sustained milestone | 100,000 events/sec |
+| Long-term cluster throughput | 1,000,000+ events/sec |
+| Dashboard isolation | Filters remain responsive during a backlog at tested capacity |
+| Acknowledged-event durability | Reconcile every acknowledged event after recovery |
+
+Measure regional API response time at the client and server-side intake
+independently. The prototype emits `Server-Timing: hookstride_intake;dur=…`
+for processing from the Go handler entry through response headers. A healthy
+acceptance includes the durable commit. This intake metric excludes
+receiver activity because delivery happens after acceptance.
+
+Delivery telemetry needs separate observations for queue age, internal
+pre-dispatch work, receiver response, and result persistence. The current
+Django worker exposes `internal_pre_dispatch_ms` for lease acquisition,
+request preparation and policy checks. It exposes `receiver_response_ms`
+from the start of the HTTP request through receiver response headers. This
+second value is an observed network interval, inclusive of proxy, connect
+and TLS delays where applicable. Attempts without response headers and
+older rows have a null receiver timing. `duration_ms` retains its existing
+meaning for legacy clients. The delivery metrics API aggregates each field
+over its own available samples and reports the receiver sample count. Store
+these independent phases in the Go worker as it is built.
+
 ## Source files
 
 - `single_event.go` handles single-event requests.

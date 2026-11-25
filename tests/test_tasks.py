@@ -80,6 +80,32 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(first, second)
         self.assertTrue(first.startswith("v1="))
 
+    @patch("apps.webhooks.tasks.validate_public_webhook_url")
+    @patch("apps.webhooks.tasks.httpx.stream")
+    def test_receiver_response_time_excludes_pre_dispatch_processing(self, stream, validate_url):
+        event = self.make_event()
+        response = self.set_stream_response(stream, status_code=204)
+        clock = 100.0
+
+        def validate(*args, **kwargs):
+            nonlocal clock
+            clock += 0.250
+
+        def receive_headers():
+            nonlocal clock
+            clock += 0.750
+            return response
+
+        validate_url.side_effect = validate
+        stream.return_value.__enter__.side_effect = receive_headers
+        with patch("apps.webhooks.tasks.time.monotonic", side_effect=lambda: clock):
+            deliver_event.run(str(event.id))
+
+        attempt = event.attempts.get()
+        self.assertEqual(attempt.internal_pre_dispatch_ms, 250)
+        self.assertEqual(attempt.receiver_response_ms, 750)
+        self.assertEqual(attempt.duration_ms, 1000)
+
     @patch("apps.webhooks.tasks.httpx.stream")
     def test_active_delivery_lease_defers_duplicate_worker(self, stream):
         event = self.make_event()

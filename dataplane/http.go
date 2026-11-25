@@ -30,8 +30,8 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	mux.HandleFunc("POST /api/v1/events/{$}", bounded(singles, a.acceptSingle))
-	mux.HandleFunc("POST /api/v1/events/fanout/{$}", bounded(fanouts, a.acceptFanout))
+	mux.HandleFunc("POST /api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
+	mux.HandleFunc("POST /api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
 	mux.HandleFunc("GET /api/v1/events/{id}/{$}", bounded(reads, a.lookup))
 	return mux
 }

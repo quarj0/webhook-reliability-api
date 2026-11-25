@@ -67,12 +67,14 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.event(status=Event.Status.PENDING)
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=1, status_code=500, duration_ms=100,
+            internal_pre_dispatch_ms=5, receiver_response_ms=80,
         )
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=2, status_code=429, duration_ms=300,
         )
         DeliveryAttempt.objects.create(
             event=delivered, attempt_number=3, status_code=200, duration_ms=200,
+            internal_pre_dispatch_ms=15, receiver_response_ms=120,
         )
         DeliveryAttempt.objects.create(
             event=failed, attempt_number=1, status_code=403, duration_ms=None,
@@ -93,6 +95,9 @@ class DeliveryWindowMetricsTests(APITestCase):
         self.assertEqual(attempts["not_succeeded"], 3)
         self.assertEqual(attempts["with_duration"], 3)
         self.assertEqual(attempts["mean_duration_ms"], 200.0)
+        self.assertEqual(attempts["mean_internal_pre_dispatch_ms"], 10.0)
+        self.assertEqual(attempts["mean_receiver_response_ms"], 100.0)
+        self.assertEqual(attempts["with_receiver_response"], 2)
         self.assertNotIn("private", str(response.data))
         self.assertNotIn("example.com", str(response.data))
 
