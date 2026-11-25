@@ -24,17 +24,19 @@ type delivery struct {
 }
 
 type event struct {
-	ID       string `json:"id"`
-	Endpoint string `json:"endpoint"`
-	Type     string `json:"event_type"`
-	Status   string `json:"status"`
+	ID           string  `json:"id"`
+	Endpoint     string  `json:"endpoint"`
+	Type         string  `json:"event_type"`
+	Status       string  `json:"status"`
+	ReplayedFrom *string `json:"replayed_from,omitempty"`
 }
 
 type acceptance struct {
-	Scope       string
-	Key         string
-	Fingerprint [32]byte
-	Deliveries  []delivery
+	Scope        string
+	Key          string
+	Fingerprint  [32]byte
+	Deliveries   []delivery
+	ReplayedFrom string
 }
 
 type postgresStore struct {
@@ -74,8 +76,17 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		}
 	}
 
-	endpoints := make([]string, len(input.Deliveries))
-	for i, item := range input.Deliveries {
+	items := input.Deliveries
+	if input.ReplayedFrom != "" {
+		source, err := readReplaySource(ctx, tx, project, input.ReplayedFrom)
+		if err != nil {
+			return nil, false, err
+		}
+		items = []delivery{source}
+	}
+
+	endpoints := make([]string, len(items))
+	for i, item := range items {
 		endpoints[i] = item.Endpoint
 	}
 	// Hold destination state stable during acceptance, with a deterministic lock order.
@@ -94,10 +105,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, errDestination
 	}
 
-	if err := chargeQuota(ctx, tx, project, limit, int64(len(input.Deliveries))); err != nil {
+	if err := chargeQuota(ctx, tx, project, limit, int64(len(items))); err != nil {
 		return nil, false, err
 	}
-	accepted, err := writeOutbox(ctx, tx, project, input.Deliveries)
+	accepted, err := writeOutbox(ctx, tx, project, items, input)
 	if err != nil {
 		return nil, false, err
 	}

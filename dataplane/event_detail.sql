@@ -1,0 +1,43 @@
+WITH owned_event AS (
+    SELECT e.*
+    FROM hookstride_data.api_keys k
+    JOIN hookstride_data.projects p ON p.id = k.project_id
+    JOIN hookstride_data.events e ON e.project_id = p.id
+    WHERE k.digest = $1 AND e.id = $2::uuid AND p.active AND k.revoked_at IS NULL
+      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
+      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
+)
+SELECT jsonb_build_object(
+    'id', e.id,
+    'endpoint', e.destination_id,
+    'event_type', e.event_type,
+    'status', e.status,
+    'replayed_from', e.replayed_from,
+    'idempotency_key', e.idempotency_key,
+    'payload', e.payload,
+    'attempt_count', COALESCE(history.attempt_count, 0),
+    'last_error', COALESCE(history.attempts -> 0 ->> 'error', ''),
+    'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
+    'created_at', e.created_at,
+    'delivered_at', history.delivered_at,
+    'attempts', COALESCE(history.attempts, '[]'::jsonb)
+)
+FROM owned_event e
+LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+LEFT JOIN LATERAL (
+    SELECT max(a.attempt_number) AS attempt_count,
+           max(a.finished_at) FILTER (WHERE a.outcome = 'delivered') AS delivered_at,
+           jsonb_agg(
+               jsonb_build_object(
+                   'attempt_number', a.attempt_number,
+                   'status_code', a.http_status,
+                   'duration_ms', NULL,
+                   'internal_pre_dispatch_ms', a.internal_pre_dispatch_us / 1000,
+                   'receiver_response_ms', a.receiver_response_us / 1000,
+                   'response_body', '',
+                   'error', COALESCE(a.failure_type, ''),
+                   'created_at', a.finished_at
+               ) ORDER BY a.attempt_number DESC
+           ) AS attempts
+    FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
+) history ON true;

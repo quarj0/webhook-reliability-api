@@ -59,6 +59,11 @@ CREATE INDEX IF NOT EXISTS events_project_created_idx
 CREATE INDEX IF NOT EXISTS events_project_status_created_idx
     ON hookstride_data.events(project_id, status, created_at DESC, id DESC);
 
+-- Keep lineage after the source event's payload is retired.
+ALTER TABLE hookstride_data.events
+    ADD COLUMN IF NOT EXISTS replayed_from uuid,
+    ADD COLUMN IF NOT EXISTS idempotency_key text;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.delivery_outbox (
     event_id uuid PRIMARY KEY REFERENCES hookstride_data.events(id),
     available_at timestamptz NOT NULL DEFAULT transaction_timestamp()
