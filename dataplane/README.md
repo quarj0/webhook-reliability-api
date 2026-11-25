@@ -1,0 +1,55 @@
+# Go data-plane prototype
+
+This is the first local slice of Hookstride's Go data plane on `backend-dev`.
+Django remains the system used by the existing application. This binary listens
+on loopback and uses a separate PostgreSQL schema supplied explicitly with
+`HOOKSTRIDE_DATA_PLANE_DATABASE_URL`. Use disposable data for development.
+
+The prototype accepts the existing single-event and fan-out request shapes
+and exposes an API-key-scoped event lookup for reconciliation. It stores only
+SHA-256 digests of API keys. Fixture project, key, destination and quota data
+are seeded directly by the integration test. Django control-plane sync,
+provider ingress, delivery workers, retries, dashboard integration and tunnels
+are future work.
+
+A new acceptance commits the event, delivery outbox row and monthly usage
+in one PostgreSQL transaction before returning HTTP 201. A matching
+idempotency key returns the original IDs without metering again. Single-event
+keys are scoped by project and destination. Fan-out keys are scoped by project,
+and their fingerprints are independent of destination order. The receipt
+table is independent of event payload retention. Fan-out charges one unit per
+destination. A quota shortage rejects the entire request.
+
+## Verify in a disposable database
+
+From this directory with Go 1.25 or newer:
+
+```sh
+docker run -d --rm --name hookstride-data-plane-test \
+  -e POSTGRES_DB=hookstride_data_plane_test \
+  -e POSTGRES_PASSWORD=fixture-only \
+  -p 127.0.0.1:55432:5432 postgres:17-alpine
+docker exec hookstride-data-plane-test pg_isready -U postgres
+export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL=postgresql://postgres:fixture-only@127.0.0.1:55432/hookstride_data_plane_test?sslmode=disable
+go test -race -count=1 -v ./...
+docker stop hookstride-data-plane-test
+```
+
+The test submits concurrently with two tenant keys, checks recovery after a
+forced Go process exit, and verifies an abandoned response via a retry with
+the original idempotency key. It reconciles accepted IDs against owner-scoped
+lookups and PostgreSQL outbox and usage counts. It also checks cross-tenant
+denial, idempotency conflicts, rollback on an outbox write failure and
+all-or-nothing fan-out at the quota boundary.
+This test covers a Go process failure while PostgreSQL remains available.
+
+The earlier multi-tenant run acknowledged 57 requests. Its record probe
+failed before requesting any event because a Control token was missing, and
+the receiver attempts did not check Hookstride delivery signatures. Those
+logs leave the accepted events unverified. Future delivery chaos runs need
+authenticated event lookups and independent signature verification at the
+receiver, with missing evidence reported separately from proven data loss.
+
+The PostgreSQL implementation is a baseline for the regional ingestion
+targets. Benchmark acceptance, a hot project, many projects, queue recovery,
+and dashboard queries independently before selecting the production queue.

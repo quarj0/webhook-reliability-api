@@ -1,0 +1,89 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+func main() {
+	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "init-schema") {
+		log.Fatal("usage: hookstride-data-plane {serve|init-schema}")
+	}
+	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
+	if dsn == "" {
+		log.Fatal("HOOKSTRIDE_DATA_PLANE_DATABASE_URL is required")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	startup, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	writer := openPool(startup, dsn, 12)
+	defer writer.Close()
+	if os.Args[1] == "init-schema" {
+		if _, err := writer.Exec(startup, schema, pgx.QueryExecModeSimpleProtocol); err != nil {
+			log.Fatal("could not initialize the data-plane schema")
+		}
+		return
+	}
+
+	var schemaReady bool
+	err := writer.QueryRow(startup,
+		"SELECT to_regclass('hookstride_data.events') IS NOT NULL").Scan(&schemaReady)
+	if err != nil || !schemaReady {
+		log.Fatal("data-plane schema is unavailable")
+	}
+	reader := openPool(startup, dsn, 4)
+	defer reader.Close()
+
+	port := os.Getenv("HOOKSTRIDE_DATA_PLANE_PORT")
+	if port == "" {
+		port = "8088"
+	}
+	srv := http.Server{
+		Addr:              "127.0.0.1:" + port,
+		Handler:           api{writes: postgresStore{writer}, reads: postgresStore{reader}}.routes(),
+		ReadHeaderTimeout: 3 * time.Second,
+		ReadTimeout:       8 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       30 * time.Second,
+		MaxHeaderBytes:    16 * 1024,
+	}
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	log.Print("data-plane prototype listening on loopback")
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal("data-plane HTTP server failed")
+	}
+	<-stopped
+}
+
+func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		log.Fatal("invalid data-plane database configuration")
+	}
+	cfg.MaxConns = max
+	// A successful commit must wait for local PostgreSQL WAL flush.
+	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		log.Fatal("could not create the data-plane database pool")
+	}
+	return pool
+}
