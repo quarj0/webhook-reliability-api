@@ -105,6 +105,7 @@ func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (s
 		FROM hookstride_data.api_keys k
 		JOIN hookstride_data.projects p ON p.id = k.project_id
 		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
+		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
 		digest[:],
 	).Scan(&project)

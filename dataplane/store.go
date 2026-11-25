@@ -52,10 +52,11 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	var limit *int64
 	err = tx.QueryRow(ctx, `
 		SELECT p.id::text, p.monthly_limit
-		FROM hookstride_data.api_keys k JOIN hookstride_data.projects p ON p.id = k.project_id
+		FROM hookstride_data.projects p JOIN hookstride_data.api_keys k ON k.project_id = p.id
 		WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+		  AND (p.config_expires_at IS NULL OR p.config_expires_at > transaction_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > transaction_timestamp())
-		FOR SHARE OF k, p`, key[:]).Scan(&project, &limit)
+		FOR SHARE OF p, k`, key[:]).Scan(&project, &limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, false, errAuthorization
 	}

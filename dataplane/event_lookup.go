@@ -36,6 +36,7 @@ func (s postgresStore) lookup(ctx context.Context, digest [32]byte, id string) (
 		JOIN hookstride_data.projects p ON p.id = k.project_id
 		JOIN hookstride_data.events e ON e.project_id = p.id
 		WHERE k.digest = $1 AND e.id = $2::uuid AND p.active AND k.revoked_at IS NULL
+		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
 		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
 		digest[:], id).Scan(&record.ID, &record.Endpoint, &record.Type, &record.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
