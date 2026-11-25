@@ -10,11 +10,12 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from threading import Event as ThreadEvent
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 from urllib.parse import urlparse
 
-from django.db import connection, connections
+from django.db import connection, connections, transaction
 from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from kombu.exceptions import OperationalError
@@ -55,6 +56,49 @@ class DeliveryRecoveryPostgresTests(TransactionTestCase):
         self.event.refresh_from_db()
         self.assertEqual(self.event.status, Event.Status.PENDING)
         self.assertEqual(self.event.attempt_count, 0)
+
+    @patch.object(deliver_event, "apply_async")
+    def test_broker_failure_cleanup_times_out_on_an_event_lock(self, publish):
+        locked = ThreadEvent()
+        release = ThreadEvent()
+        event_id = self.event.pk
+
+        def hold_event_lock():
+            try:
+                with transaction.atomic():
+                    Event.objects.select_for_update().get(pk=event_id)
+                    locked.set()
+                    release.wait(timeout=8)
+            finally:
+                connections.close_all()
+
+        def fail_publish(*args, **kwargs):
+            locker = pool.submit(hold_event_lock)
+            if not locked.wait(timeout=5):
+                locker.result(timeout=1)
+                self.fail("fixture did not lock the reserved event")
+            raise OperationalError("broker unavailable")
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            publish.side_effect = fail_publish
+            try:
+                with (
+                    self.assertLogs("apps.webhooks.delivery_recovery", level="WARNING") as logs,
+                    self.assertRaises(OperationalError),
+                ):
+                    recover_delivery_queue()
+                self.assertIn("delivery_recovery_cleanup_failed", "\n".join(logs.output))
+                self.assertEqual(recover_delivery_queue(), 0)
+            finally:
+                release.set()
+
+        self.event.refresh_from_db()
+        self.assertGreater(self.event.delivery_publish_after, timezone.now())
+        self.assertEqual(self.event.attempt_count, 0)
+
+        Event.objects.filter(pk=event_id).update(delivery_publish_after=timezone.now())
+        publish.side_effect = None
+        self.assertEqual(recover_delivery_queue(), 1)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.stream_delivery")

@@ -46,8 +46,9 @@ whether the receiver or a network hop stalled.
   `FOR UPDATE SKIP LOCKED`, then publish outside that transaction. Interrupted
   and other due work each receive a share of a batch under backlog. A confirmed
   publication has a 60-second cooldown until the worker claims it. A broker
-  failure releases unconfirmed reservations. A recovery-process crash between
-  reservation and publication leaves a reservation that expires in 60 seconds.
+  failure attempts to release unconfirmed reservations with bounded database
+  timeouts. When a lock prevents cleanup or the recovery process dies before
+  publishing, the reservation expires in 60 seconds.
 - The worker locks only the event row to issue a fresh lease, and releases the
   transaction and database connection before network I/O. One live lease
   authorizes a send. A replacement lease fences results from an older worker.
@@ -113,9 +114,9 @@ whether Beat published the recovery task, and whether PostgreSQL or Redis
 was unreachable around the lease timestamp.
 
 Monitor `/status/` for the independent recovery heartbeat in Coolify. Alert on
-repeated `delivery_recovery_sweep_failed`, `delivery_recovery_publish_failed`
-and `delivery_database_failed` logs, and look at `oldest_wait_seconds` in
-`delivery_recovery_published` events. Follow
+repeated `delivery_recovery_sweep_failed`, `delivery_recovery_publish_failed`,
+`delivery_recovery_cleanup_failed` and `delivery_database_failed` logs.
+Check `oldest_wait_seconds` in `delivery_recovery_published` events. Follow
 `interrupted_delivery_reclaimed` and `delivery_receipt_reconciled` for
 recovery evidence. Compare wait times and retry budgets before and after a
 deployment. The five-second sweep applies once work is eligible and the
