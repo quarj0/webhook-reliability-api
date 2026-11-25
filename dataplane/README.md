@@ -32,6 +32,15 @@ the payload, replay lineage and recorded attempts. It reports the recorded
 internal and receiver timings separately. Receiver response bodies are excluded,
 and the legacy aggregate duration is null.
 
+`GET /api/v1/events/` lists the authenticated project's delivery history. It
+supports limit and offset pagination and filters for status, event type,
+destination ID, API or replay origin, receiver HTTP status, and a UTC date
+range. The `q` parameter finds an event ID or an event type containing that
+text. List results include attempt counts and replay lineage. Use event
+lookup for the payload and recorded attempts. Pagination links are relative
+to the Go API origin. The list handler limits concurrency and query time
+separately from intake.
+
 ## Architecture and targets
 
 | Django control plane | Go data plane |
