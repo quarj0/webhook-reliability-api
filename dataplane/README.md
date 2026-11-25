@@ -311,11 +311,39 @@ stores only a project-bound hash. This credential authorizes event listing,
 event lookup, delivery totals and metrics. Intake and replay require a
 project API key.
 
-In the Django staging API, set `HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID` to the
-same project UUID and `HOOKSTRIDE_GO_DASHBOARD_ORIGIN` to the private Go
-API origin reachable **from the Django API container**. Use HTTPS or a
-private local connection. The API publishes on the host's loopback address
-by default, so a separate Django container needs a private route to Go.
+If the two stacks run on the same Docker host, identify the private
+network used by the Django **staging** API container:
+
+```sh
+docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' \
+  "$DJANGO_STAGING_API_CONTAINER"
+```
+
+Set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the staging-only Docker network.
+Start Go with the optional Compose file:
+
+```sh
+docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml \
+  up -d --build --wait
+```
+
+Only the Go API joins that network. Its host port remains on loopback and the
+Go worker keeps its isolated egress. In the Django staging API, set
+`HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID` to the same project UUID and
+`HOOKSTRIDE_GO_DASHBOARD_ORIGIN` to `http://hookstride-go-dashboard:8088`.
+For separate hosts, use a private HTTPS origin reachable from the Django
+container.
+
+Confirm the bridge from inside the Django staging API container:
+
+```sh
+docker exec "$DJANGO_STAGING_API_CONTAINER" python manage.py shell -c \
+  'from django.conf import settings; from apps.events.go_history import delivery_stats; from apps.webhooks.models import Project; delivery_stats(Project.objects.get(id=settings.GO_DASHBOARD_PROJECT_ID)); print("Go dashboard connection verified")'
+```
+
+Run the signed-delivery probe above and look up its reported event ID in the
+dev project's delivery logs. The public receiver, Go event lookup and dashboard
+should show the same delivered event.
 
 Django still checks workspace membership and redacts payload fields in the
 delivery inspector. The selected project's event list, detail, totals and
