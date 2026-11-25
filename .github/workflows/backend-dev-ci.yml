@@ -73,10 +73,13 @@ jobs:
           HOOKSTRIDE_GO_STAGING_SOURCE_SIGNING_KEYS: '{"k1":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}'
           HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
           HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: 00000000-0000-0000-0000-000000000001
+          HOOKSTRIDE_GO_DASHBOARD_NETWORK: hookstride-ci-dashboard
         run: |
           set -euo pipefail
           sh -n deploy/go-staging/refresh-project.sh
           docker compose -f docker-compose.go-staging.yml config --format json | uv run python scripts/ci/check-go-staging-compose.py
+          docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py --dashboard-network "$HOOKSTRIDE_GO_DASHBOARD_NETWORK"
       - uses: actions/setup-go@v6
         with:
           go-version-file: dataplane/go.mod

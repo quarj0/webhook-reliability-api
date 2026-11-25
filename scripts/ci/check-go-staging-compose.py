@@ -1,7 +1,12 @@
 """Validate the rendered Go staging network and service isolation."""
 
+import argparse
 import json
 import sys
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--dashboard-network")
+args = parser.parse_args()
 
 compose = json.load(sys.stdin)
 networks = compose["networks"]
@@ -19,7 +24,18 @@ assert networks["control-db"]["internal"]
 assert set(postgres["networks"]) == {"control-db", "worker-db"}
 assert set(proxy["networks"]) == {"proxy-uplink", "egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
-assert set(api["networks"]) == {"control-db", "api-access"}
+api_networks = {"control-db", "api-access"}
+if args.dashboard_network:
+    api_networks.add("dashboard")
+    assert networks["dashboard"]["external"]
+    assert networks["dashboard"]["name"] == args.dashboard_network
+    assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
+    assert {
+        name for name, service in services.items() if "dashboard" in service.get("networks", {})
+    } == {"go-api"}
+else:
+    assert "dashboard" not in networks
+assert set(api["networks"]) == api_networks
 assert networks["egress"]["ipam"]["config"][0]["subnet"] == "10.240.244.0/29"
 assert worker["networks"]["egress"]["ipv4_address"] == "10.240.244.2"
 assert proxy["networks"]["egress"]["ipv4_address"] == "10.240.244.3"

@@ -1,0 +1,13 @@
+# Optional connection to the Django staging API's existing private network.
+services:
+  go-api:
+    networks:
+      control-db: {}
+      api-access: {}
+      dashboard:
+        aliases: [hookstride-go-dashboard]
+
+networks:
+  dashboard:
+    name: ${HOOKSTRIDE_GO_DASHBOARD_NETWORK:?Select the private Django staging network}
+    external: true
