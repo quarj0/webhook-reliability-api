@@ -65,7 +65,7 @@ func TestDeliveryMetricsScopesProjectAndSeparatesQueueFromCohort(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	server := httptest.NewServer(api{writes: store, reads: store, metrics: store}.routes())
+	server := httptest.NewServer(api{writes: store, reads: store, metrics: newCachedDeliveryMetrics(store)}.routes())
 	defer server.Close()
 	const path = "/api/v1/delivery-metrics/"
 	request := func(key, params string, expected int) []byte {

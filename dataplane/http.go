@@ -25,17 +25,21 @@ type api struct {
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
+	health := runtimeHealth()
 	singles := make(chan struct{}, 128)
 	fanouts := make(chan struct{}, 8)
 	reads := make(chan struct{}, 32)
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, health)
 	})
 	mux.HandleFunc("POST /api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
 	mux.HandleFunc("POST /api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
 	mux.HandleFunc("GET /api/v1/events/{id}/{$}", bounded(reads, a.lookup))
 	mux.HandleFunc("GET /api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Hookstride-Data-Plane", "go")
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {

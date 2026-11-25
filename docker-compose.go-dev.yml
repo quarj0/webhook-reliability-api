@@ -1,0 +1,46 @@
+# Standalone Go intake and delivery-metrics fixture. The database is local to
+# this Compose project. Host access to the Go endpoint is loopback-only.
+name: hookstride-go-dev
+
+x-go: &go
+  image: hookstride-go-dev:local
+  build:
+    context: ./dataplane
+  environment: &go-env
+    HOOKSTRIDE_DATA_PLANE_DATABASE_URL: postgresql://postgres:fixture-only@postgres:5432/hookstride_data_plane_test?sslmode=disable
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: hookstride_data_plane_test
+      POSTGRES_PASSWORD: fixture-only
+    volumes:
+      - go_fixture_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "hookstride_data_plane_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  init-schema:
+    <<: *go
+    command: ["init-schema"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  go-api:
+    <<: *go
+    command: ["serve"]
+    environment:
+      <<: *go-env
+      HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
+    ports:
+      - "127.0.0.1:${HOOKSTRIDE_GO_DEV_PORT:-8088}:8088"
+    depends_on:
+      init-schema:
+        condition: service_completed_successfully
+
+volumes:
+  go_fixture_data:

@@ -1,3 +1,5 @@
+# This staging stack serves the Django data plane during migration.
+# The isolated Go intake environment is docker-compose.go-dev.yml.
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
 # API domain https://api-dev.hookstride.com to 'api' (internal port 8000).

@@ -56,10 +56,14 @@ func main() {
 	if port == "" {
 		port = "8088"
 	}
+	listen := os.Getenv("HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR")
+	if listen == "" {
+		listen = "127.0.0.1:" + port
+	}
 	srv := http.Server{
-		Addr: "127.0.0.1:" + port,
+		Addr: listen,
 		Handler: api{
-			writes: postgresStore{writer}, reads: postgresStore{reader}, metrics: postgresStore{metrics},
+			writes: postgresStore{writer}, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       8 * time.Second,
@@ -75,7 +79,7 @@ func main() {
 		defer cancel()
 		_ = srv.Shutdown(shutdown)
 	}()
-	log.Print("data-plane prototype listening on loopback")
+	log.Print("Go data-plane prototype starting")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal("data-plane HTTP server failed")
 	}

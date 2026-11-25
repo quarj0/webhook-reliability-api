@@ -1,7 +1,7 @@
 # Go data-plane prototype
 
 This is the Go data-plane prototype on `backend-dev`. Django remains the system
-used by the existing application. The intake server listens on loopback. The
+used by the existing application. The intake server listens on loopback by default. The
 prototype uses a separate PostgreSQL schema supplied explicitly with
 `HOOKSTRIDE_DATA_PLANE_DATABASE_URL`. Use disposable data for development.
 
@@ -81,6 +81,11 @@ actively leased and interrupted deliveries. Each receiver-response and
 queue-wait metric carries its own sample count. The legacy duration field is
 null because the prototype records the individual phases.
 
+Identical requests for the same project and time window share a snapshot for
+up to three seconds. The process bounds the cache at 128 snapshots. Every
+request still checks the current key and project in PostgreSQL. The response's
+`window.end` gives the timestamp of the returned snapshot.
+
 The endpoint has its own two-connection pool, two concurrent request slots and
 a two-second deadline. These limits reserve application capacity for other
 routes when a metrics query is busy. The prototype still shares a PostgreSQL
@@ -140,6 +145,33 @@ dashboard and adding multi-tenant dispatch.
 - `delivery_retry.go` owns the retry policy.
 - `delivery_worker.go` runs bounded dispatch and records separate timing intervals.
 - `delivery_config.go` wires the synthetic receiver and its egress transport.
+
+## Identify the running data plane
+
+Before a load test, query `/health/` on the same origin that receives events.
+The Go service returns `"runtime": "go"` and sends the
+`X-Hookstride-Data-Plane: go` response header on its routes. A binary built
+from a clean Git checkout also reports its revision in the health response
+when Go embeds the VCS metadata. Inspect the `Server-Timing` intake
+metric on event submissions and record the database provider and region
+separately from client-request latency. The Django Coolify staging stack is
+defined independently of this prototype.
+
+From the repository root, `docker compose -f docker-compose.go-dev.yml up --build -d`
+starts Go intake, event lookup, and delivery metrics against a dedicated local
+PostgreSQL fixture. The API is published on `127.0.0.1:8088` by default. The
+synthetic worker remains a separate command with an explicit filtering proxy.
+
+## Django data-plane retirement
+
+The target keeps Django responsible for accounts, projects, destinations,
+credentials, billing policy, and the dashboard. Go owns intake, outbound
+delivery, retry scheduling, and delivery telemetry. Remove the legacy Django
+event routes and delivery tasks from the staged deployment after the equivalent
+Go entry points work with Django-managed configuration and callers have
+switched. Preserve accepted work and its stable IDs through cutover. Release
+access to the legacy delivery tables and the recovery process after the old
+outbox is drained and rollback verification is complete.
 
 ## Verify in a disposable database
 

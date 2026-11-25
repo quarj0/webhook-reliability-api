@@ -1,13 +1,6 @@
-WITH authorized AS (
-    SELECT p.id
-    FROM hookstride_data.api_keys k
-    JOIN hookstride_data.projects p ON p.id = k.project_id
-    WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
-      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
-), bounds AS (
-    SELECT a.id, statement_timestamp() AS window_end,
+WITH bounds AS (
+    SELECT $1::uuid AS id, statement_timestamp() AS window_end,
            statement_timestamp() - make_interval(hours => $2::int * 24) AS window_start
-    FROM authorized a
 ), cohort AS (
     SELECT e.id, e.status
     FROM bounds b

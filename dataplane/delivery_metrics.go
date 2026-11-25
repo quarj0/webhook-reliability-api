@@ -98,7 +98,23 @@ func (a api) deliveryMetrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, snapshot)
 }
 
-func (s postgresStore) deliveryMetrics(ctx context.Context, digest [32]byte, days int) (deliveryMetricsSnapshot, error) {
+func (s postgresStore) authorizeMetrics(ctx context.Context, digest [32]byte) (string, error) {
+	var project string
+	err := s.db.QueryRow(ctx, `
+		SELECT p.id::text
+		FROM hookstride_data.api_keys k
+		JOIN hookstride_data.projects p ON p.id = k.project_id
+		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
+		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
+		digest[:],
+	).Scan(&project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errAuthorization
+	}
+	return project, err
+}
+
+func (s postgresStore) projectDeliveryMetrics(ctx context.Context, project string, days int) (deliveryMetricsSnapshot, error) {
 	snapshot := deliveryMetricsSnapshot{
 		Window: deliveryMetricsWindow{Days: days, Timezone: "UTC"},
 	}
@@ -107,8 +123,8 @@ func (s postgresStore) deliveryMetrics(ctx context.Context, digest [32]byte, day
 	queue := &snapshot.Queue
 	var oldestPending, oldestDue, oldestExpired *time.Time
 
-	// One read-only statement gives authorization, queue, and cohort counts the same MVCC snapshot.
-	err := s.db.QueryRow(ctx, deliveryMetricsQuery, digest[:], days).Scan(
+	// One read-only statement gives queue and cohort counts the same MVCC snapshot.
+	err := s.db.QueryRow(ctx, deliveryMetricsQuery, project, days).Scan(
 		&snapshot.Project, &snapshot.Window.Start, &snapshot.Window.End,
 		&events.Total, &events.Delivered, &events.Failed, &events.Pending, &events.RecoveredAfterRetry,
 		&attempts.Total, &attempts.Succeeded, &attempts.WithReceiverResponse, &attempts.WithDueWait,
@@ -116,9 +132,6 @@ func (s postgresStore) deliveryMetrics(ctx context.Context, digest [32]byte, day
 		&queue.Pending, &queue.DuePending, &queue.Delivering, &queue.ExpiredLeases,
 		&oldestPending, &oldestDue, &oldestExpired,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return deliveryMetricsSnapshot{}, errAuthorization
-	}
 	if err != nil {
 		return deliveryMetricsSnapshot{}, err
 	}
