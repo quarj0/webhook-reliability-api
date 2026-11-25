@@ -60,6 +60,8 @@ jobs:
         run: node --test tests/runtime/project-identifier.test.mjs
       - name: Public status Cloudflare runtime regression tests
         run: node --test tests/runtime/public-status.test.mjs
+      - name: Read-only account QA regression tests
+        run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
       - name: Build
