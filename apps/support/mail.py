@@ -18,6 +18,13 @@ def support_mail_payload(notice):
     sender = getattr(settings, "SUPPORT_EMAIL_FROM", "") or settings.AUTH_EMAIL_FROM
     if not sender:
         raise ImproperlyConfigured("A support email sender must be configured.")
+    body = notice.body
+    link = ""
+    if getattr(notice, "kind", "") == "escalation":
+        origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN or "https://hookstride.com"
+        url = f"{origin}/support/tickets/{notice.ticket.reference}"
+        body += f"\n\nOpen support ticket: {url}"
+        link = f'<p><a href="{escape(url, quote=True)}">Open support ticket</a></p>'
     paragraphs = escape(notice.body).replace("\n", "<br>")
     html = (
         '<div style="font-family:Arial,Helvetica,sans-serif;'
@@ -28,14 +35,14 @@ def support_mail_payload(notice):
         'width="44" height="44" style="vertical-align:middle;border:0">'
         '<strong style="font-size:17px;margin-left:12px">Hookstride Support</strong>'
         '</div><p style="font-size:14px;white-space:normal">' + paragraphs + '</p>'
-        '<p style="font-size:12px;color:#5f6e68;border-top:1px solid #e1e9e5;'
+        + link + '<p style="font-size:12px;color:#5f6e68;border-top:1px solid #e1e9e5;'
         'padding-top:14px">Hookstride Support</p></div>'
     )
     return {
         "from": sender,
         "to": [notice.recipient],
         "subject": notice.subject,
-        "text": notice.body,
+        "text": body,
         "html": html,
         "attachments": [{
             "filename": "hookstride-mark.png",

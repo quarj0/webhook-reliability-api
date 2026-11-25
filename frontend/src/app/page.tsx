@@ -1,17 +1,19 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
+import { ProductStructuredData } from "@/components/product-structured-data";
 
-export const metadata: Metadata = {
-  title: "Webhook Routing, Retries, and Delivery Tracking",
-  description:
-    "Receive and route verified webhooks from supported providers, or send custom events from your backend. Track signed deliveries, retries, and failures in Hookstride.",
-  alternates: { canonical: "/" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Webhook Delivery, Incoming Routing, Retries and Replay",
+  "Deliver signed application webhooks, verify supported incoming providers and route events to destinations. Automatic retries, logs, replay, API, CLI and prepaid plans.",
+  "/",
+);
 
 export default function HomePage() {
   return (
     <PublicShell>
+      <ProductStructuredData />
       <main id="main">
         <section className="hero">
           <div className="container hero-grid">
@@ -26,10 +28,10 @@ export default function HomePage() {
                 <em>Delivered reliably.</em>
               </h1>
               <p>
-                Route verified webhooks from supported providers to your apps,
-                or send events directly from your backend. Hookstride handles
-                signed delivery, automatic retries for eligible failures, and
-                delivery tracking.
+                Hookstride delivers your application events as signed webhooks,
+                and can verify and route incoming events from supported
+                providers. Use automatic retries, searchable delivery logs,
+                replay and fan-out through an API, CLI and dashboard.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
@@ -95,25 +97,26 @@ export default function HomePage() {
         <section className="section" id="getting-started">
           <div className="container">
             <div className="section-intro">
-              <span className="eyebrow">TWO WAYS TO START</span>
-              <h2>Route incoming webhooks or send your own.</h2>
+              <span className="eyebrow">FROM EVENT TO DELIVERY</span>
+              <h2>Send your events. Keep control of your application.</h2>
               <p>
-                Send events from your backend, or connect a provider when
-                inbound routing is enabled. Both workflows share delivery
-                history, retries, and destination management.
+                Register a public HTTPS receiver, send an event or connect a
+                supported incoming sender, and inspect deliveries. Hookstride
+                handles the retry queue and incoming routing while
+                your application decides what each event means.
               </p>
             </div>
             <div className="intro-cards">
               <article>
-                <span className="eyebrow">FROM A SERVICE YOU USE</span>
-                <h3>Connect a source</h3>
+                <span className="eyebrow">DELIVER TO YOUR APPLICATIONS</span>
+                <h3>Choose a destination</h3>
                 <p>
-                  When the inbound gateway is enabled, connect a supported
-                  webhook sender and route verified events to your receiving
-                  applications.
+                  Add the receiving URL and save its signing secret in your
+                  receiver. Verify each request and handle duplicate event IDs
+                  before running your business logic.
                 </p>
-                <a className="text-link" href="/docs#inbound-routing">
-                  Set up incoming webhooks →
+                <a className="text-link" href="/docs#receive-webhooks">
+                  Build your receiver →
                 </a>
               </article>
               <article>
@@ -128,6 +131,14 @@ export default function HomePage() {
                 </a>
               </article>
             </div>
+            <p className="intro-more">
+              <strong>Receiving provider webhooks?</strong> Hookstride verifies
+              incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
+              senders, then routes matching events to one or more destinations.{" "}
+              <a className="text-link" href="/integrations">
+                Explore incoming connections and routing →
+              </a>
+            </p>
           </div>
         </section>
         <section className="section product-intro" id="about">

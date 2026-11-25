@@ -1,6 +1,6 @@
 import hashlib
 import hmac
-import json
+import logging
 import math
 import time
 import uuid
@@ -10,16 +10,28 @@ from email.utils import parsedate_to_datetime
 import httpx
 from celery import shared_task
 from django.conf import settings
-from django.core.exceptions import ValidationError
-from django.db import connection, transaction
-from django.db.models import Q
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.db import DatabaseError, connection, transaction
 from django.utils import timezone
 
 from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
 from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 
+from .delivery_failure import (
+    DESTINATION_POLICY_DENIED,
+    HTTP_POOL_UNAVAILABLE,
+    PROXY_TCP_UNAVAILABLE,
+    PROXY_UNAVAILABLE,
+    SIGNING_KEY_UNAVAILABLE,
+    DeliveryDeadlineExceeded,
+    delivery_deadline,
+)
+from .delivery_network import ProxyConnectionUnavailable, stream_delivery
+from .delivery_recovery import log_recovery, recover_delivery_queue
+from .delivery_state import acknowledged_attempt
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url
 from .models import DeliveryAttempt, Event
+from .payloads import validate_event_type
 from .security import validate_public_webhook_url
 from .usage import record_delivery_attempt, record_terminal_event
 
@@ -36,10 +48,6 @@ def _backoff_seconds(attempt_number: int) -> int:
 def _delivery_lease_seconds() -> int:
     minimum = math.ceil(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS) + 15
     return max(settings.WEBHOOK_DELIVERY_LEASE_SECONDS, minimum)
-
-
-def _seconds_until(value: datetime, now: datetime) -> int:
-    return max(1, math.ceil((value - now).total_seconds()))
 
 
 def _is_retryable_status(status_code: int) -> bool:
@@ -67,9 +75,7 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
     return min(seconds, MAX_RETRY_AFTER_SECONDS)
 
 
-def _response_preview(
-    response: httpx.Response, *, deadline: float | None = None
-) -> str:
+def _response_preview(response: httpx.Response, *, deadline: float | None = None) -> str:
     limit = settings.WEBHOOK_MAX_RESPONSE_BODY_BYTES
     if limit <= 0:
         return ""
@@ -89,21 +95,6 @@ def _response_preview(
             break
 
     return bytes(captured).decode("utf-8", errors="replace")
-
-
-def _event_body(event: Event) -> bytes:
-    envelope = {
-        "id": str(event.id),
-        "type": event.event_type,
-        "created_at": event.created_at.isoformat(),
-        "data": event.payload,
-    }
-    return json.dumps(
-        envelope,
-        ensure_ascii=False,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode("utf-8")
 
 
 def _signature(secret: str, timestamp: str, body: bytes) -> str:
@@ -130,9 +121,7 @@ def _queue_terminal_failure_alert(event: Event) -> None:
     """Publish after commit; outbox reconciler recovers failed publication."""
     from apps.alerts.tasks import enqueue_terminal_failure
 
-    transaction.on_commit(
-        lambda: enqueue_terminal_failure.delay(str(event.id)), robust=True
-    )
+    transaction.on_commit(lambda: enqueue_terminal_failure.delay(str(event.id)), robust=True)
 
 
 def _fail_without_delivery(event: Event, error: str) -> None:
@@ -154,26 +143,70 @@ def _fail_without_delivery(event: Event, error: str) -> None:
     _queue_terminal_failure_alert(event)
 
 
-@shared_task(bind=True, max_retries=None)
-def deliver_event(self, event_id: str) -> None:
-    lease_id = uuid.uuid4()
-    retry_countdown = None
-    attempt_number = None
-    endpoint_url = None
-    project_id = None
-    body = None
-    headers = None
+def _defer_infrastructure(event, error):
+    event.status = Event.Status.PENDING
+    event.last_error = error
+    event.next_attempt_at = timezone.now() + timedelta(seconds=60)
+    event.delivery_lease_id = None
+    event.delivery_lease_until = None
+    event.delivery_publish_after = None
+    event.save(update_fields=[
+        "status", "last_error", "next_attempt_at", "delivery_lease_id",
+        "delivery_lease_until", "delivery_publish_after",
+    ])
+    log_recovery(logging.WARNING, "delivery_infrastructure_deferred",
+                 event_id=str(event.pk), reason=error)
 
-    # Claim a short-lived lease while holding the row lock, then release the
-    # transaction before any network I/O. This avoids holding a DB transaction
-    # and row lock for the full outbound HTTP timeout.
+
+def _restore_acknowledged_delivery(event):
+    attempt = acknowledged_attempt(event)
+    if attempt is None and event.delivered_at is None:
+        return False
+    if attempt is not None:
+        event.attempt_count = max(event.attempt_count, attempt.attempt_number)
+        event.delivered_at = event.delivered_at or attempt.created_at
+    event.status = Event.Status.DELIVERED
+    event.last_error = ""
+    event.next_attempt_at = None
+    event.delivery_lease_id = None
+    event.delivery_lease_until = None
+    event.delivery_publish_after = None
+    event.save(update_fields=[
+        "status", "attempt_count", "delivered_at", "last_error", "next_attempt_at",
+        "delivery_lease_id", "delivery_lease_until", "delivery_publish_after",
+    ])
+    # This repairs a legacy inconsistency using an existing receipt. It never
+    # creates an attempt or charges quotas, and does not re-count monthly usage.
+    log_recovery(logging.WARNING, "delivery_receipt_reconciled", event_id=str(event.pk))
+    return True
+
+
+@shared_task(
+    ignore_result=True, time_limit=math.ceil(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS) + 12,
+)
+def deliver_event(event_id: str) -> None:
+    try:
+        _deliver_event(event_id)
+    except DatabaseError as exc:
+        log_recovery(logging.ERROR, "delivery_database_failed", event_id=event_id,
+                     reason=type(exc).__name__)
+        # A failed claim leaves the event due. A failed result write leaves the
+        # lease for independent recovery, including when commit outcome is unknown.
+
+
+def _deliver_event(event_id: str) -> None:
+    lease_id = uuid.uuid4()
+
+    # Lock only the event. Joined tenant rows must not serialize all deliveries
+    # for a project or block its API quota transactions.
     with transaction.atomic():
         event = (
-            Event.objects.select_for_update()
+            Event.objects.select_for_update(of=("self",))
             .select_related("endpoint__project__account")
-            .get(id=event_id)
+            .filter(pk=event_id)
+            .first()
         )
-        if event.status in {Event.Status.DELIVERED, Event.Status.FAILED}:
+        if event is None or event.status in {Event.Status.DELIVERED, Event.Status.FAILED}:
             return
 
         now = timezone.now()
@@ -182,101 +215,112 @@ def deliver_event(self, event_id: str) -> None:
             and event.next_attempt_at is not None
             and event.next_attempt_at > now
         ):
-            retry_countdown = _seconds_until(event.next_attempt_at, now)
-        elif (
-            event.status == Event.Status.DELIVERING
+            return
+        recovering = event.status == Event.Status.DELIVERING
+        if (
+            recovering
+            and event.delivery_lease_id is not None
             and event.delivery_lease_until is not None
             and event.delivery_lease_until > now
         ):
-            retry_countdown = _seconds_until(event.delivery_lease_until, now)
-        elif not event.endpoint.project.account.is_active:
+            return
+        if _restore_acknowledged_delivery(event):
+            return
+
+        if not event.endpoint.project.account.is_active:
             _fail_without_delivery(event, "Account is disabled.")
             return
-        elif not event.endpoint.project.is_active:
+        if not event.endpoint.project.is_active:
             _fail_without_delivery(event, "Project is disabled.")
             return
-        elif not event.endpoint.is_active:
+        if not event.endpoint.is_active:
             _fail_without_delivery(event, "Endpoint is disabled.")
             return
-        else:
-            attempt_number = event.attempt_count + 1
-            contract = None
-            snapshot = None
-            if settings.WEBHOOK_INGRESS_ENABLED:
-                contract = EndpointDeliveryContract.objects.filter(
-                    endpoint_id=event.endpoint_id
-                ).first()
-                if contract is not None:
-                    snapshot, _ = EventDeliverySnapshot.objects.get_or_create(
-                        event=event,
-                        defaults={
-                            "payload_format": contract.payload_format,
-                            "field_map": contract.field_map,
-                            "auth_mode": contract.auth_mode,
-                        },
-                    )
-            try:
-                body = (
-                    render_body(event, snapshot.payload_format, snapshot.field_map)
-                    if snapshot is not None
-                    else _event_body(event)
-                )
-                credential = ""
-                if snapshot and snapshot.auth_mode != "signed":
-                    credential = (
-                        contract.get_credential() if contract is not None else ""
-                    )
-                    if not credential:
-                        raise InvalidDeliveryContract(
-                            "Destination authentication is missing."
-                        )
-            except InvalidDeliveryContract, ValueError, UnicodeError:
-                _fail_without_delivery(
-                    event, "Destination delivery contract is invalid."
-                )
-                return
-            timestamp = str(int(time.time()))
-            headers = {
-                "Content-Type": "application/json",
-                "User-Agent": "Hookstride/0.3",
-                "X-Webhook-Id": str(event.id),
-                "X-Webhook-Destination": str(event.endpoint_id),
-                "X-Webhook-Event": event.event_type,
-                "X-Webhook-Timestamp": timestamp,
-                "X-Webhook-Signature": _signature(
-                    event.endpoint.signing_secret,
-                    timestamp,
-                    body,
-                ),
-            }
-            if snapshot is not None and snapshot.auth_mode == "bearer":
-                headers["Authorization"] = f"Bearer {credential}"
-            elif snapshot is not None and snapshot.auth_mode == "api_key":
-                headers["X-Api-Key"] = credential
-            endpoint_url = event.endpoint.url
-            project_id = event.endpoint.project_id
-            event.status = Event.Status.DELIVERING
-            event.next_attempt_at = None
-            event.delivery_lease_id = lease_id
-            event.delivery_lease_until = now + timedelta(
-                seconds=_delivery_lease_seconds()
-            )
-            event.save(
-                update_fields=[
-                    "status",
-                    "next_attempt_at",
-                    "delivery_lease_id",
-                    "delivery_lease_until",
-                ]
-            )
 
-    # A greenlet can now spend seconds waiting on a remote server. Avoid
-    # retaining a Neon connection during that wait. The result-write below
-    # obtains a fresh connection.
+        attempt_number = event.attempt_count + 1
+        try:
+            validate_event_type(event.event_type)
+        except ValidationError:
+            _fail_without_delivery(event, "Event type cannot be sent as an HTTP header.")
+            return
+        snapshot = EventDeliverySnapshot.objects.filter(event=event).first()
+        contract = None
+        if settings.WEBHOOK_INGRESS_ENABLED or snapshot is not None:
+            contract = EndpointDeliveryContract.objects.filter(
+                endpoint_id=event.endpoint_id
+            ).first()
+        if snapshot is None:
+            # Freeze the default envelope too. Adding a contract later must
+            # preserve an already-attempted event's body or authentication.
+            use_contract = (
+                settings.WEBHOOK_INGRESS_ENABLED
+                and contract is not None
+                and event.attempt_count == 0
+                and not recovering
+            )
+            snapshot = EventDeliverySnapshot.objects.create(
+                event=event,
+                payload_format=contract.payload_format if use_contract else "envelope",
+                field_map=contract.field_map if use_contract else {},
+                auth_mode=contract.auth_mode if use_contract else "signed",
+            )
+        try:
+            body = render_body(event, snapshot.payload_format, snapshot.field_map)
+            if snapshot.auth_mode != "signed" and (
+                contract is None or contract.auth_mode != snapshot.auth_mode
+            ):
+                raise InvalidDeliveryContract("Destination authentication mode changed.")
+        except (InvalidDeliveryContract, ValueError, UnicodeError):
+            _fail_without_delivery(event, "Destination delivery contract is invalid.")
+            return
+        try:
+            credential = contract.get_credential() if snapshot.auth_mode != "signed" else ""
+            signing_secret = event.endpoint.signing_secret
+        except (ValueError, ImproperlyConfigured):
+            _defer_infrastructure(event, SIGNING_KEY_UNAVAILABLE)
+            return
+        if snapshot.auth_mode != "signed" and not credential:
+            _fail_without_delivery(event, "Destination delivery contract is invalid.")
+            return
+
+        timestamp = str(int(time.time()))
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": "Hookstride/0.3",
+            "X-Webhook-Id": str(event.id),
+            "X-Webhook-Destination": str(event.endpoint_id),
+            "X-Webhook-Event": event.event_type,
+            "X-Webhook-Timestamp": timestamp,
+            "X-Webhook-Signature": _signature(signing_secret, timestamp, body),
+        }
+        if snapshot.auth_mode == "bearer":
+            headers["Authorization"] = f"Bearer {credential}"
+        elif snapshot.auth_mode == "api_key":
+            headers["X-Api-Key"] = credential
+        endpoint_url = event.endpoint.url
+        project_id = event.endpoint.project_id
+        ready_since = (
+            (event.delivery_lease_until if recovering else event.next_attempt_at)
+            or event.created_at
+        )
+        event.status = Event.Status.DELIVERING
+        event.next_attempt_at = None
+        event.delivery_lease_id = lease_id
+        event.delivery_lease_until = timezone.now() + timedelta(seconds=_delivery_lease_seconds())
+        event.delivery_publish_after = None
+        event.save(update_fields=[
+            "status", "next_attempt_at", "delivery_lease_id", "delivery_lease_until",
+            "delivery_publish_after",
+        ])
+
     _release_database_connection_before_network_wait()
-
-    if retry_countdown is not None:
-        raise self.retry(countdown=retry_countdown)
+    wait_seconds = max(0, round((now - ready_since).total_seconds(), 3))
+    if recovering or wait_seconds > 60:
+        log_recovery(
+            logging.INFO,
+            "interrupted_delivery_reclaimed" if recovering else "delivery_queue_delay",
+            event_id=event_id, wait_seconds=wait_seconds, attempt_number=attempt_number,
+        )
 
     started = time.monotonic()
     status_code = None
@@ -286,46 +330,53 @@ def deliver_event(self, event_id: str) -> None:
     retryable = True
     retry_after = None
 
+    infrastructure_error = ""
     try:
-        # The isolated worker may not have external DNS. The hardened Squid
-        # proxy resolves and filters the actual connection destination.
-        validate_public_webhook_url(
-            endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
-        )
-        with httpx.stream(
-            "POST",
-            endpoint_url,
-            content=body,
-            headers=headers,
-            timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
-            follow_redirects=False,
-            trust_env=False,
-            proxy=settings.WEBHOOK_EGRESS_PROXY or None,
-        ) as response:
-            status_code = response.status_code
-            response_headers = safe_headers(response.headers, response=True)
-            response_body = _response_preview(
-                response,
-                deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+        # Squid resolves and filters the actual connection destination in production.
+        with delivery_deadline(settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS):
+            validate_public_webhook_url(
+                endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
             )
-            if not 200 <= response.status_code < 300:
-                error = f"Destination returned HTTP {response.status_code}."
-                retryable = _is_retryable_status(response.status_code)
-                if retryable:
-                    retry_after = _retry_after_seconds(response)
+            with stream_delivery(
+                "POST",
+                endpoint_url,
+                content=body,
+                headers=headers,
+                timeout=settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+                follow_redirects=False,
+                trust_env=False,
+                proxy=settings.WEBHOOK_EGRESS_PROXY or None,
+            ) as response:
+                status_code = response.status_code
+                response_headers = safe_headers(response.headers, response=True)
+                if not 200 <= status_code < 300:
+                    error = f"Destination returned HTTP {status_code}."
+                    retryable = _is_retryable_status(status_code)
+                    if retryable:
+                        retry_after = _retry_after_seconds(response)
+                response_body = _response_preview(
+                    response, deadline=started + settings.WEBHOOK_REQUEST_TIMEOUT_SECONDS,
+                )
     except ValidationError:
         error = "Destination URL validation failed."
         retryable = False
-    except httpx.ReadTimeout:
-        error = "Destination response read timed out."
-        retryable = True
+    except ProxyConnectionUnavailable:
+        infrastructure_error = PROXY_TCP_UNAVAILABLE
+    except httpx.ProxyError as exc:
+        if str(exc).split(maxsplit=1)[:1] == ["403"]:
+            error = DESTINATION_POLICY_DENIED
+            retryable = False
+        else:
+            infrastructure_error = PROXY_UNAVAILABLE
+    except httpx.PoolTimeout:
+        infrastructure_error = HTTP_POOL_UNAVAILABLE
+    except (httpx.ReadTimeout, DeliveryDeadlineExceeded):
+        error = error or "Destination response read timed out."
     except httpx.HTTPError as exc:
-        error = f"{type(exc).__name__} while contacting destination."
-        retryable = True
+        error = error or f"{type(exc).__name__} while contacting destination."
 
     duration_ms = max(0, int((time.monotonic() - started) * 1000))
-    succeeded = status_code is not None and 200 <= status_code < 300 and not error
-    countdown = None
+    succeeded = status_code is not None and 200 <= status_code < 300
 
     with transaction.atomic():
         event = Event.objects.select_for_update().get(id=event_id)
@@ -333,6 +384,10 @@ def deliver_event(self, event_id: str) -> None:
         # A newer worker may have reclaimed an expired lease. Never let an old
         # worker overwrite the newer claimant's state.
         if event.delivery_lease_id != lease_id:
+            return
+
+        if infrastructure_error and status_code is None:
+            _defer_infrastructure(event, infrastructure_error)
             return
 
         DeliveryAttempt.objects.create(
@@ -346,7 +401,7 @@ def deliver_event(self, event_id: str) -> None:
             request_body=safe_body(body),
             response_headers=response_headers,
             response_body=safe_body(response_body),
-            error=safe_text(error),
+            error="" if succeeded else safe_text(error),
         )
         record_delivery_attempt(project_id)
         event.attempt_count = attempt_number
@@ -404,46 +459,35 @@ def deliver_event(self, event_id: str) -> None:
             ]
         )
 
-    raise self.retry(countdown=countdown)
+    # The due timestamp is durable. Do not put long countdown tasks on Redis.
 
 
 @shared_task
 def reconcile_delivery_queue() -> int:
-    """Re-enqueue due pending events and stale delivery leases.
-
-    Duplicate task publication is safe because `deliver_event` acquires a
-    database-backed delivery lease before making network calls. This reconciler
-    closes the gap when broker publication is interrupted after an event has
-    already been committed, or when a worker dies and leaves a stale lease.
-    """
-
-    now = timezone.now()
-    due_pending = Q(status=Event.Status.PENDING) & (
-        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now)
-    )
-    stale_delivery = Q(status=Event.Status.DELIVERING) & (
-        Q(delivery_lease_until__isnull=True) | Q(delivery_lease_until__lte=now)
-    )
-    event_ids = list(
-        Event.objects.filter(due_pending | stale_delivery)
-        .order_by("created_at")
-        .values_list("id", flat=True)[: settings.WEBHOOK_RECONCILE_BATCH_SIZE]
-    )
-
-    for event_id in event_ids:
-        deliver_event.delay(str(event_id))
-
-    return len(event_ids)
+    """Legacy Beat entry point and redundant wakeup when Beat is available."""
+    return recover_delivery_queue()
 
 
 @shared_task(ignore_result=True)
 def record_worker_heartbeat() -> None:
-    """Prove Beat can publish a job and a worker can execute it."""
+    """Prove the task pipeline; sample the worker's DB route in idle mode."""
     from django.core.cache import cache
 
-    cache.set(
-        "webhook_delivery_worker_heartbeat", timezone.now().isoformat(), timeout=180
-    )
+    from config.database_health import database_health
+
+    key = "webhook_delivery_worker_heartbeat"
+    try:
+        sample = database_health("worker")
+        healthy = sample["ok"]
+    except Exception:
+        healthy = False
+    if not healthy:
+        # API/Beat may reach PostgreSQL while this worker's private path is down.
+        # Do not leave a fresh healthy marker or log connection credentials.
+        cache.delete(key)
+        return
+    cache.set(key, timezone.now().isoformat(), timeout=180)
+    cache.set("webhook_delivery_worker_database_sample", sample, timeout=180)
 
 
 @shared_task(ignore_result=True)

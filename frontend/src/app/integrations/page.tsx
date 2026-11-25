@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { PublicShell } from "@/components/public-shell";
 import "./integrations.css";
 
-export const metadata: Metadata = {
-  title: "Webhook routing and integrations",
-  description:
-    "See which incoming providers, routing modes and delivery formats Hookstride supports today, with setup guides and current limitations.",
-  alternates: { canonical: "/integrations" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Webhook routing and integrations",
+  "Send signed application events and route verified incoming webhooks with Hookstride. Explore outbound delivery, provider verification, fan-out, the API and CLI.",
+  "/integrations",
+);
 
 const providers = [
   {
@@ -42,9 +42,16 @@ export default function IntegrationsPage() {
           <span className="eyebrow">INTEGRATIONS &amp; ROUTING</span>
           <h1>Connect the systems you use.</h1>
           <p className="integration-lead">
-            Send events from your backend through the core API, or enable the
-            optional incoming gateway to receive signed provider events and
-            route them to your applications.
+            Send events from your backend to public HTTPS receivers with the
+            API or CLI. Use one destination or the outbound fan-out API to notify
+            several destinations, with independent retries and delivery logs.
+          </p>
+          <p className="integration-lead">
+            Hookstride also supports incoming connections for Stripe, Paystack,
+            GitHub and custom HMAC senders. Configure a connection to route
+            verified events by type, exact match or
+            trusted reference to one or more destinations. The outgoing API
+            works independently of incoming connections.
           </p>
           <div className="integration-choices" aria-label="Choose your workflow">
             <article>
@@ -58,10 +65,10 @@ export default function IntegrationsPage() {
               <Link href="/docs#quickstart">Send your first event →</Link>
             </article>
             <article>
-              <span className="eyebrow">OPTIONAL INCOMING GATEWAY</span>
+              <span className="eyebrow">INCOMING WEBHOOK ROUTING</span>
               <h2>Route a provider&apos;s webhooks</h2>
               <p>
-                When the gateway is enabled, verify a supported sender and route
+                Configure a supported sender to verify and route
                 its events by type or trusted reference. Multiple matching routes
                 can forward to different applications.
               </p>
@@ -73,7 +80,7 @@ export default function IntegrationsPage() {
             <h2 id="providers-title">Incoming signature verification</h2>
             <p>
               These are the incoming signature formats Hookstride can verify
-              directly when its optional gateway is enabled. Applications using
+              directly through its incoming gateway. Applications using
               other providers can still send verified events through the outgoing API.
             </p>
             <div className="integration-table-scroll">

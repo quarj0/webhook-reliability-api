@@ -8,6 +8,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { BillingResponse } from "@/lib/console-entities";
+import { PlanFeatures } from "@/components/plan-features";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -200,6 +201,7 @@ function BillingManagerContent({
           </div>
         </div>
         <CurrencyControls />
+        <PlanFeatures />
         <div className="workspace-plan-grid billing-plan-options" aria-label="Available plans">
           <article className="workspace-plan billing-plan-row">
             <div className="billing-plan-copy">

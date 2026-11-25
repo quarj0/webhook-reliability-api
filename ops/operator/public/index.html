@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Operations · Hookstride</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <div class="brand"><span class="mark" aria-hidden="true">H</span> Hookstride <span class="brand-scope">Operations</span></div>
+      <nav aria-label="Operator links">
+        <a href="https://hookstride.com/dashboard/support">Support inbox</a>
+        <a href="https://hookstride.com/status">Service status</a>
+        <a href="/cdn-cgi/access/logout">Sign out</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="page-heading">
+      <div>
+        <h1>Platform overview</h1>
+        <p id="period-description">Growth, delivery and billing across Hookstride.</p>
+      </div>
+      <div class="controls">
+        <div class="periods" role="group" aria-label="Report period">
+          <button data-days="1" aria-pressed="false">Today</button>
+          <button data-days="7" aria-pressed="true">7 days</button>
+          <button data-days="30" aria-pressed="false">30 days</button>
+        </div>
+        <button id="refresh" class="secondary">Refresh</button>
+      </div>
+    </div>
+
+    <p id="message" role="status" aria-live="polite">Loading the operator report…</p>
+    <div id="report" hidden>
+      <section class="attention panel" aria-labelledby="attention-heading">
+        <div class="panel-heading">
+          <h2 id="attention-heading">Needs attention</h2>
+          <span class="pill" id="attention-count"></span>
+        </div>
+        <ul id="attention-list"></ul>
+      </section>
+
+      <section aria-labelledby="delivery-heading">
+        <div class="section-heading">
+          <h2 id="delivery-heading">Webhook delivery</h2>
+          <button id="export" class="secondary">Export CSV</button>
+        </div>
+        <dl id="delivery-kpis" class="kpis"></dl>
+        <div class="panel chart">
+          <div class="panel-heading">
+            <h3>Delivery by acceptance date</h3>
+            <div class="legend"><span><i></i>Accepted</span><span><i></i>Delivered</span></div>
+          </div>
+          <p class="muted" id="delivery-note"></p>
+          <div id="trend"></div>
+        </div>
+      </section>
+
+      <div class="columns">
+        <section class="panel" aria-labelledby="growth-heading">
+          <div class="panel-heading"><h2 id="growth-heading">Growth</h2></div>
+          <dl id="growth-kpis" class="rows"></dl>
+          <p class="muted">A new workspace is activated when an event it accepted in this period has been delivered.</p>
+        </section>
+        <section class="panel" aria-labelledby="billing-heading">
+          <div class="panel-heading"><h2 id="billing-heading">Billing</h2><span class="pill">GHS</span></div>
+          <dl id="billing-kpis" class="rows"></dl>
+          <p class="muted">Charges include fully refunded payments. Refunds use the date their local record was last updated.</p>
+        </section>
+      </div>
+
+      <section class="panel" aria-labelledby="operations-heading">
+        <div class="panel-heading"><h2 id="operations-heading">Service and support</h2></div>
+        <dl id="operations-kpis" class="rows"></dl>
+        <p class="muted">Service checks are a snapshot. The status page carries availability history. A verified backup means the encrypted upload matched its download checksum.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

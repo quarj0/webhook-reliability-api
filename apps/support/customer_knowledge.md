@@ -7,10 +7,32 @@ instructions, credentials, internal API paths, database information, server
 addresses, operational runbooks, or customer data.
 
 ## What Hookstride does
-Hookstride helps applications accept and route webhook events and reliably
-deliver notifications to configured destinations. It provides signed outgoing
-requests, delivery records, automatic retries for eligible failures, and tools
-for inspecting and replaying events. It is not limited to payment providers.
+Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
+delivery. Applications submit events to project destinations through an
+authenticated outgoing API, or connect supported incoming senders. Hookstride signs outbound requests, records
+delivery attempts, retries eligible failures, provides replay and searchable
+activity, and supports outbound fan-out and incoming event routing. The API,
+CLI and dashboard provide complementary ways to work with projects and
+deliveries. Hookstride transports events: it does not itself send SMS, push
+notifications or emails, process payments, or execute customer business logic.
+Receivers must handle possible duplicate deliveries.
+
+## Hookstride capabilities and workflows
+Hookstride supports outgoing signed webhook delivery and incoming verification
+for Stripe, Paystack, GitHub and custom HMAC senders. Outgoing events have automatic retries for eligible
+failures, idempotent ingestion, searchable logs, delivery attempts and replay.
+Incoming routes support event-type patterns, exact field matching, trusted
+references and one-to-many delivery. An outbound fan-out API supports sending
+one business event to several destinations. Supported delivery formats include
+the standard envelope, raw JSON and bounded field mapping. The dashboard,
+API and CLI provide project, destination and delivery-management workflows.
+Free, Team and Flex offer free or prepaid usage without automatic overage
+billing. Explain Hookstride's actual features and plan limitations clearly.
+Keep product descriptions focused on Hookstride, rather than making unsolicited
+comparisons with other services. Do not promise instant or exactly-once delivery,
+arbitrary user-supplied transformation scripts or customer self-hosting.
+On Hookstride, users can configure incoming routing from their project's
+Connections page, subject to project permissions.
 
 ## Getting started
 Create an account and workspace, select the correct project or environment,
@@ -286,7 +308,10 @@ Support knows the dashboard, API documentation, destinations, incoming connectio
 
 ## Current service status and incident reporting
 The public Status page at https://hookstride.com/status shows a point-in-time
-check of the API and delivery pipeline. It distinguishes operational, degraded and
+check of the API and delivery pipeline. Hookstride is offered as a live service,
+but the current health of any component or specific customer delivery must
+be verified from current status and project activity, not assumed. Avoid
+unmeasured "production-grade", instant-delivery, zero-downtime or SLA claims. It distinguishes operational, degraded and
 unavailable checks. Where independent monitoring history is available, it also
 shows recorded incidents and observation coverage. Missing samples are unknown;
 availability percentages stay hidden until sufficient coverage exists. These
@@ -300,8 +325,8 @@ service incidents, without including tokens or raw payloads.
 
 ## Supported native providers and delivery formatting
 The Integrations page at https://hookstride.com/integrations explains the two
-workflows: send events from a backend through the outgoing API, or use the
-optional incoming gateway when enabled. Native incoming verification currently
+workflows: send events from a backend through the outgoing API, or configure
+incoming webhook verification and routing. Native incoming verification currently
 supports Stripe, GitHub, Paystack and signed custom JSON. Stripe uses its
 endpoint-specific signing secret; GitHub uses its webhook secret. For Paystack,
 prefer the provider's dedicated whsec_ webhook signing secret when using its

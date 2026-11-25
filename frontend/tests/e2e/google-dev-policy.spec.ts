@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { googleSignInEnabled } from "../../src/lib/google-signin-policy";
 
-test("development Worker never offers the production Google OAuth flow", () => {
+test("development Worker never offers the production Google OAuth flow", { tag: "@device-independent" }, () => {
   expect(
     googleSignInEnabled("https://hookstride-dev.quarjoba.workers.dev"),
   ).toBe(false);

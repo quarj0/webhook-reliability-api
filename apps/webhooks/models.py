@@ -3,6 +3,8 @@ import hmac
 import secrets
 import uuid
 
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.db import models
 from django.utils import timezone
 
@@ -36,9 +38,7 @@ class Account(models.Model):
 
 class Project(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    account = models.ForeignKey(
-        Account, on_delete=models.CASCADE, related_name="projects"
-    )
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name="projects")
     name = models.CharField(max_length=120)
     slug = models.SlugField(max_length=80)
     is_active = models.BooleanField(default=True)
@@ -61,9 +61,7 @@ class Project(models.Model):
 
 class APIKey(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(
-        Project, on_delete=models.CASCADE, related_name="api_keys"
-    )
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="api_keys")
     name = models.CharField(max_length=120)
     prefix = models.CharField(max_length=16, unique=True, editable=False)
     key_hash = models.CharField(max_length=64, unique=True, editable=False)
@@ -113,28 +111,115 @@ class APIKey(models.Model):
         return f"{self.project} / {self.name} ({self.masked_key})"
 
 
+class EndpointQuerySet(models.QuerySet):
+    def bulk_create(self, objs, *args, **kwargs):
+        objs = list(objs)
+        for obj in objs:
+            obj._prepare_signing_secret()
+        result = super().bulk_create(objs, *args, **kwargs)
+        for obj in objs:
+            obj.__dict__.pop("_pending_signing_secret", None)
+        return result
+
+    def update(self, **kwargs):
+        if {"signing_secret", "signing_secret_legacy", "signing_secret_ciphertext"} & kwargs.keys():
+            raise ValueError("Rotate destination secrets through save(), not a bulk update.")
+        return super().update(**kwargs)
+
+
 class Endpoint(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    project = models.ForeignKey(
-        Project, on_delete=models.PROTECT, related_name="endpoints"
-    )
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name="endpoints")
     name = models.CharField(max_length=120)
     url = models.URLField(max_length=500)
-    signing_secret = models.CharField(
+    # Keep the existing SQL column for an explicit, temporary fleet upgrade.
+    signing_secret_legacy = models.CharField(
+        db_column="signing_secret",
         max_length=128,
-        default=generate_signing_secret,
+        default="",
+        blank=True,
         editable=False,
     )
+    signing_secret_ciphertext = models.TextField(default="", blank=True, editable=False)
+    objects = EndpointQuerySet.as_manager()
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def __init__(self, *args, **kwargs):
+        pending = kwargs.pop("signing_secret", None)
+        super().__init__(*args, **kwargs)
+        if pending is not None:
+            self._pending_signing_secret = pending
+
+    @property
+    def signing_secret(self) -> str:
+        from .signing_secrets import decrypt_signing_secret
+
+        if hasattr(self, "_pending_signing_secret"):
+            return self._pending_signing_secret
+        if self.signing_secret_ciphertext:
+            return decrypt_signing_secret(self.signing_secret_ciphertext, self.pk, self.project_id)
+        if self.signing_secret_legacy and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT:
+            return self.signing_secret_legacy
+        if self._state.adding:
+            self._pending_signing_secret = generate_signing_secret()
+            return self._pending_signing_secret
+        raise ValueError(
+            "Destination signing key is unavailable; complete the encryption backfill."
+        )
+
+    @signing_secret.setter
+    def signing_secret(self, value):
+        self._pending_signing_secret = value
+
+    def _prepare_signing_secret(self):
+        from .signing_secrets import encrypt_signing_secret
+
+        pending = getattr(self, "_pending_signing_secret", None)
+        if self._state.adding and pending is None:
+            pending = generate_signing_secret()
+        if pending is None:
+            return False
+        if not isinstance(pending, str) or not pending:
+            raise ValueError("A destination signing secret is required.")
+        if settings.WEBHOOK_SIGNING_WRITE_MODE == "encrypted":
+            self.signing_secret_ciphertext = encrypt_signing_secret(
+                pending, self.pk, self.project_id
+            )
+            self.signing_secret_legacy = ""
+        elif (
+            settings.WEBHOOK_SIGNING_WRITE_MODE == "legacy"
+            and settings.WEBHOOK_SIGNING_ALLOW_PLAINTEXT
+        ):
+            # Explicit compatibility phase only; all readers must be upgraded
+            # before encrypted writes and erasure of the old column begin.
+            self.signing_secret_legacy = pending
+            self.signing_secret_ciphertext = ""
+        else:
+            raise ImproperlyConfigured("Invalid destination signing-key write mode.")
+        return True
+
+    def save(self, *args, **kwargs):
+        fields = kwargs.get("update_fields")
+        prepared = (
+            self._prepare_signing_secret()
+            if fields is None or "signing_secret" in fields or self._state.adding
+            else False
+        )
+        if fields is not None and (prepared or "signing_secret" in fields):
+            kwargs["update_fields"] = (set(fields) - {"signing_secret"}) | {
+                "signing_secret_legacy",
+                "signing_secret_ciphertext",
+            }
+        super().save(*args, **kwargs)
+        if prepared:
+            self.__dict__.pop("_pending_signing_secret", None)
+
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(
-                fields=["project", "created_at"], name="wh_ep_proj_created_idx"
-            ),
+            models.Index(fields=["project", "created_at"], name="wh_ep_proj_created_idx"),
         ]
 
     def __str__(self) -> str:
@@ -149,9 +234,7 @@ class Event(models.Model):
         FAILED = "failed", "Failed"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    endpoint = models.ForeignKey(
-        Endpoint, on_delete=models.PROTECT, related_name="events"
-    )
+    endpoint = models.ForeignKey(Endpoint, on_delete=models.PROTECT, related_name="events")
     replayed_from = models.ForeignKey(
         "self",
         on_delete=models.SET_NULL,
@@ -176,18 +259,15 @@ class Event(models.Model):
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)
     delivery_lease_until = models.DateTimeField(null=True, blank=True)
+    delivery_publish_after = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [
-            models.Index(
-                fields=["status", "created_at"], name="wh_event_status_created_idx"
-            ),
-            models.Index(
-                fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"
-            ),
+            models.Index(fields=["status", "created_at"], name="wh_event_status_created_idx"),
+            models.Index(fields=["endpoint", "created_at"], name="wh_event_endpoint_created_idx"),
             models.Index(
                 fields=["status", "next_attempt_at"],
                 name="wh_event_status_next_idx",
@@ -241,9 +321,7 @@ class DeliveryAttempt(models.Model):
 
 
 class UsageMonthly(models.Model):
-    project = models.ForeignKey(
-        Project, on_delete=models.CASCADE, related_name="usage_months"
-    )
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="usage_months")
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
     delivery_attempts = models.PositiveBigIntegerField(default=0)

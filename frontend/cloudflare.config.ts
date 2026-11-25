@@ -61,7 +61,7 @@ export default defineConfig({
       // This monitor observes production. Never label its history as staging.
       ...(deploymentEnvironment === "production" ? {
         HOOKSTRIDE_MONITOR_PUBLIC_REPORT_URL: bindings.text(
-          "https://hookstride-reliability-monitor.addochris993.workers.dev/report.json",
+          "https://monitor.hookstride.com/report.json",
         ),
       } : {}),
       // The Google callback is derived from HOOKSTRIDE_PUBLIC_SITE_ORIGIN

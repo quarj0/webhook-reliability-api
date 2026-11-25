@@ -6,10 +6,9 @@ The request is atomic; it never silently accepts a subset of recipients.
 """
 
 import hashlib
-import json
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import serializers, status
@@ -20,26 +19,18 @@ from rest_framework.views import APIView
 
 from .log_redaction import safe_text
 from .models import Endpoint, Event, Project
+from .payloads import validate_event_payload, validate_event_type
 from .tasks import deliver_event
 from .usage import consume_event_quota
 
 
-def _validate_payload_size(payload):
-    raw = json.dumps(
-        payload, ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
-    if len(raw) > settings.WEBHOOK_MAX_PAYLOAD_BYTES:
-        raise serializers.ValidationError("Event payload is too large.")
-    return payload
-
-
 class FanoutDeliverySerializer(serializers.Serializer):
     endpoint = serializers.UUIDField()
-    event_type = serializers.CharField(max_length=160)
+    event_type = serializers.CharField(max_length=160, validators=[validate_event_type])
     payload = serializers.JSONField()
 
     def validate_payload(self, value):
-        return _validate_payload_size(value)
+        return validate_event_payload(value)
 
 
 class EventFanoutSerializer(serializers.Serializer):
@@ -47,7 +38,9 @@ class EventFanoutSerializer(serializers.Serializer):
     endpoints = serializers.ListField(
         child=serializers.UUIDField(), required=False, min_length=2
     )
-    event_type = serializers.CharField(max_length=160, required=False)
+    event_type = serializers.CharField(
+        max_length=160, required=False, validators=[validate_event_type]
+    )
     payload = serializers.JSONField(required=False)
     # Alternative: one event_type and payload per destination, with no
     # positional matching between parallel arrays.
@@ -67,7 +60,7 @@ class EventFanoutSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     "Provide endpoints, event_type and payload together."
                 )
-            _validate_payload_size(attrs["payload"])
+            validate_event_payload(attrs["payload"])
             rows = [
                 {
                     "endpoint": endpoint,
@@ -124,9 +117,18 @@ class EventFanoutView(APIView):
         project = request.auth.project
 
         with transaction.atomic():
-            # Lock the owning project before reading/creating events. This also
-            # serializes concurrent retries with the same project key.
-            project = Project.objects.select_for_update().get(pk=project.pk)
+            if connection.vendor == "postgresql":
+                # Serialize the project's fan-out transactions without locking the
+                # project row. Ingestion can hold the quota lock while needing a
+                # foreign-key lock on that row at commit.
+                lock_name = f"hookstride.outbound.fanout:{project.pk}"
+                digest = hashlib.sha256(lock_name.encode()).digest()
+                lock_key = int.from_bytes(digest[:8], signed=True)
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_xact_lock(%s)", [lock_key])
+                project.refresh_from_db()
+            else:
+                project = Project.objects.select_for_update().get(pk=project.pk)
             targets = list(Endpoint.objects.filter(
                 id__in=requested_ids, project=project, is_active=True
             ))

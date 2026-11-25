@@ -29,6 +29,12 @@ from apps.ingress.control_api import (
     IncomingSourceSecretView,
     IncomingSourcesView,
 )
+from apps.ingress.forwarding_api import (
+    LocalSessionAckView,
+    LocalSessionListView,
+    LocalSessionPollView,
+    LocalSessionRevokeView,
+)
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
@@ -74,6 +80,19 @@ from .views import (
 )
 
 urlpatterns = [
+    path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
+        LocalSessionPollView.as_view(),
+    ),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/revoke/",
+        LocalSessionRevokeView.as_view(),
+    ),
+    path(
+        "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/events/<uuid:message_id>/ack/",
+        LocalSessionAckView.as_view(),
+    ),
     path(
         "projects/<uuid:project_id>/alerts/",
         ProjectFailureAlertsView.as_view(), name="control-project-failure-alerts",

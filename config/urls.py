@@ -4,12 +4,14 @@ from django.urls import include, path
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
+from apps.operator_dashboard.views import overview as operator_overview
 
 from .docs import documentation
 from .health import health, operational_status, readiness
 from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
+    path("internal/operator/overview/", operator_overview, name="operator-overview"),
     path("", home, name="home"),
     path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),

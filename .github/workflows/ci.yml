@@ -18,7 +18,7 @@ jobs:
     # A dedicated, unprivileged runner handles all repository branch tests.
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -32,30 +32,47 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test change-scope classifier
+        run: python3 -m unittest discover -s scripts/ci -p 'test_change_scope.py'
+
+      - name: Determine feature-branch validation scope
+        id: scope
+        run: python3 scripts/ci/change_scope.py
 
       - name: Install uv
+        if: steps.scope.outputs.backend_required == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: latest-known
-          enable-cache: true
+          enable-cache: false
 
       - name: Install Python 3.14.6
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv python install 3.14.6
 
       - name: Install dependencies
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv sync --frozen --all-groups
 
       - name: Django system check
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py check
 
       - name: Check migrations
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Validate OpenAPI schema
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
 
       - name: Validate production settings
+        if: steps.scope.outputs.backend_required == 'true'
         env:
+          WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
+          WEBHOOK_SIGNING_KEYS: '{"k1":"dGVzdC1vbmx5LW91dGJvdW5kLWtleS1tYXRlcmlhbCE="}'
           DJANGO_DEBUG: "0"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
@@ -70,6 +87,7 @@ jobs:
         run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Validate Coolify Compose with only three environment variables
+        if: steps.scope.outputs.backend_required == 'true'
         env:
           DATABASE_URL: "postgresql://user:ci-password@db.example.com/app_db?sslmode=require"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
@@ -77,23 +95,64 @@ jobs:
         run: docker compose -f docker-compose.coolify.yml config --quiet
 
       - name: Verify offline static asset collection
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
       - name: Verify gevent runtime
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python -c "import gevent; print(gevent.__version__)"
 
       - name: Lint
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run ruff check .
 
+      - name: Validate private operator helper syntax
+        if: steps.scope.outputs.backend_required == 'true'
+        run: bash -n deploy/database/bootstrap_operator.sh deploy/database/configure_private_env.sh scripts/ci/rootless-docker.sh
+
+      - name: Validate isolated Coolify backup resource
+        if: steps.scope.outputs.backend_required == 'true'
+        env:
+          HOOKSTRIDE_SOURCE_DATABASE_URL: "postgresql://fixture:synthetic-only@db.example.test/app?sslmode=verify-full"
+          HOOKSTRIDE_BACKUP_AGE_RECIPIENT: "age1synthetic-compose-validation-only"
+          HOOKSTRIDE_BACKUP_S3_ENDPOINT: "https://fixture.r2.cloudflarestorage.com"
+          HOOKSTRIDE_BACKUP_S3_ACCESS_KEY_ID: "synthetic-validation-only"
+          HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: "synthetic-validation-only"
+        run: docker compose -f deploy/database/coolify-backup.compose.yml config --quiet
+
       - name: Test
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run pytest
 
-  docker:
-    # Production image builds run only after merging into main.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, X64, contabo-hookstride]
-    timeout-minutes: 45
+  # All production validation belongs to this workflow. The existing Coolify
+  # workflow_run gate therefore waits for browser and integration checks too.
+  frontend:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
     needs: test
+    uses: ./.github/workflows/frontend-ci.yml
+
+  cross-stack:
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
+    needs: [test, frontend]
+    uses: ./.github/workflows/integration-ci.yml
+
+  docker:
+    # The exact candidate topology is rehearsed before main can deploy. Neither
+    # fork/PR code nor the production Docker socket is used on this CI account.
+    if: >-
+      !cancelled() &&
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.event_name == 'push' && needs.test.result == 'success' &&
+      (((github.ref == 'refs/heads/main' ||
+         github.ref == 'refs/heads/ops/ci-optimization') &&
+        needs.frontend.result == 'success' &&
+        needs.cross-stack.result == 'success') ||
+       github.ref == 'refs/heads/fix/production-worker-isolation' ||
+       github.ref == 'refs/heads/ops/neon-primary-migration' ||
+       github.ref == 'refs/heads/ops/neon-idle-mode')
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 45
+    needs: [test, frontend, cross-stack]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -103,5 +162,5 @@ jobs:
       - name: Verify rootless builder script syntax
         run: bash -n scripts/ci/rootless-docker.sh
 
-      - name: Build production image on isolated Contabo engine
-        run: bash scripts/ci/rootless-docker.sh main
+      - name: Build and rehearse production isolation on disposable rootless engine
+        run: bash scripts/ci/rootless-docker.sh production-isolation

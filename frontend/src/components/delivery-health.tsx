@@ -17,10 +17,10 @@ export function DeliveryHealth({ metrics, projectId, stale = false }: {
       <dl className="delivery-health-grid">
         <div><dt>Ready to send</dt><dd>{queue.due_pending.toLocaleString()}</dd></div>
         <div><dt>Scheduled</dt><dd>{queue.scheduled_pending.toLocaleString()}</dd></div>
-        <div><dt>In progress</dt><dd>{queue.delivering.toLocaleString()}</dd></div>
+        <div><dt>In progress</dt><dd>{queue.active_leases.toLocaleString()}</dd></div>
         <div><dt>Longest ready wait</dt><dd>{waitLabel(queue.oldest_due_wait_seconds)}</dd></div>
       </dl>
-      {queue.expired_leases > 0 && <p role="status" className="delivery-health-warning">{queue.expired_leases.toLocaleString()} interrupted {queue.expired_leases === 1 ? "attempt is" : "attempts are"} awaiting recovery. <Link href="/support">Contact Hookstride Support</Link> if delays persist.</p>}
+      {queue.expired_leases > 0 && <p role="status" className="delivery-health-warning">{queue.expired_leases.toLocaleString()} interrupted {queue.expired_leases === 1 ? "attempt is" : "attempts are"} awaiting automatic recovery.</p>}
       {(queue.blocked_credentials ?? 0) > 0 && <p role="status" className="delivery-health-warning">Delivery is paused for {queue.blocked_credentials} events because destination credentials are unavailable. <Link href="/support">Contact Hookstride Support</Link>.</p>}
       {stale && <p role="status" className="workspace-muted">Showing the last available snapshot. Live updates are paused.</p>}
     </> : <p className="workspace-muted">Queue measurements are unavailable. <Link href={"/dashboard/projects/" + projectId + "/events"}>Check individual deliveries in Activity</Link>.</p>}

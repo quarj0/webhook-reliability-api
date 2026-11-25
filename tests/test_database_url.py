@@ -1,4 +1,4 @@
-"""Database configuration must match the three-variable Coolify deployment."""
+"""Database configuration and Compose compatibility placeholders."""
 
 import os
 import re
@@ -57,7 +57,7 @@ class DatabaseUrlTests(SimpleTestCase):
                     parse_postgres_url(url, require_ssl=True)
                 self.assertNotIn("secret", str(caught.exception))
 
-    def test_coolify_compose_requires_only_existing_three_variables(self):
+    def test_coolify_compose_keeps_existing_required_placeholders(self):
         compose = (
             Path(__file__).resolve().parent.parent / "docker-compose.coolify.yml"
         ).read_text()
@@ -67,12 +67,15 @@ class DatabaseUrlTests(SimpleTestCase):
             required,
             {"DATABASE_URL:?", "DJANGO_ALLOWED_HOSTS:?", "DJANGO_SECRET_KEY:?"},
         )
-        # A fallback placeholder is optional: it does not require users to
-        # add another Coolify variable to deploy successfully.
+        # Signing-key material is checked by Django at runtime, so a compatible
+        # fleet can be upgraded before the explicit encryption cutover.
         self.assertEqual(
             placeholders - required,
             {
                 "WEBHOOK_MAX_ATTEMPTS:-6",
+                "WEBHOOK_DATABASE_IDLE_MODE:-0",
+                "WEBHOOK_RECOVERY_POLL_SECONDS:-5",
+                "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS:-21600",
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",
                 "HOOKSTRIDE_SUPPORT_EMAIL:-",
@@ -82,13 +85,22 @@ class DatabaseUrlTests(SimpleTestCase):
                 "SUPPORT_AI_MODEL:-gpt-4.1-mini",
                 "SUPPORT_AI_BASE_URL:-https://api.openai.com/v1",
                 "HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com",
+                "HOOKSTRIDE_OPS_ACCESS_ISSUER:-",
+                "HOOKSTRIDE_OPS_ACCESS_AUD:-",
+                "HOOKSTRIDE_OPS_OPERATOR_EMAILS:-",
+                "HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS:-",
                 "GOOGLE_OAUTH_CLIENT_ID:-",
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
                 "PAYSTACK_WEBHOOK_SECRET:-",
-                "BILLING_PLANS_JSON:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
+                "WEBHOOK_LOCAL_FORWARDING_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
+                "TRUSTED_PROXY_CIDRS:-",
+                "WEBHOOK_SIGNING_KEYS:-",
+                "WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1",
+                "WEBHOOK_SIGNING_WRITE_MODE:-encrypted",
+                "WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1",
             },
         )
         # The redirect policy belongs to Django settings, not Compose.

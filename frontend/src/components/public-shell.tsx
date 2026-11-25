@@ -44,6 +44,19 @@ export function PublicShell({ children }: { children: ReactNode }) {
               Hookstride<span>.</span>
             </Link>
             <p>Reliable delivery for the events that matter.</p>
+            <a
+              className="mt-4 inline-flex"
+              href="https://saasearch.io/product/hookstride?utm_source=badge&utm_medium=referral&utm_campaign=featured_badge&ref=saasearch"
+              target="_blank"
+              rel="noopener"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://saasearch.io/api/badge/hookstride?theme=light"
+                alt="Featured on SaaSearch"
+                style={{ height: 48, width: "auto" }}
+              />
+            </a>
           </div>
           <nav aria-label="Resources">
             <Link href="/how-it-works">What is Hookstride?</Link>

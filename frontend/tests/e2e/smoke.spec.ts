@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { pasteCode } from "../helpers/paste-code";
 
-test("public pages are indexable and canonicalize to hookstride.com", async ({ request }) => {
-  for (const path of ["/", "/docs", "/docs/reference"]) {
+test("public pages have distinct crawlable metadata and social previews", { tag: "@device-independent" }, async ({ request }) => {
+  const descriptions = new Set<string>();
+  for (const path of ["/", "/docs", "/docs/reference", "/how-it-works", "/integrations", "/support", "/status"]) {
     const response = await request.get(path);
     expect(response.status(), path).toBe(200);
     expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);
@@ -14,10 +15,24 @@ test("public pages are indexable and canonicalize to hookstride.com", async ({ r
     const expectedCanonical = path === "/" ? "https://hookstride.com" : `https://hookstride.com${path}`;
     expect(canonicalTag, path).toContain(`href="${expectedCanonical}"`);
     expect(canonicalTag, path).not.toContain("voteeasy.net");
+    expect(html, path).toContain('property="og:url" content="' + expectedCanonical + '"');
+    expect(html, path).toContain('name="twitter:card" content="summary_large_image"');
+    expect(html, path).toContain("https://hookstride.com/images/hookstride-social.png");
+    const description = html.match(/<meta\b[^>]*\bname="description"[^>]*content="([^"]+)"/i)?.[1];
+    expect(description, path).toBeTruthy();
+    expect(descriptions.has(description!), path + " must describe its own content").toBe(false);
+    descriptions.add(description!);
+    if (path === "/") {
+      const json = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/)?.[1];
+      expect(JSON.parse(json!)["@graph"].some((item: { "@type": string }) => item["@type"] === "SoftwareApplication")).toBe(true);
+    }
   }
+  const image = await request.get("/images/hookstride-social.png");
+  expect(image.status()).toBe(200);
+  expect(image.headers()["content-type"]).toContain("image/png");
 });
 
-test("security headers and cross-origin request protection", async ({ request }) => {
+test("security headers and cross-origin request protection", { tag: "@device-independent" }, async ({ request }) => {
   const home = await request.get("/");
   expect(home.status()).toBe(200);
   const csp = home.headers()["content-security-policy"] ?? "";
@@ -39,7 +54,7 @@ test("security headers and cross-origin request protection", async ({ request })
 
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: /Your events/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Your events/i, level: 1 })).toBeVisible();
   await page.getByRole("link", { name: /Create a workspace/i }).first().click();
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("heading", { name: "Sign in to your workspace" })).toBeVisible();
@@ -136,8 +151,7 @@ test("native documentation pages are available without a session", async ({ page
   await expect(page.getByRole("heading", { name: /We.re here to help/i })).toBeVisible();
 });
 
-test("every legal policy has a readable page, date and cross-navigation", async ({ page }) => {
-  const policies = [
+const legalPolicies = [
     ["/terms", "Terms of Service"],
     ["/privacy", "Privacy Policy"],
     ["/billing-policy", "Billing and Refund Policy"],
@@ -147,25 +161,35 @@ test("every legal policy has a readable page, date and cross-navigation", async 
     ["/subprocessors", "Service Providers and Subprocessors"],
     ["/security-policy", "Security and Vulnerability Reporting"],
   ] as const;
-  for (const [route, heading] of policies) {
-    await page.goto(route);
-    await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    const revised = ["/privacy", "/cookies", "/data-processing", "/subprocessors"].includes(route);
-    await expect(page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`)).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
-    await expect(page.locator("main article.page-copy section").first()).toBeVisible();
-    await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
-  }
-  await page.goto("/terms");
-  await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
-  await page.goto("/privacy");
-  await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
-  await page.goto("/cookies");
-  await expect(page.getByRole("heading", { name: "Sign-in and security" })).toBeVisible();
-  await expect(page.getByText(/authentication cookies maintain your signed-in session/i)).toBeVisible();
-  await page.goto("/billing-policy");
-  await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
-});
+
+for (const [group, policies] of [
+  ["core", legalPolicies.slice(0, 4)],
+  ["additional", legalPolicies.slice(4)],
+] as const) {
+  test("legal policies have readable pages, dates and cross-navigation: " + group, async ({ page }) => {
+    for (const [route, heading] of policies) {
+      await page.goto(route);
+      await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+      const revised = ["/privacy", "/cookies", "/data-processing", "/subprocessors"].includes(route);
+      await expect(page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`)).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Legal and policy pages" }).getByRole("link")).toHaveCount(8);
+      await expect(page.locator("main article.page-copy section").first()).toBeVisible();
+      await expect(page.getByRole("link", { name: "Support" }).last()).toBeVisible();
+
+      // Check the policy-specific clauses on the same visit.
+      if (route === "/terms") {
+        await expect(page.getByText("Delivery is asynchronous and at least once")).toBeVisible();
+      } else if (route === "/privacy") {
+        await expect(page.getByText("365-day default", { exact: false })).toBeVisible();
+      } else if (route === "/cookies") {
+        await expect(page.getByRole("heading", { name: "Sign-in and security" })).toBeVisible();
+        await expect(page.getByText(/authentication cookies maintain your signed-in session/i)).toBeVisible();
+      } else if (route === "/billing-policy") {
+        await expect(page.getByText("14 calendar days", { exact: false })).toBeVisible();
+      }
+    }
+  });
+}
 
 test("full API reference includes both credential families", async ({ page }) => {
   await page.goto("/docs/reference");
@@ -210,15 +234,23 @@ test("Django-style documentation retains theme, mobile navigation and endpoint s
 });
 
 
-test("production routes do not overflow the viewport on desktop or phones", async ({ page }) => {
-  for (const route of ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"]) {
-    await page.goto(route);
-    const overflow = await page.evaluate(() =>
-      Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
-    );
-    expect(overflow, route + " should not create horizontal document scrolling").toBeLessThanOrEqual(3);
-  }
-});
+const viewportRoutes = ["/", "/login", "/docs", "/docs/reference", "/how-it-works", "/support", "/privacy", "/terms", "/billing-policy", "/acceptable-use", "/cookies", "/data-processing", "/subprocessors", "/security-policy"];
+
+for (const [group, routes] of [
+  ["application", viewportRoutes.slice(0, 6)],
+  ["policies", viewportRoutes.slice(6)],
+] as const) {
+  test("production routes do not overflow the viewport: " + group, async ({ page }) => {
+    test.setTimeout(60_000);
+    for (const route of routes) {
+      await page.goto(route);
+      const overflow = await page.evaluate(() =>
+        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - window.innerWidth
+      );
+      expect(overflow, route + " should not create horizontal document scrolling").toBeLessThanOrEqual(3);
+    }
+  });
+}
 
 test("production docs visual framework remains accessible and theme survives navigation", async ({ page }) => {
   await page.goto("/docs");
@@ -416,18 +448,31 @@ test("theme preference persists across docs, public, auth and browser refresh", 
   await expect(page.locator(".docs-app")).toHaveAttribute("data-theme", "light");
 });
 
-test("every page exposes the original Django mark favicon from the root layout", async ({ page, request }) => {
+test("every page exposes the original Django mark favicon from the root layout", { tag: "@device-independent" }, async ({ request }) => {
   const icon = await request.get("/mark.svg");
   expect(icon.ok()).toBeTruthy();
   expect(icon.headers()["content-type"]).toContain("image/svg+xml");
-  const svg = await icon.text();
-  expect(svg).toContain('viewBox="0 0 64 64"');
+  expect(await icon.text()).toContain('viewBox="0 0 64 64"');
   for (const route of ["/", "/docs", "/docs/reference", "/login", "/login?signup=1", "/support"]) {
-    await page.goto(route);
-    await expect(page.locator('head link[rel="icon"][href="/mark.svg"]').first()).toHaveAttribute("type", "image/svg+xml");
-    const resolved = await page.locator('head link[rel="icon"][href="/mark.svg"]').first().evaluate(link => (link as HTMLLinkElement).href);
-    expect(new URL(resolved).pathname).toBe("/mark.svg");
+    const response = await request.get(route);
+    expect(response.ok(), route).toBeTruthy();
+    const html = await response.text();
+    const head = html.match(/<head(?:\s[^>]*)?>([\s\S]*?)<\/head>/i)?.[1] ?? "";
+    const link = (head.match(/<link\b[^>]*>/gi) ?? []).find(
+      value => /\srel=["']icon["']/i.test(value) && /\shref=["']\/mark\.svg["']/i.test(value),
+    );
+    expect(link, route + " must expose the favicon in the HTML head").toBeDefined();
+    expect(link).toMatch(/\stype=["']image\/svg\+xml["']/i);
+    const href = link!.match(/\shref=["']([^"']+)["']/i)![1];
+    expect(new URL(href, response.url()).pathname).toBe("/mark.svg");
   }
+});
+
+test("favicon remains present in the rendered browser head", async ({ page }) => {
+  await page.goto("/");
+  const icon = page.locator('head link[rel="icon"][href="/mark.svg"]').first();
+  await expect(icon).toHaveAttribute("type", "image/svg+xml");
+  expect(new URL(await icon.evaluate(link => (link as HTMLLinkElement).href)).pathname).toBe("/mark.svg");
 });
 
 test("mobile theme toggle is keyboard accessible and does not overflow header", async ({ page }) => {
@@ -447,6 +492,8 @@ test("mobile theme toggle is keyboard accessible and does not overflow header", 
 
 
 test("Vinext hydration fallback: theme and mobile docs drawer work without React chunks", async ({ page, request }) => {
+  // Allow for multiple navigations on the resource-limited CI runner.
+  test.setTimeout(60_000);
   const script = await request.get("/js/hookstride-interactions.js");
   expect(script.ok()).toBeTruthy();
   expect(script.headers()["content-type"]).toMatch(/javascript/);
@@ -609,7 +656,7 @@ test("mobile workspace shell fits viewport and the navigation can expand", async
 });
 
 
-test("live delivery overview rejects unauthenticated and invalid projects", async ({ request }) => {
+test("live delivery overview rejects unauthenticated and invalid projects", { tag: "@device-independent" }, async ({ request }) => {
   const invalid = await request.get("/api/projects/not-a-uuid/overview");
   expect(invalid.status()).toBe(400);
   expect(invalid.headers()["cache-control"]).toContain("no-store");

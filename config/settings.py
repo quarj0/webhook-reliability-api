@@ -3,7 +3,9 @@ import binascii
 import math
 import os
 from pathlib import Path
+from uuid import UUID
 
+from celery.schedules import crontab
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -66,6 +68,23 @@ def env_optional_text(name: str, default: str) -> str:
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
 
+HOOKSTRIDE_OPS_ACCESS_ISSUER = os.getenv("HOOKSTRIDE_OPS_ACCESS_ISSUER", "").strip().rstrip("/")
+HOOKSTRIDE_OPS_ACCESS_AUD = os.getenv("HOOKSTRIDE_OPS_ACCESS_AUD", "").strip()
+HOOKSTRIDE_OPS_OPERATOR_EMAILS = frozenset(
+    email.strip().casefold()
+    for email in os.getenv("HOOKSTRIDE_OPS_OPERATOR_EMAILS", "").split(",")
+    if email.strip()
+)
+try:
+    HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = frozenset(
+        UUID(value.strip())
+        for value in os.getenv("HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS", "").split(",")
+        if value.strip()
+    )
+except ValueError:
+    # A typo in optional reporting configuration should only disable reports.
+    HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = None
+
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
     if DEBUG:
@@ -119,7 +138,14 @@ INSTALLED_APPS = [
     "apps.support",
 ]
 
+# Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty
+# means forwarded headers never select the client address. See the edge runbook.
+TRUSTED_PROXY_CIDRS = [
+    value.strip() for value in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",") if value.strip()
+]
+
 MIDDLEWARE = [
+    "apps.security.client_ip.TrustedClientIPMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -189,6 +215,8 @@ elif database_url:
             database_url,
             conn_max_age=env_optional_int("POSTGRES_CONN_MAX_AGE", 60),
             require_ssl=not DEBUG,
+            connect_hostaddr=os.getenv("POSTGRES_CONNECT_HOSTADDR", "").strip(),
+            connect_port=os.getenv("POSTGRES_CONNECT_PORT", "").strip(),
         )
     }
 elif DEBUG and postgres_host:
@@ -235,6 +263,14 @@ else:
             "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
             "LOCATION": "webhook-reliability-api",
         }
+    }
+
+# A stalled Redis connection must not stop the independent recovery loop.
+CACHES["delivery_recovery"] = dict(CACHES["default"])
+if CACHE_URL:
+    CACHES["delivery_recovery"]["OPTIONS"] = {
+        "socket_connect_timeout": 3,
+        "socket_timeout": 3,
     }
 
 AUTH_PASSWORD_VALIDATORS = [
@@ -359,6 +395,8 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
     "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
 )
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
+WEBHOOK_INDEPENDENT_RECOVERY = env_optional_bool("WEBHOOK_INDEPENDENT_RECOVERY", False)
+WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS", 5)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
@@ -444,6 +482,8 @@ if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
     raise ImproperlyConfigured(
         "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
     )
+if not 1 <= WEBHOOK_RECOVERY_POLL_SECONDS <= 10:
+    raise ImproperlyConfigured("WEBHOOK_RECOVERY_POLL_SECONDS must be between 1 and 10.")
 if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
 if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:
@@ -458,6 +498,13 @@ if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
     raise ImproperlyConfigured(
         "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
     )
+
+# Outbound keys use a separate deployment keyring; never derive it from cookies.
+WEBHOOK_SIGNING_KEYS = os.getenv("WEBHOOK_SIGNING_KEYS", "")
+WEBHOOK_SIGNING_ACTIVE_KEY_ID = os.getenv("WEBHOOK_SIGNING_ACTIVE_KEY_ID", "k1")
+WEBHOOK_SIGNING_WRITE_MODE = os.getenv("WEBHOOK_SIGNING_WRITE_MODE", "encrypted")
+# Temporary read compatibility while an existing fleet is upgraded/backfilled.
+WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAINTEXT", True)
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
@@ -501,10 +548,27 @@ if (
 if not 1 <= WEBHOOK_MAX_FANOUT <= 100:
     raise ImproperlyConfigured("WEBHOOK_MAX_FANOUT must be between 1 and 100.")
 
+WEBHOOK_DATABASE_IDLE_MODE = env_optional_bool("WEBHOOK_DATABASE_IDLE_MODE", False)
+WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS = env_optional_int(
+    "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS", 21600
+)
+if WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS not in {1800, 3600, 7200, 21600, 43200, 86400}:
+    raise ImproperlyConfigured(
+        "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS must be 1800, 3600, 7200, "
+        "21600, 43200 or 86400."
+    )
+# Align frequent database maintenance to the same windows so idle serverless
+# compute can suspend between them. Immediate event publication/retries stay on.
+_database_maintenance_schedule = crontab(minute="*/30")
+
 CELERY_BEAT_SCHEDULE = {
     "reconcile-webhook-delivery-queue": {
         "task": "apps.webhooks.tasks.reconcile_delivery_queue",
-        "schedule": WEBHOOK_RECONCILE_INTERVAL_SECONDS,
+        "schedule": (
+            _database_maintenance_schedule
+            if WEBHOOK_DATABASE_IDLE_MODE
+            else WEBHOOK_RECONCILE_INTERVAL_SECONDS
+        ),
     },
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
@@ -520,15 +584,15 @@ CELERY_BEAT_SCHEDULE = {
     },
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "deliver-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.deliver_failure_alerts",
-        "schedule": 60.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 60.0,
     },
     "reconcile-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.reconcile_failure_alerts",
-        "schedule": 300.0,
+        "schedule": _database_maintenance_schedule if WEBHOOK_DATABASE_IDLE_MODE else 300.0,
     },
     "prune-expired-terminal-events": {
         "task": "apps.webhooks.tasks.prune_expired_terminal_events",
@@ -560,3 +624,13 @@ LOGGING = {
 
 # Exact externally configured origin used for Paystack's Next.js callback.
 HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
+
+# Unreleased opt-in local preview; independent of destination delivery.
+WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+
+# Schedule bounded preview cleanup only in deployments with both features enabled.
+if WEBHOOK_INGRESS_ENABLED and WEBHOOK_LOCAL_FORWARDING_ENABLED:
+    CELERY_BEAT_SCHEDULE["prune-local-forwarding-sessions"] = {
+        "task": "apps.ingress.tasks.prune_local_forwarding_sessions",
+        "schedule": 60.0,
+    }

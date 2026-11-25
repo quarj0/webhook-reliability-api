@@ -601,6 +601,16 @@ class SupportAPITests(TestCase):
                 self.assertIn("event: done", body)
         model.assert_not_called()
 
+    def test_hookstride_capabilities_knowledge_uses_product_focused_copy(self):
+        sources = retrieve("What Hookstride capabilities and workflows are supported?")
+        self.assertTrue(sources)
+        self.assertEqual(
+            sources[0]["title"], "Hookstride capabilities and workflows"
+        )
+        self.assertIn("Stripe", sources[0]["excerpt"])
+        self.assertIn("fan-out", sources[0]["excerpt"])
+        self.assertNotIn("Other webhook gateway", sources[0]["excerpt"])
+
     def test_project_id_guidance_is_reviewed_public_knowledge(self):
         sources = retrieve("Where can I find my project ID?")
         self.assertTrue(sources)
@@ -1430,6 +1440,61 @@ class SupportAPITests(TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         self.assertEqual(SupportTicket.objects.count(), 1)
         self.assertEqual(SupportEmailOutbox.objects.count(), 2)
+
+    @override_settings(
+        SUPPORT_NOTIFICATION_EMAIL="staff@example.com",
+        SUPPORT_EMAIL_FROM="Hookstride Support <support@hookstride.com>",
+        HOOKSTRIDE_FRONTEND_ORIGIN="https://hookstride.com",
+    )
+    @patch("apps.support.api.enqueue_notifications")
+    def test_escalation_email_opens_staff_ticket_with_attached_chat(self, enqueue):
+        chat = SupportConversation.objects.create(
+            user=self.user, project=self.project, account=self.account
+        )
+        SupportMessage.objects.create(conversation=chat, role="user", content="My webhook failed.")
+        SupportMessage.objects.create(
+            conversation=chat, role="assistant", content="Check the delivery timeline."
+        )
+        created = self.client.post(
+            "/control/v1/support/tickets/",
+            {
+                "project_id": str(self.project.pk),
+                "conversation": conversation_token(chat),
+                "subject": "Webhook delivery failed",
+                "description": "The receiver needs a closer look.",
+                "category": "technical",
+            },
+            content_type="application/json",
+            **self.auth(),
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        ticket = SupportTicket.objects.get()
+        url = f"https://hookstride.com/support/tickets/{ticket.reference}"
+        escalation = support_mail_payload(SupportEmailOutbox.objects.get(kind="escalation"))
+        confirmation = support_mail_payload(SupportEmailOutbox.objects.get(kind="confirmation"))
+        self.assertIn(f'href="{url}"', escalation["html"])
+        self.assertIn(url, escalation["text"])
+        self.assertNotIn(url, confirmation["text"])
+        self.assertNotIn("My webhook failed.", escalation["text"])
+
+        queue = "/control/v1/support/admin/tickets/"
+        self.assertEqual(self.client.get(
+            queue, {"reference": ticket.reference}, **self.auth()
+        ).status_code, 403)
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        result = self.client.get(queue, {"reference": ticket.reference.lower()}, **self.auth())
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([row["id"] for row in result.json()["tickets"]], [str(ticket.pk)])
+        malformed = self.client.get(queue, {"reference": "HS-123"}, **self.auth())
+        self.assertEqual(malformed.status_code, 400)
+        detail = self.client.get(queue + str(ticket.pk) + "/", **self.auth())
+        self.assertEqual(detail.status_code, 200)
+        self.assertIn("no-store", detail["Cache-Control"])
+        self.assertEqual(detail.json()["conversation"], [
+            {"role": "user", "content": "My webhook failed."},
+            {"role": "assistant", "content": "Check the delivery timeline."},
+        ])
 
     @patch("apps.support.api.enqueue_notifications")
     def test_authenticated_ticket_accepts_blank_reply_email(self, enqueue):

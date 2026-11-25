@@ -31,11 +31,21 @@ x-app-env: &app-env
   PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
   PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
   BILLING_PLANS_JSON: "${BILLING_PLANS_JSON:-}"
-  # Enable only with a dedicated egress proxy and 32-byte URL-safe base64 secret.
+  # Explicit trusted proxy peers; encrypted destination writes require a private keyring.
+  TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  WEBHOOK_SIGNING_KEYS: "${WEBHOOK_SIGNING_KEYS:-}"
+  WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
+  WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
+  WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "${WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1}"
+  # Inbound remains opt-in after independent review and network/WAF validation.
   WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
   WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # Local forwarding is opt-in for isolated development; never enable in production.
+  WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"
   # The worker cannot bypass this private proxy by connecting to the Internet directly.
-  WEBHOOK_EGRESS_PROXY: "http://egress-proxy:3128"
+  # Coolify can attach an extra network, making the service name resolve to
+  # an interface where Squid does not listen. Pin the isolated egress address.
+  WEBHOOK_EGRESS_PROXY: "http://10.240.241.3:3128"
   RAPIDAPI_ENABLED: "0"
 
 x-app: &app
@@ -122,8 +132,8 @@ services:
     <<: *app
     environment:
       <<: *app-env
-      HTTPS_PROXY: "http://egress-proxy:3128"
-    command: ["celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
+      HTTPS_PROXY: "http://10.240.241.3:3128"
+    command: ["python", "deploy/egress/start_worker.py", "celery", "-A", "config", "worker", "-P", "gevent", "-c", "100", "--prefetch-multiplier", "1", "-l", "info"]
     # Neither of these networks has a route to the public Internet.
     # Outbound webhook HTTP is allowed only via Squid on the egress network.
     networks:

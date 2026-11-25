@@ -6,6 +6,17 @@
 @import "../styles/legacy-workspace-pages.css";
 @import "../styles/legacy-docs.css";
 
+.plan-features {
+  margin: 24px 0;
+  padding: 20px 0;
+  border-block: 1px solid var(--edge);
+  overflow-wrap: anywhere;
+}
+.plan-features h3 { margin: 0 0 10px; }
+.plan-features p { margin: 8px 0; line-height: 1.7; }
+.plan-features p:last-child { color: var(--muted); font-size: 13px; }
+.dashboard-usage-note { margin: 0 0 24px; font-size: 12px; line-height: 1.6; }
+
 /* MFA recovery codes must contrast with their dark surface in either theme.
    Do not rely on the panel's inherited dark text color. */
 .mfa-recovery-codes {

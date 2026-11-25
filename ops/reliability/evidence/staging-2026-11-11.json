@@ -1,0 +1,139 @@
+{
+  "observed_at": "2026-11-11T07:14:04.065Z",
+  "monitor": {
+    "schema_version": 1,
+    "generated_at": "2026-11-11T07:14:04.065Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-11T07:10:00.029Z",
+    "scheduler_lag_seconds": 244,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 104,
+        "missing_or_unknown": 8536,
+        "coverage_percent": 1.2,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "staging_events": {
+    "total": 4303,
+    "delivered": 4300,
+    "failed": 3,
+    "pending": 0,
+    "success_rate": 99.93
+  },
+  "pre_repair_event_recovery": {
+    "status": "delivered",
+    "attempt_count": 5,
+    "created_at": "2026-11-10T22:37:06.975811Z",
+    "delivered_at": "2026-11-10T23:49:46.430885Z",
+    "next_attempt_at": null
+  },
+  "operator_in_process_acceptance_seconds": [
+    2.183,
+    0.047,
+    0.089
+  ],
+  "operator_in_process_http_statuses": [
+    201,
+    201,
+    201
+  ],
+  "interpretation": "Warm isolated application acceptance is fast at low concurrency; this does not locate the high-concurrency bottleneck or establish an SLA. All three terminal failures are intentional synthetic 400 rejection cases.",
+  "local_gunicorn_acceptance": {
+    "warmup_events": 8,
+    "measured_events": 20,
+    "concurrency": 4,
+    "all_http_statuses": 201,
+    "elapsed_seconds": 0.422,
+    "accepted_per_second": 47.353,
+    "request_p95_seconds": 0.106,
+    "limits": "Short warm acceptance burst through loopback HTTP. No sustained rate or end-to-end delivery claim; this diagnostic omitted the external runner idempotency header."
+  },
+  "paced_external_pilot": {
+    "run_id": "7b65b746-df75-4614-9c64-65eb54aa1f97",
+    "generated_at": "2026-11-11T07:28:40.515Z",
+    "location": "independent-cloudflare-worker",
+    "total": 100,
+    "offered_rate_ceiling": 10,
+    "accepted_confirmed": 100,
+    "receipts_verified": 100,
+    "unknown_or_unconfirmed": 0,
+    "http_admission_failures": {},
+    "runner_request_errors": {},
+    "elapsed_seconds_including_drain": 18.115,
+    "confirmed_per_second_including_drain": 5.52,
+    "admission_ms": {
+      "p50": 255,
+      "p95": 648
+    },
+    "receipt_confirmation_ms": {
+      "p50": 3305,
+      "p95": 3711
+    },
+    "notes": "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload."
+  },
+  "paced_external_validation": {
+    "run_id": "3fb9b727-8e58-43b2-8a54-f804df732c16",
+    "generated_at": "2026-11-11T07:31:29.980Z",
+    "location": "independent-cloudflare-worker",
+    "total": 400,
+    "offered_rate_ceiling": 10,
+    "accepted_confirmed": 400,
+    "receipts_verified": 400,
+    "unknown_or_unconfirmed": 0,
+    "http_admission_failures": {},
+    "runner_request_errors": {},
+    "elapsed_seconds_including_drain": 59.081,
+    "confirmed_per_second_including_drain": 6.77,
+    "admission_ms": {
+      "p50": 278,
+      "p95": 939
+    },
+    "receipt_confirmation_ms": {
+      "p50": 3339,
+      "p95": 4001
+    },
+    "notes": "Finite isolated-staging burst. Includes receipt polling and drain; not an SLA or sustained capacity beyond this workload."
+  },
+  "excluded_runner_attempt": {
+    "run_id": "d8f04539-4ad0-47f6-abbb-bc16170f7267",
+    "initial_report": "inconclusive_test_run",
+    "cached_reconciliation_confirmed": 383,
+    "cached_unconfirmed": 17,
+    "classified_ack_timeouts": 17,
+    "scope": "Excluded from capacity claims. Aggregate project reconciliation after the run showed no pending events. Cached/resumed timing is not a fresh workload measurement."
+  },
+  "runner_correction": "Per-run global pacing grants prevent late batches catching up in bursts; six active batches bound pending grants; API timing excludes limiter waiting."
+}

@@ -368,3 +368,37 @@ class EventDeliverySnapshot(models.Model):
     payload_format = models.CharField(max_length=16)
     field_map = models.JSONField(default=dict, blank=True)
     auth_mode = models.CharField(max_length=16, default="signed")
+
+
+class LocalForwardingSession(models.Model):
+    """Temporary opt-in subscription, bound to the creating management token."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    source = models.ForeignKey(IncomingSource, on_delete=models.CASCADE)
+    control_token = models.ForeignKey("controlplane.ControlToken", on_delete=models.CASCADE)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    last_seen_at = models.DateTimeField(default=timezone.now)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    stop_reason = models.CharField(max_length=32, blank=True)
+    poll_until = models.DateTimeField(default=timezone.now)
+
+
+class LocalForwardingDelivery(models.Model):
+    session = models.ForeignKey(
+        LocalForwardingSession, on_delete=models.CASCADE, related_name="deliveries"
+    )
+    message = models.ForeignKey(IncomingMessage, on_delete=models.CASCADE)
+    available_at = models.DateTimeField(default=timezone.now)
+    attempts = models.PositiveIntegerField(default=0)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["session", "message"], name="uniq_local_session_message"
+            )
+        ]
+        indexes = [
+            models.Index(fields=["session", "available_at"], name="local_delivery_available")
+        ]

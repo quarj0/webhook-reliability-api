@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Billing and Refund Policy",
-  description:
-    "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and project isolation at Hookstride.",
-  alternates: { canonical: "/billing-policy" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Billing and Refund Policy",
+  "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and project isolation at Hookstride.",
+  "/billing-policy",
+);
 
 export default function BillingPolicyPage() {
   return (

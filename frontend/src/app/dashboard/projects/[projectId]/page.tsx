@@ -108,7 +108,7 @@ export default async function ProjectPage({
           Destinations ↗
         </Link>
         <Link href={"/dashboard/projects/" + projectId + "/events"}>
-          Activity ↗
+          Delivery logs ↗
         </Link>
         <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
           Incoming webhooks ↗
@@ -129,6 +129,16 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
+      <DeliveryOverview
+        key={projectId}
+        projectId={projectId}
+        initialUsage={usage}
+        initialEvents={activity}
+        initialRefreshFailed={!activityResponse?.ok}
+        initialMetrics={await readDeliveryMetrics(metricsResponse)}
+        monthlyEventQuota={project.monthly_event_quota}
+        planCode={project.subscription?.plan_code}
+      />
       {activityResponse?.ok && activity.length === 0 && (
         <p className="muted">
           New project? Start by{" "}
@@ -141,7 +151,7 @@ export default async function ProjectPage({
           <Link href={"/dashboard/projects/" + projectId + "/incoming"}>
             connect a webhook provider
           </Link>.
-          Your first delivery will appear in Activity.
+          Your first delivery will appear in the delivery logs.
         </p>
       )}
       <section
@@ -223,15 +233,7 @@ export default async function ProjectPage({
           Manage incoming connections ↗
         </Link>
       </section>
-      <DeliveryOverview
-        key={projectId}
-        projectId={projectId}
-        initialUsage={usage}
-        initialEvents={activity}
-        initialMetrics={await readDeliveryMetrics(metricsResponse)}
-        monthlyEventQuota={project.monthly_event_quota}
-        planCode={project.subscription?.plan_code}
-      />
+
     </div>
   );
 }

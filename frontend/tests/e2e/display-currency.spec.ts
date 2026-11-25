@@ -5,6 +5,7 @@ test("actual pricing offers dated estimates and remembers a manual currency", as
     currency: "EUR", rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
   } }));
   await page.goto("/#pricing");
+  await expect(page.getByRole("heading", { name: "Same core features on Free, Team and Flex." })).toBeVisible();
   const selector = page.getByRole("combobox", { name: "Display currency" });
   await expect(page.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
   await selector.selectOption("USD");

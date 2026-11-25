@@ -105,6 +105,23 @@ class LogRedactionTests(TestCase):
         self.assertTrue(value.endswith("[TRUNCATED]"))
 
 
+class EndpointAdminSecretTests(TestCase):
+    def test_admin_get_does_not_reveal_destination_signing_secret(self):
+        admin = get_user_model().objects.create_superuser(
+            username="admin-secret-test", email="admin@example.com", password="test-only"
+        )
+        account = Account.objects.create(name="Admin secrets", slug="admin-secrets")
+        project = Project.objects.create(account=account, name="Test", slug="test")
+        endpoint = Endpoint.objects.create(
+            project=project, name="Test", url="https://example.com/hooks"
+        )
+        self.client.force_login(admin)
+        response = self.client.get(f"/admin/webhooks/endpoint/{endpoint.pk}/change/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, endpoint.signing_secret)
+        self.assertNotContains(response, 'name="signing_secret"')
+
+
 class SecureActivityAPITests(TestCase):
     def setUp(self):
         user = get_user_model()
@@ -312,7 +329,7 @@ class SecureActivityAPITests(TestCase):
 
 class SecureDeliveryPersistenceTests(TestCase):
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_worker_persists_redacted_wire_diagnostics(self, stream, validate):
         account = Account.objects.create(name="Worker", slug="activity-worker")
         project = Project.objects.create(account=account, name="Test", slug="test")

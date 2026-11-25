@@ -1,0 +1,81 @@
+{
+  "recorded_at": "2026-11-12T06:17:34.675426+00:00",
+  "scope": "Owned monitor and isolated staging receiver",
+  "first_observed_monitor_recovery_at": "2026-11-12T05:47:48.414Z",
+  "fresh": {
+    "status": "ok",
+    "last_observation_at": "2026-11-12T06:15:00.001Z"
+  },
+  "report": {
+    "schema_version": 1,
+    "generated_at": "2026-11-12T06:17:34.589Z",
+    "probe_type": "external",
+    "window_days": 30,
+    "interval_seconds": 300,
+    "last_observation_at": "2026-11-12T06:15:00.001Z",
+    "scheduler_lag_seconds": 154,
+    "probe_region": "cloudflare-durable-object-weur-placement-hint",
+    "services": {
+      "frontend": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 353,
+        "missing_or_unknown": 8287,
+        "coverage_percent": 4.09,
+        "availability_percent": null
+      },
+      "api": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 353,
+        "missing_or_unknown": 8287,
+        "coverage_percent": 4.09,
+        "availability_percent": null
+      },
+      "readiness": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 353,
+        "missing_or_unknown": 8287,
+        "coverage_percent": 4.09,
+        "availability_percent": null
+      },
+      "delivery": {
+        "current": "up",
+        "expected": 8640,
+        "observed": 353,
+        "missing_or_unknown": 8287,
+        "coverage_percent": 4.09,
+        "availability_percent": null
+      }
+    },
+    "incidents": [],
+    "caveat": "External health observations, not signed delivery receipts or an SLA. Missing samples are unknown. Region is a placement hint, not verified geographic provenance."
+  },
+  "previous_30_day_observed_samples_per_service_at_2026_11_11_1445": 195,
+  "previous_observations_preserved": true,
+  "original_staging_event": {
+    "checked_at": "2026-11-12T05:48:11.475403+00:00",
+    "event_id": "0b7f0966-9737-40f3-aebb-bb6eaad7cc21",
+    "event_http_status": 200,
+    "stored_status": "delivered",
+    "attempt_count": 5,
+    "attempt_statuses": [
+      200,
+      500,
+      500,
+      500,
+      500
+    ],
+    "receipt_http_status": 200,
+    "verified_receipt": true
+  },
+  "replacement_event_submitted": false,
+  "better_stack_real_failure_email_operator_confirmed": true,
+  "better_stack_real_recovery_email_operator_confirmed": false,
+  "limitations": [
+    "First storage recovery and actual event delivery times were not measured",
+    "Missing monitor samples remain unknown; no availability/SLA claim",
+    "Production deployment, recovery drill and public inbound approval are separate"
+  ]
+}

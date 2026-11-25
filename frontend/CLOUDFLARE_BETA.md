@@ -152,6 +152,26 @@ After verifying backend routing, test signup again. If Django responds
 `Email verification is not configured.`, set its separate `backend-dev`
 `RESEND_API_KEY` and verified `AUTH_EMAIL_FROM` values in Coolify.
 
+## Diagnosing a false unavailable public status
+
+If `https://api.hookstride.com/status/` returns `operational` but
+`https://hookstride.com/api/public-status` reports `backend_request_failed`,
+check the `X-Hookstride-Status-Route-Version` response header. Version `3`
+used `fetch(..., { redirect: "error" })`. Cloudflare Workers rejects that
+option before making any network request; its supported modes are `follow`
+and `manual`. Backend health and valid origin bindings cannot fix that error.
+
+Version `4` uses `manual` and explicitly rejects 3xx responses without
+following their Location. Deploy the updated frontend Worker using the
+production deployment procedure above; no backend redeploy or origin change
+is needed for this fix. Confirm the header is `4` and the public status
+matches the backend after deployment. A version `4` request failure still
+requires checking Worker-to-backend connectivity and the four-second timeout.
+
+Run `node --test tests/runtime/public-status.test.mjs` in `frontend/` to
+exercise the actual route with the pinned Cloudflare runtime, including
+redirect rejection, degraded health, malformed responses, timeouts, and caching.
+
 ## Beta acceptance checks
 
 Test light/dark persistence, hamburger navigation, docs code styling, login/signup including Google OAuth and MFA, projects and role permissions, destinations and signing secrets, API-key lifecycle, events and replays, team invitations, and **project-scoped** Paystack billing. Compare desktop and mobile screens side-by-side with Django production templates.

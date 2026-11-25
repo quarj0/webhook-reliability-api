@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import { LegalSection, LegalShell } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Cookie and Storage Policy",
-  description:
-    "How Hookstride uses essential sign-in cookies and a display preference, and how you can control browser storage.",
-  alternates: { canonical: "/cookies" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Cookie and Storage Policy",
+  "How Hookstride uses essential sign-in cookies and a display preference, and how you can control browser storage.",
+  "/cookies",
+);
 
 export default function CookiesPage() {
   return (

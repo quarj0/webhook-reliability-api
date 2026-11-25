@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import toast from "react-hot-toast";
 import { ArrowUp, Check, HelpCircle, History, MessageCircle, Plus, Trash2, X } from "lucide-react";
@@ -64,6 +64,7 @@ export function SupportWidget() {
   // client-side value never grants permission: the API revalidates membership.
   useEffect(() => {
     const candidate = new URLSearchParams(window.location.search).get("support_project_id");
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Read browser URL state after hydration.
     setLinkedProject(
       candidate && /^[a-f0-9-]{36}$/i.test(candidate) ? candidate : undefined,
     );
@@ -79,6 +80,7 @@ export function SupportWidget() {
     const restoreVersion = savedProjectVersionRef.current;
     if (!saved || !/^[a-f0-9-]{36}$/i.test(saved)) {
       if (saved) sessionStorage.removeItem(key);
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Complete browser session restoration.
       setSavedProjectStatus("ready");
       return;
     }
@@ -153,7 +155,9 @@ export function SupportWidget() {
   const historyListVersion = useRef(0);
   const actionOpeningVersion = useRef(0);
   const liveScope = useRef(scope);
-  liveScope.current = scope;
+  useLayoutEffect(() => {
+    liveScope.current = scope;
+  }, [scope]);
 
   useEffect(() => {
     if (!open) return;

@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hookstride-staging-receiver",
+  "main": "receiver-worker.mjs",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [{ "name": "RECEIVER", "class_name": "SyntheticReceiver" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SyntheticReceiver"] }],
+  "observability": { "enabled": false }
+}

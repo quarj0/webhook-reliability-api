@@ -101,6 +101,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
   await expect(page.getByRole("heading", { name: "Delivery health" })).toBeVisible();
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
+  const allowance = page.getByRole("region", { name: "Delivery usage" });
+  await expect(allowance).toContainText("EVENTS REMAINING");
+  await expect(allowance).toContainText("1,000");
+  expect(await page.getByRole("heading", { name: "Delivery health" }).evaluate((heading) => {
+    const setup = document.querySelector(".dashboard-two-col");
+    return Boolean(setup && (heading.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING));
+  })).toBe(true);
   for (const theme of ["light", "dark"]) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
     for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {

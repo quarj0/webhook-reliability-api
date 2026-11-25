@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import {
@@ -7,12 +8,11 @@ import {
   LegalShell,
 } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Terms of Service",
-  description:
-    "Terms for Hookstride accounts, signed webhook delivery, API use, service limits, billing, and customer responsibilities.",
-  alternates: { canonical: "/terms" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Terms of Service",
+  "Terms for Hookstride accounts, signed webhook delivery, API use, service limits, billing, and customer responsibilities.",
+  "/terms",
+);
 
 export default function TermsPage() {
   return (

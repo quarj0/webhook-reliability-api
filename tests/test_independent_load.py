@@ -3,9 +3,10 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "reliability"))
+import capacity_test  # noqa: E402
 import load_test  # noqa: E402
 
 
@@ -28,24 +29,35 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_test.validate_target(
                     "https://api-dev.hookstride.voteeasy.net",
-                    destination, total, concurrency, rate,
+                    destination,
+                    total,
+                    concurrency,
+                    rate,
                 )
 
     def test_safe_staging_target_is_permitted(self):
         api, receiver = load_test.validate_target(
             "https://api-dev.hookstride.voteeasy.net",
-            "https://synthetic.example.net", 20, 4, 2,
+            "https://synthetic.example.net",
+            20,
+            4,
+            2,
         )
         self.assertTrue(api.startswith("https://"))
         self.assertNotEqual(api, receiver)
 
     def test_dry_run_never_calls_api_or_reads_secrets(self):
         with patch.object(load_test, "execute") as execute:
-            result = load_test.main([
-                "--api-origin", "https://api-dev.hookstride.voteeasy.net",
-                "--receiver-origin", "https://synthetic.example.net",
-                "--destination", "e5c376cb-98c7-4e72-993b-682a838848cb",
-            ])
+            result = load_test.main(
+                [
+                    "--api-origin",
+                    "https://api-dev.hookstride.voteeasy.net",
+                    "--receiver-origin",
+                    "https://synthetic.example.net",
+                    "--destination",
+                    "e5c376cb-98c7-4e72-993b-682a838848cb",
+                ]
+            )
         self.assertEqual(result, 0)
         execute.assert_not_called()
 
@@ -60,24 +72,97 @@ class BenchmarkTests(unittest.TestCase):
                 self.now += seconds
 
         clock = Clock()
-        limiter = load_test.SubmissionLimiter(
-            2, sleeper=clock.sleep, clock=clock.monotonic
-        )
+        limiter = load_test.SubmissionLimiter(2, sleeper=clock.sleep, clock=clock.monotonic)
         stamps = [limiter.wait() for _ in range(4)]
         self.assertEqual(stamps, [0.0, 0.5, 1.0, 1.5])
 
     def test_delivery_confirmation_classification(self):
-        with patch.object(load_test, "send_and_verify", return_value={
-            "result": "unknown", "stage": "pending_delivery",
-        }):
+        with patch.object(
+            load_test,
+            "send_and_verify",
+            return_value={
+                "result": "unknown",
+                "stage": "pending_delivery",
+            },
+        ):
             result = load_test.measure(
                 "https://api-dev.hookstride.voteeasy.net",
                 "https://synthetic.example.net",
                 "e5c376cb-98c7-4e72-993b-682a838848cb",
-                "fake", "fake", seconds=1,
+                "fake",
+                "fake",
+                seconds=1,
             )
         self.assertEqual(result["result"], "unknown")
         self.assertNotEqual(result["result"], "failed")
+
+
+class CapacityRampTests(unittest.TestCase):
+    def test_separate_capacity_budget_does_not_relax_the_pilot_guardrails(self):
+        api, receiver, stages = capacity_test.plan(
+            "https://api-dev.hookstride.com",
+            "https://owned-receiver.example",
+            [1, 5, 20, 50],
+            60,
+            5000,
+        )
+        self.assertEqual(sum(stage["total"] for stage in stages), 4560)
+        self.assertEqual(stages[-1]["concurrency"], 100)
+        with self.assertRaises(ValueError):
+            load_test.validate_target(api, receiver, 3000, 100, 50)
+
+    def test_capacity_still_rejects_production_unbounded_and_nonfinite_requests(self):
+        for origin, rates, seconds, budget in (
+            ("https://api.hookstride.com", [1], 60, 100),
+            ("https://api-dev.hookstride.com", [51], 60, 5000),
+            ("https://api-dev.hookstride.com", [float("nan")], 60, 5000),
+            ("https://api-dev.hookstride.com", [5, 1], 60, 5000),
+            ("https://api-dev.hookstride.com", [1, 1], 60, 5000),
+            ("https://api-dev.hookstride.com", [20, 50], 100, 5000),
+        ):
+            with self.subTest(origin=origin, rates=rates), self.assertRaises(ValueError):
+                capacity_test.plan(origin, "https://owned-receiver.example", rates, seconds, budget)
+
+    def test_preflight_requires_the_exact_owned_project_before_any_usage_check(self):
+        opener = MagicMock()
+        response = opener.open.return_value.__enter__.return_value
+        response.status = 200
+        response.read.return_value = (
+            b'{"id":"00000000-0000-0000-0000-000000000001","is_active":true}'
+        )
+        with self.assertRaises(ValueError):
+            capacity_test.preflight(
+                "https://api-dev.hookstride.com",
+                "test-only",
+                "00000000-0000-0000-0000-000000000002",
+                100,
+                opener=opener,
+            )
+        self.assertEqual(opener.open.call_count, 1)
+
+    def test_ramp_stops_at_a_failed_or_pending_stage(self):
+        with patch.object(
+            load_test,
+            "execute",
+            side_effect=[
+                {"total": 10, "delivered_confirmed": 10},
+                {"total": 20, "delivered_confirmed": 19},
+            ],
+        ) as execute:
+            report = capacity_test.run(
+                "https://api-dev.hookstride.com",
+                "https://owned-receiver.example",
+                "00000000-0000-0000-0000-000000000001",
+                "test-only",
+                "test-only",
+                [
+                    {"total": 10, "rate": 1, "concurrency": 3},
+                    {"total": 20, "rate": 2, "concurrency": 6},
+                    {"total": 50, "rate": 5, "concurrency": 15},
+                ],
+            )
+        self.assertFalse(report["completed_all_stages"])
+        self.assertEqual(execute.call_count, 2)
 
 
 if __name__ == "__main__":

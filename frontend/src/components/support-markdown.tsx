@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 // Support output is untrusted text. Render a small customer-facing Markdown
 // subset as React elements; never use raw HTML or dangerouslySetInnerHTML.
 const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]{1,100}\]\([^)\n]{1,400}\)|\*[^*\n]+\*)/g;
-const PUBLIC_PATH = /^\/(?:docs(?:\/reference)?|support|how-it-works|pricing|security-policy)(?:\/|$)/;
+const PUBLIC_PATH = /^\/(?:docs(?:\/reference)?|support|how-it-works|pricing|integrations|status|billing-policy|security-policy|privacy|terms|acceptable-use|cookies|data-processing|subprocessors)(?:\/|$)/;
 
 export function safeSupportHref(raw: string): string | null {
   const url = raw.trim();
@@ -15,7 +15,7 @@ export function safeSupportHref(raw: string): string | null {
     const parsed = new URL(url, "https://hookstride.com");
     if (parsed.origin !== "https://hookstride.com") return null;
     const path = decodeURIComponent(parsed.pathname);
-    if (!PUBLIC_PATH.test(path) || path.includes("//") || path.includes("..")) return null;
+    if (!(PUBLIC_PATH.test(path) || (path === "/" && parsed.hash === "#pricing")) || path.includes("//") || path.includes("..")) return null;
     return parsed.pathname + parsed.search + parsed.hash;
   } catch {
     return null;
@@ -51,6 +51,24 @@ function isBlock(line: string): boolean {
   return /^(?:#{1,3} |\s*[-*] |\s*\d+\. |> |```)/.test(line);
 }
 
+// Render simple GFM-style tables as text-only React elements: untrusted
+// content never becomes raw HTML, and unusually wide output stays scrollable.
+function tableCells(line: string): string[] {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "")
+    .split("|").map((cell) => cell.trim());
+}
+
+function isTableStart(lines: string[], index: number): boolean {
+  const heading = lines[index];
+  const rule = lines[index + 1];
+  if (!heading?.includes("|") || !rule?.includes("|")) return false;
+  const headers = tableCells(heading);
+  const separators = tableCells(rule);
+  return headers.length >= 2 && headers.length <= 6 &&
+    headers.length === separators.length &&
+    separators.every((part) => /^:?-{3,}:?$/.test(part));
+}
+
 export function SupportMarkdown({ content }: { content: string }) {
   const lines = content.replace(/\r\n?/g, "\n").split("\n").slice(0, 200);
   const blocks: ReactNode[] = [];
@@ -65,6 +83,29 @@ export function SupportMarkdown({ content }: { content: string }) {
       while (i < lines.length && !/^```/.test(lines[i])) code.push(lines[i++]);
       if (i < lines.length) i++;
       blocks.push(<pre key={blocks.length} aria-label="Code example"><code>{code.join("\n")}</code></pre>);
+      continue;
+    }
+
+    if (isTableStart(lines, i)) {
+      const headers = tableCells(lines[i]);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|") && rows.length < 25) {
+        const cells = tableCells(lines[i]);
+        if (cells.length !== headers.length) break;
+        rows.push(cells);
+        i++;
+      }
+      blocks.push(
+        <div key={blocks.length} className="hs-support-table-scroll">
+          <table className="hs-support-table">
+            <thead><tr>{headers.map((value, j) => <th key={j} scope="col">{inline(value)}</th>)}</tr></thead>
+            <tbody>{rows.map((cells, j) => (
+              <tr key={j}>{cells.map((value, k) => <td key={k}>{inline(value)}</td>)}</tr>
+            ))}</tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 
@@ -98,7 +139,7 @@ export function SupportMarkdown({ content }: { content: string }) {
 
     const paragraph = [line.trim()];
     i++;
-    while (i < lines.length && lines[i].trim() && !isBlock(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !isBlock(lines[i]) && !isTableStart(lines, i)) {
       paragraph.push(lines[i++].trim());
     }
     blocks.push(<p key={blocks.length}>{inline(paragraph.join(" "))}</p>);

@@ -1,0 +1,64 @@
+name: Independent reliability monitor checks
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - 'ops/reliability/cloudflare/**'
+      - 'ops/operator/**'
+      - '.github/workflows/reliability-monitor-ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  monitor:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ops/reliability/cloudflare
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Verify separate CI runner user
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -eu
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            echo 'CI runner cannot have sudo or Docker-group privileges.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ops/reliability/cloudflare/package-lock.json
+      - name: Configure temporary Wrangler paths
+        run: |
+          echo "XDG_CONFIG_HOME=$RUNNER_TEMP/hookstride-monitor-config" >> "$GITHUB_ENV"
+          echo "WRANGLER_LOG_PATH=$RUNNER_TEMP/hookstride-monitor-logs" >> "$GITHUB_ENV"
+      - run: npm ci --no-audit --no-fund
+      - name: Test SQLite evidence and real Worker runtime with simulated receivers
+        run: npm test
+      - name: Bundle the monitor without publishing
+        run: npm run check -- --outdir="${RUNNER_TEMP}/hookstride-monitor-bundle"
+      - name: Bundle the staging receiver without publishing
+        run: npx wrangler deploy --config wrangler.receiver.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-receiver-bundle"
+      - name: Bundle the bounded staging capacity runner without publishing
+        run: npx wrangler deploy --config wrangler.capacity.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-capacity-bundle"
+      - name: Bundle the isolated alert canary without publishing
+        run: npx wrangler deploy --config wrangler.canary.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-canary-bundle"
+      - name: Check and bundle the operator dashboard without publishing
+        run: |
+          node --test ../../operator/worker.test.mjs
+          npx wrangler deploy --config ../../operator/wrangler.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-operator-bundle"

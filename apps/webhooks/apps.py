@@ -7,4 +7,4 @@ class WebhooksConfig(AppConfig):
     verbose_name = "Webhook Delivery"
 
     def ready(self):
-        from . import schema  # noqa: F401
+        from . import checks, schema  # noqa: F401
