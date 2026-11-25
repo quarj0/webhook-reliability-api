@@ -2,10 +2,11 @@
 
 import json
 import logging
+from contextlib import contextmanager
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.db.models import Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -25,6 +26,20 @@ def log_recovery(level, action, **fields):
     logger.log(level, "%s", json.dumps({"action": action, **fields}))
 
 
+@contextmanager
+def _bounded_recovery_transaction():
+    with transaction.atomic():
+        if connection.vendor == "postgresql":
+            # Set limits inside the transaction so pooled deployments don't
+            # need to forward an optional libpq startup parameter.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('statement_timeout', '5s', true), "
+                    "set_config('lock_timeout', '2s', true)"
+                )
+        yield
+
+
 def recover_delivery_queue(*, project_id=None, limit=None):
     """Reserve wakeups in PostgreSQL, then publish without holding database locks."""
     from .tasks import deliver_event
@@ -36,15 +51,7 @@ def recover_delivery_queue(*, project_id=None, limit=None):
     if project_id is not None:
         base = base.filter(endpoint__project_id=project_id)
 
-    with transaction.atomic():
-        if connection.vendor == "postgresql":
-            # Set limits inside the transaction so pooled deployments don't
-            # need to forward an optional libpq startup parameter.
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SELECT set_config('statement_timeout', '5s', true), "
-                    "set_config('lock_timeout', '2s', true)"
-                )
+    with _bounded_recovery_transaction():
         available = base.filter(
             Q(delivery_publish_after__isnull=True) | Q(delivery_publish_after__lte=now)
         )
@@ -93,9 +100,19 @@ def recover_delivery_queue(*, project_id=None, limit=None):
             unconfirmed=len(unconfirmed),
             published=published,
         )
-        Event.objects.filter(pk__in=unconfirmed, delivery_publish_after=cutoff).update(
-            delivery_publish_after=None
-        )
+        try:
+            with _bounded_recovery_transaction():
+                Event.objects.filter(
+                    pk__in=unconfirmed, delivery_publish_after=cutoff,
+                ).update(delivery_publish_after=None)
+        except DatabaseError as cleanup_exc:
+            # Unreleased reservations become eligible when the cooldown expires.
+            log_recovery(
+                logging.WARNING,
+                "delivery_recovery_cleanup_failed",
+                reason=type(cleanup_exc).__name__,
+                unconfirmed=len(unconfirmed),
+            )
         raise
 
     log_recovery(
