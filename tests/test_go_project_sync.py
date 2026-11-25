@@ -1,0 +1,205 @@
+import hashlib
+import os
+import socket
+import subprocess
+import time
+from datetime import timedelta
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+import psycopg
+import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.utils import timezone
+
+from apps.controlplane.go_project_sync import read_configuration
+from apps.controlplane.models import ProjectSubscription
+from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
+
+
+@pytest.fixture
+def staging_project(transactional_db):
+    def create():
+        slug = str(uuid4())
+        return Project.objects.create(
+            account=Account.objects.create(name="Staging account", slug=slug),
+            name="Staging project",
+            slug=slug,
+            monthly_event_quota=1,
+        )
+
+    return create
+
+
+@pytest.mark.django_db(transaction=True)
+def test_source_scope_and_eligibility(staging_project):
+    project = staging_project()
+    another_project = staging_project()
+    key, raw = APIKey.issue(project=project, name="Active")
+    key.expires_at = timezone.now() + timedelta(minutes=2)
+    key.save(update_fields=["expires_at"])
+    revoked, _ = APIKey.issue(project=project, name="Revoked")
+    revoked.revoke()
+    APIKey.issue(project=another_project, name="Other")
+    dest = Endpoint.objects.create(project=project, url="https://example.com", name="Active")
+    Endpoint.objects.create(
+        project=project, url="https://example.com", name="Disabled", is_active=False
+    )
+    Endpoint.objects.create(project=another_project, url="https://example.com", name="Other")
+
+    config = read_configuration(project.id)
+    assert config.disabled_reason is None
+    assert config.limit == 1
+    assert config.keys == ((hashlib.sha256(raw.encode()).digest(), key.expires_at),)
+    assert config.destinations == (dest.id,)
+    assert read_configuration(uuid4()).disabled_reason
+
+    project.account.is_active = False
+    project.account.save(update_fields=["is_active"])
+    assert read_configuration(project.id).disabled_reason
+    project.account.is_active = True
+    project.account.save(update_fields=["is_active"])
+    usage = UsageMonthly.objects.create(
+        project=project, period_start=timezone.localdate().replace(day=1), events_ingested=1
+    )
+    assert read_configuration(project.id).disabled_reason
+    usage.delete()
+    ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
+    assert read_configuration(project.id).disabled_reason
+
+
+@pytest.fixture
+def go_intake(monkeypatch):
+    binary = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_BINARY")
+    dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
+    if not binary or not dsn:
+        pytest.skip("Set the Go fixture binary and local database URL for cross-runtime tests.")
+    url = urlsplit(dsn)
+    assert url.hostname == "127.0.0.1"
+    assert url.path == "/hookstride_data_plane_test"
+    monkeypatch.setenv("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", dsn)
+    env = {**os.environ, "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn}
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        addr = f"127.0.0.1:{listener.getsockname()[1]}"
+    env["HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR"] = addr
+    subprocess.run([binary, "init-schema"], env=env, check=True, timeout=15)
+    process = subprocess.Popen([binary, "serve"], env=env)
+    try:
+        with httpx.Client(base_url=f"http://{addr}", trust_env=False, timeout=2) as client:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and process.poll() is None:
+                try:
+                    health = client.get("/health/")
+                except httpx.ConnectError:
+                    time.sleep(0.05)
+                    continue
+                assert health.is_success and health.json()["runtime"] == "go"
+                yield client, dsn
+                return
+            pytest.fail("Go intake failed to start.")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+        process.wait(timeout=12)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_django_configuration_controls_go_intake(staging_project, go_intake):
+    client, dsn = go_intake
+    project = staging_project()
+    old_key, raw = APIKey.issue(project=project, name="Original")
+    endpoint = Endpoint.objects.create(project=project, name="Staging", url="https://example.com")
+    other_project = staging_project()
+    _, other_raw = APIKey.issue(project=other_project, name="Other")
+    other_endpoint = Endpoint.objects.create(
+        project=other_project, name="Other", url="https://example.com"
+    )
+    call_command("sync_go_project", project=project.id)
+    call_command("sync_go_project", project=other_project.id)
+
+    def submit(token, target, idem):
+        return client.post(
+            "/api/v1/events/",
+            headers={"Authorization": f"Bearer {token}", "Idempotency-Key": idem},
+            json={"endpoint": str(target.id), "event_type": "staging.test", "payload": {}},
+        )
+
+    submission = submit(raw, endpoint, "first")
+    assert submission.status_code == 201
+    delivery_path = f"/api/v1/events/{submission.json()['id']}/"
+    assert submit(other_raw, endpoint, "cross-project").status_code == 400
+    assert submit(other_raw, other_endpoint, "first").status_code == 201
+    other_headers = {"Authorization": f"Bearer {other_raw}"}
+    assert client.get(delivery_path, headers=other_headers).status_code == 404
+
+    old_key.revoke()
+    _, rotated = APIKey.issue(project=project, name="Rotated")
+    endpoint.is_active = False
+    endpoint.save(update_fields=["is_active"])
+    call_command("sync_go_project", project=project.id)
+    assert submit(raw, endpoint, "first").status_code == 401
+    assert submit(rotated, endpoint, "second").status_code == 400
+    duplicate = submit(rotated, endpoint, "first")
+    assert duplicate.status_code == 200
+    assert duplicate.json()["id"] == submission.json()["id"]
+    endpoint.is_active = True
+    endpoint.save(update_fields=["is_active"])
+    call_command("sync_go_project", project=project.id)
+    assert submit(rotated, endpoint, "second").status_code == 429
+
+    headers = {"Authorization": f"Bearer {rotated}"}
+    assert client.get(delivery_path, headers=headers).status_code == 200
+    assert client.get("/api/v1/delivery-metrics/", headers=headers).status_code == 200
+    with psycopg.connect(dsn) as target:
+        target.execute(
+            """UPDATE hookstride_data.projects SET config_expires_at = now() - interval '1 second'
+               WHERE id = %s""",
+            (project.id,),
+        )
+    assert submit(rotated, endpoint, "first").status_code == 401
+    assert client.get(delivery_path, headers=headers).status_code == 404
+    assert client.get("/api/v1/delivery-metrics/", headers=headers).status_code == 401
+
+    call_command("sync_go_project", project=project.id)
+    project.is_active = False
+    project.save(update_fields=["is_active"])
+    with pytest.raises(CommandError, match="missing or inactive"):
+        call_command("sync_go_project", project=project.id)
+    assert submit(rotated, endpoint, "first").status_code == 401
+    assert submit(other_raw, other_endpoint, "first").status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project, go_intake):
+    _, dsn = go_intake
+    project = staging_project()
+    seed = uuid4()
+    _, raw = APIKey.issue(project=project, name="Original")
+    digest = hashlib.sha256(raw.encode()).digest()
+    with psycopg.connect(dsn) as target:
+        target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (seed,))
+        target.execute(
+            "INSERT INTO hookstride_data.api_keys (digest, project_id) VALUES (%s, %s)",
+            (digest, seed),
+        )
+
+    with pytest.raises(CommandError, match="belongs to a different Go project"):
+        call_command("sync_go_project", project=project.id)
+    with psycopg.connect(dsn) as target:
+        assert (
+            target.execute(
+                "SELECT id FROM hookstride_data.projects WHERE id = %s", (project.id,)
+            ).fetchone()
+            is None
+        )
+        assert target.execute(
+            "SELECT project_id FROM hookstride_data.api_keys WHERE digest = %s", (digest,)
+        ).fetchone() == (seed,)
+
+    with psycopg.connect(dsn) as target:
+        target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (project.id,))
+    with pytest.raises(CommandError, match="belongs to a Go-managed fixture"):
+        call_command("sync_go_project", project=project.id)

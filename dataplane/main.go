@@ -43,7 +43,12 @@ func main() {
 	var schemaReady bool
 	err := writer.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
-		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL`).Scan(&schemaReady)
+		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
+		AND EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
+				AND column_name = 'config_expires_at'
+		)`).Scan(&schemaReady)
 	if err != nil || !schemaReady {
 		log.Fatal("data-plane schema is unavailable")
 	}

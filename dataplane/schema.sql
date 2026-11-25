@@ -6,12 +6,18 @@ CREATE TABLE IF NOT EXISTS hookstride_data.projects (
     monthly_limit bigint CHECK (monthly_limit >= 0)
 );
 
+-- A NULL expiry identifies a project managed directly by the Go fixture.
+ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
+
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
     expires_at timestamptz,
     revoked_at timestamptz
 );
+
+CREATE INDEX IF NOT EXISTS api_keys_active_project_idx
+    ON hookstride_data.api_keys (project_id) WHERE revoked_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS hookstride_data.destinations (
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),

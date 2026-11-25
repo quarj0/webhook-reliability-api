@@ -8,9 +8,10 @@ prototype uses a separate PostgreSQL schema supplied explicitly with
 The prototype accepts the existing single-event and fan-out request shapes
 and exposes API-key-scoped event lookup and delivery metrics for reconciliation. It stores only
 SHA-256 digests of API keys. Fixture project, key, destination and quota data
-are seeded directly by the integration test. Django control-plane sync,
-provider ingress, customer delivery configuration, dashboard integration and
-tunnels are future work.
+are seeded directly by the Go integration tests. Dedicated staging projects can
+also use Django-managed keys and destinations through the configuration sync
+described below. Provider ingress, customer delivery configuration, dashboard
+integration and tunnels are future work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
@@ -90,6 +91,35 @@ The endpoint has its own two-connection pool, two concurrent request slots and
 a two-second deadline. These limits reserve application capacity for other
 routes when a metrics query is busy. The prototype still shares a PostgreSQL
 server, so production dashboard isolation remains a benchmark requirement.
+
+## Sync a Django staging project into Go
+
+Create a dedicated project in staging Django with a finite monthly quota,
+without a subscription or any prior Django intake. Add a destination and issue
+an API key in Django. Run the Go binary's `init-schema` command against the
+isolated Go database. In the staging Django operator environment, set
+`HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL` through the secret environment to
+the same Go database, then run:
+
+```sh
+python manage.py sync_go_project --project "$HOOKSTRIDE_STAGING_PROJECT_ID"
+```
+
+Send this project's test traffic exclusively to the Go origin. Go tracks
+its own usage in the isolated database. The sync copies the project ID
+and quota, active destination IDs, and active key digests with their expiry
+times. It leaves destination URLs, signing material, events, receipts and usage
+out of the copy. The command does not configure a receiver. Use the separate
+synthetic worker with an explicitly configured test receiver for delivery.
+
+Refresh once per minute during a sustained staging run and immediately after
+changing keys, destination availability or project configuration. Updates
+apply atomically for each project. A refresh disables the Go copy if the
+Django project is missing, deactivated or ineligible. If refreshes stop or
+fail, the copy expires after five minutes and Go refuses its keys for intake,
+event lookup and metrics. Treat a nonzero exit from the refresh as a staging
+configuration failure. This bridge provides bounded configuration propagation
+for staging. Production needs its own revocation and entitlement rollout.
 
 ## Synthetic outbound worker
 
@@ -185,8 +215,22 @@ docker run -d --rm --name hookstride-data-plane-test \
 docker exec hookstride-data-plane-test pg_isready -U postgres
 export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL=postgresql://postgres:fixture-only@127.0.0.1:55432/hookstride_data_plane_test?sslmode=disable
 go test -race -count=1 -v ./...
-docker stop hookstride-data-plane-test
 ```
+
+With the same disposable database running, exercise Django-managed configuration
+through the real Go HTTP API from the repository root:
+
+```sh
+(cd dataplane && go build -o /tmp/hookstride-go-sync-test .)
+HOOKSTRIDE_DATA_PLANE_TEST_BINARY=/tmp/hookstride-go-sync-test \
+  uv run pytest -q tests/test_go_project_sync.py
+```
+
+The cross-runtime test uses `HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL` from the
+Go test setup above and a separate Django test database. It verifies tenant
+isolation, rotation, destination changes, quota, idempotent receipts and
+configuration expiry across the Go write and read paths.
+When finished, run `docker stop hookstride-data-plane-test`.
 
 The test submits concurrently with two tenant keys, checks recovery after a
 forced Go process exit, and verifies an abandoned response via a retry with

@@ -1,0 +1,138 @@
+from dataclasses import dataclass
+from datetime import datetime
+from uuid import UUID
+
+from django.db import connection, transaction
+
+from apps.controlplane.models import ProjectSubscription
+from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
+
+
+@dataclass(frozen=True)
+class IntakeConfiguration:
+    disabled_reason: str | None = None
+    limit: int = 0
+    keys: tuple[tuple[bytes, datetime | None], ...] = ()
+    destinations: tuple[UUID, ...] = ()
+
+
+class ProjectSyncConflict(Exception):
+    pass
+
+
+def read_configuration(project_id: UUID) -> IntakeConfiguration:
+    with transaction.atomic(durable=True):
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                cursor.execute("SET LOCAL statement_timeout = '5s'")
+
+        project = (
+            Project.objects.filter(id=project_id)
+            .values("is_active", "account__is_active", "monthly_event_quota")
+            .first()
+        )
+        if not project or not project["is_active"] or not project["account__is_active"]:
+            return IntakeConfiguration(disabled_reason="The Django project is missing or inactive.")
+
+        limit = project["monthly_event_quota"]
+        if limit is None or ProjectSubscription.objects.filter(project_id=project_id).exists():
+            return IntakeConfiguration(
+                disabled_reason="Use a dedicated project with a finite quota and no subscription."
+            )
+        if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
+            return IntakeConfiguration(
+                disabled_reason="This project has Django intake usage. Use a new staging project."
+            )
+
+        keys = (
+            APIKey.objects.filter(project_id=project_id, is_active=True, revoked_at__isnull=True)
+            .order_by("key_hash")
+            .values_list("key_hash", "expires_at")
+        )
+        destinations = (
+            Endpoint.objects.filter(project_id=project_id, is_active=True)
+            .order_by("id")
+            .values_list("id", flat=True)
+        )
+        invalid_digest = "The Django project has an invalid API key digest."
+        try:
+            active_keys = tuple((bytes.fromhex(digest), expiry) for digest, expiry in keys)
+        except ValueError:
+            return IntakeConfiguration(disabled_reason=invalid_digest)
+        if any(len(digest) != 32 for digest, _ in active_keys):
+            return IntakeConfiguration(disabled_reason=invalid_digest)
+        return IntakeConfiguration(limit=limit, keys=active_keys, destinations=tuple(destinations))
+
+
+def sync_project(target, project_id: UUID) -> IntakeConfiguration:
+    with target.cursor() as cursor:
+        cursor.execute("SET LOCAL lock_timeout = '2s'")
+        cursor.execute("SET LOCAL statement_timeout = '5s'")
+        cursor.execute("SET LOCAL idle_in_transaction_session_timeout = '30s'")
+        # Serialize refreshes before reading Django so old snapshots cannot
+        # overwrite fresh ones. The key is dedicated to configuration sync.
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+            (f"hookstride-go-project-sync:{project_id}",),
+        )
+        config = read_configuration(project_id)
+        if config.disabled_reason:
+            cursor.execute(
+                """UPDATE hookstride_data.projects SET active = false
+                   WHERE id = %s AND config_expires_at IS NOT NULL""",
+                (project_id,),
+            )
+            return config
+
+        cursor.execute(
+            """INSERT INTO hookstride_data.projects (id, active, monthly_limit, config_expires_at)
+               VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes')
+               ON CONFLICT (id) DO UPDATE
+               SET active = EXCLUDED.active, monthly_limit = EXCLUDED.monthly_limit,
+                   config_expires_at = EXCLUDED.config_expires_at
+               WHERE projects.config_expires_at IS NOT NULL""",
+            (project_id, config.limit),
+        )
+        if cursor.rowcount != 1:
+            raise ProjectSyncConflict("This project ID belongs to a Go-managed fixture.")
+
+        sync_api_keys(cursor, project_id, config.keys)
+        sync_destinations(cursor, project_id, config.destinations)
+        return config
+
+
+def sync_api_keys(cursor, project_id, keys):
+    if keys:
+        cursor.executemany(
+            """INSERT INTO hookstride_data.api_keys (digest, project_id, expires_at)
+               VALUES (%s, %s, %s)
+               ON CONFLICT (digest) DO UPDATE
+               SET expires_at = EXCLUDED.expires_at, revoked_at = NULL
+               WHERE api_keys.project_id = EXCLUDED.project_id""",
+            [(digest, project_id, expiry) for digest, expiry in keys],
+        )
+        if cursor.rowcount != len(keys):
+            raise ProjectSyncConflict("An API key digest belongs to a different Go project.")
+
+    cursor.execute(
+        """UPDATE hookstride_data.api_keys SET revoked_at = statement_timestamp()
+           WHERE project_id = %s AND revoked_at IS NULL
+             AND NOT (digest = ANY(%s::bytea[]))""",
+        (project_id, [digest for digest, _ in keys]),
+    )
+
+
+def sync_destinations(cursor, project_id, destinations):
+    cursor.execute(
+        """INSERT INTO hookstride_data.destinations (project_id, id, active)
+           SELECT %s, id, true FROM unnest(%s::uuid[]) AS d(id)
+           ON CONFLICT (project_id, id) DO UPDATE SET active = true
+           WHERE NOT destinations.active""",
+        (project_id, list(destinations)),
+    )
+    cursor.execute(
+        """UPDATE hookstride_data.destinations SET active = false
+           WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
+        (project_id, list(destinations)),
+    )

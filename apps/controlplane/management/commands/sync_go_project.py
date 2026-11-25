@@ -1,0 +1,38 @@
+import os
+from uuid import UUID
+
+import psycopg
+from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
+
+from apps.controlplane.go_project_sync import ProjectSyncConflict, sync_project
+
+
+class Command(BaseCommand):
+    help = "Refresh the Go intake configuration for one dedicated staging project."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--project", type=UUID, required=True)
+
+    def handle(self, *args, **options):
+        dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", "").strip()
+        if not dsn:
+            raise CommandError("Set HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL.") from None
+
+        project_id = options["project"]
+        try:
+            with psycopg.connect(dsn, connect_timeout=5) as target:
+                result = sync_project(target, project_id)
+        except ProjectSyncConflict as exc:
+            raise CommandError(str(exc)) from None
+        except DatabaseError, psycopg.Error:
+            raise CommandError(
+                "Go configuration sync failed. Check both databases and the Go schema."
+            ) from None
+
+        if result.disabled_reason:
+            raise CommandError(result.disabled_reason)
+        self.stdout.write(
+            f"Refreshed Go intake configuration for {project_id} "
+            f"({len(result.keys)} active keys, {len(result.destinations)} active destinations)."
+        )
