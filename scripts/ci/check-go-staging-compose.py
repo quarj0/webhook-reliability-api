@@ -27,6 +27,7 @@ assert networks["control-db"]["internal"]
 assert set(postgres["networks"]) == {"control-db", "worker-db"}
 assert set(proxy["networks"]) == {"proxy-uplink", "egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
+assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 api_networks = {"control-db", "api-access"}
 if args.dashboard_network:
     api_networks.add("dashboard")

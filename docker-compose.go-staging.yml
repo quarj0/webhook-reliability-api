@@ -61,7 +61,7 @@ services:
     image: hookstride-go-staging-sync:local
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: deploy/go-staging/Dockerfile.sync
     command: ["sh", "deploy/go-staging/refresh-project.sh"]
     environment:
       DJANGO_DEBUG: "0"

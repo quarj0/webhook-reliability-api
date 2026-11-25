@@ -251,6 +251,8 @@ From the repository root, use `docker-compose.go-staging.yml` for a dedicated
 staging project with Django-managed destinations. The stack runs Go intake,
 the project worker, a private PostgreSQL database with a persistent volume,
 and a Django process that refreshes the project configuration every minute.
+The config-sync image installs locked Python wheels and runs the management
+command directly. Dashboard asset collection stays in the Django web build.
 The filtering proxy shares an internal network with the worker and has a
 separate Internet connection. The worker's only other network leads to its
 private database.
@@ -369,7 +371,7 @@ outbox is drained and rollback verification is complete.
 
 ## Verify in a disposable database
 
-From this directory with Go 1.25 or newer:
+From this directory with Go 1.27.4 or newer:
 
 ```sh
 docker run -d --rm --name hookstride-data-plane-test \
