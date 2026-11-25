@@ -65,7 +65,8 @@ over its own available samples and reports the receiver sample count.
 
 The Go worker stores `event_age_ms` at claim (including earlier retry delays),
 `internal_pre_dispatch_us` from the start of the claim through request signing,
-and nullable `receiver_response_us` from the start of the HTTP request through
+`due_wait_ms` from when work became eligible (or when its previous lease
+expired), and nullable `receiver_response_us` from the start of the HTTP request through
 response headers. The latter includes proxy, TLS and network time. Attempts
 without response headers have no receiver sample. Result writes happen after
 both intervals. Go attempts are available in the prototype database.
@@ -94,7 +95,20 @@ If a receiver accepts just before the worker dies, the receiver can see the same
 event ID again and should deduplicate it. An interrupted attempt may be absent
 from the persisted history. Successful 2xx responses end delivery. Transport
 errors, 408, 409, 425, 429 and 5xx can receive up to five delayed retries with
-jitter and a bounded `Retry-After`.
+jitter and a bounded `Retry-After`. A known failure to reach the configured
+proxy or an unconfirmed CONNECT outcome defers the job without charging a
+receiver attempt. A policy denial is terminal. Unattributed transport failures
+retain the normal receiver retry limits and have no receiver timing sample.
+Failed attempts save a coarse failure type. Structured worker logs cover
+expired leases, overdue queue waits, recoverable infrastructure, and failed
+result commits without including secrets, payloads or receiver URLs.
+
+These rules carry over the production Django incident findings. PostgreSQL
+owns the due clock and the retry budget. Workers poll due rows directly, use
+expiring fenced claims, and only count an attempt when its outcome commits.
+A recorded HTTP acknowledgement ends delivery even if reading its response
+body fails. Keep these properties when wiring the Go delivery history into the
+dashboard and adding multi-tenant dispatch.
 
 ## Source files
 
@@ -106,6 +120,7 @@ jitter and a bounded `Retry-After`.
 - `intake.go`, `validation.go` and `http.go` hold shared submission, validation and transport code.
 - `delivery_claim.go` and `delivery_result.go` own leases and atomic result writes.
 - `delivery_request.go` builds the signed event envelope.
+- `delivery_transport.go` enforces the configured proxy and classifies connection failures.
 - `delivery_retry.go` owns the retry policy.
 - `delivery_worker.go` runs bounded dispatch and records separate timing intervals.
 - `delivery_config.go` wires the synthetic receiver and its egress transport.

@@ -28,3 +28,7 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
     receiver_response_us bigint CHECK (receiver_response_us >= 0),
     PRIMARY KEY (event_id, attempt_number)
 );
+
+ALTER TABLE hookstride_data.delivery_attempts
+    ADD COLUMN IF NOT EXISTS due_wait_ms bigint CHECK (due_wait_ms >= 0),
+    ADD COLUMN IF NOT EXISTS failure_type text;

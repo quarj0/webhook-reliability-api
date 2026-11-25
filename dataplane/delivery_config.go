@@ -4,12 +4,9 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 )
 
 func runSyntheticWorker(ctx, startup context.Context, dsn string) {
@@ -21,7 +18,11 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 	defer pool.Close()
 	var ready bool
 	if err := pool.QueryRow(startup, `
-		SELECT to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
+		SELECT (
+		    SELECT count(*) = 2 FROM pg_attribute
+		    WHERE attrelid = to_regclass('hookstride_data.delivery_attempts')
+		      AND attname IN ('due_wait_ms', 'failure_type') AND NOT attisdropped
+		)
 		AND EXISTS (
 		    SELECT 1 FROM hookstride_data.destinations d
 		    JOIN hookstride_data.projects p ON p.id = d.project_id
@@ -34,26 +35,6 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 	defer client.CloseIdleConnections()
 	log.Print("data-plane synthetic delivery worker started")
 	deliveryWorker{postgresStore{pool}, target, client}.run(ctx, deliveryParallelism)
-}
-
-func syntheticReceiverClient(proxy *url.URL) *http.Client {
-	return &http.Client{
-		Transport: &http.Transport{
-			// Use only the explicitly configured egress proxy. Do not use the
-			// environment's NO_PROXY settings or a direct fallback.
-			Proxy:                  http.ProxyURL(proxy),
-			DialContext:            (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
-			ForceAttemptHTTP2:      true,
-			TLSHandshakeTimeout:    3 * time.Second,
-			MaxResponseHeaderBytes: 16 * 1024,
-			MaxIdleConnsPerHost:    deliveryParallelism,
-			MaxConnsPerHost:        deliveryParallelism,
-			IdleConnTimeout:        30 * time.Second,
-			DisableCompression:     true,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Timeout:       deliveryHTTPTimeout,
-	}
 }
 
 func syntheticDeliveryConfig() (deliveryTarget, *url.URL, error) {

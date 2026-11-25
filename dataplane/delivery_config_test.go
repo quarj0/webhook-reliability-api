@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,9 +30,12 @@ func TestSyntheticClientUsesProxyEvenWhenNoProxyWouldMatch(t *testing.T) {
 	}
 	client := syntheticReceiverClient(proxyURL)
 	defer client.CloseIdleConnections()
-	if resp, err := client.Post(receiver.URL, "application/json", http.NoBody); err == nil {
+	resp, err := client.Post(receiver.URL, "application/json", http.NoBody)
+	if resp != nil {
 		resp.Body.Close()
-		t.Fatal("denied proxy request succeeded")
+	}
+	if !errors.Is(err, errProxyPolicy) {
+		t.Fatalf("expected a proxy network-policy error, got %v", err)
 	}
 	select {
 	case request := <-proxied:
@@ -42,5 +47,26 @@ func TestSyntheticClientUsesProxyEvenWhenNoProxyWouldMatch(t *testing.T) {
 	}
 	if direct.Load() != 0 {
 		t.Fatal("the client bypassed the proxy")
+	}
+}
+
+func TestSyntheticClientDistinguishesProxyDialFailure(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := &url.URL{Scheme: "http", Host: listener.Addr().String()}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	client := syntheticReceiverClient(proxy)
+	defer client.CloseIdleConnections()
+
+	response, err := client.Post("https://receiver.invalid/", "application/json", http.NoBody)
+	if response != nil {
+		response.Body.Close()
+	}
+	if !errors.Is(err, errProxyUnavailable) {
+		t.Fatalf("expected a distinct proxy connection failure, got %v", err)
 	}
 }

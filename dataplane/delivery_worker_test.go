@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -123,7 +124,7 @@ func TestDeliveryLeaseRecoveryAfterUnrecordedSuccess(t *testing.T) {
 	runClaim(t, ctx, worker, false)
 	makeDue(t, ctx, pool, id)
 	replacement, err := store.claimDelivery(ctx, scope, deliveryLease)
-	if err != nil || replacement == nil || replacement.lease == old.lease || replacement.attempt != old.attempt {
+	if err != nil || replacement == nil || replacement.lease == old.lease || replacement.attempt != old.attempt || !replacement.reclaimed {
 		t.Fatalf("expired lease was not recovered: %v", err)
 	}
 	if written, err := store.finishDelivery(ctx, *old, outcome); written || err != nil {
@@ -165,7 +166,8 @@ func TestDeliveryTimeoutHasNoReceiverResponseSample(t *testing.T) {
 		id: "event-fixture", eventType: "booking.confirmed", createdAt: start,
 		payload: json.RawMessage(`null`), attempt: 1,
 	}, start)
-	if err != nil || result.outcome != "retry" || result.status != nil || result.receiverResponseUS != nil {
+	if err != nil || result.outcome != "retry" || result.status != nil ||
+		result.receiverResponseUS != nil || result.failureType != "transport_or_unknown" {
 		t.Fatalf("timeout should be retried with no response measurement: %+v %v", result, err)
 	}
 }
@@ -232,4 +234,55 @@ func TestDeliveryWorkerPollsExpiredLeaseWithoutWakeup(t *testing.T) {
 	if received.Load() != 1 {
 		t.Fatalf("receiver got %d deliveries for one abandoned claim", received.Load())
 	}
+}
+
+func TestDeliveryProxyOutageLeavesRetryBudgetIntact(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	id := seedDelivery(t, ctx, store, tenant)
+	scope := destinationScope{tenant.project, tenant.endpoints[0]}
+
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect || r.Host != "receiver.invalid:443" {
+			t.Errorf("unexpected request to the filtering proxy: %s %s", r.Method, r.Host)
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer proxy.Close()
+	proxyURL, err := url.Parse(proxy.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := syntheticReceiverClient(proxyURL)
+	defer client.CloseIdleConnections()
+
+	target := deliveryTarget{scope, "https://receiver.invalid/", []byte("fixture-secret")}
+	worker := deliveryWorker{store, target, client}
+	runClaim(t, ctx, worker, true)
+	runClaim(t, ctx, worker, false)
+
+	var state string
+	var completed, attempts int
+	var deferred bool
+	err = pool.QueryRow(ctx, `
+		SELECT e.status, o.completed_attempts, o.lease_token IS NULL AND o.available_at > now(),
+		       (SELECT count(*) FROM hookstride_data.delivery_attempts WHERE event_id=e.id)
+		FROM hookstride_data.events e JOIN hookstride_data.delivery_outbox o ON o.event_id=e.id
+		WHERE e.id=$1::uuid`, id).Scan(&state, &completed, &deferred, &attempts)
+	if err != nil || state != "pending" || !deferred || completed != 0 || attempts != 0 {
+		t.Fatalf("proxy outage changed the budget or left a live lease: %s %d %v %d %v",
+			state, completed, deferred, attempts, err)
+	}
+
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyReceiverSignature(t, r, "fixture-secret", id, scope.destination)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	worker.target.url = receiver.URL
+	worker.client = receiver.Client()
+	makeDue(t, ctx, pool, id)
+	runClaim(t, ctx, worker, true)
+	checkAttempt(t, ctx, pool, id, 1, http.StatusNoContent, "delivered", "delivered")
 }

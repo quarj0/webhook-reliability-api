@@ -2,8 +2,9 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -29,13 +30,14 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 		slots.Go(func() {
 			for ctx.Err() == nil {
 				worked, err := w.runOne(ctx)
-				if err != nil && ctx.Err() == nil {
-					log.Print("data-plane worker could not process a delivery")
-				}
 				if worked && err == nil {
 					continue
 				}
-				timer := time.NewTimer(deliveryPollInterval)
+				delay := deliveryPollInterval
+				if err != nil {
+					delay = time.Second
+				}
+				timer := time.NewTimer(delay)
 				select {
 				case <-ctx.Done():
 				case <-timer.C:
@@ -52,8 +54,18 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
 	job, err := w.store.claimDelivery(claimCtx, w.target.scope, deliveryLease)
 	cancelClaim()
-	if err != nil || job == nil {
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("delivery claim failed", "project_id", w.target.scope.project)
+		}
 		return false, err
+	}
+	if job == nil {
+		return false, nil
+	}
+	if job.reclaimed || job.dueWaitMS > 5000 {
+		slog.Info("delivery claimed", "event_id", job.id, "reclaimed", job.reclaimed,
+			"due_wait_ms", job.dueWaitMS, "event_age_ms", job.eventAgeMS)
 	}
 
 	// Finish an in-flight attempt during graceful shutdown within fixed limits.
@@ -61,11 +73,19 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	result, err := w.dispatch(requestCtx, *job, started)
 	cancelRequest()
 	if err != nil {
+		slog.Error("delivery request preparation failed", "event_id", job.id)
 		return true, err
 	}
 	resultCtx, cancelResult := context.WithTimeout(context.WithoutCancel(ctx), deliveryDBTimeout)
 	defer cancelResult()
-	_, err = w.store.finishDelivery(resultCtx, *job, result)
+	wrote, err := w.store.finishDelivery(resultCtx, *job, result)
+	if err != nil {
+		slog.Error("delivery result commit failed", "event_id", job.id, "attempt", job.attempt)
+	} else if !wrote {
+		slog.Info("delivery result superseded", "event_id", job.id, "attempt", job.attempt)
+	} else if result.outcome == "deferred" {
+		slog.Warn("delivery deferred", "event_id", job.id, "failure_type", result.failureType)
+	}
 	return true, err
 }
 
@@ -89,6 +109,15 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		// Reuse connections for small responses without retaining receiver data.
 		_, _ = io.CopyN(io.Discard, response.Body, 4096)
 		_ = response.Body.Close()
+	} else {
+		switch {
+		case errors.Is(err, errProxyUnavailable):
+			result.failureType = "proxy_unavailable"
+		case errors.Is(err, errProxyTunnel):
+			result.failureType = "proxy_tunnel_unconfirmed"
+		case errors.Is(err, errProxyPolicy):
+			result.failureType = "network_policy"
+		}
 	}
 	result.classify(job.attempt, retryAfter, headersAt)
 	return result, nil

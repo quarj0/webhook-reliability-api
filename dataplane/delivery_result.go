@@ -13,6 +13,7 @@ type deliveryResult struct {
 	internalPreDispatchUS int64
 	receiverResponseUS    *int64
 	outcome               string
+	failureType           string
 	retryDelay            time.Duration
 }
 
@@ -37,23 +38,19 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if err != nil {
 		return false, err
 	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO hookstride_data.delivery_attempts
-		    (event_id, attempt_number, http_status, outcome, event_age_ms, internal_pre_dispatch_us, receiver_response_us)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7)`,
-		job.id, job.attempt, result.status, result.outcome, job.eventAgeMS,
-		result.internalPreDispatchUS, result.receiverResponseUS,
-	)
-	if err != nil {
+	completedAttempts := job.attempt
+	if result.outcome == "deferred" {
+		completedAttempts--
+	} else if err := recordDeliveryAttempt(ctx, tx, job, result); err != nil {
 		return false, err
 	}
 	status := result.outcome
-	if result.outcome == "retry" {
+	if result.outcome == "retry" || result.outcome == "deferred" {
 		status = "pending"
 		_, err = tx.Exec(ctx, `
 			UPDATE hookstride_data.delivery_outbox
 			SET lease_token = NULL, completed_attempts = $2, available_at = clock_timestamp() + $3::interval
-			WHERE event_id = $1::uuid`, job.id, job.attempt, result.retryDelay)
+			WHERE event_id = $1::uuid`, job.id, completedAttempts, result.retryDelay)
 	} else {
 		_, err = tx.Exec(ctx, "DELETE FROM hookstride_data.delivery_outbox WHERE event_id = $1::uuid", job.id)
 	}
@@ -67,4 +64,17 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 		return false, err
 	}
 	return true, nil
+}
+
+func recordDeliveryAttempt(ctx context.Context, tx pgx.Tx, job deliveryJob, result deliveryResult) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO hookstride_data.delivery_attempts (
+		    event_id, attempt_number, http_status, outcome, event_age_ms,
+		    internal_pre_dispatch_us, receiver_response_us, due_wait_ms, failure_type
+		)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))`,
+		job.id, job.attempt, result.status, result.outcome, job.eventAgeMS,
+		result.internalPreDispatchUS, result.receiverResponseUS, job.dueWaitMS, result.failureType,
+	)
+	return err
 }

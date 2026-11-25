@@ -22,6 +22,8 @@ type deliveryJob struct {
 	lease      string
 	attempt    int
 	eventAgeMS int64
+	dueWaitMS  int64
+	reclaimed  bool
 }
 
 // Once leased, available_at is the expiry and the job is invisible to other
@@ -30,7 +32,7 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 	var job deliveryJob
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (
-		    SELECT o.event_id
+		    SELECT o.event_id, o.available_at AS due_at, o.lease_token IS NOT NULL AS reclaimed
 		    FROM hookstride_data.delivery_outbox o
 		    JOIN hookstride_data.destinations d
 		        ON (d.project_id, d.id) = (o.scope_project, o.scope_destination)
@@ -43,15 +45,17 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 		    UPDATE hookstride_data.delivery_outbox o
 		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
 		    FROM candidate c WHERE o.event_id = c.event_id
-		    RETURNING o.event_id, o.lease_token, o.completed_attempts
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed
 		)
 		UPDATE hookstride_data.events e SET status = 'delivering'
 		FROM claimed c WHERE e.id = c.event_id
 		RETURNING e.id::text, e.event_type, e.payload, e.created_at, c.lease_token::text,
 		          c.completed_attempts + 1,
-		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint`,
+		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
+		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
+		          c.reclaimed`,
 		scope.project, scope.destination, leaseDuration,
-	).Scan(&job.id, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS)
+	).Scan(&job.id, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

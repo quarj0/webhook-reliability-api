@@ -8,7 +8,10 @@ import (
 	"time"
 )
 
-const maxDeliveryRetryAfter = 24 * time.Hour
+const (
+	maxDeliveryRetryAfter = 24 * time.Hour
+	infrastructureDelay   = time.Minute
+)
 
 var retrySchedule = [...]time.Duration{
 	30 * time.Second, 2 * time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour,
@@ -20,6 +23,19 @@ func (r *deliveryResult) classify(attempt int, retryAfter string, now time.Time)
 		return
 	}
 	r.outcome = "failed"
+	switch r.failureType {
+	case "proxy_unavailable", "proxy_tunnel_unconfirmed":
+		r.outcome = "deferred"
+		r.retryDelay = infrastructureDelay + rand.N(infrastructureDelay/5)
+		return
+	case "network_policy":
+		return
+	}
+	if r.status != nil {
+		r.failureType = "receiver_http"
+	} else {
+		r.failureType = "transport_or_unknown"
+	}
 	if attempt > len(retrySchedule) || (r.status != nil && !retryableHTTPStatus(*r.status)) {
 		return
 	}
