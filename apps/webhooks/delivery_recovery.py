@@ -37,6 +37,14 @@ def recover_delivery_queue(*, project_id=None, limit=None):
         base = base.filter(endpoint__project_id=project_id)
 
     with transaction.atomic():
+        if connection.vendor == "postgresql":
+            # Set limits inside the transaction so pooled deployments don't
+            # need to forward an optional libpq startup parameter.
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT set_config('statement_timeout', '5s', true), "
+                    "set_config('lock_timeout', '2s', true)"
+                )
         available = base.filter(
             Q(delivery_publish_after__isnull=True) | Q(delivery_publish_after__lte=now)
         )

@@ -206,7 +206,6 @@ services:
     environment:
       <<: *app-env
       PGCONNECT_TIMEOUT: "5"
-      PGOPTIONS: "-c statement_timeout=5000 -c lock_timeout=2000"
     command: ["python", "manage.py", "run_delivery_recovery"]
     depends_on:
       redis:
