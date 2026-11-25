@@ -83,17 +83,16 @@ export function IncidentHistory() {
 
   return (
     <section className="status-explainer" aria-labelledby="incident-history-title">
-      <h2 id="incident-history-title">Independent incident history</h2>
+      <h2 id="incident-history-title">Monitoring history</h2>
       {!history ? (
         <p role="status">
-          {loading ? "Checking independent history…" :
-            "Independent historical monitoring is not available yet. Current status is shown above."}
+          {loading ? "Loading history…" :
+            "Monitoring history is currently unavailable."}
         </p>
       ) : (
         <>
           <p>
-            External checks recorded at {formatted(history.checked_at!)}.
-            These are observations, not an uptime guarantee or SLA.
+            Last observation: {formatted(history.checked_at!)}.
           </p>
           <div className="status-history-table">
             <table>
@@ -121,8 +120,7 @@ export function IncidentHistory() {
           </div>
           <h3>Recent incidents</h3>
           {history.incidents.length === 0 ? (
-            <p>No incidents have been recorded in the available history.
-              This is not proof that no outage occurred.</p>
+            <p>No incidents recorded in the available monitoring history.</p>
           ) : (
             <ol>
               {history.incidents.slice(0, 10).map((incident, index) => (
@@ -137,8 +135,7 @@ export function IncidentHistory() {
             </ol>
           )}
           <p className="muted">
-            Missing external samples are unknown, not counted as uptime.
-            Percentages are hidden until sufficient coverage exists.
+            Observed availability excludes missing samples and is shown only with sufficient coverage.
           </p>
         </>
       )}
