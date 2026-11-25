@@ -17,6 +17,18 @@ ALTER TABLE hookstride_data.delivery_outbox
 CREATE INDEX IF NOT EXISTS delivery_outbox_scope_due_idx
     ON hookstride_data.delivery_outbox(scope_project, scope_destination, available_at, event_id);
 
+CREATE INDEX IF NOT EXISTS delivery_outbox_project_due_idx
+    ON hookstride_data.delivery_outbox(scope_project, available_at, event_id);
+
+CREATE TABLE IF NOT EXISTS hookstride_data.destination_delivery (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    config bytea NOT NULL,
+    expires_at timestamptz NOT NULL,
+    PRIMARY KEY (project_id, destination_id),
+    FOREIGN KEY (project_id, destination_id) REFERENCES hookstride_data.destinations(project_id, id)
+);
+
 CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
     event_id uuid NOT NULL REFERENCES hookstride_data.events(id),
     attempt_number integer NOT NULL CHECK (attempt_number > 0),

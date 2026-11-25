@@ -22,7 +22,7 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 		    SELECT count(*) = 2 FROM pg_attribute
 		    WHERE attrelid = to_regclass('hookstride_data.delivery_attempts')
 		      AND attname IN ('due_wait_ms', 'failure_type') AND NOT attisdropped
-		)
+		) AND to_regclass('hookstride_data.destination_delivery') IS NOT NULL
 		AND EXISTS (
 		    SELECT 1 FROM hookstride_data.destinations d
 		    JOIN hookstride_data.projects p ON p.id = d.project_id
@@ -34,7 +34,7 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 	client := syntheticReceiverClient(proxy)
 	defer client.CloseIdleConnections()
 	log.Print("data-plane synthetic delivery worker started")
-	deliveryWorker{postgresStore{pool}, target, client}.run(ctx, deliveryParallelism)
+	deliveryWorker{store: postgresStore{pool}, target: target, client: client}.run(ctx, deliveryParallelism)
 }
 
 func syntheticDeliveryConfig() (deliveryTarget, *url.URL, error) {
@@ -52,15 +52,24 @@ func syntheticDeliveryConfig() (deliveryTarget, *url.URL, error) {
 	if len(target.secret) == 0 {
 		return deliveryTarget{}, nil, errors.New("synthetic worker requires a signing secret")
 	}
-	receiver, err := url.Parse(target.url)
-	if err != nil || receiver.Scheme != "https" || receiver.Hostname() == "" ||
-		receiver.User != nil || receiver.Fragment != "" || (receiver.Port() != "" && receiver.Port() != "443") {
+	if !validReceiverURL(target.url) {
 		return deliveryTarget{}, nil, errors.New("synthetic worker requires an HTTPS receiver URL")
 	}
-	proxy, err := url.Parse(os.Getenv("HOOKSTRIDE_SYNTHETIC_EGRESS_PROXY"))
+	proxy, err := parseDeliveryProxy(os.Getenv("HOOKSTRIDE_SYNTHETIC_EGRESS_PROXY"))
+	return target, proxy, err
+}
+
+func validReceiverURL(raw string) bool {
+	receiver, err := url.Parse(raw)
+	return err == nil && receiver.Scheme == "https" && receiver.Hostname() != "" &&
+		receiver.User == nil && receiver.Fragment == "" && (receiver.Port() == "" || receiver.Port() == "443")
+}
+
+func parseDeliveryProxy(raw string) (*url.URL, error) {
+	proxy, err := url.Parse(raw)
 	if err != nil || (proxy.Scheme != "https" && proxy.Scheme != "http") || proxy.Hostname() == "" ||
 		proxy.User != nil || proxy.Path != "" || proxy.RawQuery != "" || proxy.Fragment != "" || proxy.ForceQuery {
-		return deliveryTarget{}, nil, errors.New("synthetic worker requires an explicit filtering HTTP or HTTPS proxy")
+		return nil, errors.New("delivery worker requires an explicit filtering HTTP or HTTPS proxy")
 	}
-	return target, proxy, nil
+	return proxy, nil
 }

@@ -14,8 +14,10 @@ import (
 )
 
 func main() {
-	if len(os.Args) != 2 || (os.Args[1] != "serve" && os.Args[1] != "init-schema" && os.Args[1] != "deliver-synthetic") {
-		log.Fatal("usage: hookstride-data-plane {serve|init-schema|deliver-synthetic}")
+	if len(os.Args) != 2 ||
+		(os.Args[1] != "serve" && os.Args[1] != "init-schema" &&
+			os.Args[1] != "deliver-synthetic" && os.Args[1] != "deliver-project") {
+		log.Fatal("usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project}")
 	}
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_DATABASE_URL")
 	if dsn == "" {
@@ -28,6 +30,10 @@ func main() {
 
 	if os.Args[1] == "deliver-synthetic" {
 		runSyntheticWorker(ctx, startup, dsn)
+		return
+	}
+	if os.Args[1] == "deliver-project" {
+		runProjectWorker(ctx, startup, dsn)
 		return
 	}
 

@@ -2,8 +2,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
+from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -14,13 +16,14 @@ class IntakeConfiguration:
     limit: int = 0
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[UUID, ...] = ()
+    delivery: tuple[tuple[UUID, bytes], ...] = ()
 
 
 class ProjectSyncConflict(Exception):
     pass
 
 
-def read_configuration(project_id: UUID) -> IntakeConfiguration:
+def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> IntakeConfiguration:
     with transaction.atomic(durable=True):
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
@@ -50,11 +53,7 @@ def read_configuration(project_id: UUID) -> IntakeConfiguration:
             .order_by("key_hash")
             .values_list("key_hash", "expires_at")
         )
-        destinations = (
-            Endpoint.objects.filter(project_id=project_id, is_active=True)
-            .order_by("id")
-            .values_list("id", flat=True)
-        )
+        destinations = Endpoint.objects.filter(project_id=project_id, is_active=True).order_by("id")
         invalid_digest = "The Django project has an invalid API key digest."
         try:
             active_keys = tuple((bytes.fromhex(digest), expiry) for digest, expiry in keys)
@@ -62,10 +61,31 @@ def read_configuration(project_id: UUID) -> IntakeConfiguration:
             return IntakeConfiguration(disabled_reason=invalid_digest)
         if any(len(digest) != 32 for digest, _ in active_keys):
             return IntakeConfiguration(disabled_reason=invalid_digest)
-        return IntakeConfiguration(limit=limit, keys=active_keys, destinations=tuple(destinations))
+        if delivery_key is None:
+            return IntakeConfiguration(
+                limit=limit,
+                keys=active_keys,
+                destinations=tuple(destinations.values_list("id", flat=True)),
+            )
+        try:
+            delivery = seal_destinations(
+                project_id,
+                destinations.values_list("id", "url", "signing_secret_ciphertext"),
+                delivery_key,
+            )
+        except ValidationError as exc:
+            return IntakeConfiguration(disabled_reason=exc.messages[0])
+        return IntakeConfiguration(
+            limit=limit,
+            keys=active_keys,
+            destinations=tuple(item[0] for item in delivery),
+            delivery=delivery,
+        )
 
 
-def sync_project(target, project_id: UUID) -> IntakeConfiguration:
+def sync_project(
+    target, project_id: UUID, delivery_key: bytes | None = None
+) -> IntakeConfiguration:
     with target.cursor() as cursor:
         cursor.execute("SET LOCAL lock_timeout = '2s'")
         cursor.execute("SET LOCAL statement_timeout = '5s'")
@@ -76,7 +96,7 @@ def sync_project(target, project_id: UUID) -> IntakeConfiguration:
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"hookstride-go-project-sync:{project_id}",),
         )
-        config = read_configuration(project_id)
+        config = read_configuration(project_id, delivery_key)
         if config.disabled_reason:
             cursor.execute(
                 """UPDATE hookstride_data.projects SET active = false
@@ -99,6 +119,7 @@ def sync_project(target, project_id: UUID) -> IntakeConfiguration:
 
         sync_api_keys(cursor, project_id, config.keys)
         sync_destinations(cursor, project_id, config.destinations)
+        sync_destination_delivery(cursor, project_id, config.delivery)
         return config
 
 

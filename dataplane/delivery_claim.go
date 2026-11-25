@@ -15,47 +15,61 @@ type destinationScope struct {
 }
 
 type deliveryJob struct {
-	id         string
-	eventType  string
-	payload    json.RawMessage
-	createdAt  time.Time
-	lease      string
-	attempt    int
-	eventAgeMS int64
-	dueWaitMS  int64
-	reclaimed  bool
+	id          string
+	destination string
+	config      []byte
+	eventType   string
+	payload     json.RawMessage
+	createdAt   time.Time
+	lease       string
+	attempt     int
+	eventAgeMS  int64
+	dueWaitMS   int64
+	reclaimed   bool
 }
 
 // Once leased, available_at is the expiry and the job is invisible to other
 // claimants until then. There is no database connection held during HTTP.
 func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope, leaseDuration time.Duration) (*deliveryJob, error) {
 	var job deliveryJob
+	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
+	var destination *string
+	if scope.destination == "" {
+		scopeFilter = `AND $2::uuid IS NULL AND p.config_expires_at IS NOT NULL
+		      AND m.expires_at > statement_timestamp()`
+	} else {
+		destination = &scope.destination
+	}
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (
-		    SELECT o.event_id, o.available_at AS due_at, o.lease_token IS NOT NULL AS reclaimed
+		    SELECT o.event_id, o.available_at AS due_at, o.lease_token IS NOT NULL AS reclaimed, m.config
 		    FROM hookstride_data.delivery_outbox o
 		    JOIN hookstride_data.destinations d
 		        ON (d.project_id, d.id) = (o.scope_project, o.scope_destination)
 		    JOIN hookstride_data.projects p ON p.id = o.scope_project
-		    WHERE o.scope_project = $1::uuid AND o.scope_destination = $2::uuid
+		    LEFT JOIN hookstride_data.destination_delivery m
+		        ON (m.project_id, m.destination_id) = (d.project_id, d.id)
+		    WHERE o.scope_project = $1::uuid
 		      AND o.available_at <= statement_timestamp() AND d.active AND p.active
+		      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
+		      `+scopeFilter+`
 		    ORDER BY o.available_at, o.event_id
 		    LIMIT 1 FOR UPDATE OF o SKIP LOCKED
 		), claimed AS (
 		    UPDATE hookstride_data.delivery_outbox o
 		    SET lease_token = gen_random_uuid(), available_at = statement_timestamp() + $3::interval
 		    FROM candidate c WHERE o.event_id = c.event_id
-		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed
+		    RETURNING o.event_id, o.lease_token, o.completed_attempts, c.due_at, c.reclaimed, c.config
 		)
 		UPDATE hookstride_data.events e SET status = 'delivering'
 		FROM claimed c WHERE e.id = c.event_id
-		RETURNING e.id::text, e.event_type, e.payload, e.created_at, c.lease_token::text,
+		RETURNING e.id::text, e.destination_id::text, c.config, e.event_type, e.payload, e.created_at, c.lease_token::text,
 		          c.completed_attempts + 1,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - e.created_at)) * 1000))::bigint,
 		          GREATEST(0, FLOOR(EXTRACT(EPOCH FROM (statement_timestamp() - c.due_at)) * 1000))::bigint,
 		          c.reclaimed`,
-		scope.project, scope.destination, leaseDuration,
-	).Scan(&job.id, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed)
+		scope.project, destination, leaseDuration,
+	).Scan(&job.id, &job.destination, &job.config, &job.eventType, &job.payload, &job.createdAt, &job.lease, &job.attempt, &job.eventAgeMS, &job.dueWaitMS, &job.reclaimed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

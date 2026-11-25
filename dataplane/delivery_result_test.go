@@ -21,7 +21,7 @@ func TestDeliveryResultRollbackReclaimsSameEventAndAttempt(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer receiver.Close()
-	worker := deliveryWorker{store, deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, receiver.Client()}
+	worker := deliveryWorker{store: store, target: deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, client: receiver.Client()}
 
 	const reject = `
 		ALTER TABLE hookstride_data.delivery_attempts

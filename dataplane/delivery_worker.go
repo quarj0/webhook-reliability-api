@@ -19,9 +19,10 @@ const (
 )
 
 type deliveryWorker struct {
-	store  postgresStore
-	target deliveryTarget
-	client *http.Client
+	store         postgresStore
+	target        deliveryTarget
+	client        *http.Client
+	resolveTarget func(deliveryJob) (deliveryTarget, error)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
@@ -91,7 +92,17 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started time.Time) (deliveryResult, error) {
 	var result deliveryResult
-	req, err := signedDeliveryRequest(ctx, w.target, job, time.Now())
+	target := w.target
+	if w.resolveTarget != nil {
+		var err error
+		target, err = w.resolveTarget(job)
+		if err != nil {
+			result.failureType = "destination_config_unavailable"
+			result.classify(job.attempt, "", time.Now())
+			return result, nil
+		}
+	}
+	req, err := signedDeliveryRequest(ctx, target, job, time.Now())
 	if err != nil {
 		return result, err
 	}

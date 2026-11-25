@@ -1,15 +1,21 @@
+import base64
 import hashlib
+import json
 import os
 import socket
 import subprocess
+import threading
 import time
 from datetime import timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from queue import SimpleQueue
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 import psycopg
 import pytest
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.utils import timezone
@@ -203,3 +209,94 @@ def test_sync_rolls_back_when_digest_belongs_to_another_project(staging_project,
         target.execute("INSERT INTO hookstride_data.projects (id) VALUES (%s)", (project.id,))
     with pytest.raises(CommandError, match="belongs to a Go-managed fixture"):
         call_command("sync_go_project", project=project.id)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
+    staging_project, go_intake, monkeypatch
+):
+    client, dsn = go_intake
+    project = staging_project()
+    _, raw = APIKey.issue(project=project, name="Delivery tester")
+    endpoint = Endpoint.objects.create(
+        project=project, name="Staging", url="https://example.com/webhook?token=fixture"
+    )
+    key = bytes(range(32))
+    monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(key).decode())
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
+
+    with psycopg.connect(dsn) as target:
+        row = target.execute(
+            """SELECT config FROM hookstride_data.destination_delivery
+               WHERE project_id = %s AND destination_id = %s AND expires_at > now()""",
+            (project.id, endpoint.id),
+        ).fetchone()
+    blob = row[0]
+    assert endpoint.url.encode() not in blob
+    assert endpoint.signing_secret.encode() not in blob
+    aad = f"hookstride:go-destination:v1:{project.id}:{endpoint.id}".encode()
+    assert json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], aad)) == {
+        "url": endpoint.url,
+        "secret": endpoint.signing_secret,
+    }
+
+    headers = {"Authorization": f"Bearer {raw}"}
+    accepted = client.post(
+        "/api/v1/events/",
+        headers=headers,
+        json={"endpoint": str(endpoint.id), "event_type": "staging.test", "payload": {}},
+    )
+    assert accepted.status_code == 201
+    event_id = accepted.json()["id"]
+    proxy_requests = SimpleQueue()
+
+    class DenyProxy(BaseHTTPRequestHandler):
+        def do_CONNECT(self):
+            proxy_requests.put(self.path)
+            self.send_response(403)
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), DenyProxy) as proxy:
+        thread = threading.Thread(target=proxy.serve_forever)
+        thread.start()
+        with subprocess.Popen(
+            [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],
+            env={
+                **os.environ,
+                "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn,
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": str(project.id),
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": f"http://127.0.0.1:{proxy.server_port}",
+            },
+        ) as worker:
+            try:
+                assert proxy_requests.get(timeout=5) == "example.com:443"
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
+                    event = client.get(f"/api/v1/events/{event_id}/", headers=headers)
+                    if event.json()["status"] == "failed":
+                        break
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("Go did not persist the egress policy decision.")
+            finally:
+                worker.terminate()
+                proxy.shutdown()
+                thread.join()
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            "SELECT failure_type FROM hookstride_data.delivery_attempts WHERE event_id = %s",
+            (event_id,),
+        ).fetchone() == ("network_policy",)
+
+    call_command("sync_go_project", project=project.id)
+    with psycopg.connect(dsn) as target:
+        assert target.execute(
+            """SELECT config, expires_at <= now()
+               FROM hookstride_data.destination_delivery WHERE project_id = %s""",
+            (project.id,),
+        ).fetchone() == (b"", True)
+
+    endpoint.url = "http://example.com"
+    endpoint.save(update_fields=["url"])
+    with pytest.raises(CommandError, match="needs HTTPS"):
+        call_command("sync_go_project", project=project.id, enable_delivery=True)

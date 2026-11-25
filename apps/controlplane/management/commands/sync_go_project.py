@@ -5,6 +5,7 @@ import psycopg
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError
 
+from apps.controlplane.go_delivery_sync import delivery_config_key
 from apps.controlplane.go_project_sync import ProjectSyncConflict, sync_project
 
 
@@ -13,6 +14,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--project", type=UUID, required=True)
+        parser.add_argument("--enable-delivery", action="store_true")
 
     def handle(self, *args, **options):
         dsn = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL", "").strip()
@@ -20,9 +22,15 @@ class Command(BaseCommand):
             raise CommandError("Set HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL.") from None
 
         project_id = options["project"]
+        key = None
+        if options["enable_delivery"]:
+            try:
+                key = delivery_config_key(os.environ.get("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", ""))
+            except ValueError as exc:
+                raise CommandError(str(exc)) from None
         try:
             with psycopg.connect(dsn, connect_timeout=5) as target:
-                result = sync_project(target, project_id)
+                result = sync_project(target, project_id, key)
         except ProjectSyncConflict as exc:
             raise CommandError(str(exc)) from None
         except DatabaseError, psycopg.Error:
@@ -34,5 +42,6 @@ class Command(BaseCommand):
             raise CommandError(result.disabled_reason)
         self.stdout.write(
             f"Refreshed Go intake configuration for {project_id} "
-            f"({len(result.keys)} active keys, {len(result.destinations)} active destinations)."
+            f"({len(result.keys)} active keys, {len(result.destinations)} active destinations, "
+            f"{len(result.delivery)} configured for delivery)."
         )

@@ -10,8 +10,8 @@ and exposes API-key-scoped event lookup and delivery metrics for reconciliation.
 SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the Go integration tests. Dedicated staging projects can
 also use Django-managed keys and destinations through the configuration sync
-described below. Provider ingress, customer delivery configuration, dashboard
-integration and tunnels are future work.
+described below. Provider ingress, dashboard integration, tunnels and the
+production rollout of Django-managed delivery are future work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
@@ -108,9 +108,9 @@ python manage.py sync_go_project --project "$HOOKSTRIDE_STAGING_PROJECT_ID"
 Send this project's test traffic exclusively to the Go origin. Go tracks
 its own usage in the isolated database. The sync copies the project ID
 and quota, active destination IDs, and active key digests with their expiry
-times. It leaves destination URLs, signing material, events, receipts and usage
-out of the copy. The command does not configure a receiver. Use the separate
-synthetic worker with an explicitly configured test receiver for delivery.
+times. Events, receipts and usage are excluded from the copy. Use the separate
+synthetic worker with an explicitly configured test receiver, or opt in to
+Django-managed delivery through the project worker below.
 
 Refresh once per minute during a sustained staging run and immediately after
 changing keys, destination availability or project configuration. Updates
@@ -120,6 +120,39 @@ fail, the copy expires after five minutes and Go refuses its keys for intake,
 event lookup and metrics. Treat a nonzero exit from the refresh as a staging
 configuration failure. This bridge provides bounded configuration propagation
 for staging. Production needs its own revocation and entitlement rollout.
+
+## Deliver to Django-managed staging destinations
+
+In the Django operator and Go worker secret environments, set the same
+`HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY` to a dedicated base64-encoded 32-byte key.
+Run `init-schema` against the Go database before refreshing or starting the
+worker. Start with a dedicated staging project and issue a delivery-enabled refresh:
+
+```sh
+python manage.py sync_go_project --project "$HOOKSTRIDE_STAGING_PROJECT_ID" --enable-delivery
+```
+
+This option requires every active destination to use HTTPS on port 443 and
+have an encrypted signing key in Django. The sync encrypts each receiver URL
+and signing key together for the worker, bound to the project and destination
+IDs. Include `--enable-delivery` on subsequent refreshes to keep the encrypted
+configurations current. An intake-only refresh clears the encrypted receiver
+configurations and pauses their queued deliveries. Those destinations remain
+assigned to the project worker, which can resume after a delivery-enabled refresh.
+
+Set `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID` to the Django project ID and
+`HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY` to the filtering proxy URL. Run
+`hookstride-data-plane deliver-project` with the Go database connection in
+the worker's environment. Isolate its network access to PostgreSQL and the
+explicit proxy. The proxy must filter DNS resolution and connections to block
+private and metadata addresses. The worker verifies receiver TLS and does not
+follow redirects.
+
+The worker serves up to four in-flight requests for one project and selects
+the destination of each queued event. Expired or disabled configurations pause
+new claims until refreshed. A decryption failure defers the job without
+consuming its receiver retry budget. In-flight requests can finish using the
+configuration they claimed. Use one worker mode per staging project.
 
 ## Synthetic outbound worker
 
