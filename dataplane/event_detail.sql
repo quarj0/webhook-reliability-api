@@ -1,12 +1,16 @@
-WITH owned_event AS (
-    SELECT e.*
-    FROM hookstride_data.api_keys k
+WITH authorized AS (
+    SELECT p.id
+    FROM hookstride_data.history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
-    JOIN hookstride_data.events e ON e.project_id = p.id
-    WHERE k.digest = $1 AND e.id = $2::uuid AND p.active AND k.revoked_at IS NULL
+    WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
-)
+), owned_event AS (
+    SELECT e.*
+    FROM hookstride_data.events e
+    JOIN authorized p ON p.id = e.project_id
+    WHERE e.id = $2::uuid
+), detail AS (
 SELECT jsonb_build_object(
     'id', e.id,
     'endpoint', e.destination_id,
@@ -21,7 +25,7 @@ SELECT jsonb_build_object(
     'created_at', e.created_at,
     'delivered_at', history.delivered_at,
     'attempts', COALESCE(history.attempts, '[]'::jsonb)
-)
+) AS record
 FROM owned_event e
 LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
 LEFT JOIN LATERAL (
@@ -40,4 +44,6 @@ LEFT JOIN LATERAL (
                ) ORDER BY a.attempt_number DESC
            ) AS attempts
     FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
-) history ON true;
+) history ON true
+)
+SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);

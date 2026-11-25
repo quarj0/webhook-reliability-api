@@ -19,6 +19,7 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.events import go_history
 from apps.webhooks.metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from apps.webhooks.models import Event
 from apps.webhooks.serializers import (
@@ -128,6 +129,8 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
+        if go_history.uses_go_history(project):
+            return Response(go_history.event_page(request, project, EventPagination.page_size))
         queryset = _filtered_events(request, project)
         paginator = EventPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
@@ -140,6 +143,8 @@ class ProjectEventDetailView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=SafeEventDetailSerializer)
     def get(self, request, project_id, event_id):
         project, _ = get_project_membership(request.user, project_id)
+        if go_history.uses_go_history(project):
+            return Response(go_history.event_detail(project, event_id))
         event = get_object_or_404(
             Event.objects.select_related(
                 "endpoint",
@@ -163,6 +168,8 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        if go_history.uses_go_history(project):
+            raise go_history.GoHistoryReadOnly
         fmt = request.query_params.get("export_type", "csv")
         if fmt not in {"csv", "json"}:
             raise ValidationError({"export_type": "Choose csv or json."})
@@ -237,6 +244,8 @@ class ProjectEventReplayView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id, event_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
+        if go_history.uses_go_history(project):
+            raise go_history.GoHistoryReadOnly
         source = get_object_or_404(
             Event.objects.select_related("endpoint"),
             pk=event_id,
@@ -268,6 +277,8 @@ class ProjectDeliveryStatsView(ControlPlaneAuthenticatedView):
     @extend_schema(responses=OpenApiTypes.OBJECT)
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
+        if go_history.uses_go_history(project):
+            return Response(go_history.delivery_stats(project))
         events = Event.objects.filter(endpoint__project=project)
         total = events.count()
         delivered = events.filter(status=Event.Status.DELIVERED).count()
@@ -309,4 +320,6 @@ class ProjectDeliveryWindowMetricsView(ControlPlaneAuthenticatedView):
                 {"days": ["Choose a window of 1, 7, or 30 days."]},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        if go_history.uses_go_history(project):
+            return Response(go_history.delivery_metrics(project, raw_days))
         return Response(delivery_window_snapshot(project=project, days=int(raw_days)))

@@ -1,0 +1,256 @@
+"""Read-only access to Go delivery history after Django checks project membership."""
+
+import json
+from contextlib import suppress
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+from django.conf import settings
+from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.utils.urls import remove_query_param, replace_query_param
+
+from apps.controlplane.go_history_key import history_key_digest
+from apps.webhooks.log_redaction import safe_text, safe_url, safe_value
+from apps.webhooks.models import Endpoint
+
+_client = httpx.Client(timeout=3.0, follow_redirects=False, trust_env=False)
+_max_response_bytes = 2 * 1024 * 1024
+_event_fields = (
+    "id",
+    "endpoint",
+    "replayed_from",
+    "event_type",
+    "status",
+    "attempt_count",
+    "next_attempt_at",
+    "created_at",
+    "delivered_at",
+)
+_attempt_fields = (
+    "attempt_number",
+    "status_code",
+    "duration_ms",
+    "internal_pre_dispatch_ms",
+    "receiver_response_ms",
+    "created_at",
+)
+_filters = (
+    "status",
+    "event_type",
+    "endpoint",
+    "origin",
+    "http_status",
+    "q",
+    "from_date",
+    "to_date",
+)
+
+
+class GoHistoryUnavailable(APIException):
+    status_code = 503
+    default_detail = "Go delivery history is temporarily unavailable."
+
+
+class GoHistoryReadOnly(APIException):
+    status_code = 409
+    default_detail = "This staging dashboard has read-only access to Go delivery history."
+
+
+def uses_go_history(project):
+    return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID
+
+
+def _read(project, path, params=None, *, event=False):
+    token = settings.GO_DASHBOARD_READ_TOKEN
+    try:
+        origin = urlsplit(settings.GO_DASHBOARD_ORIGIN)
+        if (
+            origin.scheme not in {"http", "https"}
+            or not origin.hostname
+            or origin.username is not None
+            or origin.password is not None
+            or origin.query
+            or origin.fragment
+            or origin.path not in ("", "/")
+        ):
+            raise ValueError
+        history_key_digest(token, project.id)
+        with _client.stream(
+            "GET",
+            settings.GO_DASHBOARD_ORIGIN.rstrip("/") + "/api/v1/" + path,
+            params=params,
+            headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.id)},
+        ) as response:
+            if response.headers.get("X-Hookstride-Data-Plane") != "go":
+                raise GoHistoryUnavailable
+            if event and response.status_code == 404:
+                raise NotFound("Event not found.")
+            if response.status_code == 400 and params:
+                raise ValidationError("Invalid delivery history filters.")
+            response.raise_for_status()
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                if len(body) + len(chunk) > _max_response_bytes:
+                    raise GoHistoryUnavailable
+                body.extend(chunk)
+            value = json.loads(body)
+            if not isinstance(value, dict):
+                raise GoHistoryUnavailable
+            return value
+    except httpx.HTTPError, httpx.InvalidURL, ValueError:
+        raise GoHistoryUnavailable from None
+
+
+def _destinations(project, events):
+    try:
+        ids = [UUID(event["endpoint"]) for event in events]
+    except AttributeError, KeyError, TypeError, ValueError:
+        raise GoHistoryUnavailable from None
+    return {
+        str(endpoint.id): endpoint
+        for endpoint in Endpoint.objects.filter(project_id=project.id, id__in=ids).only(
+            "name", "url"
+        )
+    }
+
+
+def _event_summary(event, endpoint):
+    try:
+        summary = {key: event[key] for key in _event_fields}
+    except KeyError, TypeError:
+        raise GoHistoryUnavailable from None
+    return {
+        **summary,
+        "event_type": safe_text(event["event_type"], limit=160),
+        "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
+        "origin": "replay" if event["replayed_from"] else "api",
+        "last_error": safe_text(event.get("last_error", "")),
+        "api_key_name": "",
+        "api_key_identifier": "",
+        "client_user_agent": "",
+    }
+
+
+def event_page(request, project, page_size):
+    filters = {
+        key: request.query_params.get(key) for key in _filters if request.query_params.get(key)
+    }
+    if filters.get("origin", "") not in {"", "api", "incoming", "replay"}:
+        raise ValidationError({"origin": "Unknown source type."})
+    if "event_type" in filters:
+        filters["event_type"] = filters["event_type"].strip()
+    if endpoint := filters.get("endpoint"):
+        try:
+            filters["endpoint"] = str(UUID(endpoint))
+        except ValueError:
+            raise ValidationError({"endpoint": "Invalid destination UUID."}) from None
+    if search := filters.get("q"):
+        with suppress(ValueError):
+            filters["q"] = str(UUID(search.strip()))
+    if source_id := request.query_params.get("source_id"):
+        try:
+            UUID(source_id)
+        except ValueError:
+            raise ValidationError({"source_id": "Invalid source UUID."}) from None
+        filters["origin"] = "incoming"
+
+    raw_page = request.query_params.get("page") or "1"
+    try:
+        page = 1 if raw_page == "last" else int(raw_page)
+        offset = (page - 1) * page_size
+        if page < 1 or offset > 2**63 - 1:
+            raise ValueError
+    except ValueError:
+        raise NotFound("Invalid page.") from None
+
+    def read_page(start):
+        data = _read(project, "events/", {**filters, "limit": page_size, "offset": start})
+        count, events = data.get("count"), data.get("results")
+        if (
+            type(count) is not int
+            or count < 0
+            or not isinstance(events, list)
+            or len(events) > page_size
+        ):
+            raise GoHistoryUnavailable
+        return count, events
+
+    count, events = read_page(offset)
+    if raw_page == "last" and count > page_size:
+        page = (count - 1) // page_size + 1
+        offset = (page - 1) * page_size
+        count, events = read_page(offset)
+    if page > 1 and offset >= count:
+        raise NotFound("Invalid page.")
+    endpoints = _destinations(project, events)
+    current = request.build_absolute_uri()
+    previous = (
+        remove_query_param(current, "page")
+        if page == 2
+        else replace_query_param(current, "page", page - 1)
+        if page > 2
+        else None
+    )
+    return {
+        "count": count,
+        "next": replace_query_param(current, "page", page + 1)
+        if offset + page_size < count
+        else None,
+        "previous": previous,
+        "results": [_event_summary(event, endpoints.get(event["endpoint"])) for event in events],
+    }
+
+
+def event_detail(project, event_id):
+    event = _read(project, f"events/{event_id}/", event=True)
+    if event.get("id") != str(event_id) or not isinstance(event.get("attempts"), list):
+        raise GoHistoryUnavailable
+    endpoint = _destinations(project, [event]).get(event["endpoint"])
+    attempts = []
+    for item in event["attempts"]:
+        try:
+            attempt = {key: item[key] for key in _attempt_fields}
+        except KeyError, TypeError:
+            raise GoHistoryUnavailable from None
+        attempts.append(
+            {
+                **attempt,
+                "request_method": "POST",
+                "request_url": "",
+                "request_headers": {},
+                "request_body": "",
+                "response_headers": {},
+                "response_body": "",
+                "error": safe_text(item.get("error", "")),
+            }
+        )
+    return {
+        **_event_summary(event, endpoint),
+        "payload": safe_value(event.get("payload")),
+        "endpoint_url": safe_url(endpoint.url) if endpoint else "",
+        "attempts": attempts,
+        "inbound": None,
+    }
+
+
+def delivery_stats(project):
+    return _project_summary(project, "stats/", ("events",))
+
+
+def delivery_metrics(project, days):
+    return _project_summary(
+        project,
+        "delivery-metrics/",
+        ("window", "events", "attempts", "queue", "notes"),
+        {"days": days},
+    )
+
+
+def _project_summary(project, path, fields, params=None):
+    data = _read(project, path, params)
+    if data.get("project") != str(project.id) or any(
+        not isinstance(data.get(key), dict) for key in fields
+    ):
+        raise GoHistoryUnavailable
+    return {"project": str(project.id), **{key: data[key] for key in fields}}

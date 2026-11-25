@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
+from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -15,7 +16,7 @@ class IntakeConfiguration:
     disabled_reason: str | None = None
     limit: int = 0
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
-    destinations: tuple[UUID, ...] = ()
+    destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
 
 
@@ -61,11 +62,12 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
             return IntakeConfiguration(disabled_reason=invalid_digest)
         if any(len(digest) != 32 for digest, _ in active_keys):
             return IntakeConfiguration(disabled_reason=invalid_digest)
+        destination_names = tuple(destinations.values_list("id", "name"))
         if delivery_key is None:
             return IntakeConfiguration(
                 limit=limit,
                 keys=active_keys,
-                destinations=tuple(destinations.values_list("id", flat=True)),
+                destinations=destination_names,
             )
         try:
             delivery = seal_destinations(
@@ -78,13 +80,13 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
         return IntakeConfiguration(
             limit=limit,
             keys=active_keys,
-            destinations=tuple(item[0] for item in delivery),
+            destinations=destination_names,
             delivery=delivery,
         )
 
 
 def sync_project(
-    target, project_id: UUID, delivery_key: bytes | None = None
+    target, project_id: UUID, delivery_key: bytes | None = None, history_key: bytes | None = None
 ) -> IntakeConfiguration:
     with target.cursor() as cursor:
         cursor.execute("SET LOCAL lock_timeout = '2s'")
@@ -120,6 +122,7 @@ def sync_project(
         sync_api_keys(cursor, project_id, config.keys)
         sync_destinations(cursor, project_id, config.destinations)
         sync_destination_delivery(cursor, project_id, config.delivery)
+        sync_history_key(cursor, project_id, history_key)
         return config
 
 
@@ -145,15 +148,17 @@ def sync_api_keys(cursor, project_id, keys):
 
 
 def sync_destinations(cursor, project_id, destinations):
+    ids = [destination_id for destination_id, _ in destinations]
+    names = [name for _, name in destinations]
     cursor.execute(
-        """INSERT INTO hookstride_data.destinations (project_id, id, active)
-           SELECT %s, id, true FROM unnest(%s::uuid[]) AS d(id)
-           ON CONFLICT (project_id, id) DO UPDATE SET active = true
-           WHERE NOT destinations.active""",
-        (project_id, list(destinations)),
+        """INSERT INTO hookstride_data.destinations (project_id, id, name, active)
+           SELECT %s, id, name, true FROM unnest(%s::uuid[], %s::text[]) AS d(id, name)
+           ON CONFLICT (project_id, id) DO UPDATE SET active = true, name = EXCLUDED.name
+           WHERE NOT destinations.active OR destinations.name IS DISTINCT FROM EXCLUDED.name""",
+        (project_id, ids, names),
     )
     cursor.execute(
         """UPDATE hookstride_data.destinations SET active = false
            WHERE project_id = %s AND active AND NOT (id = ANY(%s::uuid[]))""",
-        (project_id, list(destinations)),
+        (project_id, ids),
     )
