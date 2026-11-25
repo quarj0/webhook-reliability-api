@@ -20,6 +20,15 @@ and their fingerprints are independent of destination order. The receipt
 table is independent of event payload retention. Fan-out charges one unit per
 destination. A quota shortage rejects the entire request.
 
+## Source files
+
+- `single_event.go` handles single-event requests.
+- `fanout.go` owns fan-out request formats and response handling.
+- `event_lookup.go` owns event lookup and its project-scoped SQL.
+- `idempotency.go`, `quota.go` and `outbox.go` own their respective database operations.
+- `store.go` coordinates those operations in one acceptance transaction.
+- `intake.go`, `validation.go` and `http.go` hold shared submission, validation and transport code.
+
 ## Verify in a disposable database
 
 From this directory with Go 1.25 or newer:

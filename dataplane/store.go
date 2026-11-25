@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -71,31 +68,12 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 	}
 
 	if input.Key != "" {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO hookstride_data.acceptance_receipts
-			    (project_id, scope, idempotency_key, fingerprint)
-			VALUES ($1::uuid, $2, $3, $4)
-			ON CONFLICT DO NOTHING`, project, input.Scope, input.Key, input.Fingerprint[:])
+		prior, err := reserveReceipt(ctx, tx, project, input)
 		if err != nil {
 			return nil, false, err
 		}
-		if tag.RowsAffected() == 0 {
-			var fingerprint, result []byte
-			err := tx.QueryRow(ctx, `
-				SELECT fingerprint, result FROM hookstride_data.acceptance_receipts
-				WHERE project_id = $1::uuid AND scope = $2 AND idempotency_key = $3`,
-				project, input.Scope, input.Key).Scan(&fingerprint, &result)
-			if err != nil {
-				return nil, false, err
-			}
-			if !bytes.Equal(fingerprint, input.Fingerprint[:]) {
-				return nil, false, errConflict
-			}
-			var accepted []event
-			if err := json.Unmarshal(result, &accepted); err != nil {
-				return nil, false, err
-			}
-			return accepted, true, tx.Commit(ctx)
+		if prior != nil {
+			return prior, true, tx.Commit(ctx)
 		}
 	}
 
@@ -119,85 +97,17 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, errDestination
 	}
 
-	usage, err := tx.Exec(ctx, `
-		INSERT INTO hookstride_data.monthly_usage (project_id, month, accepted)
-		SELECT $1::uuid, date_trunc('month', transaction_timestamp() AT TIME ZONE 'UTC')::date, $2::bigint
-		WHERE $3::bigint IS NULL OR $2 <= $3
-		ON CONFLICT (project_id, month) DO UPDATE SET accepted = monthly_usage.accepted + excluded.accepted
-		WHERE $3::bigint IS NULL OR monthly_usage.accepted <= $3 - excluded.accepted`,
-		project, int64(len(input.Deliveries)), limit)
-	if err != nil {
+	if err := chargeQuota(ctx, tx, project, limit, int64(len(input.Deliveries))); err != nil {
 		return nil, false, err
 	}
-	if usage.RowsAffected() == 0 {
-		return nil, false, errQuota
-	}
-
-	data, err := json.Marshal(input.Deliveries)
+	accepted, err := writeOutbox(ctx, tx, project, input.Deliveries)
 	if err != nil {
 		return nil, false, err
-	}
-	rows, err = tx.Query(ctx, `
-		WITH inserted AS (
-		    INSERT INTO hookstride_data.events (project_id, destination_id, event_type, payload)
-		    SELECT $1::uuid, endpoint, event_type, COALESCE(payload, 'null'::jsonb)
-		    FROM jsonb_to_recordset($2::jsonb) AS d(endpoint uuid, event_type text, payload jsonb)
-		    RETURNING id, destination_id, event_type, status
-		), queued AS (
-		    INSERT INTO hookstride_data.delivery_outbox (event_id)
-		    SELECT id FROM inserted
-		    RETURNING event_id
-		)
-		SELECT id::text, destination_id::text, event_type, status
-		FROM inserted JOIN queued ON event_id = id
-		ORDER BY destination_id`, project, data)
-	if err != nil {
-		return nil, false, err
-	}
-	accepted, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
-		var record event
-		err := row.Scan(&record.ID, &record.Endpoint, &record.Type, &record.Status)
-		return record, err
-	})
-	if err != nil {
-		return nil, false, err
-	}
-	if len(accepted) != len(input.Deliveries) {
-		return nil, false, fmt.Errorf("incomplete durable enqueue")
 	}
 	if input.Key != "" {
-		result, err := json.Marshal(accepted)
-		if err != nil {
-			return nil, false, err
-		}
-		_, err = tx.Exec(ctx, `
-			UPDATE hookstride_data.acceptance_receipts SET result = $4::jsonb
-			WHERE project_id = $1::uuid AND scope = $2 AND idempotency_key = $3`,
-			project, input.Scope, input.Key, result)
-		if err != nil {
+		if err := saveReceipt(ctx, tx, project, input, accepted); err != nil {
 			return nil, false, err
 		}
 	}
 	return accepted, false, tx.Commit(ctx)
-}
-
-func (s postgresStore) lookup(ctx context.Context, digest [32]byte, id string) (event, error) {
-	var record event
-	err := s.db.QueryRow(ctx, `
-		SELECT e.id::text, e.destination_id::text, e.event_type, e.status
-		FROM hookstride_data.api_keys k
-		JOIN hookstride_data.projects p ON p.id = k.project_id
-		JOIN hookstride_data.events e ON e.project_id = p.id
-		WHERE k.digest = $1 AND e.id = $2::uuid AND p.active AND k.revoked_at IS NULL
-		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())`,
-		digest[:], id).Scan(&record.ID, &record.Endpoint, &record.Type, &record.Status)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return event{}, errNotFound
-	}
-	return record, err
-}
-
-func fingerprint(items []delivery) ([32]byte, error) {
-	raw, err := json.Marshal(items)
-	return sha256.Sum256(raw), err
 }
