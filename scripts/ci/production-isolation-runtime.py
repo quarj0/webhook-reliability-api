@@ -305,11 +305,6 @@ def main():
             )
             docker("cp", folder / "server.crt", migration + ":/tmp/gateway-lab-ca.crt")
             docker("start", migration)
-            docker(
-                "cp",
-                ROOT / "scripts/ops/database_migration_check.py",
-                migration + ":/app/scripts/ops/database_migration_check.py",
-            )
             fixture = (
                 "from datetime import date; "
                 "from apps.webhooks.models import Account,Project,Endpoint,Event,UsageMonthly; "
@@ -421,11 +416,6 @@ def main():
             assert docker("exec", migration, "python", "-c", readonly, check=False).returncode != 0
             summary["real_dump_restore_preserves_encrypted_keys_and_migration_guards"] = True
             if args.ops_image:
-                docker(
-                    "cp",
-                    ROOT / "scripts/ops/database_archive.py",
-                    migration + ":/app/scripts/ops/database_archive.py",
-                )
                 docker("exec", db, "createdb", "-p", "55432", "-U", "gateway_lab", "archive_target")
                 target = dsn.replace("/gateway_lab?", "/archive_target?")
                 target_env = ["--env", "HOOKSTRIDE_TARGET_DATABASE_URL=" + target]
@@ -627,9 +617,42 @@ def main():
                     "HOOKSTRIDE_WORKER_ISOLATION",
                 }
             }
+            api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
             api = create("api-check", args.image, ["sleep", "300"], network="uplink", env=api_env)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
+
+            # Exercise the new standalone process in idle database mode without
+            # Beat. A stale row with a durable 2xx must be finalized without a send.
+            interrupted = (
+                "from apps.webhooks.models import DeliveryAttempt, Endpoint, Event; "
+                "e=Event.objects.create(endpoint=Endpoint.objects.get(), "
+                "event_type='synthetic.recovery',payload={},status='delivering'); "
+                "DeliveryAttempt.objects.create(event=e,attempt_number=1,status_code=204)"
+            )
+            docker("exec", api, "python", "manage.py", "shell", "-c", interrupted)
+            recovery = create(
+                "delivery-recovery",
+                args.image,
+                ["python", "manage.py", "run_delivery_recovery"],
+                network="uplink",
+                env={**api_env, "WEBHOOK_DATABASE_IDLE_MODE": "1"},
+            )
+            docker("cp", folder / "server.crt", recovery + ":/tmp/gateway-lab-ca.crt")
+            docker("start", recovery)
+            repaired = (
+                "from apps.webhooks.models import Event; "
+                "e=Event.objects.get(event_type='synthetic.recovery'); "
+                "assert e.status=='delivered' and e.attempts.count()==e.attempt_count==1"
+            )
+            wait_for(
+                lambda: docker(
+                    "exec", api, "python", "manage.py", "shell", "-c", repaired, check=False
+                ).returncode == 0,
+                "independent recovery in idle mode without Beat",
+                seconds=25,
+            )
+            summary["independent_recovery_finalizes_persisted_receipt_without_resend"] = True
 
             def status(expected):
                 code = (

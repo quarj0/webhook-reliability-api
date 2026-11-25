@@ -20,6 +20,8 @@ x-app-env: &app-env
   # Coolify may create optional variables with empty values. The :- fallback
   # supplies the application default even when the variable is present but blank.
   WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
+  WEBHOOK_INDEPENDENT_RECOVERY: "1"
+  WEBHOOK_RECOVERY_POLL_SECONDS: "${WEBHOOK_RECOVERY_POLL_SECONDS:-5}"
   # Opt in for serverless idle compute. SQL samples are cached; maintenance uses
   # half-hour windows. Immediate acceptance, delivery and retries stay enabled.
   WEBHOOK_DATABASE_IDLE_MODE: "${WEBHOOK_DATABASE_IDLE_MODE:-0}"
@@ -198,6 +200,19 @@ services:
       timeout: 12s
       retries: 6
       start_period: 15s
+
+  delivery-recovery:
+    <<: *app
+    environment:
+      <<: *app-env
+      PGCONNECT_TIMEOUT: "5"
+      PGOPTIONS: "-c statement_timeout=5000 -c lock_timeout=2000"
+    command: ["python", "manage.py", "run_delivery_recovery"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   beat:
     <<: *app

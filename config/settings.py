@@ -265,6 +265,14 @@ else:
         }
     }
 
+# A stalled Redis connection must not stop the independent recovery loop.
+CACHES["delivery_recovery"] = dict(CACHES["default"])
+if CACHE_URL:
+    CACHES["delivery_recovery"]["OPTIONS"] = {
+        "socket_connect_timeout": 3,
+        "socket_timeout": 3,
+    }
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
@@ -387,6 +395,8 @@ WEBHOOK_RECONCILE_INTERVAL_SECONDS = env_optional_int(
     "WEBHOOK_RECONCILE_INTERVAL_SECONDS", 60
 )
 WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 500)
+WEBHOOK_INDEPENDENT_RECOVERY = env_optional_bool("WEBHOOK_INDEPENDENT_RECOVERY", False)
+WEBHOOK_RECOVERY_POLL_SECONDS = env_optional_int("WEBHOOK_RECOVERY_POLL_SECONDS", 5)
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
@@ -472,6 +482,8 @@ if WEBHOOK_RECONCILE_INTERVAL_SECONDS < 10:
     raise ImproperlyConfigured(
         "WEBHOOK_RECONCILE_INTERVAL_SECONDS must be at least 10."
     )
+if not 1 <= WEBHOOK_RECOVERY_POLL_SECONDS <= 10:
+    raise ImproperlyConfigured("WEBHOOK_RECOVERY_POLL_SECONDS must be between 1 and 10.")
 if WEBHOOK_RECONCILE_BATCH_SIZE < 1:
     raise ImproperlyConfigured("WEBHOOK_RECONCILE_BATCH_SIZE must be at least 1.")
 if CELERY_WORKER_PREFETCH_MULTIPLIER < 1:

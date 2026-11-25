@@ -30,7 +30,10 @@ const render = (data, stale = false) => renderToStaticMarkup(React.createElement
 test("queue health distinguishes clear, delayed, interrupted, unavailable and stale observations", () => {
   assert.match(render(metrics()), /Queue clear/);
   assert.match(render(metrics({ oldest_due_wait_seconds: 61 })), /Needs attention/);
-  assert.match(render(metrics({ expired_leases: 1 })), /interrupted attempt is/);
+  const interrupted = render(metrics({ delivering: 30, active_leases: 0, expired_leases: 30 }));
+  assert.match(interrupted, /In progress<\/dt><dd>0<\/dd>/);
+  assert.match(interrupted, /30 interrupted attempts are awaiting automatic recovery/);
+  assert.doesNotMatch(interrupted, /Contact Hookstride Support/);
   assert.match(render(metrics({ blocked_credentials: 1 })), /destination credentials are unavailable/);
   assert.match(render(metrics(), true), /Updates unavailable/);
   assert.match(render(null), /measurements are unavailable/);

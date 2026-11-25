@@ -27,7 +27,7 @@ class DisabledTenantDeliveryTests(TestCase):
             payload={"payment_id": "pay_123"},
         )
 
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_disabled_project_stops_queued_delivery(self, stream):
         event = self.make_event()
         self.project.is_active = False
@@ -44,7 +44,7 @@ class DisabledTenantDeliveryTests(TestCase):
         self.assertEqual(usage.events_failed, 1)
         stream.assert_not_called()
 
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_disabled_account_stops_queued_delivery(self, stream):
         event = self.make_event()
         self.account.is_active = False

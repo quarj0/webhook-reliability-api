@@ -74,6 +74,7 @@ class DatabaseUrlTests(SimpleTestCase):
             {
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "WEBHOOK_DATABASE_IDLE_MODE:-0",
+                "WEBHOOK_RECOVERY_POLL_SECONDS:-5",
                 "WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS:-21600",
                 "RESEND_API_KEY:-",
                 "AUTH_EMAIL_FROM:-",

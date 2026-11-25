@@ -6,7 +6,6 @@ import json
 import time
 from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
@@ -148,7 +147,7 @@ class DestinationContractTests(APITestCase):
         self.assertFalse(removed.data["credential_configured"])
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_different_apps_receive_their_own_payload_and_auth(self, stream, validate):
         self.set_success(stream)
         vote_map = {
@@ -209,7 +208,7 @@ class DestinationContractTests(APITestCase):
         self.assertEqual(EventDeliverySnapshot.objects.count(), 2)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_retry_keeps_first_delivery_shape_after_contract_update(
         self, stream, validate
     ):
@@ -227,11 +226,7 @@ class DestinationContractTests(APITestCase):
             event_type="subscription.renewed",
             payload={"account": "acct_42"},
         )
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()),
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
         first = stream.call_args.kwargs["content"]
         self.client.patch(
             self.url(),
@@ -257,7 +252,7 @@ class DestinationContractTests(APITestCase):
             render_body(event, "mapped", {"status": "payload.not.valid[0]"})
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_default_shape_is_frozen_before_a_contract_is_added(self, stream, validate):
         event = Event.objects.create(
             endpoint=self.endpoint, event_type="check", payload={"value": 12}
@@ -265,11 +260,7 @@ class DestinationContractTests(APITestCase):
         response = Mock(status_code=503, headers={})
         response.iter_bytes.return_value = [b"retry"]
         stream.return_value.__enter__.return_value = response
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()),
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
         first = stream.call_args.kwargs["content"]
 
         EndpointDeliveryContract.objects.create(endpoint=self.endpoint, payload_format="raw")
@@ -281,7 +272,7 @@ class DestinationContractTests(APITestCase):
         self.assertIn("id", json.loads(first))
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_saved_shape_survives_contract_deletion_and_feature_pause(self, stream, validate):
         for feature_enabled in (True, False):
             with self.subTest(feature_enabled=feature_enabled):
@@ -294,11 +285,7 @@ class DestinationContractTests(APITestCase):
                 response = Mock(status_code=503, headers={})
                 response.iter_bytes.return_value = [b"retry"]
                 stream.return_value.__enter__.return_value = response
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.id))
+                deliver_event.run(str(event.id))
                 first = stream.call_args.kwargs["content"]
                 contract.delete()
                 Event.objects.filter(pk=event.pk).update(next_attempt_at=None)
@@ -309,7 +296,7 @@ class DestinationContractTests(APITestCase):
                 self.assertEqual(json.loads(first), {"value": 12})
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_removing_or_changing_auth_cannot_downgrade_an_existing_retry(self, stream, validate):
         for remove in (True, False):
             with self.subTest(remove=remove):
@@ -322,11 +309,7 @@ class DestinationContractTests(APITestCase):
                 response = Mock(status_code=503, headers={})
                 response.iter_bytes.return_value = [b"retry"]
                 stream.return_value.__enter__.return_value = response
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.id))
+                deliver_event.run(str(event.id))
                 if remove:
                     contract.delete()
                 else:
@@ -346,7 +329,7 @@ class DestinationContractTests(APITestCase):
 
     @patch("apps.ingress.views.deliver_event.delay")
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_one_verified_sender_can_deliver_to_different_application_contracts(
         self, stream, validate, enqueue
     ):

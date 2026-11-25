@@ -3,7 +3,6 @@ import io
 import json
 from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
@@ -124,18 +123,14 @@ class DestinationKeyEncryptionTests(TestCase):
         self.assertNotIn("unchanged-at-the-receiver", output.getvalue())
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_missing_decryption_key_pauses_without_send_or_attempt_and_recovers(
         self, stream, validate
     ):
         endpoint = self.endpoint()
         event = Event.objects.create(endpoint=endpoint, event_type="test", payload={})
-        with (
-            override_settings(
-                WEBHOOK_SIGNING_KEYS=json.dumps({"next": NEW}), WEBHOOK_SIGNING_ACTIVE_KEY_ID="next"
-            ),
-            patch.object(deliver_event, "retry", side_effect=Retry()),
-            self.assertRaises(Retry),
+        with override_settings(
+            WEBHOOK_SIGNING_KEYS=json.dumps({"next": NEW}), WEBHOOK_SIGNING_ACTIVE_KEY_ID="next"
         ):
             deliver_event.run(str(event.pk))
         stream.assert_not_called()
