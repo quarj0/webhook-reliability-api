@@ -24,6 +24,19 @@ export default function StatusPage() {
             The latest checks of event acceptance and delivery availability.
             This is not a guarantee that every destination is reachable.
           </p>
+          <section className="status-explainer" aria-labelledby="production-status-title">
+            <h2 id="production-status-title">Independent production status</h2>
+            <p>
+              View production uptime, incident updates and scheduled maintenance
+              on our independently hosted status page. The checks below reflect
+              the API connected to this website.
+            </p>
+            <div className="status-page-links">
+              <a href="https://hookstride.betteruptime.com/">
+                View production status and incidents →
+              </a>
+            </div>
+          </section>
           <StatusProbe />
           <IncidentHistory />
           <section className="status-explainer" aria-labelledby="status-meaning">
