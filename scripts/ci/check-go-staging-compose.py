@@ -18,6 +18,9 @@ api = services["go-api"]
 sync = services["config-sync"]
 postgres = services["postgres"]
 
+assert services["init-schema"].get("restart") == "no", (
+    "Coolify must leave init-schema stopped after a successful exit."
+)
 assert set(worker["networks"]) == {"worker-db", "egress"}
 assert networks["worker-db"]["internal"] and networks["egress"]["internal"]
 assert networks["control-db"]["internal"]
