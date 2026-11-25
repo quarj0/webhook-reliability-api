@@ -14,7 +14,7 @@ from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
 from apps.controlplane.passwordless import verified_user
-from apps.webhooks.models import Project
+from tests.project_fixtures import create_test_project
 
 
 def signed_header(raw, secret, timestamp):
@@ -96,8 +96,8 @@ class RefundWebhookTests(TestCase):
 
 class RefundReconciliationTests(TestCase):
     def setUp(self):
-        verified_user(email="refund-owner@example.com", workspace_name="Refund test")
-        self.project = Project.objects.get()
+        owner = verified_user(email="refund-owner@example.com", workspace_name="Refund test")
+        self.project = create_test_project(owner)
         self.subscription = self.project.subscription
         self.subscription.provider = "direct"
         self.subscription.plan_code = "flex"

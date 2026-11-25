@@ -16,8 +16,10 @@ from apps.controlplane.models import (
     AccountMembership,
     ControlToken,
     ProjectSubscription,
+    WorkspaceAuditEvent,
 )
-from apps.webhooks.models import Account, APIKey, Project
+from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
+from tests.project_fixtures import create_test_project
 
 User = get_user_model()
 
@@ -79,23 +81,23 @@ class ControlPlaneTests(APITestCase):
         self.client.logout()
         return token
 
-    def authorize_owner(self):
+    def authorize_owner(self, *, with_project=True):
         user = self.register()
+        if with_project:
+            create_test_project(user)
         token = self.provision_mfa_token(user)
         return user, {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
-    def test_registration_bootstraps_customer_account_and_control_token(self):
-        user, auth = self.authorize_owner()
+    def test_registration_creates_workspace_and_control_token_without_projects(self):
+        user, auth = self.authorize_owner(with_project=False)
         membership = AccountMembership.objects.get(user=user)
-        project = Project.objects.get(account=membership.account)
-        subscription = ProjectSubscription.objects.get(project=project)
         token = ControlToken.objects.get(user=user)
         raw = auth["HTTP_AUTHORIZATION"].split("Bearer ", 1)[1]
 
         self.assertEqual(membership.role, AccountMembership.Role.OWNER)
-        self.assertEqual(project.monthly_event_quota, 1000)
-        self.assertEqual(subscription.provider, ProjectSubscription.Provider.DIRECT)
-        self.assertEqual(subscription.plan_code, "free")
+        self.assertFalse(Project.objects.exists())
+        self.assertFalse(ProjectSubscription.objects.exists())
+        self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])
         self.assertTrue(raw.startswith("whrctl_"))
         self.assertIsNotNone(token.mfa_verified_at)
         self.assertNotEqual(token.token_hash, raw)
@@ -111,6 +113,66 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(projects.status_code, 200)
         self.assertEqual(projects.data[0]["role"], "owner")
         self.assertEqual(projects.data[0]["subscription"]["plan_code"], "free")
+
+    def test_owner_can_create_the_first_project_explicitly(self):
+        user, auth = self.authorize_owner(with_project=False)
+        account = AccountMembership.objects.get(user=user).account
+        response = self.client.post(
+            "/control/v1/projects/",
+            {"account_id": str(account.pk), "name": "My first project"},
+            format="json",
+            **auth,
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["subscription"]["plan_code"], "free")
+        self.assertEqual(response.data["monthly_event_quota"], 1000)
+        self.assertEqual(Project.objects.get().slug, "my-first-project")
+
+    def test_project_deletion_disables_access_and_preserves_records(self):
+        user, auth = self.authorize_owner()
+        project = Project.objects.get()
+        key, raw_key = APIKey.issue(project=project, name="Integration")
+        endpoint = Endpoint.objects.create(
+            project=project, name="Receiver", url="https://receiver.example.test/"
+        )
+        event = Event.objects.create(endpoint=endpoint, event_type="test", payload={})
+        url = f"/control/v1/projects/{project.pk}/"
+
+        self.assertIn("DELETE", self.client.get(url, **auth)["Allow"])
+        self.assertEqual(self.client.delete(url, **auth).status_code, 204)
+        self.assertEqual(self.client.get(url, **auth).status_code, 404)
+        self.assertEqual(self.client.delete(url, **auth).status_code, 404)
+        self.assertEqual(self.client.get("/control/v1/projects/", **auth).data, [])
+        self.assertEqual(
+            self.client.get("/api/v1/project/", HTTP_AUTHORIZATION=f"Bearer {raw_key}").status_code,
+            401,
+        )
+        project.refresh_from_db()
+        self.assertFalse(project.is_active)
+        self.assertTrue(APIKey.objects.filter(pk=key.pk).exists())
+        self.assertTrue(Event.objects.filter(pk=event.pk).exists())
+        self.assertTrue(ProjectSubscription.objects.filter(project=project).exists())
+        audit = WorkspaceAuditEvent.objects.get(action="project.deleted")
+        self.assertEqual((audit.account_id, audit.actor, audit.subject),
+                         (project.account_id, user, str(project.pk)))
+
+    def test_project_deletion_requires_ownership_and_is_tenant_scoped(self):
+        user, auth = self.authorize_owner()
+        membership = AccountMembership.objects.get(user=user)
+        project = Project.objects.get()
+        other_account = Account.objects.create(name="Other company", slug="other-company")
+        outsider = Project.objects.create(account=other_account, name="Other", slug="other")
+        self.assertEqual(
+            self.client.delete(f"/control/v1/projects/{outsider.pk}/", **auth).status_code, 404
+        )
+
+        membership.role = AccountMembership.Role.ADMIN
+        membership.save(update_fields=["role"])
+        self.assertEqual(
+            self.client.delete(f"/control/v1/projects/{project.pk}/", **auth).status_code, 403
+        )
+        self.assertEqual(Project.objects.filter(is_active=True).count(), 2)
+        self.assertFalse(WorkspaceAuditEvent.objects.filter(action="project.deleted").exists())
 
     def test_login_and_logout_rotate_dashboard_access(self):
         user, auth = self.authorize_owner()
@@ -210,7 +272,8 @@ class ControlPlaneTests(APITestCase):
         )
         self.assertEqual(self.verify_code(challenge, code).status_code, 403)
         self.assertEqual(User.objects.count(), 1)
-        self.assertEqual(Project.objects.count(), 1)
+        self.assertEqual(AccountMembership.objects.filter(user=user).count(), 1)
+        self.assertFalse(Project.objects.exists())
 
     def test_passwordless_registration_does_not_create_password(self):
         user = self.register()

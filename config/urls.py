@@ -62,6 +62,11 @@ urlpatterns = [
     path(
         "app/projects/create/", dashboard.create_project, name="console-create-project"
     ),
+    path(
+        "app/projects/<uuid:project_id>/delete/",
+        dashboard.delete_project,
+        name="console-delete-project",
+    ),
     path("app/keys/create/", dashboard.create_key, name="console-create-key"),
     path("app/keys/revoke/", dashboard.revoke_key, name="console-revoke-key"),
     path("app/keys/rotate/", dashboard.rotate_key, name="console-rotate-key"),
