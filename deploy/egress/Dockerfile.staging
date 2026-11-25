@@ -1,0 +1,4 @@
+# Coolify staging Squid uses a separate fixed subnet from production.
+# Keep the existing deployment image style, without exposing a host port.
+FROM ubuntu/squid:6.6-24.04_beta
+COPY deploy/egress/squid.staging.conf /etc/squid/squid.conf
