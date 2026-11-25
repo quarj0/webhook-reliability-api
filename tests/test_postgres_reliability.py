@@ -6,7 +6,6 @@ from threading import Event as ThreadEvent
 from unittest import skipUnless
 from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.db import connection, connections
 from django.test import TransactionTestCase
 from rest_framework.test import APIClient
@@ -153,11 +152,7 @@ class PostgresReliabilityTests(TransactionTestCase):
             first = pool.submit(first_worker)
             try:
                 self.assertTrue(sending.wait(timeout=10))
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.pk))
+                deliver_event.run(str(event.pk))
             finally:
                 release.set()
             first.result(timeout=10)

@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -183,7 +184,9 @@ class DeliveryWindowMetricsTests(APITestCase):
         Event.objects.filter(pk=old.pk).update(created_at=now - timedelta(days=40))
         Event.objects.filter(pk=scheduled.pk).update(next_attempt_at=now + timedelta(hours=1))
         Event.objects.filter(pk=due.pk).update(next_attempt_at=now - timedelta(seconds=120))
-        Event.objects.filter(pk=active.pk).update(delivery_lease_until=now + timedelta(seconds=45))
+        Event.objects.filter(pk=active.pk).update(
+            delivery_lease_id=uuid.uuid4(), delivery_lease_until=now + timedelta(seconds=45),
+        )
         Event.objects.filter(pk=stale.pk).update(delivery_lease_until=now - timedelta(seconds=90))
         with patch("apps.webhooks.metrics.timezone.now", return_value=now):
             response = self.client.get("/api/v1/delivery-metrics/?days=1", **self.auth)

@@ -1,8 +1,7 @@
 import uuid
 from datetime import timedelta
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.conf import settings
 from django.test import TestCase, override_settings
 from django.utils import timezone
@@ -90,16 +89,9 @@ class DeliveryTaskTests(TestCase):
             update_fields=["status", "delivery_lease_id", "delivery_lease_until"]
         )
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         stream.assert_not_called()
-        countdown = retry.call_args.kwargs["countdown"]
-        self.assertGreaterEqual(countdown, 1)
-        self.assertLessEqual(countdown, 45)
         event.refresh_from_db()
         self.assertEqual(event.status, Event.Status.DELIVERING)
         self.assertIsNotNone(event.delivery_lease_id)
@@ -132,16 +124,9 @@ class DeliveryTaskTests(TestCase):
         event.next_attempt_at = timezone.now() + timedelta(seconds=40)
         event.save(update_fields=["next_attempt_at"])
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         stream.assert_not_called()
-        countdown = retry.call_args.kwargs["countdown"]
-        self.assertGreaterEqual(countdown, 1)
-        self.assertLessEqual(countdown, 40)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
@@ -214,11 +199,7 @@ class DeliveryTaskTests(TestCase):
         self.set_stream_response(stream, status_code=500, body=b"server error")
         event = self.make_event()
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
         event.refresh_from_db()
         usage = UsageMonthly.objects.get(project=self.project)
@@ -229,7 +210,9 @@ class DeliveryTaskTests(TestCase):
         self.assertIsNone(event.delivery_lease_until)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_failed, 0)
-        retry.assert_called_once_with(countdown=30)
+        self.assertAlmostEqual(
+            (event.next_attempt_at - timezone.now()).total_seconds(), 30, delta=1,
+        )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.httpx.stream")
@@ -242,16 +225,15 @@ class DeliveryTaskTests(TestCase):
         )
         event = self.make_event()
 
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()) as retry,
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
 
-        retry.assert_called_once_with(countdown=75)
+        event.refresh_from_db()
+        self.assertAlmostEqual(
+            (event.next_attempt_at - timezone.now()).total_seconds(), 75, delta=1,
+        )
 
-    @patch("apps.webhooks.tasks.deliver_event.delay")
-    def test_reconciler_enqueues_due_and_stale_events_only(self, delay):
+    @patch("apps.webhooks.tasks.deliver_event.apply_async")
+    def test_reconciler_enqueues_due_and_stale_events_only(self, publish):
         now = timezone.now()
         due = self.make_event()
 
@@ -278,8 +260,7 @@ class DeliveryTaskTests(TestCase):
         recovered = reconcile_delivery_queue.run()
 
         self.assertEqual(recovered, 2)
-        delay.assert_has_calls(
-            [call(str(due.id)), call(str(stale.id))],
-            any_order=True,
+        self.assertCountEqual(
+            [c.kwargs["args"] for c in publish.call_args_list],
+            [(str(due.id),), (str(stale.id),)],
         )
-        self.assertEqual(delay.call_count, 2)

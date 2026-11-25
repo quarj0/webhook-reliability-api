@@ -6,7 +6,6 @@ import json
 import time
 from unittest.mock import Mock, patch
 
-from celery.exceptions import Retry
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
@@ -227,11 +226,7 @@ class DestinationContractTests(APITestCase):
             event_type="subscription.renewed",
             payload={"account": "acct_42"},
         )
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()),
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
         first = stream.call_args.kwargs["content"]
         self.client.patch(
             self.url(),
@@ -265,11 +260,7 @@ class DestinationContractTests(APITestCase):
         response = Mock(status_code=503, headers={})
         response.iter_bytes.return_value = [b"retry"]
         stream.return_value.__enter__.return_value = response
-        with (
-            patch.object(deliver_event, "retry", side_effect=Retry()),
-            self.assertRaises(Retry),
-        ):
-            deliver_event.run(str(event.id))
+        deliver_event.run(str(event.id))
         first = stream.call_args.kwargs["content"]
 
         EndpointDeliveryContract.objects.create(endpoint=self.endpoint, payload_format="raw")
@@ -294,11 +285,7 @@ class DestinationContractTests(APITestCase):
                 response = Mock(status_code=503, headers={})
                 response.iter_bytes.return_value = [b"retry"]
                 stream.return_value.__enter__.return_value = response
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.id))
+                deliver_event.run(str(event.id))
                 first = stream.call_args.kwargs["content"]
                 contract.delete()
                 Event.objects.filter(pk=event.pk).update(next_attempt_at=None)
@@ -322,11 +309,7 @@ class DestinationContractTests(APITestCase):
                 response = Mock(status_code=503, headers={})
                 response.iter_bytes.return_value = [b"retry"]
                 stream.return_value.__enter__.return_value = response
-                with (
-                    patch.object(deliver_event, "retry", side_effect=Retry()),
-                    self.assertRaises(Retry),
-                ):
-                    deliver_event.run(str(event.id))
+                deliver_event.run(str(event.id))
                 if remove:
                     contract.delete()
                 else:
