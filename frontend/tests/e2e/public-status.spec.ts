@@ -38,7 +38,7 @@ test("public service status is honest about its limits", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(3);
 });
 
-test("status and incident history refresh automatically at their own intervals", async ({ page }) => {
+test("status refreshes automatically without polling duplicate incident history", async ({ page }) => {
   await page.clock.install();
   let statusRequests = 0;
   let historyRequests = 0;
@@ -54,26 +54,23 @@ test("status and incident history refresh automatically at their own intervals",
   });
   await page.route("**/api/public-incident-history", async route => {
     historyRequests += 1;
-    await route.fulfill({
-      status: 200, contentType: "application/json",
-      body: JSON.stringify({ available: false, checked_at: null, services: {}, incidents: [] }),
-    });
+    await route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
   });
 
   await page.goto("/status");
   const card = page.getByRole("region", { name: "Current operational status" });
   await expect(card.getByRole("status")).toContainText("Operational");
-  await expect.poll(() => historyRequests).toBe(1);
+  await expect(page.getByRole("heading", { name: "Monitoring history" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: /View status page/ })).toHaveAttribute(
+    "href", "https://status.hookstride.com/",
+  );
 
-  // The current health indicator updates without clicking "Check again".
   await page.clock.fastForward(31_000);
   await expect(card.getByRole("status")).toContainText("Degraded");
   expect(statusRequests).toBeGreaterThanOrEqual(2);
-  expect(historyRequests).toBe(1);
 
-  // Historical data has a slower cadence than point-in-time health.
   await page.clock.fastForward(5 * 60_000);
-  await expect.poll(() => historyRequests).toBeGreaterThanOrEqual(2);
+  expect(historyRequests).toBe(0);
 });
 
 test("status page fails closed when a probe fails or returns malformed data", async ({ page }) => {
