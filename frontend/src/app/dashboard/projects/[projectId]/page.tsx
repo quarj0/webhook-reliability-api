@@ -5,6 +5,7 @@ import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
+import { DeleteProject } from "@/components/delete-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { djangoFetch } from "@/lib/backend";
@@ -233,7 +234,7 @@ export default async function ProjectPage({
           Manage incoming connections ↗
         </Link>
       </section>
-
+      {project.role === "owner" ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
 }
