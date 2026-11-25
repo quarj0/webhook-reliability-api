@@ -108,3 +108,26 @@ test("public status API returns a bounded shape and does not expose dependencies
   }
   expect(JSON.stringify(payload)).not.toContain("https://api.");
 });
+
+test("public footer shows the production status badge on its dark background in both themes", async ({ page }) => {
+  await page.route("https://status.hookstride.com/badge?theme=dark", route =>
+    route.fulfill({ contentType: "text/html", body: "<p>Operational</p>" }),
+  );
+  await page.goto("/status");
+  const badge = page.locator('footer iframe[title="Hookstride production status"]');
+  await expect(badge).toHaveCount(1);
+  await badge.scrollIntoViewIfNeeded();
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveAttribute("src", "https://status.hookstride.com/badge?theme=dark");
+  await expect(badge).toHaveAttribute("loading", "lazy");
+  await expect(badge).toHaveAttribute("referrerpolicy", "no-referrer");
+
+  await page.getByRole("button", { name: "Switch to dark mode" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(badge).toHaveAttribute("src", "https://status.hookstride.com/badge?theme=dark");
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  await badge.scrollIntoViewIfNeeded();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(3);
+});
