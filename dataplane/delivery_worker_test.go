@@ -193,3 +193,43 @@ func verifyReceiverSignature(t *testing.T, r *http.Request, secret, eventID, des
 		t.Error("receiver could not verify the signed Hookstride event")
 	}
 }
+
+func TestDeliveryWorkerPollsExpiredLeaseWithoutWakeup(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	id := seedDelivery(t, ctx, store, tenant)
+	scope := destinationScope{tenant.project, tenant.endpoints[0]}
+	abandoned, err := store.claimDelivery(ctx, scope, 300*time.Millisecond)
+	if err != nil || abandoned == nil {
+		t.Fatalf("could not create abandoned claim: %v", err)
+	}
+
+	var received atomic.Int32
+	receiver := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyReceiverSignature(t, r, "fixture-secret", id, scope.destination)
+		received.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer receiver.Close()
+	worker := deliveryWorker{store, deliveryTarget{scope, receiver.URL, []byte("fixture-secret")}, receiver.Client()}
+
+	// Start the worker with no broker, injected wakeup, or forced expiry. Its
+	// normal poll should reclaim this event as soon as the lease expires.
+	workerCtx, stop := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		worker.run(workerCtx, deliveryParallelism)
+	}()
+	defer func() {
+		stop()
+		<-stopped
+	}()
+
+	waitForStatus(t, ctx, pool, id, "delivered")
+	checkAttempt(t, ctx, pool, id, 1, http.StatusNoContent, "delivered", "delivered")
+	if received.Load() != 1 {
+		t.Fatalf("receiver got %d deliveries for one abandoned claim", received.Load())
+	}
+}
