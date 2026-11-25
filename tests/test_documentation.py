@@ -54,7 +54,6 @@ class DocumentationTests(SimpleTestCase):
         self.assertNotContains(response, "swagger-ui")
         self.assertNotContains(response, "Swagger UI")
         self.assertNotContains(response, "Keep credentials server-side")
-        self.assertNotContains(response, "RapidAPI integration")
 
     def test_api_root_is_json_not_a_landing_page(self):
         response = self.client.get("/")
@@ -171,10 +170,7 @@ class DocumentationTests(SimpleTestCase):
         # The fail-on-warn schema check requires disambiguated provider choices.
         from django.conf import settings
 
-        from apps.controlplane.models import (
-            ExternalConsumerIdentity,
-            ProjectSubscription,
-        )
+        from apps.controlplane.models import ProjectSubscription
         from apps.ingress.models import IncomingSource
 
         overrides = settings.SPECTACULAR_SETTINGS["ENUM_NAME_OVERRIDES"]
@@ -185,10 +181,6 @@ class DocumentationTests(SimpleTestCase):
         self.assertEqual(
             overrides["SubscriptionProviderEnum"],
             list(ProjectSubscription.Provider.choices),
-        )
-        self.assertEqual(
-            overrides["ExternalConsumerProviderEnum"],
-            list(ExternalConsumerIdentity.Provider.choices),
         )
 
     def test_static_assets_are_discoverable(self):

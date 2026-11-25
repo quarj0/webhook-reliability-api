@@ -62,15 +62,7 @@ rotation; old encrypted MFA seeds otherwise cannot be decrypted.
   update. **This first version grants prepaid 30-day periods; it is not
   automatic subscription renewal.** A daily Celery job downgrades expired
   direct periods to default quota.
-- RapidAPI: existing validated proxy-secret and per-plan quota mapping.
-- JoJ API: local provider/ledger field is reserved, but **the JoJ consumer
-  key/usage headers must NOT be treated as a trusted provider-to-origin
-  subscription assertion**. No JoJ adapter is enabled until the official
-  origin authentication, payout and signed webhook/settlement contract is
-  verified and tested.
-- Each ProjectSubscription is locally authoritative for plan, status and
-  quotas. Marketplace subscribers need an explicit trusted identity mapping,
-  no double charging or unverified claims.
+Each project subscription records its plan, status and quotas locally.
 
 ## Release gates (do not merge automatically)
 
@@ -84,13 +76,12 @@ rotation; old encrypted MFA seeds otherwise cannot be decrypted.
 7. Security review: OTP one-time race/replay, resend limits and challenge
    deletion, Google verified-email linking, CSRF/session cookies, passkey/MFA
    enrollment recovery, owner role protections, tenant isolation, Paystack
-   signature + idempotency, JoJ fail-closed behavior, secrets not in logs.
+   signature and idempotency, and keeping secrets out of logs.
 8. Staging end-to-end tests with actual Resend sandbox/verified sender, Google
    OAuth test credentials, Paystack test transactions and worker.
 9. Switch traffic only once trusted HTTPS is working; preserve database backup
    and prepare rollback (avoid reverting applied migrations without a plan).
 
-Passkeys/WebAuthn and automated JoJ onboarding are **not implemented** by this
-branch; TOTP/recovery is the available MFA. Paystack automatic renewal,
+TOTP and recovery codes are the available MFA methods. Paystack automatic renewal,
 refund/chargeback disputes, invoice issuance and ledger reconciliation beyond
 prepaid direct settlement require an additional verified billing workflow.

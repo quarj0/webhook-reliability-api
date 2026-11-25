@@ -10,7 +10,7 @@ from apps.controlplane.models import ProjectSubscription
 
 @shared_task(name="apps.controlplane.tasks.expire_direct_billing_periods")
 def expire_direct_billing_periods():
-    """Revoke paid quotas after the prepaid period; never touch marketplace plans."""
+    """Revoke direct paid quotas after the prepaid period."""
     now = timezone.now()
     expired = ProjectSubscription.objects.filter(
         provider=ProjectSubscription.Provider.DIRECT,

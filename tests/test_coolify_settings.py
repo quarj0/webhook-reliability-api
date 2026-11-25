@@ -237,7 +237,6 @@ class OptionalEnvironmentTests(unittest.TestCase):
                 "CONTROL_TOKEN_TTL_HOURS": "",
                 "WEBHOOK_API_RATE": "",
                 "WEBHOOK_INGRESS_ENABLED": "0",
-                "RAPIDAPI_ENABLED": "0",
             }
         )
         script = (

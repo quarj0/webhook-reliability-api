@@ -9,9 +9,6 @@ This phase adds the customer-facing backend required to operate the webhook deli
 - Project creation and project-scoped usage/subscription views.
 - Project API-key issuance and revocation.
 - Provider-neutral project subscription records and subscription audit events.
-- RapidAPI ingress authenticated with `X-RapidAPI-Proxy-Secret`.
-- RapidAPI consumer isolation using `X-RapidAPI-User`.
-- RapidAPI plan-to-quota synchronization from `X-RapidAPI-Subscription`.
 - Production Docker Compose topology using Neon pooled PostgreSQL, Redis, Gunicorn, Celery Beat, and Celery gevent workers.
 - Delivery workers configured for 100 greenlets with prefetch multiplier 1.
 - Database connections explicitly released before outbound webhook waits so greenlets do not retain idle Neon connections.
@@ -32,14 +29,6 @@ Base path: `/control/v1/`
 - `DELETE projects/{project_id}/api-keys/{key_id}/`
 
 Control-plane access tokens use the `whrctl_...` prefix and are only returned once when issued.
-
-## RapidAPI ingress
-
-Base path: `/rapidapi/v1/`.
-
-RapidAPI sends the provider headers used by this integration: `X-RapidAPI-Proxy-Secret`, `X-RapidAPI-User`, and `X-RapidAPI-Subscription`. The proxy secret must match `RAPIDAPI_PROXY_SECRET`. The subscription header is mapped to the configured internal monthly event quota.
-
-The internal commercial models deliberately keep provider identifiers and metadata separate from the webhook delivery models, so a direct billing provider can be added later without rewriting the delivery engine.
 
 ## Production worker and Neon behavior
 

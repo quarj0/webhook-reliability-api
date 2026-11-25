@@ -61,7 +61,7 @@ Optional environment variables for full integration:
 - `HOOKSTRIDE_SUPPORT_EMAIL`: monitored beta support mailbox if desired.
 
 Webhook ingress is off until Squid's network and ACL security checks pass;
-RapidAPI stays disabled. Production-style HTTPS redirects remain enabled.
+Production-style HTTPS redirects remain enabled.
 
 ## Squid egress proxy and incoming provider connections
 
@@ -226,7 +226,6 @@ of rendering the old Django marketing/dashboard/templates. This backend offers:
 - `/api/v1/...`: webhook delivery API
 - `/ingest/v1/...`: ingress URLs (enabled only after secure gateway activation)
 - `/billing/webhooks/paystack/`: signed Paystack webhook receiver
-- `/rapidapi/v1/...`: endpoints disabled by default
 
 `/`, `/app/`, `/docs/`, `/admin/` are **not** served by the dev API.
 Their user-facing equivalents belong to the deployed Cloudflare frontend.

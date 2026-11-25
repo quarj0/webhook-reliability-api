@@ -47,7 +47,6 @@ x-app-env: &app-env
   # Explicitly preserve public legacy receivers during the production migration.
   # Keep the dev worker strict; Squid still blocks private/metadata targets.
   WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
-  RAPIDAPI_ENABLED: "0"
 
 x-app: &app
   build:

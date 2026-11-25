@@ -315,11 +315,8 @@ SPECTACULAR_SETTINGS = {
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
-            ("rapidapi", "RapidAPI"),
-            ("jojapi", "JoJ API"),
             ("manual", "Manual"),
         ],
-        "ExternalConsumerProviderEnum": [("rapidapi", "RapidAPI")],
         "WebhookEventStatusEnum": [
             ("pending", "Pending"),
             ("delivering", "Delivering"),
@@ -423,16 +420,6 @@ PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
 
 
-RAPIDAPI_ENABLED = env_optional_bool("RAPIDAPI_ENABLED", False)
-RAPIDAPI_PROXY_SECRET = os.getenv("RAPIDAPI_PROXY_SECRET", "")
-RAPIDAPI_PLAN_EVENT_QUOTAS = {
-    "BASIC": env_optional_int("RAPIDAPI_BASIC_EVENT_QUOTA", 1000),
-    "PRO": env_optional_int("RAPIDAPI_PRO_EVENT_QUOTA", 10000),
-    "ULTRA": env_optional_int("RAPIDAPI_ULTRA_EVENT_QUOTA", 100000),
-    "MEGA": env_optional_int("RAPIDAPI_MEGA_EVENT_QUOTA", 1000000),
-    "CUSTOM": env_optional_int("RAPIDAPI_CUSTOM_EVENT_QUOTA", None),
-}
-
 if WEBHOOK_MAX_ATTEMPTS < 1:
     raise ImproperlyConfigured("WEBHOOK_MAX_ATTEMPTS must be at least 1.")
 if WEBHOOK_REQUEST_TIMEOUT_SECONDS <= 0:
@@ -460,10 +447,6 @@ if CONTROL_TOKEN_TTL_HOURS < 1:
 if CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS < 0:
     raise ImproperlyConfigured(
         "CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS cannot be negative."
-    )
-if RAPIDAPI_ENABLED and len(RAPIDAPI_PROXY_SECRET) < 32:
-    raise ImproperlyConfigured(
-        "RAPIDAPI_PROXY_SECRET must be at least 32 characters when RapidAPI ingress is enabled."
     )
 
 # Outbound keys use a separate deployment keyring; never derive it from cookies.

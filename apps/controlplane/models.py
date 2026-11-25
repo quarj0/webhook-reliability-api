@@ -122,8 +122,6 @@ class ControlToken(models.Model):
 class ProjectSubscription(models.Model):
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
-        RAPIDAPI = "rapidapi", "RapidAPI"
-        JOJAPI = "jojapi", "JoJ API"
         MANUAL = "manual", "Manual"
 
     class Status(models.TextChoices):
@@ -188,44 +186,6 @@ class SubscriptionEvent(models.Model):
 
     def __str__(self) -> str:
         return f"{self.subscription_id} / {self.event_type}"
-
-
-class ExternalConsumerIdentity(models.Model):
-    class Provider(models.TextChoices):
-        RAPIDAPI = "rapidapi", "RapidAPI"
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    provider = models.CharField(max_length=20, choices=Provider.choices)
-    external_id = models.CharField(max_length=255)
-    project = models.ForeignKey(
-        Project,
-        on_delete=models.CASCADE,
-        related_name="external_consumer_identities",
-    )
-    metadata = models.JSONField(default=dict, blank=True)
-    last_seen_at = models.DateTimeField(default=timezone.now)
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        ordering = ["provider", "external_id"]
-        constraints = [
-            models.UniqueConstraint(
-                fields=["provider", "external_id"],
-                name="uniq_ctl_ext_provider_id",
-            ),
-            models.UniqueConstraint(
-                fields=["provider", "project"],
-                name="uniq_ctl_ext_provider_proj",
-            ),
-        ]
-        indexes = [
-            models.Index(
-                fields=["provider", "last_seen_at"], name="ctl_ext_provider_seen_idx"
-            ),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.provider}:{self.external_id} -> {self.project}"
 
 
 class EmailChallenge(models.Model):
@@ -309,12 +269,10 @@ class UserMFA(models.Model):
 
 
 class BillingRecord(models.Model):
-    """Local source of truth for charges from direct and marketplace channels."""
+    """Local source of truth for direct charges."""
 
     class Provider(models.TextChoices):
         DIRECT = "direct", "Direct"
-        RAPIDAPI = "rapidapi", "RapidAPI"
-        JOJAPI = "jojapi", "JoJ API"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"

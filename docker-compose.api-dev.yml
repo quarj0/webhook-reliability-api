@@ -46,7 +46,6 @@ x-app-env: &app-env
   # Coolify can attach an extra network, making the service name resolve to
   # an interface where Squid does not listen. Pin the isolated egress address.
   WEBHOOK_EGRESS_PROXY: "http://10.240.241.3:3128"
-  RAPIDAPI_ENABLED: "0"
 
 x-app: &app
   build:

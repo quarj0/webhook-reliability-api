@@ -40,7 +40,7 @@ Copy the values privately into **only the beta** Coolify application's environme
 
 The beta frontend is **`https://hookstride-dev.quarjoba.workers.dev`**. The Compose stack defaults `HOOKSTRIDE_FRONTEND_ORIGIN` to this exact HTTPS origin, which is used for Paystack checkout callbacks. You can set it explicitly in Coolify if preferred. **Do not include this frontend host in `DJANGO_ALLOWED_HOSTS`**: that setting must contain only the backend API's hostname. Next.js calls the Django API server-side, so CORS is not needed for that connection.
 
-Optional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion and RapidAPI are disabled by default.
+Optional for integrations (use **test credentials**): `RESEND_API_KEY`, `AUTH_EMAIL_FROM`, `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `PAYSTACK_SECRET_KEY`, `HOOKSTRIDE_FRONTEND_ORIGIN` (the Cloudflare beta frontend origin without a trailing slash). Inbound ingestion is disabled by default.
 
 ## Stack services
 

@@ -160,5 +160,4 @@ urlpatterns = [
     ),
     path("api/v1/", include("apps.webhooks.urls")),
     path("control/v1/", include("apps.controlplane.urls")),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]

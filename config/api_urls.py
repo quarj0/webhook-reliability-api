@@ -31,5 +31,4 @@ urlpatterns = [
     path(
         "billing/webhooks/paystack/", paystack_webhook, name="billing-paystack-webhook"
     ),
-    path("rapidapi/v1/", include("apps.controlplane.rapidapi_urls")),
 ]

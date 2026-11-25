@@ -689,7 +689,7 @@ for the dated capability assessment and unresolved release gates.
 
 ## Product direction
 
-The core delivery engine is provider-agnostic. It can be exposed directly as a SaaS API, placed behind RapidAPI, or reused as the webhook subsystem for a unified payment-gateway API.
+Hookstride exposes its provider-agnostic delivery engine through its direct API.
 
 The repository includes a customer-facing dashboard, prepaid GHS billing,
 a CLI, bounded fan-out, optional incoming routing and delivery contracts.
