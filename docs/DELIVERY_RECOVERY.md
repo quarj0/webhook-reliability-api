@@ -28,6 +28,14 @@ retries can outlive it. The observed eight-hour ready wait exceeds even the
 idle-mode sweep interval. Identifying why an individual event stayed that long
 requires its lease history and worker, Redis and Beat diagnostics at that time.
 
+The 08:18 UTC production snapshot showed 13 expired leases and no active
+leases. None of the 13 had a stored 2xx. Expiries around 03:01, 03:31, 04:01
+and 04:31 aligned with the half-hour cadence plus the default one-minute
+lease. The failed cohort contained 36 HTTPS 404s and 638 events that timed out
+waiting for response headers from one HTTPS destination. All 638 reached six
+attempts with a mean duration of 10.1 seconds. Their logs do not establish
+whether the receiver or a network hop stalled.
+
 ## Runtime guarantees
 
 - The Coolify `delivery-recovery` process sweeps every five seconds by default.
@@ -53,8 +61,8 @@ requires its lease history and worker, Redis and Beat diagnostics at that time.
 - A completed attempt, attempt count, event outcome and usage update commit
   together. A failed result commit and a missing worker acknowledgement leave
   the event eligible for recovery. Redis failures, abandoned leases, unavailable
-  signing keys and confirmed local HTTP pool failures do not spend receiver
-  retries. A proxy CONNECT failure without a policy denial remains pending
+  signing keys, failed TCP connections to the configured proxy and confirmed
+  local HTTP pool failures do not spend receiver retries. A proxy CONNECT failure without a policy denial remains pending
   and is logged separately because its cause may require proxy evidence.
 - HTTP 2xx response headers acknowledge delivery. Preview-body errors do not
   turn that acknowledgement into a retry. Existing 2xx history or a stored

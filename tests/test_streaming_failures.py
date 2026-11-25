@@ -24,7 +24,7 @@ class StreamingFailureTests(TestCase):
         )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_acknowledgement_survives_response_preview_failure(self, stream, validate):
         response = Mock(status_code=200, headers={})
         response.iter_bytes.side_effect = httpx.ReadTimeout("read timed out")
@@ -41,7 +41,7 @@ class StreamingFailureTests(TestCase):
         self.assertFalse(stream.call_args.kwargs["trust_env"])
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_escaped_lone_surrogate_does_not_resend_successful_delivery(
         self,
         stream,
@@ -74,7 +74,7 @@ class StreamingFailureTests(TestCase):
             _response_preview(response, deadline=110.0)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_permanent_status_survives_response_body_failure(self, stream, validate):
         response = Mock(status_code=400, headers={})
         response.iter_bytes.side_effect = httpx.ReadTimeout("broken response")
@@ -88,7 +88,7 @@ class StreamingFailureTests(TestCase):
         self.assertEqual(self.event.attempts.get().status_code, 400)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_retry_after_survives_response_body_failure(self, stream, validate):
         response = Mock(status_code=429, headers={"Retry-After": "900"})
         response.iter_bytes.side_effect = httpx.RemoteProtocolError("broken response")
@@ -104,7 +104,7 @@ class StreamingFailureTests(TestCase):
         )
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_legacy_invalid_event_type_fails_without_network(self, stream, validate):
         self.event.event_type = "charge\r\nX-Injected: yes"
         self.event.save(update_fields=["event_type"])

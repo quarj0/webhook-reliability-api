@@ -123,7 +123,7 @@ class DestinationKeyEncryptionTests(TestCase):
         self.assertNotIn("unchanged-at-the-receiver", output.getvalue())
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_missing_decryption_key_pauses_without_send_or_attempt_and_recovers(
         self, stream, validate
     ):

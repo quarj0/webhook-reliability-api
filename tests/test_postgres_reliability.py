@@ -124,7 +124,7 @@ class PostgresReliabilityTests(TransactionTestCase):
         self.assertEqual(publish.call_count, 3)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_second_worker_cannot_send_while_first_holds_a_live_lease(self, stream, validate):
         event = Event.objects.create(
             endpoint=self.targets[0], event_type="test", payload={"reference": "lease"}

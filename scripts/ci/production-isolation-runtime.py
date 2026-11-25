@@ -305,11 +305,6 @@ def main():
             )
             docker("cp", folder / "server.crt", migration + ":/tmp/gateway-lab-ca.crt")
             docker("start", migration)
-            docker(
-                "cp",
-                ROOT / "scripts/ops/database_migration_check.py",
-                migration + ":/app/scripts/ops/database_migration_check.py",
-            )
             fixture = (
                 "from datetime import date; "
                 "from apps.webhooks.models import Account,Project,Endpoint,Event,UsageMonthly; "
@@ -421,11 +416,6 @@ def main():
             assert docker("exec", migration, "python", "-c", readonly, check=False).returncode != 0
             summary["real_dump_restore_preserves_encrypted_keys_and_migration_guards"] = True
             if args.ops_image:
-                docker(
-                    "cp",
-                    ROOT / "scripts/ops/database_archive.py",
-                    migration + ":/app/scripts/ops/database_archive.py",
-                )
                 docker("exec", db, "createdb", "-p", "55432", "-U", "gateway_lab", "archive_target")
                 target = dsn.replace("/gateway_lab?", "/archive_target?")
                 target_env = ["--env", "HOOKSTRIDE_TARGET_DATABASE_URL=" + target]

@@ -57,7 +57,7 @@ class DeliveryRecoveryPostgresTests(TransactionTestCase):
         self.assertEqual(self.event.attempt_count, 0)
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_postgres_result_write_failure_rolls_back_and_recovers_same_id(self, stream, validate):
         response = Mock(status_code=204, headers={})
         response.iter_bytes.return_value = []

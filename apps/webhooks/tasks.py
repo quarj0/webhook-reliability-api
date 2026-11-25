@@ -20,11 +20,13 @@ from apps.ingress.models import EndpointDeliveryContract, EventDeliverySnapshot
 from .delivery_failure import (
     DESTINATION_POLICY_DENIED,
     HTTP_POOL_UNAVAILABLE,
+    PROXY_TCP_UNAVAILABLE,
     PROXY_UNAVAILABLE,
     SIGNING_KEY_UNAVAILABLE,
     DeliveryDeadlineExceeded,
     delivery_deadline,
 )
+from .delivery_network import ProxyConnectionUnavailable, stream_delivery
 from .delivery_recovery import log_recovery, recover_delivery_queue
 from .delivery_state import acknowledged_attempt
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url
@@ -335,7 +337,7 @@ def _deliver_event(event_id: str) -> None:
             validate_public_webhook_url(
                 endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
             )
-            with httpx.stream(
+            with stream_delivery(
                 "POST",
                 endpoint_url,
                 content=body,
@@ -358,6 +360,8 @@ def _deliver_event(event_id: str) -> None:
     except ValidationError:
         error = "Destination URL validation failed."
         retryable = False
+    except ProxyConnectionUnavailable:
+        infrastructure_error = PROXY_TCP_UNAVAILABLE
     except httpx.ProxyError as exc:
         if str(exc).split(maxsplit=1)[:1] == ["403"]:
             error = DESTINATION_POLICY_DENIED

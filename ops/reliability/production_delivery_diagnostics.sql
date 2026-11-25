@@ -21,7 +21,8 @@ WITH parameters AS (
                    AND receipt.status_code BETWEEN 200 AND 299) THEN 'receiver_acknowledged'
                WHEN a.status_code BETWEEN 300 AND 599 THEN 'http_response'
                WHEN e.last_error IN ('Destination signing key unavailable.',
-                   'Hookstride HTTP connection pool unavailable.') THEN 'hookstride_infrastructure'
+                   'Hookstride HTTP connection pool unavailable.',
+                   'Hookstride delivery proxy connection failed.') THEN 'hookstride_infrastructure'
                WHEN e.last_error IN ('Destination URL validation failed.', 'Account is disabled.',
                    'Project is disabled.', 'Endpoint is disabled.',
                    'Destination delivery contract is invalid.',

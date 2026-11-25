@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from gevent import Timeout, monkey
 
 SIGNING_KEY_UNAVAILABLE = "Destination signing key unavailable."
+PROXY_TCP_UNAVAILABLE = "Hookstride delivery proxy connection failed."
 PROXY_UNAVAILABLE = "Delivery proxy did not establish a connection."
 HTTP_POOL_UNAVAILABLE = "Hookstride HTTP connection pool unavailable."
 DESTINATION_POLICY_DENIED = "Destination blocked by delivery network policy."
@@ -27,7 +28,7 @@ def classify_failure(*, code, error, acknowledged=False):
         return "receiver_acknowledged"
     if code is not None and 300 <= code <= 599:
         return "http_response"
-    if error in {SIGNING_KEY_UNAVAILABLE, HTTP_POOL_UNAVAILABLE}:
+    if error in {SIGNING_KEY_UNAVAILABLE, HTTP_POOL_UNAVAILABLE, PROXY_TCP_UNAVAILABLE}:
         return "hookstride_infrastructure"
     if error in {
         "Account is disabled.",

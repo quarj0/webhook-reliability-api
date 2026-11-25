@@ -3,7 +3,7 @@ import signal
 from threading import Event
 
 from django.conf import settings
-from django.core.cache import cache
+from django.core.cache import caches
 from django.core.management.base import BaseCommand
 from django.db import DatabaseError, close_old_connections
 from django.utils import timezone
@@ -22,13 +22,14 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         stop = Event()
+        heartbeat_cache = caches["delivery_recovery"]
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
         while not stop.is_set():
             try:
                 close_old_connections()
                 recover_delivery_queue()
-                cache.set(RECOVERY_HEARTBEAT, timezone.now().isoformat(), timeout=30)
+                heartbeat_cache.set(RECOVERY_HEARTBEAT, timezone.now().isoformat(), timeout=30)
             except (DatabaseError, BrokerError, RedisError, OSError) as exc:
                 log_recovery(
                     logging.ERROR, "delivery_recovery_sweep_failed", reason=type(exc).__name__

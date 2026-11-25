@@ -66,7 +66,7 @@ class DeliveryRecoveryTests(TestCase):
             (str(stale.pk),), [call.kwargs["args"] for call in publish.call_args_list[2:]],
         )
 
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_interrupted_delivery_with_persisted_acknowledgment_is_never_sent(self, stream):
         event = self.event(
             Event.Status.DELIVERING, delivery_lease_id=uuid.uuid4(),
@@ -86,7 +86,7 @@ class DeliveryRecoveryTests(TestCase):
 
     @override_settings(WEBHOOK_MAX_ATTEMPTS=2)
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_proxy_interruption_does_not_exhaust_last_retry(self, stream, validate):
         event = self.event(attempt_count=1)
         DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=503)

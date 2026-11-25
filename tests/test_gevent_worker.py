@@ -27,7 +27,7 @@ class GeventWorkerDatabaseTests(TransactionTestCase):
 
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
     @patch("apps.webhooks.tasks.connection.close")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_delivery_releases_database_connection_before_outbound_wait(
         self,
         stream,

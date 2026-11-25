@@ -329,7 +329,7 @@ class SecureActivityAPITests(TestCase):
 
 class SecureDeliveryPersistenceTests(TestCase):
     @patch("apps.webhooks.tasks.validate_public_webhook_url")
-    @patch("apps.webhooks.tasks.httpx.stream")
+    @patch("apps.webhooks.tasks.stream_delivery")
     def test_worker_persists_redacted_wire_diagnostics(self, stream, validate):
         account = Account.objects.create(name="Worker", slug="activity-worker")
         project = Project.objects.create(account=account, name="Test", slug="test")

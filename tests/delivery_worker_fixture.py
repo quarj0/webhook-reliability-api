@@ -36,7 +36,7 @@ def receive(method, url, *, headers, **kwargs):
 
 with (
     patch("apps.webhooks.tasks.validate_public_webhook_url"),
-    patch("apps.webhooks.tasks.httpx.stream", side_effect=receive),
+    patch("apps.webhooks.tasks.stream_delivery", side_effect=receive),
 ):
     app.worker_main([
         "worker", "-P", "gevent", "-c", "2", "--without-gossip", "--without-mingle",

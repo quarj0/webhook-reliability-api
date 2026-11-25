@@ -265,6 +265,14 @@ else:
         }
     }
 
+# A stalled Redis connection must not stop the independent recovery loop.
+CACHES["delivery_recovery"] = dict(CACHES["default"])
+if CACHE_URL:
+    CACHES["delivery_recovery"]["OPTIONS"] = {
+        "socket_connect_timeout": 3,
+        "socket_timeout": 3,
+    }
+
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"
