@@ -136,8 +136,9 @@ This option requires every active destination to use HTTPS on port 443 and
 have an encrypted signing key in Django. The sync encrypts each receiver URL
 and signing key together for the worker, bound to the project and destination
 IDs. Include `--enable-delivery` on subsequent refreshes to keep the encrypted
-configurations current. An intake-only refresh removes the receiver
-configurations and leaves queued deliveries intact.
+configurations current. An intake-only refresh clears the encrypted receiver
+configurations and pauses their queued deliveries. Those destinations remain
+assigned to the project worker, which can resume after a delivery-enabled refresh.
 
 Set `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID` to the Django project ID and
 `HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY` to the filtering proxy URL. Run

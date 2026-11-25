@@ -133,6 +133,10 @@ func TestProjectWorkerDeliversSignedFanoutAndPreservesDeferredJobs(t *testing.T)
 	checkAttempt(t, ctx, pool, accepted[0].ID, 1, http.StatusNoContent, "delivered", "delivered")
 	waitForStatus(t, ctx, pool, accepted[1].ID, "pending")
 	waitForStatus(t, ctx, pool, otherID, "pending")
+	synthetic := deliveryWorker{
+		store: store, target: deliveryTarget{scope: destinationScope{tenant.project, accepted[1].Endpoint}},
+	}
+	runClaim(t, ctx, synthetic, false)
 	if _, err := pool.Exec(ctx, `
 		UPDATE hookstride_data.destination_delivery SET expires_at=now()+interval '5 minutes'
 		WHERE project_id=$1::uuid AND destination_id=$2::uuid`, tenant.project, accepted[1].Endpoint); err != nil {

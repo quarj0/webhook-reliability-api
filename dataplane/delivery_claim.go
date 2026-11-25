@@ -35,7 +35,8 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
 	if scope.destination == "" {
-		scopeFilter = `AND $2::uuid IS NULL AND m.expires_at > statement_timestamp()`
+		scopeFilter = `AND $2::uuid IS NULL AND p.config_expires_at IS NOT NULL
+		      AND m.expires_at > statement_timestamp()`
 	} else {
 		destination = &scope.destination
 	}

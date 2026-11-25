@@ -291,9 +291,10 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
     call_command("sync_go_project", project=project.id)
     with psycopg.connect(dsn) as target:
         assert target.execute(
-            "SELECT count(*) FROM hookstride_data.destination_delivery WHERE project_id = %s",
+            """SELECT config, expires_at <= now()
+               FROM hookstride_data.destination_delivery WHERE project_id = %s""",
             (project.id,),
-        ).fetchone() == (0,)
+        ).fetchone() == (b"", True)
 
     endpoint.url = "http://example.com"
     endpoint.save(update_fields=["url"])

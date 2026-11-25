@@ -57,8 +57,12 @@ def sync_destination_delivery(cursor, project_id, configs):
                SET config = EXCLUDED.config, expires_at = EXCLUDED.expires_at""",
             [(project_id, destination_id, blob) for destination_id, blob in configs],
         )
+    # Keep the destination assigned to the project worker after opt-out.
+    # A running synthetic worker must never pick up the managed backlog.
     cursor.execute(
-        """DELETE FROM hookstride_data.destination_delivery
-           WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))""",
+        """UPDATE hookstride_data.destination_delivery
+           SET config = ''::bytea, expires_at = LEAST(expires_at, statement_timestamp())
+           WHERE project_id = %s AND NOT (destination_id = ANY(%s::uuid[]))
+             AND octet_length(config) > 0""",
         (project_id, [destination_id for destination_id, _ in configs]),
     )
