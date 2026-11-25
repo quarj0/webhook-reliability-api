@@ -39,7 +39,7 @@ test("routing and status have discoverable URLs", async ({ request }) => {
   const sitemap = await request.get("/sitemap.xml");
   expect(sitemap.status()).toBe(200);
   const xml = await sitemap.text();
-  expect(xml).toContain("https://hookstride.com/status");
+  expect(xml).not.toContain("https://hookstride.com/status");
   expect(xml).toContain("https://hookstride.com/integrations");
 });
 

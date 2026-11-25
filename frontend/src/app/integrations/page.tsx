@@ -140,7 +140,7 @@ export default function IntegrationsPage() {
             <div className="integration-links">
               <Link href="/docs#receive-webhooks">Receiver examples →</Link>
               <Link href="/docs#provider-credentials">Credential setup →</Link>
-              <Link href="/status">Check service status →</Link>
+              <a href="https://status.hookstride.com/">Check service status →</a>
               <Link href="/support">Request an integration →</Link>
             </div>
           </section>

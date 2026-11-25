@@ -188,7 +188,7 @@ test("support Markdown renders safely without script execution or external links
   await expect(answer.locator("code")).toContainText(["HTTPS", "const status"]);
   await expect(answer.getByRole("link", { name: "Public guide" })).toHaveAttribute("href", "/docs");
   await expect(answer.getByRole("link", { name: "Integrations" })).toHaveAttribute("href", "/integrations");
-  await expect(answer.getByRole("link", { name: "Status" })).toHaveAttribute("href", "/status");
+  await expect(answer.getByRole("link", { name: "Status" })).toHaveAttribute("href", "https://status.hookstride.com/");
   await expect(answer.getByRole("link", { name: "Pricing" })).toHaveAttribute("href", "/#pricing");
   const table = answer.getByRole("table");
   await expect(table.getByRole("columnheader")).toContainText(["Feature", "Supported"]);

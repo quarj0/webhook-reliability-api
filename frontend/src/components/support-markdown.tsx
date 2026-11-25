@@ -13,6 +13,12 @@ export function safeSupportHref(raw: string): string | null {
   try {
     // Absolute links can only target published Hookstride pages.
     const parsed = new URL(url, "https://hookstride.com");
+    // Allow only the exact public status destination, never arbitrary external paths.
+    if (parsed.href === "https://status.hookstride.com/" ||
+        parsed.href === "https://hookstride.com/status" ||
+        parsed.href === "https://hookstride.com/status/") {
+      return "https://status.hookstride.com/";
+    }
     if (parsed.origin !== "https://hookstride.com") return null;
     const path = decodeURIComponent(parsed.pathname);
     if (!(PUBLIC_PATH.test(path) || (path === "/" && parsed.hash === "#pricing")) || path.includes("//") || path.includes("..")) return null;

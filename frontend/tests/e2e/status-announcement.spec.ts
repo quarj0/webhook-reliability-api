@@ -16,7 +16,7 @@ test("public announcement is isolated and displays plain text with the official 
     `,
   }));
 
-  await page.goto("/status");
+  await page.goto("/integrations");
   const provider = page.locator('iframe[title="Status announcement provider"]');
   await expect(provider).toHaveAttribute("sandbox", "allow-scripts");
   const banner = page.locator(".status-announcement");
@@ -36,7 +36,7 @@ test("no announcement leaves the public page usable", async ({ page }) => {
     contentType: "application/javascript",
     body: "// No published announcement.",
   }));
-  await page.goto("/status");
-  await expect(page.getByRole("heading", { name: "Hookstride service status" })).toBeVisible();
+  await page.goto("/integrations");
+  await expect(page.getByRole("heading", { name: "Connect the systems you use." })).toBeVisible();
   await expect(page.locator(".status-announcement")).toHaveCount(0);
 });

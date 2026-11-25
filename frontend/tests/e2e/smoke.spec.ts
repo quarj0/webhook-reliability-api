@@ -3,7 +3,7 @@ import { pasteCode } from "../helpers/paste-code";
 
 test("public pages have distinct crawlable metadata and social previews", { tag: "@device-independent" }, async ({ request }) => {
   const descriptions = new Set<string>();
-  for (const path of ["/", "/docs", "/docs/reference", "/how-it-works", "/integrations", "/support", "/status"]) {
+  for (const path of ["/", "/docs", "/docs/reference", "/how-it-works", "/integrations", "/support"]) {
     const response = await request.get(path);
     expect(response.status(), path).toBe(200);
     expect(response.headers()["x-robots-tag"] ?? "").not.toMatch(/\bnoindex\b/i);

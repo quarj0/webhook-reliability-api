@@ -82,7 +82,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/how-it-works">What is Hookstride?</Link>
             <Link href="/integrations">Integrations &amp; routing</Link>
             <Link href="/docs">Developer docs</Link>
-            <Link href="/status">Service status</Link>
+            <a href="https://status.hookstride.com/">Service status</a>
             <Link href="/support">Support</Link>
           </nav>
           <nav aria-label="Legal and policies">
