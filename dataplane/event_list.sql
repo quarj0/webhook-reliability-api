@@ -1,0 +1,53 @@
+WITH authorized AS MATERIALIZED (
+    SELECT p.id
+    FROM hookstride_data.api_keys k
+    JOIN hookstride_data.projects p ON p.id = k.project_id
+    WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
+      AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
+), matching AS NOT MATERIALIZED (
+    SELECT e.id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key, e.status, e.created_at
+    FROM authorized p
+    JOIN hookstride_data.events e ON e.project_id = p.id
+    WHERE ($2::text = '' OR e.status = $2)
+      AND ($3::text = '' OR e.event_type = $3)
+      AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
+      AND ($5::text = '' OR (e.replayed_from IS NOT NULL) = ($5 = 'replay'))
+      AND ($6::text = '' OR strpos(lower(e.event_type), lower($6)) > 0)
+      AND ($7::text = '' OR e.id = NULLIF($7, '')::uuid)
+      AND ($8::int = 0 OR EXISTS (
+          SELECT 1 FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id AND a.http_status = $8
+      ))
+      AND ($9::timestamptz IS NULL OR e.created_at >= $9)
+      AND ($10::timestamptz IS NULL OR e.created_at < $10)
+), page AS (
+    SELECT * FROM matching
+    ORDER BY created_at DESC, id DESC
+    LIMIT $11::bigint OFFSET $12::bigint
+), results AS (
+    SELECT jsonb_agg(
+        jsonb_build_object(
+            'id', e.id,
+            'endpoint', e.destination_id,
+            'replayed_from', e.replayed_from,
+            'event_type', e.event_type,
+            'idempotency_key', e.idempotency_key,
+            'status', e.status,
+            'attempt_count', COALESCE(last_attempt.attempt_number, 0),
+            'last_error', COALESCE(last_attempt.failure_type, ''),
+            'next_attempt_at', CASE WHEN e.status = 'pending' AND o.available_at > e.created_at THEN o.available_at END,
+            'created_at', e.created_at,
+            'delivered_at', CASE WHEN last_attempt.outcome = 'delivered' THEN last_attempt.finished_at END
+        )
+        ORDER BY e.created_at DESC, e.id DESC
+    ) AS items
+    FROM page e
+    LEFT JOIN hookstride_data.delivery_outbox o ON o.event_id = e.id
+    LEFT JOIN LATERAL (
+        SELECT a.attempt_number, a.failure_type, a.outcome, a.finished_at
+        FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
+        ORDER BY a.attempt_number DESC LIMIT 1
+    ) last_attempt ON true
+)
+SELECT (SELECT count(*) FROM matching), COALESCE(results.items, '[]'::jsonb)
+FROM authorized CROSS JOIN results;

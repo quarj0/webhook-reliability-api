@@ -58,6 +58,8 @@ CREATE INDEX IF NOT EXISTS events_project_created_idx
     ON hookstride_data.events(project_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS events_project_status_created_idx
     ON hookstride_data.events(project_id, status, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS events_project_destination_created_idx
+    ON hookstride_data.events(project_id, destination_id, created_at DESC, id DESC);
 
 -- Keep lineage after the source event's payload is retired.
 ALTER TABLE hookstride_data.events
