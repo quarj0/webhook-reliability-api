@@ -1,0 +1,25 @@
+{% extends "dashboard/workspace_shell.html" %}
+{% block title %}Projects{% endblock %}
+{% block content %}
+<header class="workspace-heading"><div><h1>No projects yet</h1></div></header>
+{% if error %}<div class="inline-error" role="alert">{{ error }}</div>{% endif %}
+{% if workspaces %}
+<section class="workspace-card" aria-labelledby="create-project-heading">
+  <h2 id="create-project-heading">Create a project</h2>
+  <form method="post" action="{% url 'console-create-project' %}">
+    {% csrf_token %}
+    <div class="workspace-form-grid">
+      <label class="workspace-field"><span>Workspace</span>
+        <select name="account_id" required>
+          {% for item in workspaces %}<option value="{{ item.account_id }}">{{ item.account.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label class="workspace-field"><span>Project name</span><input name="name" maxlength="120" required></label>
+    </div>
+    <button class="workspace-button" type="submit">Create project</button>
+  </form>
+</section>
+{% else %}
+<p>Ask a workspace owner or administrator to give you access to a project.</p>
+{% endif %}
+{% endblock %}

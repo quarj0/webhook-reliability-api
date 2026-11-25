@@ -35,6 +35,9 @@
             </form>
           </details>
           {% endif %}
+          {% if membership.role == "owner" %}
+          {% include "dashboard/delete_project.html" %}
+          {% endif %}
           </div>
         </section>
         {% if messages %}<div class="toast-stack" aria-live="polite">{% for message in messages %}<div class="toast" data-auto-toast role="status">{{ message }}<button type="button" class="toast-dismiss" aria-label="Dismiss notification">×</button></div>{% endfor %}</div>{% endif %}

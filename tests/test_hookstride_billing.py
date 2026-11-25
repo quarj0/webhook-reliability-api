@@ -16,6 +16,7 @@ from apps.controlplane.models import BillingRecord, ProjectSubscription
 from apps.controlplane.passwordless import verified_user
 from apps.webhooks.models import Project
 from apps.webhooks.usage import EventCreditsExhausted, consume_event_quota
+from tests.project_fixtures import create_test_project
 
 
 class PricingAndMeteringTests(TestCase):
@@ -32,8 +33,8 @@ class PricingAndMeteringTests(TestCase):
     @override_settings(PAYSTACK_SECRET_KEY="ps_test_webhook_secret")
     @patch("apps.controlplane.billing._paystack")
     def test_flex_topup_verifies_paystack_and_is_idempotent(self, paystack):
-        verified_user(email="prepaid@example.com", workspace_name="Flex Test")
-        project = Project.objects.get()
+        owner = verified_user(email="prepaid@example.com", workspace_name="Flex Test")
+        project = create_test_project(owner)
         record = BillingRecord.objects.create(
             subscription=project.subscription,
             provider="direct",
@@ -79,8 +80,8 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(project.subscription.metadata["flex_credits"], 9999)
 
     def test_flex_credits_are_consumed_and_stop_at_zero(self):
-        verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
-        project = Project.objects.get()
+        owner = verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
+        project = create_test_project(owner)
         subscription = project.subscription
         subscription.plan_code = "flex"
         subscription.metadata = {"flex_credits": 2}
@@ -96,8 +97,8 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(project.usage_months.get().events_ingested, 2)
 
     def test_non_flex_uses_regular_monthly_quota(self):
-        verified_user(email="free@example.com", workspace_name="Free Test")
-        project = Project.objects.get()
+        owner = verified_user(email="free@example.com", workspace_name="Free Test")
+        project = create_test_project(owner)
         project.monthly_event_quota = 1
         project.save(update_fields=["monthly_event_quota"])
         consume_event_quota(project)
@@ -108,7 +109,7 @@ class PricingAndMeteringTests(TestCase):
 
     def test_billing_page_shows_three_plans_and_verified_usage(self):
         user = verified_user(email="billing@example.com", workspace_name="Billing Test")
-        project = Project.objects.get()
+        project = create_test_project(user)
         self.client.force_login(user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         code = _totp(started.json()["secret"], int(time.time()) // 30)
@@ -139,7 +140,7 @@ class PricingAndMeteringTests(TestCase):
 
     def _setup_paid_checkout_user(self):
         user = verified_user(email="checkout@example.com", workspace_name="Example")
-        project = Project.objects.get()
+        project = create_test_project(user)
         self.client.force_login(user)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
         self.assertEqual(started.status_code, 200)
@@ -440,9 +441,9 @@ class PricingAndMeteringTests(TestCase):
     @patch("apps.controlplane.billing._paystack")
     def test_manual_verification_cannot_access_another_workspaces_charge(self, verify):
         owner = verified_user(email="first@example.com", workspace_name="First")
-        first = Project.objects.get(account__memberships__user=owner)
-        verified_user(email="second@example.com", workspace_name="Second")
-        second = Project.objects.exclude(pk=first.pk).first()
+        first = create_test_project(owner)
+        second_user = verified_user(email="second@example.com", workspace_name="Second")
+        second = create_test_project(second_user)
         record = self._create_direct_charge(second)
         self.client.force_login(owner)
         started = self.client.post("/app/mfa/setup/start/", secure=True)
@@ -461,8 +462,8 @@ class PricingAndMeteringTests(TestCase):
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
     def test_paystack_webhook_provider_unavailable_retries(self, verify):
-        verified_user(email="retry@example.com", workspace_name="Retry")
-        project = Project.objects.get()
+        owner = verified_user(email="retry@example.com", workspace_name="Retry")
+        project = create_test_project(owner)
         record = self._create_direct_charge(project)
         body = json.dumps(
             {"event": "charge.success", "data": {"reference": record.external_id}}
@@ -649,8 +650,8 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
 
     def test_disabled_flex_subscription_cannot_send_unlimited_events(self):
-        verified_user(email="suspended@example.com", workspace_name="Suspended")
-        project = Project.objects.get()
+        owner = verified_user(email="suspended@example.com", workspace_name="Suspended")
+        project = create_test_project(owner)
         project.monthly_event_quota = None
         project.save(update_fields=["monthly_event_quota"])
         subscription = project.subscription
@@ -662,8 +663,8 @@ class PricingAndMeteringTests(TestCase):
             consume_event_quota(project)
 
     def test_expired_team_uses_free_quota_even_before_scheduler(self):
-        verified_user(email="expired@example.com", workspace_name="Expired")
-        project = Project.objects.get()
+        owner = verified_user(email="expired@example.com", workspace_name="Expired")
+        project = create_test_project(owner)
         project.monthly_event_quota = 100000
         project.save(update_fields=["monthly_event_quota"])
         subscription = project.subscription

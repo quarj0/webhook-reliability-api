@@ -38,7 +38,7 @@ from apps.console.keys import (
     revoke_key,
     rotate_key,
 )
-from apps.console.projects import create_project
+from apps.console.projects import create_project, delete_project
 from apps.webhooks.tasks import deliver_event
 
 __all__ = [
@@ -49,6 +49,7 @@ __all__ = [
     "console",
     "_console_action",
     "create_project",
+    "delete_project",
     "_key_expiry",
     "_key_audit",
     "create_key",

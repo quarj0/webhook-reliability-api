@@ -2,19 +2,18 @@
 
 import uuid
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
-from apps.controlplane.models import AccountMembership, ProjectSubscription
-from apps.webhooks.models import Account, Project
+from apps.controlplane.models import AccountMembership
+from apps.webhooks.models import Account
 
 
 @transaction.atomic
 def register_account(data):
-    """Create a customer, an initial project, and an active free subscription."""
+    """Create a customer and their workspace."""
     user_model = get_user_model()
     try:
         with transaction.atomic():
@@ -37,17 +36,5 @@ def register_account(data):
         account=account,
         user=user,
         role=AccountMembership.Role.OWNER,
-    )
-    project = Project.objects.create(
-        account=account,
-        name=data["project_name"],
-        slug=slugify(data["project_name"])[:80] or "production",
-        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-    )
-    ProjectSubscription.objects.create(
-        project=project,
-        provider=ProjectSubscription.Provider.DIRECT,
-        plan_code="free",
-        status=ProjectSubscription.Status.ACTIVE,
     )
     return user

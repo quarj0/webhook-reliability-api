@@ -1,0 +1,8 @@
+<details class="project-create">
+  <summary>Delete project</summary>
+  <form method="post" action="{% url 'console-delete-project' project.id %}">
+    {% csrf_token %}
+    <p>Deleting {{ project.name }} removes workspace access and disables its API keys and destinations. Delivery and billing records are retained.</p>
+    <button class="workspace-button workspace-button-danger" type="submit" data-confirm="Delete {{ project.name }}? This cannot be undone from the dashboard.">Delete project</button>
+  </form>
+</details>

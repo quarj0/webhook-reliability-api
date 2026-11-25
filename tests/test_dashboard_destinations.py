@@ -8,7 +8,8 @@ from django.urls import reverse
 
 from apps.controlplane.mfa import _totp
 from apps.controlplane.passwordless import verified_user
-from apps.webhooks.models import Endpoint, Event, Project
+from apps.webhooks.models import Endpoint, Event
+from tests.project_fixtures import create_test_project
 
 
 class DashboardDestinationTests(TestCase):
@@ -16,7 +17,7 @@ class DashboardDestinationTests(TestCase):
         self.user = verified_user(
             email="destinations@example.com", workspace_name="First workspace"
         )
-        self.project = Project.objects.get(account__name="First workspace")
+        self.project = create_test_project(self.user)
         self.client.force_login(self.user)
         response = self.client.post("/app/mfa/setup/start/", secure=True)
         code = _totp(response.json()["secret"], int(time.time()) // 30)
@@ -119,7 +120,7 @@ class DashboardDestinationTests(TestCase):
         second_user = verified_user(
             email="second@example.com", workspace_name="Other workspace"
         )
-        other = Project.objects.get(account__memberships__user=second_user)
+        other = create_test_project(second_user)
         outsider_endpoint = Endpoint.objects.create(
             project=other, name="Other", url="https://example.com/webhooks"
         )

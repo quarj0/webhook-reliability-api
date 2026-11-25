@@ -16,6 +16,7 @@ from apps.controlplane.models import (
     ProjectSubscription,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
+from tests.project_fixtures import create_test_project
 
 User = get_user_model()
 
@@ -42,7 +43,7 @@ class ConsoleOnboardingTests(TestCase):
             secure=True,
         )
 
-    def register(self, email="owner@example.com"):
+    def register(self, email="owner@example.com", *, with_project=True):
         challenge, code = self._request_code(
             email=email,
             url="console-register",
@@ -59,23 +60,47 @@ class ConsoleOnboardingTests(TestCase):
         )
         self.assertEqual(result.status_code, 200)
         self.recovery_codes = result.json()["recovery_codes"]
+        if with_project:
+            create_test_project(User.objects.get(username=email))
         return response
 
-    def test_registration_creates_workspace_and_session(self):
-        response = self.register()
+    def test_registration_creates_workspace_without_a_project(self):
+        response = self.register(with_project=False)
         self.assertRedirects(response, reverse("console"))
         self.assertEqual(Account.objects.count(), 1)
-        self.assertEqual(Project.objects.count(), 1)
-        self.assertEqual(ProjectSubscription.objects.count(), 1)
+        self.assertFalse(Project.objects.exists())
+        self.assertFalse(ProjectSubscription.objects.exists())
         self.assertEqual(
             AccountMembership.objects.get().role, AccountMembership.Role.OWNER
         )
+        self.assertContains(self.client.get(reverse("console")), "No projects yet")
+        created = self.client.post(
+            reverse("console-create-project"),
+            {"account_id": str(Account.objects.get().pk), "name": "Production"},
+        )
+        self.assertRedirects(created, f"/app/?project={Project.objects.get().pk}")
+        self.assertEqual(ProjectSubscription.objects.count(), 1)
         response = self.client.get(reverse("console"))
         self.assertContains(response, "Three steps to your first webhook")
         self.assertContains(response, "Add destination")
         self.assertContains(response, "booking.confirmed")
         self.assertContains(response, "message notifications")
         self.assertContains(response, "#event-use-cases")
+
+    def test_delete_last_project_returns_to_create_project(self):
+        self.register()
+        project = Project.objects.get()
+        self.assertContains(self.client.get(reverse("console")), "Delete project")
+        url = reverse("console-delete-project", args=[project.pk])
+        self.assertEqual(self.client.get(url).status_code, 405)
+        response = self.client.post(url, follow=True)
+        self.assertContains(response, "Project deleted.")
+        self.assertContains(response, "No projects yet")
+        self.assertNotIn("console_selected_project_id", self.client.session)
+        self.assertEqual(
+            self.client.get(reverse("console"), {"project": str(project.pk)}).status_code,
+            404,
+        )
 
     def test_console_requires_sign_in(self):
         response = self.client.get(reverse("console"))
@@ -151,7 +176,7 @@ class ConsoleOnboardingTests(TestCase):
             self.client.session["console_selected_project_id"], str(selected.id)
         )
 
-        # Returning to the automatically created project also persists.
+        # Returning to the original project also persists.
         self.client.get(reverse("console"), {"project": str(original.id)})
         self.assertContains(self.client.get(reverse("console")), "Production project")
 
@@ -186,7 +211,7 @@ class ConsoleOnboardingTests(TestCase):
         second = verified_user(
             email="outsider@example.com", workspace_name="Other workspace"
         )
-        outsider_project = Project.objects.get(account__memberships__user=second)
+        outsider_project = create_test_project(second)
 
         self.assertEqual(
             self.client.get(

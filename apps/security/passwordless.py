@@ -21,11 +21,10 @@ from rest_framework.exceptions import ValidationError
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
-    ProjectSubscription,
     WorkspaceAuditEvent,
     WorkspaceInvitation,
 )
-from apps.webhooks.models import Account, Project
+from apps.webhooks.models import Account
 
 logger = logging.getLogger(__name__)
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -201,18 +200,6 @@ def _provision_workspace(user, name):
     account = Account.objects.create(name=label, slug=f"{root}-{uuid.uuid4().hex[:8]}")
     AccountMembership.objects.create(
         account=account, user=user, role=AccountMembership.Role.OWNER
-    )
-    project = Project.objects.create(
-        account=account,
-        name="Production",
-        slug="production",
-        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-    )
-    ProjectSubscription.objects.create(
-        project=project,
-        provider=ProjectSubscription.Provider.DIRECT,
-        plan_code="free",
-        status=ProjectSubscription.Status.ACTIVE,
     )
     WorkspaceAuditEvent.objects.create(
         account=account,

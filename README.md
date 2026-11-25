@@ -278,8 +278,8 @@ outbound-webhook deployments are unaffected by the disabled feature.
 
 ## Five-minute setup
 
-1. Open `/app/register/` to create a workspace and an initial project.
-2. Sign in to `/app/` and add your public webhook destination URL.
+1. Open `/app/register/` to create a workspace.
+2. Sign in to `/app/`, create a project, and add your public webhook destination URL.
 3. Generate a project API key and copy it when it appears.
 4. Send an example event with the copyable request shown in the dashboard, or use **Send test event** to verify delivery.
 5. Review statuses and attempts under **Recent activity**.
@@ -287,6 +287,8 @@ outbound-webhook deployments are unaffected by the disabled feature.
 The dashboard handles account management, project selection, endpoint setup, and credentials. Applications only need their project API key to send events to `POST /api/v1/events/`.
 
 The `/control/v1/` routes remain available for users who want to automate setup.
+
+Workspace owners can delete a project from its dashboard or with `DELETE /control/v1/projects/{project_id}/`. Deletion removes the project from the workspace and disables its credentials and destinations. Hookstride retains delivery and billing records. The project slug stays reserved within the workspace.
 
 ## Authentication
 
