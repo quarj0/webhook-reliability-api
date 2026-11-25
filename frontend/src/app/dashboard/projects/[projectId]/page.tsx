@@ -48,6 +48,9 @@ export default async function ProjectPage({
     responses[1].json() as Promise<Usage>,
     responses[2].json() as Promise<ApiKey[]>,
   ]);
+  // The dashboard and control API can be deployed independently.
+  const canDelete = project.role === "owner" &&
+    responses[0].headers.get("allow")?.split(",").some((method) => method.trim() === "DELETE");
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
   const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
@@ -234,7 +237,7 @@ export default async function ProjectPage({
           Manage incoming connections ↗
         </Link>
       </section>
-      {project.role === "owner" ? <DeleteProject id={project.id} name={project.name} /> : null}
+      {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
 }

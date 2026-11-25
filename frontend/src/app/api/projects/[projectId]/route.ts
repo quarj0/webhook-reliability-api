@@ -26,6 +26,12 @@ export async function DELETE(
       token,
     );
     if (response.status === 204) return new NextResponse(null, { status: 204 });
+    if (response.status === 405) {
+      return NextResponse.json(
+        { detail: "Project deletion is unavailable on this backend." },
+        { status: 405 },
+      );
+    }
     if ([401, 403, 404].includes(response.status)) {
       return NextResponse.json(
         { detail: "You cannot delete this project." },
