@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
+import { StatusAnnouncement } from "@/components/status-announcement";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -9,6 +10,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      <StatusAnnouncement />
       <header className="site-header">
         <div className="container header-inner">
           <Link href="/" className="site-brand" aria-label="Hookstride home">
