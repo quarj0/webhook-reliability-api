@@ -83,3 +83,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.inspector-filter { position: relative; margin-block: 1rem; }
+.inspector-options { position: absolute; z-index: 4; inset-inline: 0; top: 2.75rem; background: var(--surface); color: var(--ink, CanvasText); border: 1px solid var(--line); border-radius: .5rem; max-height: 16rem; overflow-y: auto; }
+.inspector-options > div { padding: .55rem .85rem; }
+.inspector-options [role=option] { cursor: pointer; }
+.inspector-options [aria-selected=true], .inspector-options [role=option]:hover { background: var(--soft); }
+.inspector-filter .workspace-actions:not(:empty) { margin-top: .5rem; }
+.workspace-pagination select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: .45rem; padding: .45rem; }
+.workspace-pagination button:disabled { opacity: .45; }

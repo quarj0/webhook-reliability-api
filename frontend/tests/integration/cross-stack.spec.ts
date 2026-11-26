@@ -129,7 +129,19 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // A failed background refresh must not make old activity appear live.
   await page.goto("/dashboard/projects/" + projectId + "/events");
   await page.waitForLoadState("networkidle");
-  await expect(page.getByRole("heading", { name: "Delivery activity", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Delivery inspector", exact: true })).toBeVisible();
+  const filter = page.getByRole("combobox", { name: "Filter deliveries" });
+  await filter.fill("stat");
+  await filter.press("ArrowDown");
+  await filter.press("Enter");
+  await expect(filter).toHaveValue("status:");
+  await filter.type("fail");
+  await expect(page.getByRole("listbox",{name:"Filter suggestions"}).getByRole("option")).toHaveCount(1);
+  await filter.press("Enter");
+  await expect(page).toHaveURL(/status=failed/);
+  await page.getByRole("button", {name:"Remove Delivery status filter"}).click();
+  await expect(page).not.toHaveURL(/status=failed/);
+  await expect(page.getByRole("combobox",{name:"Events per page"})).toHaveValue("5");
   const activityRoute = "**/api/projects/" + projectId + "/events*";
   await page.route(activityRoute, route => route.fulfill({ status: 503, body: "Unavailable" }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
@@ -284,6 +296,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const detail = page.getByRole("link", { name: /View delivery details for/ }).first();
   await detail.click();
   const inspector = page.getByRole("dialog");
+  await inspector.getByRole("button",{name:"Attempts",exact:true}).click();
   await expect(inspector.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
   await expect(inspector.getByText("No delivery attempts yet.")).toBeVisible();
   expect(page.url()).toBe(listUrl);
