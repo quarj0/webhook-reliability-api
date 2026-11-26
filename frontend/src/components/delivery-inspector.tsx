@@ -11,8 +11,12 @@ export function DeliveryInspector({ projectId, eventId, onClose }: {
   eventId: string;
   onClose: () => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const [result, setResult] = useState<DeliveryEventDetail | "unavailable" | null>(null);
+  const [section, setSection] = useState<"Overview"|"Request"|"Response"|"Attempts">("Overview");
+  const [attemptIndex,setAttemptIndex] = useState(0);
+  const attempt = result && result !== "unavailable" ? result.attempts[attemptIndex] : undefined;
+  const dialog = useRef<HTMLDialogElement>(null);
+
   const detailPath = "/projects/" + projectId + "/events/" + eventId;
   function dismiss() {
     dialog.current?.close();
@@ -54,7 +58,13 @@ export function DeliveryInspector({ projectId, eventId, onClose }: {
         {result === "unavailable" && <p role="alert">Could not load delivery details.</p>}
         {result && result !== "unavailable" && (
           <>
-            <dl className="event-facts activity-facts">
+            <nav className="workspace-filter" aria-label="Delivery detail sections">
+              {(["Overview","Request","Response","Attempts"] as const).map(item => (
+                <button type="button" key={item} aria-pressed={item === section} onClick={() => setSection(item)}
+                  className={"workspace-filter-link" + (item === section ? " is-current" : "")}>{item}</button>
+              ))}
+            </nav>
+            {section === "Overview" && <><dl className="event-facts activity-facts">
               <div><dt>Event ID</dt><dd>{result.id}</dd></div>
               <div><dt>Status</dt><dd className={"activity-status status-" + result.status}>{result.status}</dd></div>
               <div><dt>Destination</dt><dd>{result.destination_name}</dd></div>
@@ -66,8 +76,23 @@ export function DeliveryInspector({ projectId, eventId, onClose }: {
               )}
             </dl>
             {result.last_error && <p className="activity-error">{result.last_error}</p>}
-            <JsonPanel label="Event payload (redacted)" value={result.payload}/>
-            <DeliveryAttemptTimeline attempts={result.attempts} endpointUrl={result.endpoint_url}/>
+            <JsonPanel label="Event payload (redacted)" value={result.payload}/></>}
+            {(section === "Request" || section === "Response") && <>
+              {result.attempts.length > 0 && <label className="workspace-field">Attempt
+                <select value={attemptIndex} onChange={event => setAttemptIndex(Number(event.target.value))}>
+                  {result.attempts.map((item,index) => <option key={item.attempt_number} value={index}>Attempt {item.attempt_number}</option>)}
+                </select></label>}
+              {!attempt ? <p>No delivery attempts yet.</p> : section === "Request" ? <>
+                <p>{attempt.request_method || "POST"} {attempt.request_url || result.endpoint_url}</p>
+                <JsonPanel label="Request headers" value={attempt.request_headers}/>
+                <JsonPanel label="Request body" value={attempt.request_body || "Not recorded"}/>
+              </> : <>
+                <p>{attempt.status_code ? "HTTP " + attempt.status_code : "No HTTP response recorded"}</p>
+                <JsonPanel label="Response headers" value={attempt.response_headers}/>
+                <JsonPanel label="Response body" value={attempt.response_body || "Not recorded"}/>
+              </>}
+            </>}
+            {section === "Attempts" && <DeliveryAttemptTimeline attempts={result.attempts} endpointUrl={result.endpoint_url}/>}
           </>
         )}
       </div>

@@ -5,7 +5,7 @@ import { sessionToken } from "@/lib/session";
 
 const allowed = new Set([
   "q", "status", "event_type", "endpoint", "origin", "source_id",
-  "http_status", "from_date", "to_date", "page",
+  "http_status", "from_date", "to_date", "page", "page_size",
 ]);
 
 export async function GET(

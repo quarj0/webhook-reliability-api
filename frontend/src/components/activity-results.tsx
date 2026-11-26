@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { InspectorFilter, type InspectorField } from "./inspector-filter";
 import { DeliveryInspector } from "@/components/delivery-inspector";
 import { deliveryTimeLabel } from "@/lib/delivery-time";
 import type { DeliveryEvent, PageResult } from "@/lib/types";
@@ -19,13 +20,14 @@ function queryString(filters: Filters, page: number): string {
 }
 
 export function ActivityResults({
-  projectId, initialEvents, initialFilters, initialPage, canExport,
+  projectId, initialEvents, initialFilters, initialPage, canExport, fields,
 }: {
   projectId: string;
   initialEvents: PageResult<DeliveryEvent>;
   initialFilters: Filters;
   initialPage: number;
   canExport: boolean;
+  fields: InspectorField[];
 }) {
   const [events, setEvents] = useState(initialEvents);
   const [filters, setFilters] = useState<Filters>(initialFilters);
@@ -57,13 +59,6 @@ export function ActivityResults({
       setRefreshFailed(false);
       setFilters(nextFilters);
       setPage(nextPage);
-      // The search form lives in the server parent and keeps an uncontrolled
-      // defaultValue. Synchronize it so Apply filters never silently resets
-      // the status chosen in these in-place tabs or via browser history.
-      const statusInput = document.querySelector<HTMLSelectElement>(
-        'form.activity-filter-grid select[name="status"]',
-      );
-      if (statusInput) statusInput.value = nextFilters.status ?? "";
       if (updateHistory) {
         // This updates the address bar without triggering RSC navigation or scroll-to-top.
         window.history.pushState(null, "", baseLink + (query ? "?" + query : ""));
@@ -88,7 +83,7 @@ export function ActivityResults({
         ? rawPage : 1;
       params.delete("page");
       const supported = new Set([
-        "q", "status", "event_type", "endpoint", "origin", "source_id",
+        "page_size", "q", "status", "event_type", "endpoint", "origin", "source_id",
         "http_status", "from_date", "to_date",
       ]);
       const nextFilters = Object.fromEntries(
@@ -96,6 +91,7 @@ export function ActivityResults({
           supported.has(key) && value.length <= 160,
         ),
       );
+      nextFilters.page_size ||= "5";
       return { nextFilters, nextPage };
     };
     const onBackForward = () => {
@@ -193,7 +189,7 @@ export function ActivityResults({
     <section className="workspace-card" aria-labelledby="activity-results" aria-busy={busy}>
       <div className="workspace-card-head">
         <div>
-          <h2 id="activity-results">Delivery activity</h2>
+          <h2 id="activity-results">Delivery inspector</h2>
           <p aria-live="polite">{events.count.toLocaleString()} matching events</p>
         </div>
         <div className="activity-export-actions">
@@ -225,6 +221,7 @@ export function ActivityResults({
           {" "}Narrow your filters to avoid incomplete downloads.
         </p>
       )}
+      <InspectorFilter fields={fields} filters={filters} apply={next => void load(next, 1)}/>
       <nav className="workspace-filter" aria-label="Filter delivery status">
         {statuses.map((status) => (
           <button
@@ -316,19 +313,16 @@ export function ActivityResults({
           <span className="workspace-empty-hint">Clear a filter or widen the date range to see more results.</span></div>
       )}
       <nav className="workspace-pagination" aria-label="Event pages">
-        {page > 1 ? (
-          <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void load(filters, page - 1)}>
-            ← Previous
-          </button>
-        ) : <span />}
+        <select aria-label="Events per page" value={filters.page_size || "5"} disabled={busy}
+          onChange={e => void load({...filters, page_size:e.target.value},1)}>
+          {[5,10,20,50,100].map(size => <option key={size} value={size}>{size} per page</option>)}
+        </select>
         <span className="workspace-muted">Page {page} · {events.count} events</span>
-        {events.next ? (
-          <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void load(filters, page + 1)}>
-            Next →
-          </button>
-        ) : <span />}
+
+        <button className="workspace-button workspace-button-alt" type="button" aria-label="Previous page"
+          disabled={busy || page <= 1} onClick={() => void load(filters,page-1)}>‹</button>
+        <button className="workspace-button workspace-button-alt" type="button" aria-label="Next page"
+          disabled={busy || !events.next} onClick={() => void load(filters,page+1)}>›</button>
       </nav>
       {inspectedId && <DeliveryInspector key={inspectedId} projectId={projectId} eventId={inspectedId}
         onClose={() => setInspectedId(null)}/>}
