@@ -87,16 +87,16 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Create a project", exact: true }).click();
   const createInSupport = page.getByRole("region", { name: "Create a project in Support" });
   await createInSupport.getByRole("combobox", { name: "Workspace", exact: true }).selectOption({ label: "Integration Workspace" });
-  await createInSupport.getByLabel("New project name", { exact: true }).fill("Support setup project");
+  await createInSupport.getByLabel("New project name", { exact: true }).fill(longProject);
   await createInSupport.getByLabel("New project slug (optional)", { exact: true }).fill("support-first");
   await createInSupport.getByRole("button", { name: "Review project creation" }).click();
   await createInSupport.getByRole("button", { name: "Confirm project creation" }).click();
-  await expect(page.getByRole("heading", { name: "Support setup project.", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: longProject + ".", exact: true })).toBeVisible();
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
-  await page.getByRole("textbox", { name: "Project name" }).fill(longProject);
-  await page.getByRole("button", { name: "Create project" }).click();
+  // Continue with the project created through Support. Free allows one active project.
+  await page.getByRole("link", { name: new RegExp(longProject) }).click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
