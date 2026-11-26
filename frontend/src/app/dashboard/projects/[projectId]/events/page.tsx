@@ -2,6 +2,8 @@ import Link from "next/link";
 
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import { ActivityResults } from "@/components/activity-results";
+import { ActivityDestinationSetup } from "@/components/activity-destination-setup";
+import "@/styles/delivery-inspector.css";
 import { notFound, redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
@@ -235,6 +237,7 @@ export default async function EventsPage({
           </div>
         </form>
       </section>
+      {canExport && <ActivityDestinationSetup projectId={projectId}/>}
 
       <ActivityResults
         key={projectId + ":" + search.toString()}

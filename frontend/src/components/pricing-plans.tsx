@@ -22,8 +22,8 @@ export function PricingPlans() {
                 <h3>Free</h3>
                 <p className="pricing-price"><DisplayPrice amount={0} /></p>
                 <p>
-                  1,000 accepted events each calendar month. Signed delivery,
-                  retries, logs and replay. No card required.
+                  1,000 accepted events per workspace each calendar month.
+                  One project, no team invitations, and 7 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
                   Start for free →
@@ -36,8 +36,8 @@ export function PricingPlans() {
                   <DisplayPrice amount={99} /> <small>/ 30 days</small>
                 </p>
                 <p>
-                  100,000 events per calendar month while your prepaid access is
-                  active.
+                  100,000 events per workspace each calendar month during prepaid access.
+                  Additional projects, team invitations, and 90 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
                   Get started with Team →
@@ -50,8 +50,8 @@ export function PricingPlans() {
                   <DisplayPrice amount={30} /> <small>/ 10,000 events</small>
                 </p>
                 <p>
-                  Pay only for accepted events. Credits roll forward until
-                  consumed, with no recurring monthly payment.
+                  Prepaid credits shared across your workspace. Unused credits roll forward.
+                  Additional projects, team invitations, and 30 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
                   Buy credits in your workspace →

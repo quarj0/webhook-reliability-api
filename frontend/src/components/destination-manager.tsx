@@ -2,9 +2,10 @@
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useEffect, useState } from "react";
+import { Fragment, FormEvent, useState } from "react";
 import Link from "next/link";
 
+import { DestinationCreateForm } from "@/components/destination-create-form";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -33,47 +34,13 @@ export function DestinationManager({
   canManage: boolean;
 }) {
   const [items, setItems] = useState(initial);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
-  // Prevent premature native submissions before client event handlers mount.
-  const [hydrated, setHydrated] = useState(false);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- Prevent native form submission before hydration.
-  useEffect(() => setHydrated(true), []);
   const base = "/api/projects/" + projectId + "/destinations";
-
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setSecret("");
-    
-    
-    try {
-      const response = await fetch(base, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, url }),
-      });
-      const data = (await response.json()) as SecretResponse;
-      if (!response.ok || !data.destination) {
-        toast.error(errorMessage(data, "Could not create destination."));
-        return;
-      }
-      setItems((previous) => [data.destination!, ...previous]);
-      setSecret(data.signing_secret ?? "");
-      setName("");
-      setUrl("");
-    } catch {
-      toast.error("Could not connect to the destination service.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   function startEdit(item: Destination) {
     setSecret("");
@@ -219,49 +186,13 @@ export function DestinationManager({
         />
       )}
       {canManage && (
-        <section
-          className="workspace-card"
-          aria-labelledby="destination-create-heading"
-        >
-          <div className="workspace-card-head">
-            <div>
-              <h2 id="destination-create-heading">Add a destination</h2>
-              <p>Use an HTTPS endpoint that accepts signed POST requests.</p>
-            </div>
-            <span className="workspace-badge">HTTPS</span>
-          </div>
-          <form className="workspace-form-grid" onSubmit={create}>
-            <label className="workspace-field">
-              <span>Destination name</span>
-              <input
-                maxLength={120}
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Task update receiver"
-              />
-            </label>
-            <label className="workspace-field">
-              <span>HTTPS webhook URL</span>
-              <input
-                type="url"
-                required
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://api.example.com/webhooks/hookstride/"
-              />
-            </label>
-            <div className="workspace-actions workspace-full">
-              <button
-                className="workspace-button"
-                type="submit"
-                disabled={busy || !hydrated}
-              >
-                {busy ? "Saving…" : "Add destination →"}
-              </button>
-            </div>
-          </form>
-        </section>
+        <DestinationCreateForm
+          projectId={projectId}
+          onCreated={(destination, signingSecret) => {
+            setItems((previous) => [destination, ...previous]);
+            setSecret(signingSecret);
+          }}
+        />
       )}
       <section
         className="workspace-card destination-list-section"

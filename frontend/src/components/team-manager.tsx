@@ -34,6 +34,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
 
   const [busy, setBusy] = useState(false);
   const transferSubmitting = useRef(false);
+  const canInvite = initial.can_invite !== false;
   const root = "/api/control/workspaces/" + initial.account.id;
   const choices = roles.filter(
     ([value]) => value !== "admin" || initial.role === "owner",
@@ -173,6 +174,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     <div className="workspace-panels">
       
       
+      {canInvite ? (
       <section className="workspace-card" aria-labelledby="invite-heading">
         <div className="workspace-card-head">
           <div>
@@ -222,6 +224,12 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           </div>
         </form>
       </section>
+      ) : (
+        <section className="workspace-card">
+          <h2>Team invitations</h2>
+          <p>Team and Flex workspaces can invite new members.</p>
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="member-heading">
         <div className="workspace-card-head">
           <div>
@@ -422,6 +430,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
                       >
                         Revoke invite
                       </button>
+                      {canInvite &&
                       <button
                         className="workspace-button workspace-button-alt"
                         disabled={busy}
@@ -429,7 +438,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
                         onClick={() => void resend(invite)}
                       >
                         Resend
-                      </button>
+                      </button>}
                     </td>
                   </tr>
                 ))}

@@ -13,6 +13,7 @@ export type TeamInvitation = {
 export type TeamResponse = {
   account: { id: string; name: string };
   role: string;
+  can_invite?: boolean;
   members: TeamMember[];
   invitations: TeamInvitation[];
 };

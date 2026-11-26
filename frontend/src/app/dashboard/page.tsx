@@ -38,6 +38,7 @@ export default async function DashboardPage() {
     account_id: string;
     account_name: string;
     role: string;
+    can_create_project?: boolean;
   }[] = [];
   try {
     const [response, profile] = await Promise.all([
@@ -57,6 +58,8 @@ export default async function DashboardPage() {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
+  const managedWorkspaces = memberships.filter((member) => ["owner", "admin"].includes(member.role));
+  const availableWorkspaces = managedWorkspaces.filter((member) => member.can_create_project !== false);
 
   // 24-hour delivery health per project, so a failing project is visible
   // before opening it. Best effort: a slow or failed lookup just hides the line.
@@ -141,11 +144,11 @@ export default async function DashboardPage() {
               </h2>
             </div>
           </div>
-          <CreateProject
-            workspaces={memberships.filter((member) =>
-              ["owner", "admin"].includes(member.role),
-            )}
-          />
+          {availableWorkspaces.length > 0 ? (
+            <CreateProject workspaces={availableWorkspaces}/>
+          ) : managedWorkspaces.length > 0 && (
+            <p>Free workspaces can have one active project. Team and Flex can add more.</p>
+          )}
         </section>
       )}
     </div>
