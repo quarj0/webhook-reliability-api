@@ -93,3 +93,16 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_outbox (
 
 CREATE INDEX IF NOT EXISTS events_receipt_lookup_idx
     ON hookstride_data.events(project_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+ALTER TABLE hookstride_data.events ADD COLUMN IF NOT EXISTS source_id uuid;
+CREATE INDEX IF NOT EXISTS events_project_source_idx ON hookstride_data.events(project_id,source_id,created_at DESC,id DESC) WHERE source_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS hookstride_data.inbound_receipts (
+    project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
+    source_id uuid NOT NULL,
+    external_id text NOT NULL,
+    id uuid NOT NULL DEFAULT gen_random_uuid(),
+    fingerprint bytea NOT NULL CHECK(octet_length(fingerprint)=32),
+    routed int NOT NULL CHECK(routed >= 0),
+    PRIMARY KEY(project_id,source_id,external_id)
+);

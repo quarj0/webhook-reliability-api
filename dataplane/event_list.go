@@ -19,11 +19,11 @@ import (
 var eventListSQL string
 
 type eventListOptions struct {
-	status, eventType, endpoint, origin, search, eventID string
-	httpStatus                                           int
-	from, until                                          *time.Time
-	limit, offset                                        int64
-	export                                               bool
+	sourceID, status, eventType, endpoint, origin, search, eventID string
+	httpStatus                                                     int
+	from, until                                                    *time.Time
+	limit, offset                                                  int64
+	export                                                         bool
 }
 
 type eventListPage struct {
@@ -64,6 +64,10 @@ func parseEventList(query url.Values) (eventListOptions, map[string]string) {
 	options := eventListOptions{
 		status: query.Get("status"), eventType: query.Get("event_type"), endpoint: query.Get("endpoint"),
 		origin: query.Get("origin"), search: strings.TrimSpace(query.Get("q")), limit: 50,
+	}
+	options.sourceID = query.Get("source_id")
+	if options.sourceID != "" && !uuidPattern.MatchString(options.sourceID) {
+		return options, map[string]string{"source_id": "Invalid source UUID."}
 	}
 	switch options.status {
 	case "", "pending", "delivering", "delivered", "failed":
@@ -140,7 +144,7 @@ func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte,
 	var page eventListPage
 	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset, options.export,
+		options.from, options.until, options.limit, options.offset, options.export, options.sourceID,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

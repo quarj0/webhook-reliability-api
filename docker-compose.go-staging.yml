@@ -43,6 +43,8 @@ services:
     command: ["serve"]
     environment:
       <<: *go-db
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
+      HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
     networks: [control-db, api-access]
     ports:

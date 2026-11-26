@@ -124,7 +124,9 @@ def _event_summary(event, endpoint):
         **summary,
         "event_type": safe_text(event["event_type"], limit=160),
         "destination_name": safe_text(endpoint.name, limit=120) if endpoint else "",
-        "origin": "replay" if event["replayed_from"] else "api",
+        "origin": (
+            "incoming" if event.get("source_id") else "replay" if event["replayed_from"] else "api"
+        ),
         "last_error": safe_text(event.get("last_error", "")),
         "api_key_name": "",
         "api_key_identifier": "",
@@ -153,6 +155,7 @@ def _event_filters(request):
             UUID(source_id)
         except ValueError:
             raise ValidationError({"source_id": "Invalid source UUID."}) from None
+        filters["source_id"] = source_id
         filters["origin"] = "incoming"
     return filters
 

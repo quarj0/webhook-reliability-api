@@ -13,7 +13,7 @@ WITH authorized AS (
 ), detail AS (
 SELECT e.id, e.created_at, jsonb_build_object(
     'id', e.id,
-    'endpoint', e.destination_id,
+    'endpoint', e.destination_id, 'source_id', e.source_id,
     'event_type', e.event_type,
     'status', e.status,
     'replayed_from', e.replayed_from,

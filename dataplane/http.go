@@ -21,6 +21,8 @@ type ingressStore interface {
 }
 
 type api struct {
+	sources map[string]inboundSource
+	inbound inboundAcceptor
 	writes  ingressStore
 	reads   ingressStore
 	metrics deliveryMetricsStore
@@ -29,6 +31,9 @@ type api struct {
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
 	health := runtimeHealth()
+	if len(a.sources) > 0 {
+		mux.HandleFunc("POST /ingest/v1/{source}/{$}", bounded(make(chan struct{}, 8), a.receiveInbound))
+	}
 	singles := make(chan struct{}, 128)
 	fanouts := make(chan struct{}, 8)
 	reads := make(chan struct{}, 32)

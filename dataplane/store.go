@@ -36,6 +36,7 @@ type event struct {
 }
 
 type acceptance struct {
+	SourceID     string
 	Scope        string
 	Key          string
 	Fingerprint  [32]byte
