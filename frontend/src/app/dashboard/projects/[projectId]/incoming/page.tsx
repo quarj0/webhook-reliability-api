@@ -12,6 +12,8 @@ import type {
   IncomingSource,
 } from "@/lib/console-entities";
 
+export const metadata = { title: "Incoming webhooks" };
+
 export default async function IncomingPage({
   params,
 }: {

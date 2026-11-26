@@ -217,8 +217,8 @@ export function ManagementTokenManager({
           <div className="workspace-scroll management-token-scroll" tabIndex={0} role="region" aria-label="Management token history">
             <table className="workspace-table management-token-table">
               <thead><tr>
-                <th>App / purpose</th><th>Identifier</th><th>Created</th>
-                <th>Last used</th><th>Expires</th><th>Status</th><th>Action</th>
+                <th scope="col">App / purpose</th><th scope="col">Identifier</th><th scope="col">Created</th>
+                <th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th><th scope="col">Action</th>
               </tr></thead>
               <tbody>
                 {tokens.map((token) => (

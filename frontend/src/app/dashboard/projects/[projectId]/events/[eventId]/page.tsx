@@ -1,22 +1,15 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { DeliveryAttemptTimeline, JsonPanel } from "@/components/delivery-attempt-timeline";
 import { ReplayButton } from "@/components/replay-button";
 import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
 import { djangoFetch } from "@/lib/backend";
+import { deliveryTimeLabel } from "@/lib/delivery-time";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryEventDetail, Project } from "@/lib/types";
 
-function JsonPanel({ label, value }: { label: string; value: unknown }) {
-  return (
-    <section className="activity-log-panel">
-      <h3>{label}</h3>
-      <pre className="event-json">{typeof value === "string"
-        ? value
-        : JSON.stringify(value ?? {}, null, 2)}</pre>
-    </section>
-  );
-}
+export const metadata = { title: "Delivery inspector" };
 
 export default async function EventDetailPage({
   params,
@@ -58,12 +51,12 @@ export default async function EventDetailPage({
       <header className="workspace-heading">
         <div>
           <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/events"}>
-            ← Back to activity
+            ← Back to delivery logs
           </Link>
           <p className="kicker">DELIVERY INSPECTOR</p>
           <h1>{event.event_type}</h1>
           <p>{project.name} · {new Date(event.created_at).toLocaleString("en-GB", {
-            timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
+            timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
           })} UTC</p>
         </div>
         <div className="workspace-actions">
@@ -82,6 +75,12 @@ export default async function EventDetailPage({
           <div><dt>Endpoint</dt><dd>{event.endpoint_url}</dd></div>
           <div><dt>Origin</dt><dd>{event.origin}</dd></div>
           <div><dt>Attempts</dt><dd>{event.attempt_count}</dd></div>
+          {event.delivered_at && (
+            <div><dt>Delivered in</dt><dd>{deliveryTimeLabel(event.created_at, event.delivered_at)}</dd></div>
+          )}
+          {event.status === "failed" && !event.next_attempt_at && (
+            <div><dt>Retries</dt><dd>None scheduled · stopped after {event.attempt_count} {event.attempt_count === 1 ? "attempt" : "attempts"}</dd></div>
+          )}
           <div><dt>API key</dt><dd>
             {event.api_key_identifier
               ? event.api_key_name + " · " + event.api_key_identifier
@@ -133,44 +132,7 @@ export default async function EventDetailPage({
         )}
         <JsonPanel label="Event payload (redacted)" value={event.payload}/>
       </section>
-      <section className="workspace-card" aria-labelledby="attempt-heading">
-        <div className="workspace-card-head">
-          <h2 id="attempt-heading">Delivery timeline</h2>
-          <span className="workspace-badge">{event.attempts.length} recorded attempts</span>
-        </div>
-        {event.attempts.length ? event.attempts.map((attempt) => (
-          <article className="activity-attempt" key={attempt.attempt_number}>
-            <div className="activity-attempt-heading">
-              <div>
-                <strong>Attempt {attempt.attempt_number}</strong>
-                <small>{new Date(attempt.created_at).toLocaleString("en-GB", {
-                  timeZone: "UTC", dateStyle: "medium", timeStyle: "short",
-                })} UTC</small>
-              </div>
-              <div>
-                <span className={"activity-status " +
-                  (attempt.status_code && attempt.status_code >= 200 &&
-                    attempt.status_code < 300 ? "status-delivered" : "status-failed")}>
-                  {attempt.status_code ? "HTTP " + attempt.status_code : "Connection error"}
-                </span>
-                {attempt.duration_ms != null &&
-                  <span className="workspace-muted"> · {attempt.duration_ms} ms</span>}
-              </div>
-            </div>
-            {attempt.error && <p className="activity-error">{attempt.error}</p>}
-            <div className="activity-request-line">
-              <strong>{attempt.request_method || "POST"}</strong>
-              <span>{attempt.request_url || event.endpoint_url}</span>
-            </div>
-            <div className="activity-inspect-grid">
-              <JsonPanel label="Request headers" value={attempt.request_headers}/>
-              <JsonPanel label="Response headers" value={attempt.response_headers}/>
-              <JsonPanel label="Request body" value={attempt.request_body || "Not recorded"}/>
-              <JsonPanel label="Response body" value={attempt.response_body || "Empty response"}/>
-            </div>
-          </article>
-        )) : <p className="workspace-muted">No delivery attempts yet.</p>}
-      </section>
+      <DeliveryAttemptTimeline attempts={event.attempts} endpointUrl={event.endpoint_url}/>
     </div>
   );
 }

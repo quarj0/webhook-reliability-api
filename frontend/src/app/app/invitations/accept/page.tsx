@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { AcceptInvitation } from "@/components/accept-invitation";
 import { sessionToken } from "@/lib/session";
 
+export const metadata = { title: "Accept invitation", robots: { index: false, follow: false } };
+
 export default async function InvitationPage({
   searchParams,
 }: {

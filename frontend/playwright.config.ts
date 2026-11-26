@@ -6,14 +6,15 @@ export default defineConfig({
   // Avoid overloading Chromium on the shared self-hosted CI runner.
   workers: process.env.CI ? 2 : undefined,
   retries: process.env.CI ? 1 : 0,
-  reporter: process.env.CI ? "github" : "list",
+  reporter: process.env.CI ? [["github"], ["list"]] : "list",
   use: {
     baseURL: "http://127.0.0.1:3211",
     trace: "retain-on-failure",
   },
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
+    // Pure function and HTTP contract checks do not depend on viewport or touch.
+    { name: "mobile-chromium", grepInvert: /@device-independent/, use: { ...devices["Pixel 7"] } },
   ],
   webServer: {
     command: "npm run start -- -p 3211",

@@ -491,10 +491,10 @@ export function IncomingManager({
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Source</th>
-                <th>Provider</th>
-                <th>Ingest URL path</th>
-                <th>Status</th>
+                <th scope="col">Source</th>
+                <th scope="col">Provider</th>
+                <th scope="col">Ingest URL path</th>
+                <th scope="col">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -772,9 +772,9 @@ export function IncomingManager({
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Source</th>
-                <th>Destination</th>
-                <th>Pattern</th>
+                <th scope="col">Source</th>
+                <th scope="col">Destination</th>
+                <th scope="col">Pattern</th>
               </tr>
             </thead>
             <tbody>
@@ -807,9 +807,9 @@ export function IncomingManager({
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Source</th>
-                <th>Reference</th>
-                <th>Destination</th>
+                <th scope="col">Source</th>
+                <th scope="col">Reference</th>
+                <th scope="col">Destination</th>
               </tr>
             </thead>
             <tbody>
@@ -846,10 +846,10 @@ export function IncomingManager({
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Name</th>
-                <th>Masked key</th>
-                <th>Expires</th>
-                <th>Action</th>
+                <th scope="col">Name</th>
+                <th scope="col">Masked key</th>
+                <th scope="col">Expires</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>

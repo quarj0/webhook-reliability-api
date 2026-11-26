@@ -26,6 +26,14 @@ const modules = [
 ];
 const cases = [
   { name: "healthy", http: 200, body: { status: "operational" }, status: "operational" },
+  { name: "sampled", http: 200, body: { status: "operational",
+    database_probe: { mode: "sampled", interval_seconds: 21600, checked_at: new Date(Date.now() - 600_000).toISOString() } },
+    status: "operational" },
+  { name: "stale-sample", http: 200, body: { status: "operational",
+    database_probe: { mode: "sampled", interval_seconds: 21600, checked_at: new Date(Date.now() - 25_200_000).toISOString() } },
+    reason: "backend_response_invalid" },
+  { name: "missing-sample", http: 200, body: { status: "operational",
+    database_probe: { mode: "sampled", checked_at: null } }, reason: "backend_response_invalid" },
   { name: "degraded", http: 503, body: { status: "degraded" }, status: "degraded" },
   { name: "not-ready", http: 503, body: { status: "not_ready" }, status: "degraded" },
   { name: "failed-health", http: 503, body: { status: "operational" }, reason: "backend_unexpected_status" },
@@ -72,6 +80,7 @@ test("public status works in Cloudflare and fails closed without following redir
       assert.equal(result.status, c.status ?? "unavailable");
       assert.equal(result.reason, c.reason);
       assert.ok(Number.isFinite(Date.parse(result.checked_at)));
+      if (c.name === "sampled") assert.equal(result.checked_at, c.body.database_probe.checked_at);
       assert.deepEqual(Object.keys(result).sort(), c.reason ? ["checked_at", "reason", "status"] : ["checked_at", "status"]);
       assert.equal(calls.get(c.name), 1, "probe contacts only the approved backend once");
       const cached = await worker.fetch("https://hookstride.com/api/public-status");

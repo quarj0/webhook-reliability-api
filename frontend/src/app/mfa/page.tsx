@@ -2,12 +2,14 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
+import { signInDestination } from "@/lib/support-ticket";
 
 
 type MFAStatus = { pending: boolean; enrollment_required?: boolean };
@@ -19,13 +21,7 @@ type Complete = {
 };
 
 function redirectAfterMfa(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
+  return signInDestination(new URLSearchParams(window.location.search).get("next"));
 }
 
 export default function MFAPage() {
@@ -39,6 +35,7 @@ export default function MFAPage() {
   const [recovery, setRecovery] = useState<string[]>([]);
 
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -49,7 +46,10 @@ export default function MFAPage() {
         });
         const status = (await response.json()) as MFAStatus;
         if (!status.pending) {
-          router.replace("/login");
+          const destination = redirectAfterMfa();
+          router.replace(
+            destination === "/dashboard" ? "/login" : "/login?next=" + encodeURIComponent(destination),
+          );
           return;
         }
         if (cancelled) return;
@@ -84,15 +84,17 @@ export default function MFAPage() {
     };
   }, [router]);
 
-  async function finish(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function finish(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     
     try {
       const response = await fetch("/api/auth/mfa/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: code.trim() }),
+        body: JSON.stringify({ code: (pastedCode ?? code).trim() }),
       });
       const result = (await response.json()) as Complete;
       if (!response.ok || !result.success) {
@@ -112,6 +114,7 @@ export default function MFAPage() {
     } catch {
       toast.error("Security service unavailable.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -196,7 +199,11 @@ export default function MFAPage() {
                 required
                 autoComplete="one-time-code"
                 maxLength={32}
+                disabled={busy}
                 value={code}
+                onPaste={event => pastedVerification(event, enrolling ? "totp" : "mfa", value => {
+                  setCode(value); void finish(null, value);
+                })}
                 onChange={(event) => setCode(event.target.value)}
                 placeholder="000000"
               />

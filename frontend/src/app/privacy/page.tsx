@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 
 import {
@@ -7,12 +8,11 @@ import {
   LegalShell,
 } from "@/components/legal-shell";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy",
-  description:
-    "How Hookstride collects, uses, shares, retains and protects account, billing, technical and webhook information, and how to exercise privacy rights.",
-  alternates: { canonical: "/privacy" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Privacy Policy",
+  "How Hookstride collects, uses, shares, retains and protects account, billing, technical and webhook information, and how to exercise privacy rights.",
+  "/privacy",
+);
 
 export default function PrivacyPage() {
   return (

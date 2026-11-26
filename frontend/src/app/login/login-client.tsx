@@ -2,11 +2,13 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { signInDestination, supportTicketDestination } from "@/lib/support-ticket";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = {
@@ -18,20 +20,15 @@ type VerifyResponse = {
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 const googleLoginUrl = "/api/auth/google/start";
 
-function redirectAfterLogin(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
-}
-
 function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
   const signup = params.get("signup") === "1";
+  const next = params.get("next");
+  const ticketDestination = supportTicketDestination(next);
+  const googleHref = signup ? googleLoginUrl + "?intent=signup" :
+    ticketDestination ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination) :
+      googleLoginUrl;
   const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
@@ -41,12 +38,15 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
 
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   useEffect(() => {
     if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
   }, [googleError]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setBusy(true);
     
     try {
@@ -61,7 +61,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   email,
                   ...(signup ? { workspace_name: workspaceName.trim() } : {}),
                 }
-              : { challenge, code },
+              : { challenge, code: pastedCode ?? code },
           ),
         },
       );
@@ -79,7 +79,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
         setChallenge(data.challenge);
         setStep("verify");
       } else {
-        const destination = redirectAfterLogin();
+        const destination = signInDestination(next);
         router.replace(
           data.requires_mfa
             ? "/mfa?next=" + encodeURIComponent(destination)
@@ -90,6 +90,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     } catch {
       toast.error("Could not connect to the authentication service.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -181,7 +182,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   minLength={8}
                   maxLength={8}
                   autoComplete="one-time-code"
+                  disabled={busy}
                   value={code}
+                  onPaste={event => pastedVerification(event, "email", value => {
+                    setCode(value); void submit(null, value);
+                  })}
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase())
                   }
@@ -216,7 +221,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               <div className="auth-divider">or</div>
               <a
                 className="oauth-button"
-                href={signup ? googleLoginUrl + "?intent=signup" : googleLoginUrl}
+                href={googleHref}
               >
                 {signup ? "Create account with Google" : "Continue with Google"}
               </a>

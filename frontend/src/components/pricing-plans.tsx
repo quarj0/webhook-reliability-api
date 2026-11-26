@@ -1,13 +1,14 @@
 "use client";
 
 import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice } from "./display-currency";
+import { PlanFeatures } from "./plan-features";
 
 export function PricingPlans() {
   return <DisplayCurrencyProvider>
         <section className="section" id="pricing">
           <div className="container">
             <div className="section-intro">
-              <span className="eyebrow">HONEST PRICING</span>
+              <span className="eyebrow">PRICING</span>
               <h2>Start free. Pay only as you grow.</h2>
               <p>
                 Simple prepaid plans. No automatic recurring
@@ -21,8 +22,8 @@ export function PricingPlans() {
                 <h3>Free</h3>
                 <p className="pricing-price"><DisplayPrice amount={0} /></p>
                 <p>
-                  1,000 accepted events each calendar month. Signed delivery,
-                  retries and usage visibility.
+                  1,000 accepted events per workspace each calendar month.
+                  One project, no team invitations, and 7 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
                   Start for free →
@@ -35,11 +36,11 @@ export function PricingPlans() {
                   <DisplayPrice amount={99} /> <small>/ 30 days</small>
                 </p>
                 <p>
-                  100,000 events per calendar month while your prepaid access is
-                  active.
+                  100,000 events per workspace each calendar month during prepaid access.
+                  Additional projects, team invitations, and 90 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
-                  Get started →
+                  Get started with Team →
                 </a>
               </article>
               <article className="feature">
@@ -49,18 +50,19 @@ export function PricingPlans() {
                   <DisplayPrice amount={30} /> <small>/ 10,000 events</small>
                 </p>
                 <p>
-                  Pay only for accepted events. Credits roll forward until
-                  consumed, with no recurring monthly payment.
+                  Prepaid credits shared across your workspace. Unused credits roll forward.
+                  Additional projects, team invitations, and 30 days of delivery logs.
                 </p>
                 <a className="text-link" href="/login">
                   Buy credits in your workspace →
                 </a>
               </article>
             </div>
+            <PlanFeatures />
             <p className="pricing-footnote">
               Each accepted event is counted once. Automatic retries and
               idempotent duplicates are not charged again; manual replays count.
-              See
+              See{" "}
               <a href="/terms">service terms</a> for refunds, billing and
               fair-use conditions.
             </p>
