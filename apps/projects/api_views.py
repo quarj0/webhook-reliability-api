@@ -19,6 +19,7 @@ from apps.controlplane.serializers import (
 )
 from apps.projects.creation import create_project
 from apps.projects.deletion import deactivate_project
+from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
 from apps.webhooks.usage import get_current_usage
@@ -146,6 +147,7 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "current": UsageMonthlySerializer(current).data,
+                "allowance": usage_snapshot(project, current=current),
                 "history": UsageMonthlySerializer(history, many=True).data,
                 "subscription": (
                     ProjectSubscriptionSerializer(subscription).data

@@ -7,6 +7,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
+from rest_framework.exceptions import PermissionDenied
 
 from apps.console.common import _render_console, _render_empty_console, _select_project
 from apps.controlplane.access import ROLE_LEVEL, get_project_membership
@@ -56,6 +57,8 @@ def create_project(request):
         )
     except IntegrityError:
         return invalid("This project already exists.")
+    except PermissionDenied as exc:
+        return HttpResponseForbidden(str(exc.detail["detail"]))
     messages.success(request, "Project created.")
     return redirect(f"/app/?project={created.id}")
 

@@ -226,6 +226,7 @@ def _event_detail(event, endpoint):
         attempts.append(
             {
                 **attempt,
+                "due_wait_ms": item.get("due_wait_ms"),
                 "request_method": "POST",
                 "request_url": "",
                 "request_headers": {},

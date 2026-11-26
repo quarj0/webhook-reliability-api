@@ -1,8 +1,9 @@
-from django.conf import settings
 from django.db import models, transaction
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
+from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
 
 from .models import Project, UsageMonthly
@@ -15,7 +16,7 @@ class EventQuotaExceeded(APIException):
     def __init__(self, quota: int):
         super().__init__(
             {
-                "detail": "The project has reached its monthly event quota.",
+                "detail": "The workspace has reached its monthly event quota.",
                 "code": self.default_code,
                 "quota": quota,
             }
@@ -25,9 +26,7 @@ class EventQuotaExceeded(APIException):
 class EventCreditsExhausted(APIException):
     status_code = 402
     default_code = "EVENT_CREDITS_EXHAUSTED"
-    default_detail = (
-        "Your Flex event credits are exhausted. Add more credits in billing."
-    )
+    default_detail = "Your Flex event credits are exhausted. Add more credits in billing."
 
 
 def current_period_start():
@@ -42,56 +41,55 @@ def _get_or_create_usage(project_id) -> UsageMonthly:
     return usage
 
 
+def workspace_monthly_used(account_id, period_start):
+    return UsageMonthly.objects.filter(
+        project__account_id=account_id, period_start=period_start,
+    ).aggregate(
+        used=models.Sum(Coalesce("monthly_plan_events", "events_ingested"), default=0),
+    )["used"]
+
+
 @transaction.atomic
-def consume_event_quota(project: Project) -> UsageMonthly:
+def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     require_django_delivery(project.pk)
-    # Acquire locks in subscription -> usage order. The same order is
-    # used by Paystack settlement to avoid double-spend of Flex credits.
-    from apps.controlplane.models import ProjectSubscription
-
-    subscription = (
-        ProjectSubscription.objects.select_for_update()
-        .filter(project_id=project.pk)
-        .first()
-    )
-    is_direct = bool(
-        subscription and subscription.provider == ProjectSubscription.Provider.DIRECT
-    )
-    is_flex = bool(is_direct and subscription.plan_code == "flex")
-    if is_flex:
-        # A suspended/cancelled Flex subscription is never an unlimited plan.
-        if subscription.status != ProjectSubscription.Status.ACTIVE:
-            raise EventCreditsExhausted()
-        metadata = dict(subscription.metadata or {})
-        credits = int(metadata.get("flex_credits", 0))
-        if credits <= 0:
-            raise EventCreditsExhausted()
+    lock_workspace(project.account_id)
+    entitlement = workspace_entitlement(project)
+    if entitlement.flex_suspended:
+        raise EventCreditsExhausted()
+    period = current_period_start()
     usage, _ = UsageMonthly.objects.select_for_update().get_or_create(
-        project_id=project.id,
-        period_start=current_period_start(),
+        project_id=project.pk, period_start=period,
     )
 
-    quota = None if is_flex else project.monthly_event_quota
-    if (
-        is_direct
-        and subscription.plan_code != "flex"
-        and (
-            subscription.status != ProjectSubscription.Status.ACTIVE
-            or (
-                subscription.current_period_end
-                and subscription.current_period_end <= timezone.now()
-            )
-        )
-    ):
-        quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
-    if quota is not None and usage.events_ingested >= quota:
-        raise EventQuotaExceeded(quota)
-    if is_flex:
-        metadata["flex_credits"] = credits - 1
-        subscription.metadata = metadata
-        subscription.save(update_fields=["metadata", "updated_at"])
-    usage.events_ingested += 1
-    usage.save(update_fields=["events_ingested", "updated_at"])
+    monthly_charge = 0
+    if entitlement.plan != "flex":
+        if entitlement.monthly_limit is None:
+            monthly_charge = quantity
+        else:
+            used = workspace_monthly_used(project.account_id, period)
+            monthly_charge = min(quantity, max(entitlement.monthly_limit - used, 0))
+
+    debit = quantity - monthly_charge
+    if debit and not entitlement.flex:
+        raise EventQuotaExceeded(entitlement.monthly_limit)
+    for subscription in entitlement.flex:
+        if not debit:
+            break
+        credits = flex_credits(subscription)
+        charge = min(debit, credits)
+        if charge:
+            subscription.metadata = {**subscription.metadata, "flex_credits": credits - charge}
+            subscription.save(update_fields=["metadata", "updated_at"])
+            debit -= charge
+    if debit:
+        raise EventCreditsExhausted()
+
+    previous_monthly = usage.monthly_plan_events
+    if previous_monthly is None:
+        previous_monthly = usage.events_ingested
+    usage.monthly_plan_events = previous_monthly + monthly_charge
+    usage.events_ingested += quantity
+    usage.save(update_fields=["monthly_plan_events", "events_ingested", "updated_at"])
     return usage
 
 

@@ -25,6 +25,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from apps.billing.signatures import verify_paystack_signature
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     AccountMembership,
     BillingRecord,
@@ -333,6 +334,7 @@ def _reconcile_verified_payment(reference):
             logger.error("Billing plan catalog no longer matches the charge.")
             return "mismatch"
 
+        lock_workspace(record.subscription.project.account_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=record.subscription_id
         )

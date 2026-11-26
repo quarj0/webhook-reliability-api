@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.projects (
 
 -- A NULL expiry identifies a project managed directly by the Go fixture.
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
+ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
+    CHECK (log_retention_days > 0);
 
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
@@ -56,6 +58,11 @@ CREATE TABLE IF NOT EXISTS hookstride_data.acceptance_receipts (
     PRIMARY KEY (project_id, scope, idempotency_key)
 );
 
+ALTER TABLE hookstride_data.acceptance_receipts
+    ADD COLUMN IF NOT EXISTS expires_at timestamptz NOT NULL DEFAULT (statement_timestamp() + interval '365 days');
+CREATE INDEX IF NOT EXISTS acceptance_receipts_expiry_idx
+    ON hookstride_data.acceptance_receipts (project_id, expires_at);
+
 CREATE TABLE IF NOT EXISTS hookstride_data.events (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     project_id uuid NOT NULL,
@@ -83,3 +90,6 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_outbox (
     event_id uuid PRIMARY KEY REFERENCES hookstride_data.events(id),
     available_at timestamptz NOT NULL DEFAULT transaction_timestamp()
 );
+
+CREATE INDEX IF NOT EXISTS events_receipt_lookup_idx
+    ON hookstride_data.events(project_id, idempotency_key) WHERE idempotency_key IS NOT NULL;

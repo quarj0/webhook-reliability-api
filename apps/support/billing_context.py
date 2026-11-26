@@ -2,50 +2,8 @@
 
 import re
 
-from django.conf import settings
-from django.utils import timezone
-
-from apps.controlplane.models import AccountMembership, ProjectSubscription
-from apps.webhooks.models import UsageMonthly
-from apps.webhooks.usage import current_period_start
-
-
-def usage_snapshot(project):
-    period = current_period_start()
-    row = UsageMonthly.objects.filter(project=project, period_start=period).first()
-    accepted = row.events_ingested if row else 0
-    subscription = ProjectSubscription.objects.filter(project=project).first()
-    direct = bool(subscription and subscription.provider == ProjectSubscription.Provider.DIRECT)
-    flex = bool(direct and subscription.plan_code == "flex")
-    active = bool(subscription and subscription.status == ProjectSubscription.Status.ACTIVE)
-    quota = project.monthly_event_quota
-    effective_plan = subscription.plan_code if subscription else "free"
-    if (
-        direct
-        and not flex
-        and (
-            not active
-            or (
-                subscription.current_period_end
-                and subscription.current_period_end <= timezone.now()
-            )
-        )
-    ):
-        quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
-        effective_plan = "free"
-    credits = (
-        max(0, int((subscription.metadata or {}).get("flex_credits", 0))) if flex and active else 0
-    )
-    return {
-        "period_start": period.isoformat(),
-        "events_accepted": accepted,
-        "allowance_type": "credits" if flex else "monthly",
-        "event_quota": None if flex else quota,
-        "events_remaining": None if flex or quota is None else max(0, quota - accepted),
-        "flex_credits_remaining": credits if flex else None,
-        "effective_plan": effective_plan,
-        "plan_status": subscription.status if subscription else "unconfigured",
-    }
+from apps.controlplane.models import AccountMembership
+from apps.webhooks.allowances import usage_snapshot
 
 
 def verified_read_reply(question, project, user):
@@ -85,13 +43,13 @@ def verified_read_reply(question, project, user):
     facts = usage_snapshot(project)
     label = facts["effective_plan"]
     if facts["allowance_type"] == "credits":
-        summary = (f"Your selected project has **{facts['flex_credits_remaining']:,} "
+        summary = (f"Your workspace has **{facts['flex_credits_remaining']:,} "
                    "Flex event credits remaining**.")
     elif facts["events_remaining"] is None:
-        summary = "Your selected project has no configured monthly event cap."
+        summary = "Your workspace has no configured monthly event cap."
     else:
         summary = (
-            f"Your selected project has **{facts['events_remaining']:,} event units remaining** "
+            f"Your workspace has **{facts['events_remaining']:,} event units remaining** "
             f"out of **{facts['event_quota']:,}** for the current calendar month."
         )
     summary += (

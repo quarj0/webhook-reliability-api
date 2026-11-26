@@ -43,6 +43,12 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 
 	client := syntheticReceiverClient(proxy)
 	defer client.CloseIdleConnections()
+	retentionDone := make(chan struct{})
+	go func() {
+		defer close(retentionDone)
+		runDeliveryRetention(ctx, pool, project)
+	}()
+	defer func() { <-retentionDone }()
 	log.Print("Go staging project delivery worker started")
 	deliveryWorker{
 		store: postgresStore{pool}, target: deliveryTarget{scope: destinationScope{project: project}},

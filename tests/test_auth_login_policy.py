@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from apps.controlplane.models import EmailChallenge
 from apps.security.passwordless import verified_user
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -114,6 +115,7 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
+        grant_test_team(account)
         send_invitation(
             account=account,
             email="invitee@example.com",
@@ -160,6 +162,7 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
+        grant_test_team(account)
         send_invitation(
             account=account,
             email="invitee@example.com",
@@ -188,6 +191,7 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
+        grant_test_team(account)
         send_invitation(
             account=account,
             email="invitee@example.com",
@@ -219,6 +223,7 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Company")
         account = Account.objects.get()
+        grant_test_team(account)
         send_invitation(
             account=account,
             email="invitee@example.com",
@@ -287,6 +292,7 @@ class AuthenticationIntentTests(TestCase):
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
         account = Account.objects.get()
+        grant_test_team(account)
         send_invitation(
             account=account,
             email="invitee@example.com",
@@ -328,6 +334,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get())
         send_invitation(
             account=Account.objects.get(),
             email="invitee@example.com",
@@ -359,6 +366,7 @@ class AuthenticationIntentTests(TestCase):
         from apps.webhooks.models import Account
 
         owner = verified_user(email="owner@example.com", workspace_name="Team")
+        grant_test_team(Account.objects.get())
         send_invitation(
             account=Account.objects.get(),
             email="invitee@example.com",
@@ -399,6 +407,7 @@ class AuthenticationIntentTests(TestCase):
             google_subject="linked-google-sub",
             google_name="Existing member",
         )
+        grant_test_team(account)
         send_invitation(
             account=account,
             email=user.email,

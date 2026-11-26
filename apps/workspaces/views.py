@@ -10,7 +10,7 @@ from django.http import HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.controlplane.models import (
     AccountMembership,
@@ -81,6 +81,8 @@ def team(request, account_id):
             )
             messages.success(request, "Team invitation sent.")
             return redirect("console-team", account_id=membership.account_id)
+        except PermissionDenied as exc:
+            return HttpResponseForbidden(str(exc.detail.get("detail", "Paid plan required.")))
         except ValidationError as exc:
             error = str(exc.detail)
     return render(

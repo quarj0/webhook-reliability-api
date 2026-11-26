@@ -37,6 +37,7 @@ LEFT JOIN LATERAL (
                    'status_code', a.http_status,
                    'duration_ms', NULL,
                    'internal_pre_dispatch_ms', a.internal_pre_dispatch_us / 1000,
+                   'due_wait_ms', a.due_wait_ms,
                    'receiver_response_ms', a.receiver_response_us / 1000,
                    'response_body', '',
                    'error', COALESCE(a.failure_type, ''),

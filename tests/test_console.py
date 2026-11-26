@@ -16,7 +16,7 @@ from apps.controlplane.models import (
     ProjectSubscription,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project, UsageMonthly
-from tests.project_fixtures import create_test_project
+from tests.project_fixtures import create_test_project, grant_test_team
 
 User = get_user_model()
 
@@ -137,9 +137,10 @@ class ConsoleOnboardingTests(TestCase):
         self.assertRedirects(response, reverse("docs"))
         self.assertEqual(self.client.get(reverse("console")).status_code, 302)
 
-    def test_owner_can_create_second_project_without_manual_api_calls(self):
+    def test_team_owner_can_create_second_project_without_manual_api_calls(self):
         self.register()
         project = Project.objects.get()
+        grant_test_team(project.account, project)
         response = self.client.post(
             reverse("console-create-project"),
             {"project_id": str(project.id), "name": "Staging"},
@@ -154,6 +155,7 @@ class ConsoleOnboardingTests(TestCase):
     def test_selected_project_persists_across_refresh_and_dashboard_links(self):
         self.register()
         original = Project.objects.get()
+        grant_test_team(original.account, original)
         response = self.client.post(
             reverse("console-create-project"),
             {"project_id": str(original.id), "name": "Development"},

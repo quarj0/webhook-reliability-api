@@ -76,12 +76,13 @@ existing per-Event quota and Flex-credit mechanism. Thus two destinations
 consume two existing event units. The whole operation is transactional: if
 there are insufficient units for every recipient, nothing is accepted or
 charged. This differs from incoming source fan-out, which meters one distinct
-upstream notification. No pricing or plan entitlements are changed.
+upstream notification. Projects in the same workspace draw from one allowance.
 
 The idempotency key is required for this endpoint, hashed before it is
 stored, and kept in a separate namespace from single-destination event keys.
-As with the existing API, idempotency is bounded by event retention; a
-key is not a permanent reservation after its events are pruned.
+Compact receipts retain the original event IDs for 365 days after terminal
+delivery logs are pruned by default. Retries within that window return the
+original IDs without creating deliveries or spending more allowance.
 
 ## Safety and staging
 

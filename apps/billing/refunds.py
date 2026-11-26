@@ -10,12 +10,13 @@ from urllib.parse import quote
 from django.conf import settings
 from django.db import transaction
 
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     BillingRecord,
     BillingRefund,
     ProjectSubscription,
 )
-from apps.webhooks.models import Event, Project
+from apps.webhooks.models import Event, Project, UsageMonthly
 
 logger = logging.getLogger(__name__)
 REFUND_EVENTS = {
@@ -140,6 +141,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     with transaction.atomic():
         # Lock charge then subscription, as successful payment settlement does.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+        lock_workspace(record.subscription.project.account_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=charge.subscription_id
         )
@@ -201,8 +203,15 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 occurred_at__gt=record.occurred_at,
             ).exclude(pk=record.pk).exists()
             activity_after_purchase = Event.objects.filter(
-                endpoint__project_id=subscription.project_id,
+                endpoint__project__account_id=subscription.project.account_id,
                 created_at__gte=record.occurred_at,
+            ).exists()
+            # A retired delivery log cannot establish whether a purchase was unused.
+            # Usage in an overlapping month therefore requires manual attribution.
+            activity_after_purchase |= UsageMonthly.objects.filter(
+                project__account_id=subscription.project.account_id,
+                period_start__gte=record.occurred_at.date().replace(day=1),
+                events_ingested__gt=0,
             ).exists()
             catalog = _plan_catalog().get(record.plan_code)
             if (

@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
@@ -33,7 +34,7 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
 
         project = (
             Project.objects.filter(id=project_id)
-            .values("is_active", "account__is_active", "monthly_event_quota")
+            .values("account_id", "is_active", "account__is_active", "monthly_event_quota")
             .first()
         )
         if not project or not project["is_active"] or not project["account__is_active"]:
@@ -44,6 +45,8 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
             return IntakeConfiguration(
                 disabled_reason="Use a dedicated project with a finite quota and no subscription."
             )
+        if Project.objects.filter(account_id=project["account_id"]).exclude(id=project_id).exists():
+            return IntakeConfiguration(disabled_reason="Use a workspace dedicated to the Go pilot.")
         if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
             return IntakeConfiguration(
                 disabled_reason="This project has Django intake usage. Use a new staging project."
@@ -108,13 +111,15 @@ def sync_project(
             return config
 
         cursor.execute(
-            """INSERT INTO hookstride_data.projects (id, active, monthly_limit, config_expires_at)
-               VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes')
+            """INSERT INTO hookstride_data.projects (
+                   id, active, monthly_limit, config_expires_at, log_retention_days
+               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s)
                ON CONFLICT (id) DO UPDATE
                SET active = EXCLUDED.active, monthly_limit = EXCLUDED.monthly_limit,
-                   config_expires_at = EXCLUDED.config_expires_at
+                   config_expires_at = EXCLUDED.config_expires_at,
+                   log_retention_days = EXCLUDED.log_retention_days
                WHERE projects.config_expires_at IS NOT NULL""",
-            (project_id, config.limit),
+            (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS),
         )
         if cursor.rowcount != 1:
             raise ProjectSyncConflict("This project ID belongs to a Go-managed fixture.")
