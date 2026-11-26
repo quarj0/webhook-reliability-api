@@ -287,6 +287,13 @@ docker compose -f docker-compose.go-staging.yml up -d --build --wait
 curl -fsS http://127.0.0.1:8089/health/
 ```
 
+In Coolify, keep exactly one application in the Hookstride staging environment
+on `backend-dev` using `docker-compose.go-staging.yml`. GitHub Actions deploys
+the verified revision to Django staging first and then to Go staging. The
+GitHub staging environment's `COOLIFY_STAGING_TOKEN` must be able to read
+the Coolify staging environment and read, update and deploy both applications.
+Coolify's native auto deploy is disabled when CI pins the verified commit.
+
 The API publishes on the host's loopback address. Set
 `HOOKSTRIDE_GO_STAGING_PORT` to change the host port. Use the Go address
 for this project's submissions and delivery lookups. The Django Coolify
