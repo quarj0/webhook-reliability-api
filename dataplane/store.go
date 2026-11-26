@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,6 +30,9 @@ type event struct {
 	Type         string  `json:"event_type"`
 	Status       string  `json:"status"`
 	ReplayedFrom *string `json:"replayed_from,omitempty"`
+	createdAt    time.Time
+	payload      json.RawMessage
+	detail       json.RawMessage
 }
 
 type acceptance struct {
@@ -37,6 +41,7 @@ type acceptance struct {
 	Fingerprint  [32]byte
 	Deliveries   []delivery
 	ReplayedFrom string
+	WithDetail   bool
 }
 
 type postgresStore struct {
@@ -72,6 +77,12 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 			return nil, false, err
 		}
 		if prior != nil {
+			if input.WithDetail {
+				prior[0].detail, err = queryEventDetail(ctx, tx, key, prior[0].ID)
+				if err != nil && !errors.Is(err, errNotFound) {
+					return nil, false, err
+				}
+			}
 			return prior, true, tx.Commit(ctx)
 		}
 	}

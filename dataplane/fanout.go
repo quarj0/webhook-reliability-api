@@ -39,7 +39,9 @@ func (a api) acceptFanout(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, fmt.Sprintf("provide between 2 and %d destinations", maxFanout))
 		return
 	}
-	accepted, status := a.commitIntake(w, r, key, "fanout", idempotency, items)
+	accepted, status := a.commitIntake(w, r, key, acceptance{
+		Scope: "fanout", Key: idempotency, Deliveries: items,
+	})
 	if status != 0 {
 		writeJSON(w, status, map[string]any{
 			"duplicate": status == http.StatusOK,

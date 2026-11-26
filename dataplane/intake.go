@@ -56,8 +56,8 @@ func decodeOne(d *json.Decoder, dst any) error {
 	return errors.New("expected one JSON request matching the event schema")
 }
 
-func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byte, scope, idempotency string, items []delivery) ([]event, int) {
-	items, err := normalizeDeliveries(items)
+func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byte, input acceptance) ([]event, int) {
+	items, err := normalizeDeliveries(input.Deliveries)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, 0
@@ -67,9 +67,9 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 		writeError(w, http.StatusBadRequest, "invalid event data")
 		return nil, 0
 	}
-	accepted, duplicate, err := a.writes.accept(r.Context(), digest, acceptance{
-		Scope: scope, Key: idempotency, Fingerprint: sha256.Sum256(raw), Deliveries: items,
-	})
+	input.Deliveries = items
+	input.Fingerprint = sha256.Sum256(raw)
+	accepted, duplicate, err := a.writes.accept(r.Context(), digest, input)
 	if err != nil {
 		writeStoreError(w, err)
 		return nil, 0

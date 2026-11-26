@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
+from apps.webhooks.serializers import EventSerializer
 
 
 @pytest.fixture
@@ -145,6 +146,7 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake, set
 
     submission = submit(raw, endpoint, "first")
     assert submission.status_code == 201
+    assert set(submission.json()) == set(EventSerializer().fields)
     delivery_path = f"/api/v1/events/{submission.json()['id']}/"
     assert submit(other_raw, endpoint, "cross-project").status_code == 400
     assert submit(other_raw, other_endpoint, "first").status_code == 201
