@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { DeliveryInspector } from "@/components/delivery-inspector";
 import { deliveryTimeLabel } from "@/lib/delivery-time";
 import type { DeliveryEvent, PageResult } from "@/lib/types";
 
@@ -31,6 +32,8 @@ export function ActivityResults({
   const [page, setPage] = useState(initialPage);
   const [busy, setBusy] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
+  const [live, setLive] = useState(true);
+  const [inspectedId, setInspectedId] = useState<string | null>(null);
 
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
@@ -126,6 +129,7 @@ export function ActivityResults({
   // Keep the currently selected activity filters and page updated without
   // forcing navigation or showing a loading spinner on every refresh.
   useEffect(() => {
+    if (!live || inspectedId) return;
     let active = true;
     let pending: AbortController | null = null;
 
@@ -174,7 +178,7 @@ export function ActivityResults({
       document.removeEventListener("visibilitychange", onVisible);
       pending?.abort();
     };
-  }, [projectId, filters, page, busy]);
+  }, [projectId, filters, page, busy, live, inspectedId]);
 
   const selected = filters.status ?? "";
   const exportQuery = new URLSearchParams(filters);
@@ -192,9 +196,13 @@ export function ActivityResults({
           <h2 id="activity-results">Delivery activity</h2>
           <p aria-live="polite">{events.count.toLocaleString()} matching events</p>
         </div>
-        {canExport && (
-          <div className="activity-export-actions">
-            {events.count > 0 ? (
+        <div className="activity-export-actions">
+          <button type="button" className="workspace-button workspace-button-alt"
+            onClick={() => setLive((current) => !current)}>
+            {live ? "Pause live updates" : "Resume live updates"}
+          </button>
+          {canExport && (
+            events.count > 0 ? (
               <>
                 <a className="workspace-button workspace-button-alt" href={exportLink("csv")}>
                   Export CSV
@@ -205,9 +213,9 @@ export function ActivityResults({
               </>
             ) : (
               <span className="workspace-muted">Nothing to export</span>
-            )}
-          </div>
-        )}
+            )
+          )}
+        </div>
       </div>
       {canExport && events.count > 200 && (
         <p className="workspace-muted" role="note">
@@ -244,7 +252,7 @@ export function ActivityResults({
       </nav>
       
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
-      {refreshFailed && <p className="workspace-muted" role="status">
+      {live && refreshFailed && <p className="workspace-muted" role="status">
         Live updates are unavailable. Showing the last available activity; updates retry automatically.
       </p>}
       {events.results.length ? (
@@ -264,6 +272,13 @@ export function ActivityResults({
                       className="activity-event-link"
                       href={baseLink + "/" + event.id}
                       aria-label={"View delivery details for " + event.event_type + ", " + event.id}
+                      prefetch={false}
+                      onClick={(click) => {
+                        if (click.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey ||
+                          click.shiftKey || click.altKey) return;
+                        click.preventDefault();
+                        setInspectedId(event.id);
+                      }}
                     >
                       <strong>{event.event_type}</strong>
                       <code className="workspace-muted activity-id">{event.id}</code>
@@ -315,6 +330,8 @@ export function ActivityResults({
           </button>
         ) : <span />}
       </nav>
+      {inspectedId && <DeliveryInspector key={inspectedId} projectId={projectId} eventId={inspectedId}
+        onClose={() => setInspectedId(null)}/>}
     </section>
   );
 }

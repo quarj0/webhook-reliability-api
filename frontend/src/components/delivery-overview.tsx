@@ -103,7 +103,7 @@ export function DeliveryOverview({
     : typeof current.event_quota === "number" ? current.event_quota : monthlyEventQuota;
   const remaining = allowance
     ? (isFlex ? allowance.flex_credits_remaining : allowance.events_remaining)
-    : isFlex || quota == null ? null : Math.max(0, quota - total);
+    : (current.events_remaining ?? (isFlex || quota == null ? null : Math.max(0, quota - total)));
   const base = "/dashboard/projects/" + projectId;
   const compactMetric = {
     background: "transparent",
@@ -143,8 +143,8 @@ export function DeliveryOverview({
             className="workspace-muted"
             style={{ display: "block", fontSize: 11, marginTop: 3 }}
           >
-            {isFlex ? "Prepaid Flex credits" : quota != null
-              ? `${quota.toLocaleString()} accepted events per calendar month`
+            {isFlex ? "Prepaid workspace credits" : quota != null
+              ? `${quota.toLocaleString()} workspace events per calendar month`
               : "Accepted-event allowance"}
           </small>
         </div>

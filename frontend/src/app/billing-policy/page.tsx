@@ -29,19 +29,21 @@ export default function BillingPolicyPage() {
         <ul>
           <li>
             <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per calendar month, subject to fair-use and
-            eligibility controls.
+            1,000 accepted events per workspace each calendar month. One active
+            project, 7 days of terminal delivery logs, and no team invitations.
           </li>
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
             calendar-month event allowance, currently 100,000 accepted events
-            when the prepaid period is active.
+            per workspace during the prepaid period. Includes additional projects,
+            team invitations, and 90 days of terminal delivery logs.
           </li>
           <li>
             <strong>Flex:</strong> prepaid blocks of event credits, currently
             10,000 credits per bundle. Unused credits carry forward while your
             eligible Flex account remains active and are consumed when a new
-            event is accepted or a replay is chargeable.
+            event is accepted or a replay is chargeable. The workspace shares its credits
+            across projects and includes team invitations and 30 days of terminal delivery logs.
           </li>
         </ul>
         <p>

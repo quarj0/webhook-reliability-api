@@ -86,16 +86,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Create a project", exact: true }).click();
   const createInSupport = page.getByRole("region", { name: "Create a project in Support" });
   await createInSupport.getByRole("combobox", { name: "Workspace", exact: true }).selectOption({ label: "Integration Workspace" });
-  await createInSupport.getByLabel("New project name", { exact: true }).fill("Support setup project");
+  await createInSupport.getByLabel("New project name", { exact: true }).fill(longProject);
   await createInSupport.getByLabel("New project slug (optional)", { exact: true }).fill("support-first");
   await createInSupport.getByRole("button", { name: "Review project creation" }).click();
   await createInSupport.getByRole("button", { name: "Confirm project creation" }).click();
-  await expect(page.getByRole("heading", { name: "Support setup project.", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: longProject + ".", exact: true })).toBeVisible();
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "Choose a project" })).toBeVisible();
 
-  await page.getByRole("textbox", { name: "Project name" }).fill(longProject);
-  await page.getByRole("button", { name: "Create project" }).click();
+  await page.getByRole("link", { name: new RegExp(longProject) }).first().click();
   await expect(page).toHaveURL(/\/dashboard\/projects\/[a-f0-9-]{36}$/i, { timeout: 20_000 });
   await expect(page.getByRole("heading", { name: longProject })).toBeVisible();
   const projectId = new URL(page.url()).pathname.split("/").at(-1)!;
@@ -144,14 +143,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(staleActivity).not.toBeVisible();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  await page.getByRole("link", { name: "Destinations", exact: true }).click();
-  // The overview also renders a destination form. Wait for the target route
-  // before filling, otherwise navigation can replace an already-filled form.
-  await expect(page).toHaveURL(new RegExp("/dashboard/projects/" + projectId + "/destinations$"));
-  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
-  // Controlled SSR inputs can lose values typed before hydration. The submit
-  // button already exposes the application's readiness state.
-  const addDestination = page.getByRole("button", { name: "Add destination" });
+  await expect(page.getByRole("button", { name: "Pause live updates" })).toBeVisible();
+  await page.getByRole("button", { name: "Pause live updates" }).click();
+  await expect(page.getByRole("button", { name: "Resume live updates" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add destination", exact: true }).click();
+  const destinationSetup = page.getByRole("region", { name: "Add a destination" });
+  const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });
   await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
   await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
@@ -184,8 +182,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
   await destinationSecret.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
+  await page.getByRole("link", { name: "Destinations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
   await page.reload();
-  await expect(page.getByText("CI Receiver")).toBeVisible();
+  await expect(page.getByText("CI Receiver", { exact: true })).toBeVisible();
 
   await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
@@ -277,6 +277,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(supportPanel).toContainText("999 of 1000 event units remaining");
   await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
+
+  // Inspect the accepted event without losing the delivery-list route.
+  await page.goto("/dashboard/projects/" + projectId + "/events");
+  const listUrl = page.url();
+  const detail = page.getByRole("link", { name: /View delivery details for/ }).first();
+  await detail.click();
+  const inspector = page.getByRole("dialog");
+  await expect(inspector.getByRole("heading", { name: "Delivery timeline" })).toBeVisible();
+  await expect(inspector.getByText("No delivery attempts yet.")).toBeVisible();
+  expect(page.url()).toBe(listUrl);
+  await page.keyboard.press("Escape");
+  await expect(inspector).not.toBeVisible();
+  await expect(detail).toBeFocused();
+  await page.goto("/dashboard/projects/" + projectId + "/team");
+  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
 
   // Server recovery works after the browser's conversation token is lost.
   await page.evaluate((id) => sessionStorage.removeItem("hookstride:support:" + id), projectId);

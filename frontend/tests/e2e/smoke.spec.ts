@@ -393,29 +393,28 @@ test("Cloudflare/Vinext CSS fallback serves original Django styles as a real sty
 });
 
 
-test("Django parity: documentation includes bottom page footer on overview and reference", async ({ page }) => {
-  for (const viewport of [{ width: 1022, height: 692 }, { width: 390, height: 844 }]) {
-    await page.setViewportSize(viewport);
-    for (const route of ["/docs", "/docs/reference"]) {
-      await page.goto(route);
-      const footer = page.locator(".docs-app .page-footer");
-      await expect(footer).toHaveCount(1);
-      await expect(footer).toContainText("Hookstride");
-      await expect(footer).toContainText("Built for dependable systems");
-      await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
-      await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
-      await expect(footer.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
-      await expect(footer.getByRole("link", { name: /Back to top/i })).toHaveAttribute(
-        "href", route === "/docs" ? "#overview" : "/docs#overview"
-      );
-      await expect(page.locator(".docs-app .sidebar-footer")).toHaveCount(1);
-      const overflow = await page.evaluate(() =>
-        document.documentElement.scrollWidth - window.innerWidth
-      );
-      expect(overflow, route + " footer should not cause horizontal overflow").toBeLessThanOrEqual(3);
-    }
-  }
-});
+for (const route of ["/docs", "/docs/reference"]) {
+  test(`Django parity: ${route} includes a bottom page footer`, async ({ page, isMobile }) => {
+    await page.setViewportSize(isMobile ? { width: 390, height: 844 } : { width: 1022, height: 692 });
+    await page.goto(route, { waitUntil: "domcontentloaded" });
+
+    const footer = page.locator(".docs-app .page-footer");
+    await expect(footer).toHaveCount(1);
+    await expect(footer).toContainText("Hookstride");
+    await expect(footer).toContainText("Built for dependable systems");
+    await expect(footer.getByRole("link", { name: "Privacy" })).toHaveAttribute("href", "/privacy");
+    await expect(footer.getByRole("link", { name: "Terms" })).toHaveAttribute("href", "/terms");
+    await expect(footer.getByRole("link", { name: "Support" })).toHaveAttribute("href", "/support");
+    await expect(footer.getByRole("link", { name: /Back to top/i })).toHaveAttribute(
+      "href", route === "/docs" ? "#overview" : "/docs#overview"
+    );
+    await expect(page.locator(".docs-app .sidebar-footer")).toHaveCount(1);
+    const overflow = await page.evaluate(() =>
+      document.documentElement.scrollWidth - window.innerWidth
+    );
+    expect(overflow, route + " footer should not cause horizontal overflow").toBeLessThanOrEqual(3);
+  });
+}
 
 test("theme preference persists across docs, public, auth and browser refresh", async ({ page }) => {
   await page.goto("/docs");
