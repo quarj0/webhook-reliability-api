@@ -241,3 +241,13 @@ docker build -t webhook-reliability-api:release .
 
 These checks do not create production resources. Test deliveries against
 real sandbox receivers before enabling customer traffic.
+
+## Restrict inbound requests to staging pilot projects
+
+Set `WEBHOOK_INGRESS_PROJECT_IDS` on the Django staging application to the
+comma-separated project UUIDs that may receive signed inbound requests. The
+existing `WEBHOOK_INGRESS_ENABLED` switch and credential encryption and egress
+settings still apply. An empty project list admits no incoming requests.
+Unsetting the variable or using `*` preserves the existing unrestricted
+behavior when the gateway is enabled. Project management APIs remain available
+for preparing sources before adding a project to the list.

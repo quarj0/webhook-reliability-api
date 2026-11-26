@@ -8,6 +8,7 @@ from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
 from .db_url import parse_postgres_url
+from .ingress import parse_ingress_project_ids
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
@@ -464,6 +465,7 @@ WEBHOOK_SIGNING_ALLOW_PLAINTEXT = env_optional_bool("WEBHOOK_SIGNING_ALLOW_PLAIN
 
 # Inbound gateway is opt-in until its credential encryption and egress controls are configured.
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_INGRESS_PROJECT_IDS = parse_ingress_project_ids(os.getenv("WEBHOOK_INGRESS_PROJECT_IDS"))
 WEBHOOK_MAX_FANOUT = env_optional_int("WEBHOOK_MAX_FANOUT", 25)
 WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS = env_optional_int(
     "WEBHOOK_INGRESS_RECEIPT_RETENTION_DAYS", 365

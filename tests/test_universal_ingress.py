@@ -112,6 +112,39 @@ class UniversalIngressAPITests(APITestCase):
             **self.sign(source, raw, **headers),
         )
 
+    def test_pilot_admission_is_project_scoped_and_preserves_idempotency(self):
+        allowed = self.make_source()
+        excluded = IncomingSource.objects.create(
+            project=self.outside, name="Outside", provider="custom",
+            signing_secret="test-outside-secret",
+        )
+        EventRoute.objects.create(
+            source=allowed, endpoint=self.endpoint, event_pattern="pilot.test",
+        )
+        EventRoute.objects.create(
+            source=excluded, endpoint=self.other_endpoint, event_pattern="pilot.test",
+        )
+        payload = {"id": "pilot-event", "type": "pilot.test"}
+
+        with override_settings(WEBHOOK_INGRESS_PROJECT_IDS=frozenset({self.project.pk})):
+            blocked = self.ingest(excluded, payload)
+            self.assertEqual(blocked.status_code, 404)
+            self.assertFalse(IncomingReceipt.objects.exists())
+            self.assertFalse(Event.objects.exists())
+            self.assertFalse(UsageMonthly.objects.exists())
+            first = self.ingest(allowed, payload)
+            repeat = self.ingest(allowed, payload)
+
+        self.assertEqual(first.status_code, 200, first.data)
+        self.assertEqual(repeat.status_code, 200, repeat.data)
+        self.assertEqual(first.data["id"], repeat.data["id"])
+        self.assertEqual(IncomingReceipt.objects.count(), 1)
+        self.assertEqual(Event.objects.count(), 1)
+        self.assertEqual(UsageMonthly.objects.get(project=self.project).events_ingested, 1)
+
+        with override_settings(WEBHOOK_INGRESS_PROJECT_IDS=frozenset()):
+            self.assertEqual(self.ingest(allowed, payload).status_code, 404)
+
     def test_project_key_can_register_source_but_never_reveal_secrets_on_read(self):
         created = self.client.post(
             "/api/v1/sources/",

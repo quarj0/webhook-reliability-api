@@ -366,8 +366,12 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
         description="Signed provider webhook ingestion. Configure sources using project API keys.",
     )
     def post(self, request, source_id):
+        sources = IncomingSource.objects.select_related("project__account")
+        pilot_projects = settings.WEBHOOK_INGRESS_PROJECT_IDS
+        if pilot_projects is not None:
+            sources = sources.filter(project_id__in=pilot_projects)
         source = get_object_or_404(
-            IncomingSource.objects.select_related("project__account"),
+            sources,
             id=source_id,
             is_active=True,
             project__is_active=True,
