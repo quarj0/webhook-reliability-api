@@ -19,6 +19,7 @@ from apps.controlplane.models import AccountMembership, WorkspaceInvitation
 from apps.controlplane.serializers import ProjectCreateSerializer, ProjectUpdateSerializer
 from apps.destinations.api_views import DestinationDeliveryContractView
 from apps.events.api_views import ProjectEventReplayView
+from apps.events.delivery_plane import require_django_delivery
 from apps.ingress.control_api import BindingInput, IncomingBindingsView
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
@@ -155,6 +156,7 @@ def plan(user, project, action, payload, *, lock=False):
             data,
         )
     if action in {"event.test", "event.replay"}:
+        require_django_delivery(project.pk)
         field = "destination_id" if action == "event.test" else "event_id"
         _fields(payload, {field}, required={field})
         if action == "event.test":

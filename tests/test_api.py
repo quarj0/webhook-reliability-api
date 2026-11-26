@@ -76,6 +76,51 @@ class WebhookAPITests(APITestCase):
         self.assertIn(str(self.endpoint.id), ids)
         self.assertNotIn(str(self.other_endpoint.id), ids)
 
+    def test_go_pilot_rejects_new_django_deliveries_without_charging_quota(self):
+        second_endpoint = Endpoint.objects.create(
+            project=self.project, name="Second", url="https://example.com/second"
+        )
+        legacy = Event.objects.create(
+            endpoint=self.endpoint, event_type="task.updated", payload={},
+            status=Event.Status.DELIVERED, idempotency_key="existing-django-event",
+        )
+        payload = {"event_type": "task.updated", "payload": {}}
+        with (
+            override_settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk)),
+            self.captureOnCommitCallbacks(execute=False) as callbacks,
+        ):
+            single = self.client.post(
+                "/api/v1/events/", {**payload, "endpoint": str(self.endpoint.pk)},
+                format="json", HTTP_IDEMPOTENCY_KEY="go-pilot-new", **self.auth,
+            )
+            fanout = self.client.post(
+                "/api/v1/events/fanout/",
+                {**payload, "endpoints": [str(self.endpoint.pk), str(second_endpoint.pk)]},
+                format="json", HTTP_IDEMPOTENCY_KEY="go-pilot-batch", **self.auth,
+            )
+            replay = self.client.post(f"/api/v1/events/{legacy.pk}/replay/", **self.auth)
+            duplicate = self.client.post(
+                "/api/v1/events/", {**payload, "endpoint": str(self.endpoint.pk)},
+                format="json", HTTP_IDEMPOTENCY_KEY="existing-django-event", **self.auth,
+            )
+        for result in (single, fanout, replay):
+            self.assertEqual(result.status_code, 409)
+            self.assertEqual(result.data["code"], "GO_DELIVERY_REQUIRED")
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertEqual(duplicate.data["id"], str(legacy.pk))
+        self.assertEqual(list(Event.objects.values_list("id", flat=True)), [legacy.pk])
+        self.assertFalse(UsageMonthly.objects.filter(project=self.project).exists())
+        self.assertEqual(callbacks, [])
+
+    def test_go_pilot_guard_applies_only_to_configured_projects(self):
+        with override_settings(GO_DASHBOARD_PROJECT_ID=str(self.other_project.pk)):
+            response = self.client.post(
+                "/api/v1/events/",
+                {"endpoint": str(self.endpoint.pk), "event_type": "task.updated", "payload": {}},
+                format="json", **self.auth,
+            )
+        self.assertEqual(response.status_code, 201)
+
     @patch("apps.webhooks.views.deliver_event.delay")
     def test_idempotency_key_returns_original_event(self, delay):
         body = {

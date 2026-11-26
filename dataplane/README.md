@@ -132,6 +132,13 @@ times. Events, receipts and usage are excluded from the copy. Use the separate
 synthetic worker with an explicitly configured test receiver, or opt in to
 Django-managed delivery through the project worker below.
 
+Set `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID` on the **Django staging API** to the
+same pilot UUID before submitting events. Django rejects new delivery writes
+for that project with `GO_DELIVERY_REQUIRED`, leaving its Go configuration
+eligible for sync. This guard also applies to the project configured for Go
+dashboard reads. Existing Django deliveries can finish and existing outbound
+idempotency receipts remain available during migration.
+
 Refresh once per minute during a sustained staging run and immediately after
 changing keys, destination availability or project configuration. Updates
 apply atomically for each project. A refresh disables the Go copy if the

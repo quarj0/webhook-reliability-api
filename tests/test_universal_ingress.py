@@ -670,6 +670,23 @@ class UniversalIngressAPITests(APITestCase):
         self.assertTrue(repeat.data["duplicate"])
         self.assertEqual(Event.objects.count(), 1)
 
+    def test_go_pilot_blocks_incoming_writes_and_redispatch(self):
+        source = self.make_source()
+        existing = self.ingest(source, {"type": "pilot.event", "id": "before-go"})
+        self.assertEqual(existing.status_code, 200)
+        EventRoute.objects.create(source=source, endpoint=self.endpoint)
+        redispatch_url = f"/api/v1/inbound-events/{existing.data['id']}/redispatch/"
+
+        with override_settings(GO_DELIVERY_PROJECT_ID=str(source.project_id)):
+            incoming = self.ingest(source, {"type": "pilot.event", "id": "after-go"})
+            redispatch = self.client.post(redispatch_url, {}, format="json", **self.auth)
+
+        for response in (incoming, redispatch):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.data["code"], "GO_DELIVERY_REQUIRED")
+        self.assertEqual(IncomingMessage.objects.count(), 1)
+        self.assertFalse(Event.objects.exists())
+
     @override_settings(WEBHOOK_MAX_FANOUT=1)
     def test_fanout_limit_failure_does_not_charge_or_store_event(self):
         source = self.make_source()

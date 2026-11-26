@@ -3,6 +3,8 @@ from django.db import models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
+from apps.events.delivery_plane import require_django_delivery
+
 from .models import Project, UsageMonthly
 
 
@@ -42,6 +44,7 @@ def _get_or_create_usage(project_id) -> UsageMonthly:
 
 @transaction.atomic
 def consume_event_quota(project: Project) -> UsageMonthly:
+    require_django_delivery(project.pk)
     # Acquire locks in subscription -> usage order. The same order is
     # used by Paystack settlement to avoid double-spend of Flex credits.
     from apps.controlplane.models import ProjectSubscription

@@ -24,6 +24,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from apps.events.delivery_plane import require_django_delivery
 from apps.webhooks.models import Endpoint, Event
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -310,6 +311,7 @@ class MessageRedispatchView(IngressEnabledMixin, APIView):
                 source__project=request.auth.project,
             )
             source = message.source
+            require_django_delivery(source.project_id)
             if not source.is_active:
                 return Response({"detail": "Source is disabled."}, status=409)
             candidates = resolve_destinations(

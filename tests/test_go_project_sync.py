@@ -115,7 +115,7 @@ def go_intake(monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
-def test_django_configuration_controls_go_intake(staging_project, go_intake):
+def test_django_configuration_controls_go_intake(staging_project, go_intake, settings):
     client, dsn = go_intake
     project = staging_project()
     old_key, raw = APIKey.issue(project=project, name="Original")
@@ -125,6 +125,14 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake):
     other_endpoint = Endpoint.objects.create(
         project=other_project, name="Other", url="https://example.com"
     )
+    settings.GO_DELIVERY_PROJECT_ID = str(project.id)
+    accidental_django_write = APIClient().post(
+        "/api/v1/events/",
+        {"endpoint": str(endpoint.id), "event_type": "staging.test", "payload": {}},
+        format="json", HTTP_AUTHORIZATION=f"Bearer {raw}",
+    )
+    assert accidental_django_write.status_code == 409
+    assert accidental_django_write.data["code"] == "GO_DELIVERY_REQUIRED"
     call_command("sync_go_project", project=project.id)
     call_command("sync_go_project", project=other_project.id)
 
