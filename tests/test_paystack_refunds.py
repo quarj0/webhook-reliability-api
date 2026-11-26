@@ -14,6 +14,7 @@ from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
 from apps.controlplane.passwordless import verified_user
+from apps.webhooks.models import Project, UsageMonthly
 from tests.project_fixtures import create_test_project
 
 
@@ -139,6 +140,19 @@ class RefundReconciliationTests(TestCase):
             reference=self.record.external_id, refund_reference="",
             amount_minor=amount, currency="GHS",
         )
+
+    @patch("apps.billing.views._paystack")
+    def test_sibling_usage_survives_log_retention_for_refund_review(self, paystack):
+        paystack.side_effect = self.provider
+        sibling = Project.objects.create(account=self.project.account, name="Sibling")
+        UsageMonthly.objects.create(
+            project=sibling, period_start=self.record.occurred_at.date().replace(day=1),
+            events_ingested=1,
+        )
+        self.assertEqual(self.reconcile(), "processed")
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.requires_review)
+        self.assertFalse(refund.entitlement_adjusted)
 
     @patch("apps.billing.views._paystack")
     def test_full_unused_flex_refund_deducts_once_and_is_project_scoped(self, paystack):
