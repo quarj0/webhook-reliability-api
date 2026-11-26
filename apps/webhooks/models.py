@@ -325,6 +325,7 @@ class UsageMonthly(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="usage_months")
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
+    monthly_plan_events = models.PositiveBigIntegerField(null=True, editable=False)
     delivery_attempts = models.PositiveBigIntegerField(default=0)
     events_delivered = models.PositiveBigIntegerField(default=0)
     events_failed = models.PositiveBigIntegerField(default=0)
@@ -344,3 +345,24 @@ class UsageMonthly(models.Model):
 
     def __str__(self) -> str:
         return f"{self.project} / {self.period_start:%Y-%m}"
+
+
+class AcceptanceReceipt(models.Model):
+    """Compact outbound deduplication record after terminal delivery logs expire."""
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    destination_id = models.UUIDField()
+    key_digest = models.CharField(max_length=64)
+    payload_digest = models.CharField(max_length=64)
+    event_id = models.UUIDField()
+    event_type = models.CharField(max_length=160)
+    status = models.CharField(max_length=20)
+    expires_at = models.DateTimeField(db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "key_digest", "destination_id"],
+                name="wh_acceptance_receipt_scope",
+            ),
+        ]

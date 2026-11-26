@@ -19,7 +19,7 @@ from apps.controlplane.models import (
     WorkspaceAuditEvent,
 )
 from apps.webhooks.models import Account, APIKey, Endpoint, Event, Project
-from tests.project_fixtures import create_test_project
+from tests.project_fixtures import create_test_project, grant_test_team
 
 User = get_user_model()
 
@@ -374,6 +374,7 @@ class ControlPlaneTests(APITestCase):
     def test_project_slug_integrity_race_returns_validation_error(self):
         _, auth = self.authorize_owner()
         project = Project.objects.get()
+        grant_test_team(project.account, project)
         with patch.object(Project.objects, "create", side_effect=IntegrityError):
             response = self.client.post(
                 "/control/v1/projects/",

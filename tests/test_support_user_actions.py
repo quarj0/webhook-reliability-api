@@ -16,6 +16,7 @@ from apps.support.billing_context import usage_snapshot
 from apps.support.models import SupportActionApproval
 from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
 from apps.webhooks.usage import current_period_start
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -147,7 +148,8 @@ class SupportUserActionTests(TestCase):
             404,
         )
 
-    def test_first_project_creation_scopes_workspace_and_requires_admin(self):
+    def test_paid_project_creation_scopes_workspace_and_requires_admin(self):
+        grant_test_team(self.account, self.project)
         body = self.body(
             "project.create",
             {
@@ -337,6 +339,7 @@ class SupportUserActionTests(TestCase):
         ))
 
     def test_invitation_preview_does_not_send_and_confirm_uses_existing_service(self):
+        grant_test_team(self.account, self.project)
         import uuid
         from types import SimpleNamespace
 

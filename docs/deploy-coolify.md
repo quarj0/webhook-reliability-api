@@ -208,8 +208,11 @@ and verify the attempt history/backoff. Test terminal replay separately.
 - Celery Beat schedules delivery reconciliation every 60s by default and
   terminal-event retention cleanup every 24h. **Do not run multiple Beat
   instances** for the same deployment.
-- Scheduled pruning only deletes old **delivered/failed** events, never pending
-  or in-flight events. Tune `WEBHOOK_EVENT_RETENTION_DAYS` if required.
+- Terminal delivery logs expire 7 days from completion on Free, 30 on Flex,
+  and 90 on Team by default. Use `python manage.py prune_webhook_data --dry-run`
+  to preview a rollout. Cleanup processes bounded batches, preserves pending and
+  in-flight deliveries, and retains compact outbound acceptance receipts for a
+  further 365 days by default.
 - Keep a single authoritative deployment and separate secrets for staging.
 - Watch queue depth, stale `delivering` events, failed delivery counts and
   Neon DB utilization. `/status/` is a health signal, not a proof of actual

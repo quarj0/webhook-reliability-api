@@ -19,6 +19,7 @@ from apps.controlplane.models import (
 )
 from apps.ingress.models import EventRoute, IncomingSource, ReferenceBinding
 from apps.webhooks.models import Account, Endpoint, Project
+from tests.project_fixtures import grant_test_team
 
 
 @override_settings(
@@ -99,6 +100,7 @@ class DashboardResourceContractTests(TestCase):
         return f"/control/v1/projects/{project or self.production.pk}/{suffix}"
 
     def test_workspace_team_permissions_and_invitation_lifecycle(self):
+        grant_test_team(self.account, self.production)
         team_url = f"/control/v1/workspaces/{self.account.pk}/team/"
         response = self.client.get(team_url)
         self.assertEqual(response.status_code, 200, response.data)

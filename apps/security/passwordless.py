@@ -18,6 +18,7 @@ from django.utils import timezone
 from django.utils.text import slugify
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.workspace_entitlements import can_invite, require_team_invitations
 from apps.controlplane.models import (
     AccountMembership,
     EmailChallenge,
@@ -93,7 +94,7 @@ def active_invitation_for_email(*, token, email):
     """Only the email named in an unexpired invitation can use invite onboarding."""
     if not isinstance(token, str) or not token or len(token) > 128:
         return None
-    return WorkspaceInvitation.objects.filter(
+    invitation = WorkspaceInvitation.objects.filter(
         token_digest=digest(token),
         email__iexact=email_address(email),
         accepted_at__isnull=True,
@@ -101,6 +102,7 @@ def active_invitation_for_email(*, token, email):
         expires_at__gt=timezone.now(),
         account__is_active=True,
     ).first()
+    return invitation if invitation and can_invite(invitation.account_id) else None
 
 
 def _limit_email_code_request(*, address, request):
@@ -265,6 +267,7 @@ def verified_user(
 
 
 def send_invitation(*, account, email, role, invited_by, base_url):
+    require_team_invitations(account.pk)
     if role not in {
         AccountMembership.Role.ADMIN,
         AccountMembership.Role.DEVELOPER,
@@ -325,6 +328,8 @@ def accept_invitation(*, token, user):
         raise ValidationError("This invitation has expired.")
     if email_address(user.email) != email_address(invitation.email):
         raise ValidationError("This invitation was sent to a different email.")
+    if not can_invite(invitation.account_id):
+        raise ValidationError("Workspace invitations require Team or Flex.")
     membership, created = AccountMembership.objects.get_or_create(
         user=user,
         account=invitation.account,

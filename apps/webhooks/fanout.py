@@ -17,6 +17,9 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.billing.workspace_entitlements import lock_workspace
+
+from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
 from .log_redaction import safe_text
 from .models import Endpoint, Event, Project
 from .payloads import validate_event_payload, validate_event_type
@@ -119,7 +122,8 @@ class EventFanoutView(APIView):
         with transaction.atomic():
             # Lock the owning project before reading/creating events. This also
             # serializes concurrent retries with the same project key.
-            project = Project.objects.select_for_update().get(pk=project.pk)
+            lock_workspace(project.account_id)
+            project = Project.objects.select_for_update(no_key=True).get(pk=project.pk)
             targets = list(Endpoint.objects.filter(
                 id__in=requested_ids, project=project, is_active=True
             ))
@@ -133,9 +137,18 @@ class EventFanoutView(APIView):
                     endpoint__project=project, idempotency_key=stored_key
                 ).order_by("endpoint_id")
             )
-            if existing:
+            retired = list(active_receipts(project.pk, stored_key).order_by("destination_id"))
+            if existing or retired:
                 if (
-                    {event.endpoint_id for event in existing} != requested_ids
+                    ({event.endpoint_id for event in existing}
+                     | {receipt.destination_id for receipt in retired}) != requested_ids
+                    or any(
+                        receipt.payload_digest != payload_digest(
+                            deliveries[receipt.destination_id]["event_type"],
+                            deliveries[receipt.destination_id]["payload"],
+                        )
+                        for receipt in retired
+                    )
                     or any(
                         event.event_type != deliveries[event.endpoint_id]["event_type"]
                         or event.payload != deliveries[event.endpoint_id]["payload"]
@@ -155,9 +168,9 @@ class EventFanoutView(APIView):
                 # Pre-check all endpoints above, then charge one existing event
                 # unit per destination. A quota/credit failure rolls back all
                 # inserts and reservations in this transaction.
+                consume_event_quota(project, quantity=len(targets))
                 events = []
                 for endpoint in sorted(targets, key=lambda item: str(item.pk)):
-                    consume_event_quota(project)
                     event = Event.objects.create(
                         endpoint=endpoint,
                         idempotency_key=stored_key,
@@ -176,16 +189,19 @@ class EventFanoutView(APIView):
                     )
                 created = True
 
+        records = [
+            {
+                "id": str(event.id),
+                "endpoint": str(event.endpoint_id),
+                "event_type": event.event_type,
+                "status": event.status,
+            }
+            for event in events
+        ]
+        records.extend(compact_receipt(receipt) for receipt in retired)
+        records.sort(key=lambda item: item["endpoint"])
         return Response({
             "duplicate": not created,
-            "routed": len(events),
-            "events": [
-                {
-                    "id": str(event.id),
-                    "endpoint": str(event.endpoint_id),
-                    "event_type": event.event_type,
-                    "status": event.status,
-                }
-                for event in events
-            ],
+            "routed": len(records),
+            "events": records,
         }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)

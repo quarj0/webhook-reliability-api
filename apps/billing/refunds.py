@@ -10,6 +10,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.db import transaction
 
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     BillingRecord,
     BillingRefund,
@@ -140,6 +141,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     with transaction.atomic():
         # Lock charge then subscription, as successful payment settlement does.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+        lock_workspace(record.subscription.project.account_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=charge.subscription_id
         )

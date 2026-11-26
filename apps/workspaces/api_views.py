@@ -12,6 +12,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, Throttled
 from rest_framework.response import Response
 
+from apps.billing.workspace_entitlements import can_invite, require_team_invitations
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -100,6 +101,7 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
             {
                 "account": {"id": str(member.account_id), "name": member.account.name},
                 "role": member.role,
+                "can_invite": can_invite(member.account_id),
                 "members": [
                     {
                         "id": str(item.pk),
@@ -124,6 +126,7 @@ class WorkspaceTeamView(ControlPlaneAuthenticatedView):
     @extend_schema(request=InviteSerializer, responses={201: dict})
     def post(self, request, account_id):
         member = _admin(request.user, account_id)
+        require_team_invitations(account_id)
         serializer = InviteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -235,6 +238,7 @@ class WorkspaceResendInvitationView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={201: dict})
     def post(self, request, account_id, invite_id):
         acting = _admin(request.user, account_id)
+        require_team_invitations(account_id)
         with transaction.atomic():
             old = get_object_or_404(
                 WorkspaceInvitation.objects.select_for_update(),

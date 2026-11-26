@@ -2,10 +2,13 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
+
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
 from .security import validate_public_webhook_url
+from .usage import workspace_monthly_used
 
 
 class AccountSummarySerializer(serializers.ModelSerializer):
@@ -31,10 +34,10 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class UsageMonthlySerializer(serializers.ModelSerializer):
-    event_quota = serializers.IntegerField(
-        source="project.monthly_event_quota", allow_null=True
-    )
+    event_quota = serializers.SerializerMethodField()
     events_remaining = serializers.SerializerMethodField()
+    workspace_plan = serializers.SerializerMethodField()
+    workspace_monthly_events = serializers.SerializerMethodField()
 
     class Meta:
         model = UsageMonthly
@@ -46,14 +49,43 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
             "events_failed",
             "event_quota",
             "events_remaining",
+            "workspace_plan",
+            "workspace_monthly_events",
             "updated_at",
         ]
 
+    def get_event_quota(self, obj: UsageMonthly) -> int | None:
+        return self._entitlement(obj).monthly_limit
+
+    def _entitlement(self, obj):
+        if not hasattr(self, "_plans"):
+            self._plans = {}
+        account = obj.project.account_id
+        if account not in self._plans:
+            self._plans[account] = workspace_entitlement(obj.project)
+        return self._plans[account]
+
+    def get_workspace_plan(self, obj: UsageMonthly) -> str:
+        return self._entitlement(obj).plan
+
+    def get_workspace_monthly_events(self, obj: UsageMonthly) -> int:
+        if not hasattr(self, "_monthly_usage"):
+            self._monthly_usage = {}
+        key = (obj.project.account_id, obj.period_start)
+        if key not in self._monthly_usage:
+            self._monthly_usage[key] = workspace_monthly_used(*key)
+        return self._monthly_usage[key]
+
     def get_events_remaining(self, obj: UsageMonthly) -> int | None:
-        quota = obj.project.monthly_event_quota
-        if quota is None:
+        entitlement = self._entitlement(obj)
+        credits = sum(flex_credits(item) for item in entitlement.flex)
+        if entitlement.plan == "flex" or entitlement.flex_suspended:
+            return credits
+        limit = entitlement.monthly_limit
+        if limit is None:
             return None
-        return max(quota - obj.events_ingested, 0)
+        used = self.get_workspace_monthly_events(obj)
+        return max(limit - used, 0) + credits
 
 
 class EndpointSerializer(serializers.ModelSerializer):

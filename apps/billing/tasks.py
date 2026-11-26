@@ -5,6 +5,7 @@ from django.conf import settings
 from django.db import OperationalError, transaction
 from django.utils import timezone
 
+from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import ProjectSubscription
 
 
@@ -17,10 +18,11 @@ def expire_direct_billing_periods():
         status=ProjectSubscription.Status.ACTIVE,
         current_period_end__isnull=False,
         current_period_end__lte=now,
-    ).values_list("pk", flat=True)[:500]
+    ).values_list("pk", "project__account_id")[:500]
     count = 0
-    for pk in expired:
+    for pk, account_id in expired:
         with transaction.atomic():
+            lock_workspace(account_id)
             subscription = (
                 ProjectSubscription.objects.select_for_update()
                 .select_related("project")

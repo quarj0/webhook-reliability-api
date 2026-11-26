@@ -37,11 +37,11 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_match_path
+from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 
 from . import user_actions
-from .billing_context import usage_snapshot
 from .models import SupportActionApproval
 
 ACTIONS = frozenset({
