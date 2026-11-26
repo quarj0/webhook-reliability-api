@@ -82,6 +82,33 @@ def test_source_scope_and_eligibility(staging_project):
     assert read_configuration(project.id).disabled_reason
 
 
+@pytest.mark.django_db(transaction=True)
+def test_pilot_workspace_allows_only_unused_free_archived_siblings(staging_project):
+    project = staging_project()
+    sibling = Project.objects.create(
+        account=project.account, name="Old staging project", slug="old-staging",
+        monthly_event_quota=1000,
+    )
+    subscription = ProjectSubscription.objects.create(
+        project=sibling, provider="direct", plan_code="free",
+    )
+    assert "another active Django project" in read_configuration(project.id).disabled_reason
+
+    sibling.is_active = False
+    sibling.save(update_fields=["is_active"])
+    assert read_configuration(project.id).disabled_reason is None
+
+    usage = UsageMonthly.objects.create(
+        project=sibling, period_start=timezone.localdate().replace(day=1), events_ingested=1,
+    )
+    assert "has intake usage" in read_configuration(project.id).disabled_reason
+    usage.delete()
+
+    subscription.plan_code = "flex"
+    subscription.save(update_fields=["plan_code"])
+    assert "has a paid plan" in read_configuration(project.id).disabled_reason
+
+
 @pytest.fixture
 def go_intake(monkeypatch):
     binary = os.environ.get("HOOKSTRIDE_DATA_PLANE_TEST_BINARY")
