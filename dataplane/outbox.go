@@ -21,13 +21,13 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 		    SELECT $1::uuid, endpoint, event_type, COALESCE(payload, 'null'::jsonb),
 		           NULLIF($3, '')::uuid, NULLIF($4, '')
 		    FROM jsonb_to_recordset($2::jsonb) AS d(endpoint uuid, event_type text, payload jsonb)
-		    RETURNING id, destination_id, event_type, status, replayed_from
+		    RETURNING id, destination_id, event_type, status, replayed_from, created_at
 		), queued AS (
 		    INSERT INTO hookstride_data.delivery_outbox (event_id, scope_project, scope_destination)
 		    SELECT id, $1::uuid, destination_id FROM inserted
 		    RETURNING event_id
 		)
-		SELECT id::text, destination_id::text, event_type, status, replayed_from::text
+		SELECT id::text, destination_id::text, event_type, status, replayed_from::text, created_at
 		FROM inserted JOIN queued ON event_id = id
 		ORDER BY destination_id`, project, data, input.ReplayedFrom, input.Key)
 	if err != nil {
@@ -35,7 +35,7 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 	}
 	accepted, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (event, error) {
 		var record event
-		err := row.Scan(&record.ID, &record.Endpoint, &record.Type, &record.Status, &record.ReplayedFrom)
+		err := row.Scan(&record.ID, &record.Endpoint, &record.Type, &record.Status, &record.ReplayedFrom, &record.createdAt)
 		return record, err
 	})
 	if err != nil {
@@ -43,6 +43,9 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 	}
 	if len(accepted) != len(items) {
 		return nil, fmt.Errorf("incomplete durable enqueue")
+	}
+	if input.WithDetail {
+		accepted[0].payload = items[0].Payload
 	}
 	return accepted, nil
 }

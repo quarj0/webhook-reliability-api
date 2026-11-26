@@ -10,8 +10,9 @@ and exposes API-key-scoped event lookup and delivery metrics for reconciliation.
 SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the Go integration tests. Dedicated staging projects can
 also use Django-managed keys and destinations through the configuration sync
-described below. Provider ingress, dashboard integration, tunnels and the
-production rollout of Django-managed delivery are future work.
+described below, and the staging dashboard can read Go delivery history.
+Provider ingress, dashboard replay and export, tunnels, and production
+entitlements are future work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
@@ -27,8 +28,11 @@ Only delivered and failed events for the authenticated project can be
 replayed, and the destination must be active. Replay consumes one quota unit.
 Retry the same POST with the same `Idempotency-Key` to retrieve its original
 acceptance without creating another replay. The prototype returns the compact
-Go event representation for new submissions and replays. Event lookup includes
-the payload, replay lineage and recorded attempts. It reports the recorded
+Go event representation for fan-out. Single submission and replay return the
+event record with payload, timestamps, and attempt fields. Idempotent retries
+return the current retained event record when available. After event pruning,
+they return the compact acceptance receipt with its original ID. Event lookup
+includes the payload, replay lineage and recorded attempts. It reports the recorded
 internal and receiver timings separately. Receiver response bodies are excluded,
 and the legacy aggregate duration is null.
 

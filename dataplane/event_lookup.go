@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+
+	"github.com/jackc/pgx/v5"
 )
 
 //go:embed event_detail.sql
@@ -35,9 +37,17 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s postgresStore) lookup(ctx context.Context, digest [32]byte, id string) (json.RawMessage, error) {
+	return queryEventDetail(ctx, s.db, digest, id)
+}
+
+type eventDetailQuerier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byte, id string) (json.RawMessage, error) {
 	var record json.RawMessage
 	var authorized bool
-	err := s.db.QueryRow(ctx, eventDetailSQL, digest[:], id).Scan(&authorized, &record)
+	err := db.QueryRow(ctx, eventDetailSQL, digest[:], id).Scan(&authorized, &record)
 	if err != nil {
 		return nil, err
 	}

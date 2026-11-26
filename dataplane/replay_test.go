@@ -61,10 +61,12 @@ func TestManualReplayScopesAndCommitsExactlyOnceWithIdempotencyKey(t *testing.T)
 		default:
 			t.Fatalf("duplicate replay returned %d: %s", response.Code, response.Body)
 		}
-		var result event
+		var result newEventRecord
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil ||
-			result.ID == source || result.ReplayedFrom == nil || *result.ReplayedFrom != source {
-			t.Fatalf("replay response lost the new ID or source lineage: %v", err)
+			result.ID == source || result.ReplayedFrom == nil || *result.ReplayedFrom != source ||
+			result.CreatedAt.IsZero() || result.IdempotencyKey == nil || *result.IdempotencyKey != "replay" ||
+			len(result.Payload) == 0 || result.Attempts == nil {
+			t.Fatalf("replay response lost the accepted record or source lineage: %v", err)
 		}
 		if replayID != "" && result.ID != replayID {
 			t.Fatal("idempotent replay returned another event ID")

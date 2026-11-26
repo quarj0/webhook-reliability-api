@@ -25,6 +25,7 @@ func (a api) replay(w http.ResponseWriter, r *http.Request) {
 	scope := "replay:" + source
 	accepted, duplicate, err := a.writes.accept(r.Context(), digest, acceptance{
 		Scope: scope, Key: key, Fingerprint: sha256.Sum256([]byte(scope)), ReplayedFrom: source,
+		WithDetail: true,
 	})
 	if err != nil {
 		writeStoreError(w, err)
@@ -34,7 +35,7 @@ func (a api) replay(w http.ResponseWriter, r *http.Request) {
 	if duplicate {
 		status = http.StatusOK
 	}
-	writeJSON(w, status, accepted[0])
+	writeJSON(w, status, accepted[0].submissionRecord(key))
 }
 
 func readReplaySource(ctx context.Context, tx pgx.Tx, project, source string) (delivery, error) {
