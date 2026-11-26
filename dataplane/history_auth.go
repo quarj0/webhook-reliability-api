@@ -11,6 +11,10 @@ func historyKeyDigest(r *http.Request) ([32]byte, bool) {
 	if digest, ok := keyDigest(r); ok {
 		return digest, true
 	}
+	return dashboardHistoryKeyDigest(r)
+}
+
+func dashboardHistoryKeyDigest(r *http.Request) ([32]byte, bool) {
 	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	project := strings.ToLower(r.Header.Get("X-Hookstride-Project"))
 	const prefix = "whdr_"

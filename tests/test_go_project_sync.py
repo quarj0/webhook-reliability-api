@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -26,6 +27,8 @@ from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
+from ops.reliability.receiver import PROBE_EVENT
+from tests.go_delivery_fixture import RECEIVER_HOST, signed_receiver_proxy
 
 
 @pytest.fixture
@@ -316,46 +319,67 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
 
 @pytest.mark.django_db(transaction=True)
 def test_dashboard_reads_go_history_without_sharing_credentials(
-    staging_project, go_intake, monkeypatch, settings
+    staging_project, go_intake, monkeypatch, settings, tmp_path
 ):
     go, dsn = go_intake
     project = staging_project()
     endpoint = Endpoint.objects.create(
-        project=project, name="Booking receiver", url="https://example.com/hook?token=private-url"
+        project=project,
+        name="Booking receiver",
+        url=f"https://{RECEIVER_HOST}/hookstride?token=private-url",
     )
     _, api_key = APIKey.issue(project=project, name="Fixture")
     read_token = "whdr_" + "2a" * 32
     monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", read_token)
-    call_command("sync_go_project", project=project.id)
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(bytes(range(32))).decode()
+    )
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id).upper()
     settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
     settings.GO_DASHBOARD_READ_TOKEN = read_token
 
+    probe_id = uuid4().hex
+    payload = {"token": "private-payload", "room": 42, "probe_id": probe_id}
+    api_auth = {"Authorization": f"Bearer {api_key}"}
     accepted = go.post(
         "/api/v1/events/",
-        headers={"Authorization": f"Bearer {api_key}"},
+        headers={**api_auth, "Idempotency-Key": "synthetic-" + probe_id},
         json={
             "endpoint": str(endpoint.id),
-            "event_type": "booking.confirmed",
-            "payload": {"token": "private-payload", "room": 42},
+            "event_type": PROBE_EVENT,
+            "payload": payload,
         },
     )
     assert accepted.status_code == 201
+    assert accepted.headers["X-Hookstride-Data-Plane"] == "go"
     event_id = accepted.json()["id"]
-    with psycopg.connect(dsn) as target:
-        target.execute(
-            """INSERT INTO hookstride_data.delivery_attempts (
-                   event_id, attempt_number, http_status, outcome, event_age_ms,
-                   internal_pre_dispatch_us, receiver_response_us
-               ) VALUES (%s, 1, 204, 'delivered', 2, 3000, 9000)""",
-            (event_id,),
-        )
-        target.execute(
-            "UPDATE hookstride_data.events SET status = 'delivered' WHERE id = %s", (event_id,)
-        )
-        target.execute(
-            "DELETE FROM hookstride_data.delivery_outbox WHERE event_id = %s", (event_id,)
-        )
+    with signed_receiver_proxy(tmp_path, endpoint.signing_secret) as (proxy, cert, receipts):
+        with subprocess.Popen(
+            [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],
+            env={
+                **os.environ,
+                "HOOKSTRIDE_DATA_PLANE_DATABASE_URL": dsn,
+                "HOOKSTRIDE_GO_DELIVERY_PROJECT_ID": str(project.id),
+                "HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY": proxy,
+                "SSL_CERT_FILE": str(cert),
+            },
+        ) as worker:
+            try:
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline and worker.poll() is None:
+                    event = go.get(f"/api/v1/events/{event_id}/", headers=api_auth).json()
+                    if event["status"] == "delivered":
+                        break
+                    time.sleep(0.05)
+                else:
+                    pytest.fail("The Go worker did not persist a signed delivery.")
+            finally:
+                worker.terminate()
+        with sqlite3.connect(receipts) as receiver:
+            assert receiver.execute("SELECT probe_id, event_id FROM receipts").fetchall() == [
+                (probe_id, event_id)
+            ]
 
     users = get_user_model()
     member = users.objects.create_user(username="member")
@@ -374,6 +398,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     root = f"/control/v1/projects/{project.id}/"
     authenticate(outsider)
     assert control.get(root + "events/").status_code == 404
+    assert control.get(root + "events/export/").status_code == 404
     assert control.get(root + "events/" + event_id + "/").status_code == 404
     authenticate(member)
     listing = control.get(root + "events/", {"q": "Booking receiver"})
@@ -384,14 +409,29 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert control.get(root + "events/", {"page": 2}).status_code == 404
     detail = control.get(root + "events/" + event_id + "/")
     assert detail.status_code == 200
-    assert detail.json()["payload"] == {"token": "[REDACTED]", "room": 42}
+    assert detail.json()["id"] == event_id
+    assert detail.json()["status"] == "delivered"
+    assert detail.json()["payload"] == {**payload, "token": "[REDACTED]"}
     assert "private-url" not in detail.content.decode()
-    assert detail.json()["attempts"][0]["receiver_response_ms"] == 9
+    assert detail.json()["attempts"][0]["status_code"] == 200
+    assert detail.json()["attempts"][0]["receiver_response_ms"] is not None
     assert control.get(root + "delivery-stats/").json()["events"]["delivered"] == 1
     assert (
-        control.get(root + "delivery-metrics/").json()["attempts"]["mean_receiver_response_ms"] == 9
+        control.get(root + "delivery-metrics/").json()["attempts"]["mean_receiver_response_ms"]
+        == pytest.approx(detail.json()["attempts"][0]["receiver_response_ms"], abs=1)
     )
-    assert control.get(root + "events/export/").status_code == 409
+    csv_export = control.get(root + "events/export/", {"q": "Booking receiver"})
+    assert csv_export.status_code == 200
+    assert csv_export["Content-Disposition"] == "attachment; filename=hookstride-activity.csv"
+    assert csv_export["X-Hookstride-Export-Truncated"] == "false"
+    assert event_id in csv_export.content.decode()
+    assert "Booking receiver" in csv_export.content.decode()
+    assert "private-url" not in csv_export.content.decode()
+    json_export = control.get(root + "events/export/", {"export_type": "json"})
+    assert json_export.status_code == 200
+    assert json_export["Cache-Control"] == "private, no-store"
+    assert json_export.json() == {"results": [detail.json()], "truncated": False, "limit": 200}
+    assert control.get(root + "events/export/", {"origin": "incoming"}).status_code == 404
     assert control.post(root + "events/" + event_id + "/replay/").status_code == 409
 
     api_headers = {"Authorization": f"Bearer {read_token}", "X-Hookstride-Project": str(project.id)}
@@ -400,6 +440,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert go.post(f"/api/v1/events/{event_id}/replay/", headers=api_headers).status_code == 401
     api_headers["X-Hookstride-Project"] = str(uuid4())
     assert go.get("/api/v1/events/", headers=api_headers).status_code == 401
+    assert go.get("/api/v1/events/export/?export_type=json", headers=api_headers).status_code == 401
 
     rotated = "whdr_" + "3b" * 32
     monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", rotated)

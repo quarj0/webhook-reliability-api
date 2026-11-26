@@ -9,9 +9,9 @@ WITH authorized AS (
     SELECT e.*
     FROM hookstride_data.events e
     JOIN authorized p ON p.id = e.project_id
-    WHERE e.id = $2::uuid
+    WHERE e.id = ANY($2::uuid[])
 ), detail AS (
-SELECT jsonb_build_object(
+SELECT e.id, e.created_at, jsonb_build_object(
     'id', e.id,
     'endpoint', e.destination_id,
     'event_type', e.event_type,
@@ -46,4 +46,3 @@ LEFT JOIN LATERAL (
     FROM hookstride_data.delivery_attempts a WHERE a.event_id = e.id
 ) history ON true
 )
-SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);

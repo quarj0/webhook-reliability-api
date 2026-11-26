@@ -132,7 +132,7 @@ def _event_summary(event, endpoint):
     }
 
 
-def event_page(request, project, page_size):
+def _event_filters(request):
     filters = {
         key: request.query_params.get(key) for key in _filters if request.query_params.get(key)
     }
@@ -154,7 +154,11 @@ def event_page(request, project, page_size):
         except ValueError:
             raise ValidationError({"source_id": "Invalid source UUID."}) from None
         filters["origin"] = "incoming"
+    return filters
 
+
+def event_page(request, project, page_size):
+    filters = _event_filters(request)
     raw_page = request.query_params.get("page") or "1"
     try:
         page = 1 if raw_page == "last" else int(raw_page)
@@ -204,9 +208,15 @@ def event_page(request, project, page_size):
 
 def event_detail(project, event_id):
     event = _read(project, f"events/{event_id}/", event=True)
-    if event.get("id") != str(event_id) or not isinstance(event.get("attempts"), list):
+    if event.get("id") != str(event_id):
         raise GoHistoryUnavailable
     endpoint = _destinations(project, [event]).get(event["endpoint"])
+    return _event_detail(event, endpoint)
+
+
+def _event_detail(event, endpoint):
+    if not isinstance(event.get("attempts"), list):
+        raise GoHistoryUnavailable
     attempts = []
     for item in event["attempts"]:
         try:
@@ -232,6 +242,16 @@ def event_detail(project, event_id):
         "attempts": attempts,
         "inbound": None,
     }
+
+
+def event_export(request, project, export_type, limit):
+    data = _read(project, "events/export/", {**_event_filters(request), "export_type": export_type})
+    events, truncated = data.get("results"), data.get("truncated")
+    if not isinstance(events, list) or len(events) > limit or type(truncated) is not bool:
+        raise GoHistoryUnavailable
+    endpoints = _destinations(project, events)
+    format_event = _event_detail if export_type == "json" else _event_summary
+    return [format_event(event, endpoints.get(event["endpoint"])) for event in events], truncated
 
 
 def delivery_stats(project):

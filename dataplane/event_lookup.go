@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 //go:embed event_detail.sql
@@ -45,9 +46,15 @@ type eventDetailQuerier interface {
 }
 
 func queryEventDetail(ctx context.Context, db eventDetailQuerier, digest [32]byte, id string) (json.RawMessage, error) {
+	var eventID pgtype.UUID
+	if err := eventID.Scan(id); err != nil {
+		return nil, errNotFound
+	}
 	var record json.RawMessage
 	var authorized bool
-	err := db.QueryRow(ctx, eventDetailSQL, digest[:], id).Scan(&authorized, &record)
+	err := db.QueryRow(ctx, eventDetailSQL+`
+SELECT EXISTS (SELECT 1 FROM authorized), (SELECT record FROM detail);`,
+		digest[:], []pgtype.UUID{eventID}).Scan(&authorized, &record)
 	if err != nil {
 		return nil, err
 	}
