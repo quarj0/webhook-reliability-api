@@ -16,6 +16,7 @@ type ingressStore interface {
 	accept(context.Context, [32]byte, acceptance) ([]event, bool, error)
 	lookup(context.Context, [32]byte, string) (json.RawMessage, error)
 	list(context.Context, [32]byte, eventListOptions) (eventListPage, error)
+	exportEvents(context.Context, [32]byte, eventListOptions, bool) (eventExport, error)
 	stats(context.Context, [32]byte) (eventStats, error)
 }
 
@@ -38,6 +39,7 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("POST /api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
 	mux.HandleFunc("POST /api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
 	mux.HandleFunc("GET /api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
+	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	mux.HandleFunc("GET /api/v1/events/{id}/{$}", bounded(reads, a.lookup))
 	mux.HandleFunc("GET /api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
 	mux.HandleFunc("GET /api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))

@@ -11,7 +11,7 @@ SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the Go integration tests. Dedicated staging projects can
 also use Django-managed keys and destinations through the configuration sync
 described below, and the staging dashboard can read Go delivery history.
-Provider ingress, dashboard replay and export, tunnels, and production
+Provider ingress, dashboard replay, tunnels, and production
 entitlements are future work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
@@ -325,7 +325,7 @@ To display Go history for the dedicated staging project, set
 the Django staging API secret environments. Generate a dedicated token by
 prefixing the output of `openssl rand -hex 32` with `whdr_`. The refresh
 stores only a project-bound hash. This credential authorizes event listing,
-event lookup, delivery totals and metrics. Intake and replay require a
+event lookup, activity exports, delivery totals and metrics. Intake and replay require a
 project API key.
 
 If the two stacks run on the same Docker host, identify the private
@@ -364,10 +364,11 @@ should show the same delivered event.
 
 Django still checks workspace membership and redacts payload fields in the
 delivery inspector. The selected project's event list, detail, totals and
-metrics come from Go. The staging dashboard's export and replay actions are
-closed for this project, while Go API replay remains available to authorized
-project API keys. A missing Go connection or expired configuration produces a
-delivery history error.
+metrics come from Go. Dashboard developers can export filtered CSV summaries
+and redacted JSON event details. Exports use a read-only snapshot with a byte
+budget and report when results were truncated. Dashboard replay remains closed
+while Go API replay is available to authorized project API keys. A missing Go
+connection or expired configuration produces a delivery history error.
 
 ## Django data-plane retirement
 

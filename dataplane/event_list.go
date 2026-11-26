@@ -23,6 +23,7 @@ type eventListOptions struct {
 	httpStatus                                           int
 	from, until                                          *time.Time
 	limit, offset                                        int64
+	export                                               bool
 }
 
 type eventListPage struct {
@@ -132,10 +133,14 @@ func eventPageLink(request *url.URL, limit, offset int64) *string {
 }
 
 func (s postgresStore) list(ctx context.Context, digest [32]byte, options eventListOptions) (eventListPage, error) {
+	return queryEventList(ctx, s.db, digest, options)
+}
+
+func queryEventList(ctx context.Context, db eventDetailQuerier, digest [32]byte, options eventListOptions) (eventListPage, error) {
 	var page eventListPage
-	err := s.db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
+	err := db.QueryRow(ctx, eventListSQL, digest[:], options.status, options.eventType,
 		options.endpoint, options.origin, options.search, options.eventID, options.httpStatus,
-		options.from, options.until, options.limit, options.offset,
+		options.from, options.until, options.limit, options.offset, options.export,
 	).Scan(&page.Count, &page.Results)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return eventListPage{}, errAuthorization

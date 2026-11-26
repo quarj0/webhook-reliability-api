@@ -168,18 +168,23 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        if go_history.uses_go_history(project):
-            raise go_history.GoHistoryReadOnly
         fmt = request.query_params.get("export_type", "csv")
         if fmt not in {"csv", "json"}:
             raise ValidationError({"export_type": "Choose csv or json."})
         limit = 200 if fmt == "json" else 2000
-        queryset = _filtered_events(request, project)
-        if fmt == "json":
-            queryset = queryset.select_related(
-                "inbound_delivery__message__source",
-            ).prefetch_related("attempts")
-        records = list(queryset[: limit + 1])
+        if go_history.uses_go_history(project):
+            records, truncated = go_history.event_export(request, project, fmt, limit)
+        else:
+            queryset = _filtered_events(request, project)
+            serializer = SafeEventListSerializer
+            if fmt == "json":
+                queryset = queryset.select_related(
+                    "inbound_delivery__message__source",
+                ).prefetch_related("attempts")
+                serializer = SafeEventDetailSerializer
+            events = list(queryset[: limit + 1])
+            truncated = len(events) > limit
+            records = serializer(events[:limit], many=True).data
         if not records:
             response = Response(
                 {
@@ -190,12 +195,10 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
             )
             response["Cache-Control"] = "private, no-store"
             return response
-        truncated = len(records) > limit
-        records = records[:limit]
         if fmt == "json":
             response = JsonResponse(
                 {
-                    "results": SafeEventDetailSerializer(records, many=True).data,
+                    "results": records,
                     "truncated": truncated,
                     "limit": limit,
                 }
@@ -216,7 +219,7 @@ class ProjectEventExportView(ControlPlaneAuthenticatedView):
                     "last_error",
                 ]
             )
-            for event in SafeEventListSerializer(records, many=True).data:
+            for event in records:
                 writer.writerow(
                     [
                         _csv_safe(event["id"]),

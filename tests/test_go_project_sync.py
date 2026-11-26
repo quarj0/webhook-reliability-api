@@ -374,6 +374,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     root = f"/control/v1/projects/{project.id}/"
     authenticate(outsider)
     assert control.get(root + "events/").status_code == 404
+    assert control.get(root + "events/export/").status_code == 404
     assert control.get(root + "events/" + event_id + "/").status_code == 404
     authenticate(member)
     listing = control.get(root + "events/", {"q": "Booking receiver"})
@@ -391,7 +392,18 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert (
         control.get(root + "delivery-metrics/").json()["attempts"]["mean_receiver_response_ms"] == 9
     )
-    assert control.get(root + "events/export/").status_code == 409
+    csv_export = control.get(root + "events/export/", {"q": "Booking receiver"})
+    assert csv_export.status_code == 200
+    assert csv_export["Content-Disposition"] == "attachment; filename=hookstride-activity.csv"
+    assert csv_export["X-Hookstride-Export-Truncated"] == "false"
+    assert event_id in csv_export.content.decode()
+    assert "Booking receiver" in csv_export.content.decode()
+    assert "private-url" not in csv_export.content.decode()
+    json_export = control.get(root + "events/export/", {"export_type": "json"})
+    assert json_export.status_code == 200
+    assert json_export["Cache-Control"] == "private, no-store"
+    assert json_export.json() == {"results": [detail.json()], "truncated": False, "limit": 200}
+    assert control.get(root + "events/export/", {"origin": "incoming"}).status_code == 404
     assert control.post(root + "events/" + event_id + "/replay/").status_code == 409
 
     api_headers = {"Authorization": f"Bearer {read_token}", "X-Hookstride-Project": str(project.id)}
@@ -400,6 +412,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert go.post(f"/api/v1/events/{event_id}/replay/", headers=api_headers).status_code == 401
     api_headers["X-Hookstride-Project"] = str(uuid4())
     assert go.get("/api/v1/events/", headers=api_headers).status_code == 401
+    assert go.get("/api/v1/events/export/?export_type=json", headers=api_headers).status_code == 401
 
     rotated = "whdr_" + "3b" * 32
     monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", rotated)

@@ -3,6 +3,10 @@ WITH authorized AS MATERIALIZED (
     FROM hookstride_data.history_keys k
     JOIN hookstride_data.projects p ON p.id = k.project_id
     WHERE k.digest = $1 AND p.active AND k.revoked_at IS NULL
+      AND (NOT $13::boolean OR EXISTS (
+          SELECT 1 FROM hookstride_data.dashboard_read_keys d
+          WHERE d.digest = k.digest AND d.project_id = p.id
+      ))
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 ), matching AS NOT MATERIALIZED (
@@ -52,5 +56,7 @@ WITH authorized AS MATERIALIZED (
         ORDER BY a.attempt_number DESC LIMIT 1
     ) last_attempt ON true
 )
-SELECT (SELECT count(*) FROM matching), COALESCE(results.items, '[]'::jsonb)
+SELECT (SELECT count(*) FROM (
+           SELECT 1 FROM matching LIMIT CASE WHEN $13::boolean THEN $11::bigint + 1 END
+       ) counted), COALESCE(results.items, '[]'::jsonb)
 FROM authorized CROSS JOIN results;
