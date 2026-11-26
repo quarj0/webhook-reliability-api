@@ -49,6 +49,9 @@ type postgresStore struct {
 }
 
 func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
+	if input.WithDetail && input.ReplayedFrom == "" && len(input.Deliveries) == 1 {
+		return s.acceptOne(ctx, key, input)
+	}
 	tx, err := s.db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return nil, false, err
@@ -116,9 +119,6 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		return nil, false, errDestination
 	}
 
-	if err := chargeQuota(ctx, tx, project, limit, int64(len(items))); err != nil {
-		return nil, false, err
-	}
 	accepted, err := writeOutbox(ctx, tx, project, items, input)
 	if err != nil {
 		return nil, false, err
@@ -127,6 +127,10 @@ func (s postgresStore) accept(ctx context.Context, key [32]byte, input acceptanc
 		if err := saveReceipt(ctx, tx, project, input, accepted); err != nil {
 			return nil, false, err
 		}
+	}
+	// Keep the hot metering lock for the final write and durable commit.
+	if err := chargeQuota(ctx, tx, project, limit, int64(len(items))); err != nil {
+		return nil, false, err
 	}
 	return accepted, false, tx.Commit(ctx)
 }
