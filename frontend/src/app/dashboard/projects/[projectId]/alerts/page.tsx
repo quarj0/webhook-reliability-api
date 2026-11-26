@@ -6,6 +6,8 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
+export const metadata = { title: "Failure alerts" };
+
 export default async function AlertsPage({
   params,
 }: {

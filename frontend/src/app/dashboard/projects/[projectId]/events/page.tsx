@@ -14,6 +14,8 @@ import type {
   Project,
 } from "@/lib/types";
 
+export const metadata = { title: "Delivery logs" };
+
 type FilterKey =
   | "q" | "status" | "event_type" | "endpoint" | "origin"
   | "source_id" | "http_status" | "from_date" | "to_date";
@@ -67,9 +69,9 @@ export default async function EventsPage({
   if (!projectResponse.ok || !statsResponse.ok || !eventResponse.ok) {
     return (
       <div className="workspace-main">
-        <h1>Activity</h1>
+        <h1>Delivery logs</h1>
         <p role="alert" className="error">
-          Could not load activity. Check the filters and try again.
+          Could not load the delivery logs. Check the filters and try again.
         </p>
         <Link href={baseLink} className="workspace-back">Clear filters</Link>
       </div>
@@ -98,7 +100,7 @@ export default async function EventsPage({
           <Link className="workspace-back" href={"/dashboard/projects/" + projectId}>
             ← Overview
           </Link>
-          <p className="kicker">ACTIVITY · {project.name}</p>
+          <p className="kicker">DELIVERY LOGS · {project.name}</p>
           <h1>Webhook delivery logs</h1>
           <p>Trace outgoing events, inspect every attempt and debug integrations without exposing secrets.</p>
         </div>
@@ -159,7 +161,7 @@ export default async function EventsPage({
         </section>
       )}
 
-      <section className="workspace-card activity-filters" aria-label="Search activity">
+      <section className="workspace-card activity-filters" aria-label="Search delivery logs">
         <div className="workspace-card-head">
           <h2>Find a delivery</h2>
           <span className="workspace-muted">All times UTC · Sensitive values redacted</span>

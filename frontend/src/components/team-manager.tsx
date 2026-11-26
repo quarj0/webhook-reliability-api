@@ -233,9 +233,9 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Member</th>
-                <th>Current role</th>
-                <th>Manage access</th>
+                <th scope="col">Member</th>
+                <th scope="col">Current role</th>
+                <th scope="col">Manage access</th>
               </tr>
             </thead>
             <tbody>
@@ -395,10 +395,10 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
             <table className="workspace-table">
               <thead>
                 <tr>
-                  <th>Invitee</th>
-                  <th>Role</th>
-                  <th>Expires</th>
-                  <th>Action</th>
+                  <th scope="col">Invitee</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Expires</th>
+                  <th scope="col">Action</th>
                 </tr>
               </thead>
               <tbody>

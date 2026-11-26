@@ -6,6 +6,8 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
 
+export const metadata = { title: "Destinations" };
+
 export default async function DestinationsPage({
   params,
 }: {

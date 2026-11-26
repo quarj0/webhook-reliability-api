@@ -7,6 +7,8 @@ import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 
+export const metadata = { title: "Billing" };
+
 export default async function BillingPage({
   params,
   searchParams,

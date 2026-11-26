@@ -47,7 +47,7 @@ export function ActivityResults({
         "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
         { signal: controller.signal, cache: "no-store" },
       );
-      if (!response.ok) throw new Error("Could not refresh activity. Please try again.");
+      if (!response.ok) throw new Error("Could not refresh the delivery logs. Please try again.");
       const result = (await response.json()) as PageResult<DeliveryEvent>;
       if (controller.signal.aborted) return;
       setEvents(result);
@@ -68,7 +68,7 @@ export function ActivityResults({
     } catch (reason) {
       if (!controller.signal.aborted) {
         setRefreshFailed(true);
-        toast.error(reason instanceof Error ? reason.message : "Could not refresh activity.");
+        toast.error(reason instanceof Error ? reason.message : "Could not refresh the delivery logs.");
       }
     } finally {
       if (inflight.current === controller) inflight.current = null;
@@ -252,8 +252,8 @@ export function ActivityResults({
           <table className="workspace-table activity-table">
             <thead>
               <tr>
-                <th>Event</th><th>Origin</th><th>Destination</th>
-                <th>Status</th><th>Attempts</th><th>Delivery time</th><th>Created (UTC)</th>
+                <th scope="col">Event</th><th scope="col">Origin</th><th scope="col">Destination</th>
+                <th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Delivery time</th><th scope="col">Created (UTC)</th>
               </tr>
             </thead>
             <tbody>
@@ -297,7 +297,8 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <div className="workspace-empty">No deliveries match the selected filters.</div>
+        <div className="workspace-empty">No deliveries match the selected filters.
+          <span className="workspace-empty-hint">Clear a filter or widen the date range to see more results.</span></div>
       )}
       <nav className="workspace-pagination" aria-label="Event pages">
         {page > 1 ? (

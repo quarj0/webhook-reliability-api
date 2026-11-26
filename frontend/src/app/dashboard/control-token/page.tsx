@@ -6,6 +6,8 @@ import type { ManagementCredential } from "@/components/management-token-manager
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
+export const metadata = { title: "Control token" };
+
 export default async function ControlTokenPage() {
   const token = await sessionToken();
   if (!token) redirect("/login");

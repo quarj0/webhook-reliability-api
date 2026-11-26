@@ -75,7 +75,7 @@ export default async function DashboardLayout({
             <LogoutButton />
           </div>
         </header>
-        <main id="main" className="console-main">
+        <main id="main" tabIndex={-1} className="console-main">
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>

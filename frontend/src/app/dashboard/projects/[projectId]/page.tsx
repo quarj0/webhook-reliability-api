@@ -19,6 +19,8 @@ import type {
   Usage,
 } from "@/lib/types";
 
+export const metadata = { title: "Overview" };
+
 export default async function ProjectPage({
   params,
 }: {
@@ -94,7 +96,7 @@ export default async function ProjectPage({
             <span>.</span>
           </h1>
           <p>
-            {project.slug} · {project.role || "Member"}
+            {project.slug} · {(project.role || "member").replace(/^./, (letter) => letter.toUpperCase())}
           </p>
           <ProjectIdentifier id={project.id} name={project.name} className="mt-2" />
         </div>

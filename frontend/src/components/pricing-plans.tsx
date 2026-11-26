@@ -8,7 +8,7 @@ export function PricingPlans() {
         <section className="section" id="pricing">
           <div className="container">
             <div className="section-intro">
-              <span className="eyebrow">HONEST PRICING</span>
+              <span className="eyebrow">PRICING</span>
               <h2>Start free. Pay only as you grow.</h2>
               <p>
                 Simple prepaid plans. No automatic recurring
@@ -40,7 +40,7 @@ export function PricingPlans() {
                   active.
                 </p>
                 <a className="text-link" href="/login">
-                  Get started →
+                  Get started with Team →
                 </a>
               </article>
               <article className="feature">

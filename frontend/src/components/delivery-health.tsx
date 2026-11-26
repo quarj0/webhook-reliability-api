@@ -23,7 +23,7 @@ export function DeliveryHealth({ metrics, projectId, stale = false }: {
       {queue.expired_leases > 0 && <p role="status" className="delivery-health-warning">{queue.expired_leases.toLocaleString()} interrupted {queue.expired_leases === 1 ? "attempt is" : "attempts are"} awaiting automatic recovery.</p>}
       {(queue.blocked_credentials ?? 0) > 0 && <p role="status" className="delivery-health-warning">Delivery is paused for {queue.blocked_credentials} events because destination credentials are unavailable. <Link href="/support">Contact Hookstride Support</Link>.</p>}
       {stale && <p role="status" className="workspace-muted">Showing the last available snapshot. Live updates are paused.</p>}
-    </> : <p className="workspace-muted">Queue measurements are unavailable. <Link href={"/dashboard/projects/" + projectId + "/events"}>Check individual deliveries in Activity</Link>.</p>}
+    </> : <p className="workspace-muted">Queue measurements are unavailable. <Link href={"/dashboard/projects/" + projectId + "/events"}>Check individual deliveries in the delivery logs</Link>.</p>}
     {metrics && <p className="workspace-muted delivery-health-caption">Snapshot {new Date(metrics.window.end).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" })} UTC</p>}
     {metrics && <p className="delivery-health-results">
       <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}

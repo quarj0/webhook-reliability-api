@@ -29,7 +29,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const longProject = "Staging" + "UnbrokenProjectName".repeat(5);
   await page.route("**/api/display-currency", route => route.fulfill({ json: {
-    currency: "EUR", rates: { USD: 0.08, EUR: 0.07, updatedAt: new Date().toISOString() },
+    rates: { USD: 0.08, EUR: 0.07, updatedAt: new Date().toISOString() },
   } }));
   const email = "integration.owner." + randomUUID() + "@example.test";
   await page.goto("/login?signup=1");
@@ -215,13 +215,13 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("link", { name: "Billing", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Billing for " + longProject })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment history" })).toBeVisible();
-  const currency = page.getByRole("combobox", { name: "Display currency" });
+  const currency = page.getByRole("radiogroup", { name: "Display currency" });
   await expect(currency).toBeVisible();
-  await currency.selectOption("USD");
+  await currency.locator(".currency-option", { hasText: "USD" }).click();
   await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
   await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
   await page.reload();
-  await expect(currency).toHaveValue("USD");
+  await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
   let checkoutBody: unknown;
   await page.route("**/billing/checkout", async route => {
     checkoutBody = route.request().postDataJSON();

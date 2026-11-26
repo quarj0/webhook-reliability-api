@@ -4,12 +4,17 @@ import { test } from "node:test";
 import ts from "typescript";
 const source = readFileSync(new URL("../../src/lib/display-currency.ts", import.meta.url), "utf8");
 const js = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText;
-const { currencyForCountry, parseDisplayRates, displayPrice } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+const currency = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
+const { parseDisplayRates, displayPrice, validCurrencyChoice, DEFAULT_DISPLAY_CURRENCY } = await import("data:text/javascript;base64," + Buffer.from(js).toString("base64"));
 const now = Date.now();
 const feed = { result: "success", base_code: "GHS", time_last_update_unix: Math.floor(now / 1000), rates: { GHS: 1, USD: 0.08, EUR: 0.07 } };
 
-test("Ghana uses GHS, euro area EUR, others USD with no charge decisions", () => {
-  for (const [country, currency] of [["GH", "GHS"], ["de", "EUR"], ["BG", "EUR"], ["GB", "USD"], ["CH", "USD"], ["US", "USD"], [null, "USD"]]) assert.equal(currencyForCountry(country), currency);
+test("the default is the settlement currency and the visitor's location is never used", () => {
+  assert.equal(DEFAULT_DISPLAY_CURRENCY, "GHS");
+  assert.equal(currency.currencyForCountry, undefined);
+  for (const code of ["GHS", "USD", "EUR"]) assert.equal(validCurrencyChoice(code), true);
+  // A preference saved by the retired "automatic" option must not be restored.
+  for (const stale of ["auto", "gbp", "", null, undefined, 7]) assert.equal(validCurrencyChoice(stale), false);
 });
 test("dated estimates preserve settlement and never invent rates", () => {
   const rates = parseDisplayRates(feed, now);

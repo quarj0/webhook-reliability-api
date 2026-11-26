@@ -8,6 +8,8 @@ import { deliveryTimeLabel } from "@/lib/delivery-time";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryEventDetail, Project } from "@/lib/types";
 
+export const metadata = { title: "Delivery inspector" };
+
 function JsonPanel({ label, value }: { label: string; value: unknown }) {
   return (
     <section className="activity-log-panel">
@@ -59,7 +61,7 @@ export default async function EventDetailPage({
       <header className="workspace-heading">
         <div>
           <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/events"}>
-            ← Back to activity
+            ← Back to delivery logs
           </Link>
           <p className="kicker">DELIVERY INSPECTOR</p>
           <h1>{event.event_type}</h1>

@@ -281,10 +281,10 @@ export function DestinationManager({
             <table className="workspace-table destination-table">
               <thead>
                 <tr>
-                  <th>Destination</th>
-                  <th>Receiving URL</th>
-                  <th>Status</th>
-                  <th>Actions</th>
+                  <th scope="col">Destination</th>
+                  <th scope="col">Receiving URL</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>

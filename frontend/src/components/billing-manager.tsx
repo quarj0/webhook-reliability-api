@@ -273,11 +273,11 @@ function BillingManagerContent({
             <table className="workspace-table billing-history-table billing-refund-table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Payment</th>
-                  <th>Amount</th>
-                  <th>Status</th>
-                  <th>Billing access</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Payment</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Billing access</th>
                 </tr>
               </thead>
               <tbody>
@@ -322,11 +322,11 @@ function BillingManagerContent({
             <table className="workspace-table billing-history-table">
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Reference</th>
-                  <th>Plan</th>
-                  <th>Amount</th>
-                  <th>Status</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Reference</th>
+                  <th scope="col">Plan</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Status</th>
                 </tr>
               </thead>
               <tbody>

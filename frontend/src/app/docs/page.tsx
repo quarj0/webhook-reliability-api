@@ -631,8 +631,8 @@ export default async function DocsPage() {
               <table className="error-table">
                 <thead>
                   <tr>
-                    <th>Value</th>
-                    <th>Use and storage location</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Use and storage location</th>
                   </tr>
                 </thead>
                 <tbody>

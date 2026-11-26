@@ -271,9 +271,9 @@ export default function HowPage() {
               <table className="explainer-table">
                 <thead>
                   <tr>
-                    <th>Task</th>
-                    <th>Your application</th>
-                    <th>Hookstride</th>
+                    <th scope="col">Task</th>
+                    <th scope="col">Your application</th>
+                    <th scope="col">Hookstride</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -346,8 +346,8 @@ export default function HowPage() {
               <table className="explainer-table">
                 <thead>
                   <tr>
-                    <th>Credential</th>
-                    <th>Where to store or configure it</th>
+                    <th scope="col">Credential</th>
+                    <th scope="col">Where to store or configure it</th>
                   </tr>
                 </thead>
                 <tbody>

@@ -10,6 +10,12 @@ import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metric
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
+export const metadata = { title: "Projects" };
+
+function titleCase(value: string | null | undefined, fallback: string) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : fallback;
+}
+
 function ProjectHealthLine({ metrics }: { metrics: DeliveryMetrics | null }) {
   if (!metrics) return null;
   const { total, failed } = metrics.events;
@@ -78,7 +84,8 @@ export default async function DashboardPage() {
           <div className="section-line">
             <div>
               <span className="kicker">WORKSPACE PROJECTS</span>
-              <h2>Choose a project</h2>
+              <h1>Choose a project</h1>
+              <p className="section-description">Each project keeps its own API keys, destinations and delivery logs.</p>
             </div>
           </div>
           {projects.length === 0 ? (
@@ -104,8 +111,8 @@ export default async function DashboardPage() {
                   </span>
                   <h3>{project.name}</h3>
                   <p>
-                    {project.account_name} · {project.role || "Member"} ·{" "}
-                    {project.subscription?.plan_code || "Free"}
+                    {project.account_name} · {titleCase(project.role, "Member")} ·{" "}
+                    {titleCase(project.subscription?.plan_code, "Free")}
                   </p>
                   <ProjectHealthLine metrics={health[project.id] ?? null} />
                     <span className="step-link">

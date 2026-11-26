@@ -77,7 +77,7 @@ export function FailureAlertSettings({
       <p className="muted">
         Last 24 hours: {state.pending_last_24h} queued,{" "}
         {state.suppressed_last_24h} suppressed by preferences or limits.
-        Inspect Activity for all delivery outcomes.
+        Inspect the delivery logs for all delivery outcomes.
       </p>
       <div className="workspace-actions" style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
         <button type="button" className="workspace-button"
