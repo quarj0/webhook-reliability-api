@@ -77,6 +77,7 @@ jobs:
         run: |
           set -euo pipefail
           sh -n deploy/go-staging/refresh-project.sh
+          bash -n scripts/ci/deploy-coolify-staging.sh
           docker compose -f docker-compose.go-staging.yml config --format json | uv run python scripts/ci/check-go-staging-compose.py
           docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml config --format json \
             | uv run python scripts/ci/check-go-staging-compose.py --dashboard-network "$HOOKSTRIDE_GO_DASHBOARD_NETWORK"
@@ -124,7 +125,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     environment: staging
-    timeout-minutes: 45
+    timeout-minutes: 75
     permissions:
       contents: read
       actions: read
@@ -161,52 +162,21 @@ jobs:
           echo "::error::General CI did not finish within the verification window."
           exit 1
 
-      - name: Pin and deploy the verified staging revision
+      - uses: actions/checkout@v4
+        if: steps.verify.outputs.deploy == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Deploy the verified Django staging revision
         if: steps.verify.outputs.deploy == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if [[ -z "$COOLIFY_STAGING_TOKEN" ]]; then
-            echo "::error::Set COOLIFY_STAGING_TOKEN in the staging environment."
-            exit 1
-          fi
-          api=https://coolify.hookstride.com/api/v1
-          uuid=axsrfycxktwbug2rufla5wyh
-          headers=(--header "Authorization: Bearer $COOLIFY_STAGING_TOKEN" --header "Accept: application/json")
-          latest="$(curl --fail --silent --show-error --header "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
-          if [[ "$latest" != "$GITHUB_SHA" ]]; then
-            echo "::notice::Skipping stale staging commit."
-            exit 0
-          fi
-          app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/applications/$uuid")"
-          if ! jq -e --arg uuid "$uuid" '.uuid == $uuid and .git_branch == "backend-dev" and (.docker_compose_location | ltrimstr("/")) == "docker-compose.coolify.staging.yml"' <<< "$app" >/dev/null; then
-            echo "::error::The target is not the expected staging application."
-            exit 1
-          fi
-          unset app
-          # Pin the checked SHA so a newer untested push cannot be deployed.
-          body="$(jq -nc --arg sha "$GITHUB_SHA" '{git_commit_sha:$sha,is_auto_deploy_enabled:false}')"
-          patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"
-          jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
-          response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"
-          deployment="$(jq -er --arg uuid "$uuid" '[.deployments[] | select(.resource_uuid == $uuid) | .deployment_uuid] | if length == 1 then .[0] else error("Expected one staging deployment") end' <<< "$response")"
-          if [[ ! "$deployment" =~ ^[A-Za-z0-9_-]+$ ]]; then exit 1; fi
-          echo "Staging deployment queued for $GITHUB_SHA."
-          for attempt in $(seq 1 100); do
-            result="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/deployments/$deployment")"
-            status="$(jq -er '.status' <<< "$result")"
-            case "$status" in
-              finished)
-                jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' <<< "$result" >/dev/null
-                echo "Coolify completed the verified staging revision."
-                exit 0
-                ;;
-              failed|error|cancelled*) echo "::error::Coolify staging deployment failed or was cancelled."; exit 1 ;;
-            esac
-            unset result
-            sleep 15
-          done
-          echo "::error::Coolify did not confirm deployment completion."
-          exit 1
+        run: bash scripts/ci/deploy-coolify-staging.sh django
+
+      - name: Deploy the verified Go staging revision
+        if: steps.verify.outputs.deploy == 'true'
+        env:
+          COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci/deploy-coolify-staging.sh go
