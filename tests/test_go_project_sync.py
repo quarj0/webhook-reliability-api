@@ -125,7 +125,7 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake, set
     other_endpoint = Endpoint.objects.create(
         project=other_project, name="Other", url="https://example.com"
     )
-    settings.GO_DELIVERY_PROJECT_ID = str(project.id)
+    settings.GO_DELIVERY_PROJECT_ID = str(project.id).upper()
     accidental_django_write = APIClient().post(
         "/api/v1/events/",
         {"endpoint": str(endpoint.id), "event_type": "staging.test", "payload": {}},
@@ -325,7 +325,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     read_token = "whdr_" + "2a" * 32
     monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", read_token)
     call_command("sync_go_project", project=project.id)
-    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id).upper()
     settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
     settings.GO_DASHBOARD_READ_TOKEN = read_token
 

@@ -86,7 +86,7 @@ class WebhookAPITests(APITestCase):
         )
         payload = {"event_type": "task.updated", "payload": {}}
         with (
-            override_settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk)),
+            override_settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk).upper()),
             self.captureOnCommitCallbacks(execute=False) as callbacks,
         ):
             single = self.client.post(

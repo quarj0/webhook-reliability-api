@@ -14,5 +14,8 @@ class DjangoDeliveryDisabled(APIException):
 
 
 def require_django_delivery(project_id):
-    if str(project_id) in (settings.GO_DELIVERY_PROJECT_ID, settings.GO_DASHBOARD_PROJECT_ID):
+    if str(project_id) in (
+        settings.GO_DELIVERY_PROJECT_ID.lower(),
+        settings.GO_DASHBOARD_PROJECT_ID.lower(),
+    ):
         raise DjangoDeliveryDisabled()
