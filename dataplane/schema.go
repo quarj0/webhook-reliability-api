@@ -15,6 +15,6 @@ var intakeSchema string
 var deliverySchema string
 
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL, pgx.QueryExecModeSimpleProtocol)
 	return err
 }

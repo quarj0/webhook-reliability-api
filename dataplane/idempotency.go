@@ -20,27 +20,31 @@ func reserveReceipt(ctx context.Context, tx pgx.Tx, project string, input accept
 		return nil, err
 	}
 	if tag.RowsAffected() == 0 {
-		var fingerprint, result []byte
-		err := tx.QueryRow(ctx, `
-			SELECT fingerprint, result FROM hookstride_data.acceptance_receipts
-			WHERE project_id = $1::uuid AND scope = $2 AND idempotency_key = $3`,
-			project, input.Scope, input.Key).Scan(&fingerprint, &result)
-		if err != nil {
-			return nil, err
-		}
-		if !bytes.Equal(fingerprint, input.Fingerprint[:]) {
-			return nil, errConflict
-		}
-		var accepted []event
-		if err := json.Unmarshal(result, &accepted); err != nil {
-			return nil, err
-		}
-		if len(accepted) == 0 {
-			return nil, errors.New("empty acceptance receipt")
-		}
-		return accepted, nil
+		return readReceipt(ctx, tx, project, input)
 	}
 	return nil, nil
+}
+
+func readReceipt(ctx context.Context, tx eventDetailQuerier, project string, input acceptance) ([]event, error) {
+	var fingerprint, result []byte
+	err := tx.QueryRow(ctx, `
+		SELECT fingerprint, result FROM hookstride_data.acceptance_receipts
+		WHERE project_id = $1::uuid AND scope = $2 AND idempotency_key = $3`,
+		project, input.Scope, input.Key).Scan(&fingerprint, &result)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(fingerprint, input.Fingerprint[:]) {
+		return nil, errConflict
+	}
+	var accepted []event
+	if err := json.Unmarshal(result, &accepted); err != nil {
+		return nil, err
+	}
+	if len(accepted) == 0 {
+		return nil, errors.New("empty acceptance receipt")
+	}
+	return accepted, nil
 }
 
 func saveReceipt(ctx context.Context, tx pgx.Tx, project string, input acceptance, accepted []event) error {

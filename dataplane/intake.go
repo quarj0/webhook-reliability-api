@@ -62,13 +62,15 @@ func (a api) commitIntake(w http.ResponseWriter, r *http.Request, digest [32]byt
 		writeError(w, http.StatusBadRequest, err.Error())
 		return nil, 0
 	}
-	raw, err := json.Marshal(items)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid event data")
-		return nil, 0
-	}
 	input.Deliveries = items
-	input.Fingerprint = sha256.Sum256(raw)
+	if input.Key != "" {
+		raw, err := json.Marshal(items)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid event data")
+			return nil, 0
+		}
+		input.Fingerprint = sha256.Sum256(raw)
+	}
 	accepted, duplicate, err := a.writes.accept(r.Context(), digest, input)
 	if err != nil {
 		writeStoreError(w, err)

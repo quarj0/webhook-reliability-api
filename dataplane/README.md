@@ -434,3 +434,31 @@ receiver, with missing evidence reported separately from proven data loss.
 The PostgreSQL implementation is a baseline for the regional ingestion
 targets. Benchmark acceptance, a hot project, many projects, queue recovery,
 and dashboard queries independently before selecting the production queue.
+
+### Reproducing the ingestion latency gate
+
+Use an empty, disposable PostgreSQL database on loopback named
+`hookstride_data_plane_test`. Run from the `dataplane` directory with its DSN
+in `HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL`:
+
+```sh
+HOOKSTRIDE_INTAKE_LOAD=1 go test -count=1 -run '^TestIntakeLatencyUnderTenantLoad$' -v .
+```
+
+Each run submits 100,000 unique idempotent single-event requests over HTTP,
+with 48 concurrent clients, two projects and concurrent delivery-history reads.
+The default 12 writer connections match the serving process. The test fails on
+an unsuccessful request, a history read error, any difference between expected
+events, usage, receipts and outbox rows per project, or a p99 of 50 ms or higher
+for either server ingestion or the full HTTP round trip. The workload leaves
+the outbox pending so external receiver latency is excluded. For independent
+repeats, start with a fresh database each time. This closed-loop benchmark
+measures local performance at the achieved rate. Regional latency and sustained
+throughput under a specified arrival rate require a deployed load test.
+
+The single-event writer groups up to 16 waiting requests for the same API
+credential in one PostgreSQL transaction. It sends no successful response until
+the commit completes with synchronous WAL flush. A definitive quota rollback
+falls back to separate transactions to allocate the remaining allowance.
+Ambiguous database failures are returned to clients, which can retry with
+their original idempotency keys.

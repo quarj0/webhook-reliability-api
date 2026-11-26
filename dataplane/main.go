@@ -60,6 +60,7 @@ func main() {
 		SELECT to_regclass('hookstride_data.events') IS NOT NULL
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
+		AND to_regprocedure('hookstride_data.accept_single_event(bytea,text,text,bytea,text,jsonb)') IS NOT NULL
 		AND EXISTS (
 			SELECT 1 FROM information_schema.columns
 			WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
@@ -89,7 +90,7 @@ func main() {
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{
-			writes: postgresStore{writer}, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       8 * time.Second,
