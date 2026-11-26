@@ -58,7 +58,7 @@ class GoHistoryReadOnly(APIException):
 
 
 def uses_go_history(project):
-    return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID
+    return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
 
 
 def _read(project, path, params=None, *, event=False):
