@@ -46,6 +46,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   async function submit(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
     event?.preventDefault();
     if (submitting.current) return;
+    const requestedWorkspace = workspaceName.trim();
+    if (step === "email" && signup && !requestedWorkspace) {
+      toast.error("Enter a workspace name.");
+      return;
+    }
     submitting.current = true;
     setBusy(true);
     
@@ -59,7 +64,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             step === "email"
               ? {
                   email,
-                  ...(signup ? { workspace_name: workspaceName.trim() } : {}),
+                  ...(signup ? { workspace_name: requestedWorkspace } : {}),
                 }
               : { challenge, code: pastedCode ?? code },
           ),
@@ -135,13 +140,13 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 ? "Start sending webhooks"
                 : "Sign in to your workspace"}
           </h2>
-          <p className="subtext">
-            {step === "email"
-              ? ""
-              : "If you have an account with Hookstride, you'll receive a verification email at " +
-                email +
-                "."}
-          </p>
+          {step === "verify" && (
+            <p className="subtext">
+              {signup
+                ? `Check ${email.trim()} for a verification code to continue creating your workspace.`
+                : `If you have an account with Hookstride, you'll receive a verification email at ${email.trim()}.`}
+            </p>
+          )}
           <form onSubmit={submit}>
             {step === "email" ? (
               <>
