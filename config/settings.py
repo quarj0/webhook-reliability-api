@@ -294,6 +294,7 @@ REST_FRAMEWORK = {
             "WEBHOOK_REGISTRATION_RATE", "120/min"
         ),
         "mfa_rotation": "5/hour",
+        "account_erasure": "20/hour",
     },
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
 }
@@ -574,3 +575,33 @@ GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN"
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)
+
+# Account erasure is enabled only after the separate erasure journal and
+# pre-access backup restore procedure have been commissioned.
+ACCOUNT_ERASURE_ENABLED = env_bool("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED", False)
+ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")
+ACCOUNT_ERASURE_JOURNAL_KEY = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY", "")
+ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
+    "HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL", "",
+)
+ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = env_optional_int(
+    "HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS", 0,
+)
+if ACCOUNT_ERASURE_ENABLED and (
+    not HOOKSTRIDE_FRONTEND_ORIGIN.startswith("https://")
+    or not ACCOUNT_ERASURE_JOURNAL_DSN
+    or len(ACCOUNT_ERASURE_JOURNAL_KEY) < 32
+    or ACCOUNT_ERASURE_JOURNAL_DSN in {database_url, ACCOUNT_ERASURE_GO_DATABASE_URL}
+    or not ACCOUNT_ERASURE_GO_DATABASE_URL
+    or ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS <= 0
+):
+    raise ImproperlyConfigured(
+        "Account erasure requires HTTPS, separate databases and financial retention."
+    )
+
+if ACCOUNT_ERASURE_ENABLED:
+    CELERY_IMPORTS = ("apps.controlplane.account_erasure_tasks",)
+    CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
+        "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
+        "schedule": 60.0,
+    }

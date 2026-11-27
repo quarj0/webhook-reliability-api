@@ -61,3 +61,39 @@ Verify wrong user, wrong browser profile, expired link, email preview,
 concurrent confirmation, revoke during deletion, shared workspace isolation,
 partial failures across the two databases, failed worker retries, and backup
 restore without account resurrection.
+
+## Staging and activation
+
+The API and scheduled worker are disabled by default. The dashboard changes
+can deploy before activation. Commission the journal and offline restore
+procedure in staging before enabling them for customers.
+
+- Configure the trusted HTTPS frontend origin and a separate PostgreSQL
+  erasure journal. Supply its DSN and a stable dedicated HMAC key through
+  `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN` and
+  `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY`. Keep the journal and key outside
+  Django and Go database snapshots, with independent operational backups.
+- Configure `HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL` for the Go database
+  that stores the projects eligible for erasure and initialize its current
+  schema. Use the approved financial retention period in
+  `HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS`. Deploy the API,
+  worker and scheduler with the same settings.
+- With public access still disabled, enable
+  `HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED` in the operator environment and run
+  `python manage.py process_account_erasure --init-journal`. Verify email
+  delivery and test confirmation with a disposable account. The scheduled
+  `process_confirmed_account_erasure` task drains and purges confirmed jobs.
+  Its nonzero results are actionable and must reach the operator.
+- Before serving any restored database, keep APIs, sync and worker processes
+  stopped. Apply current schema migrations and run
+  `python manage.py process_account_erasure --restore-offline` with the live
+  independent journal pointed at the restored data stores. A nonzero return
+  blocks release of those stores. Keep erased account scopes in the journal
+  for at least the lifetime of any snapshots from before their erasure.
+- Settled payment and processed refund facts are held separately with expiry.
+  A pending payment or unresolved refund blocks confirmation until resolved.
+  Confirm provider-side, backup, or legal retention timelines independently
+  of the active-data purge.
+- For a Go pilot with file-based incoming sources, retire its deployment secret
+  entries as part of erasure. The database purge cannot remove configuration
+  kept in Coolify or third-party provider settings.
