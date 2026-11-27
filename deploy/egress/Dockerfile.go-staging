@@ -1,4 +1,9 @@
 FROM ubuntu/squid:6.6-24.04_beta
 COPY deploy/egress/squid.conf /etc/squid/squid.conf
-# Reuse the strict HTTPS-only policy on the isolated Go staging subnet.
-RUN sed -i 's/10\.240\.241\./10.240.244./g' /etc/squid/squid.conf
+# Go workers get Docker-assigned addresses on their dedicated internal bridge.
+# The proxy has no published port and denies sources outside that bridge.
+RUN sed -i \
+    -e 's/^http_port .*/http_port 3128/' \
+    -e 's|^acl hookstride_worker src .*|acl hookstride_worker src 10.240.245.0/29|' \
+    -e 's/^# Only worker .*/# Accept clients on the isolated Go staging delivery bridge./' \
+    /etc/squid/squid.conf
