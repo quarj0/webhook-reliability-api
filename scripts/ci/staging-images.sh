@@ -4,10 +4,21 @@ set -Eeuo pipefail
 [[ "$GITHUB_REPOSITORY" == quarj0/webhook-reliability-api && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]
 [[ "$(id -un)" == gha-hookstride-ci && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-[[ "$DOCKER_HOST" == "unix://$XDG_RUNTIME_DIR/docker.sock" && "$XDG_RUNTIME_DIR" == "$RUNNER_TEMP"/hsd.*/run ]]
-[[ "$DOCKER_CONFIG" == "$(dirname "$XDG_RUNTIME_DIR")/config" ]]
-[[ "$(docker info --format '{{.DockerRootDir}}')" == "$(dirname "$XDG_RUNTIME_DIR")/data" ]]
-[[ "$(docker info --format '{{json .SecurityOptions}}')" == *rootless* ]]
+socket_dir="$(dirname "$XDG_RUNTIME_DIR")"
+builder_dir="$(dirname "$DOCKER_CONFIG")"
+if [[ "${socket_dir%/*}" != /tmp || "${socket_dir##*/}" != hsd.???????? ||
+      "$XDG_RUNTIME_DIR" != "$socket_dir/run" ||
+      "$DOCKER_HOST" != "unix://$XDG_RUNTIME_DIR/docker.sock" ||
+      "${builder_dir%/*}" != "$RUNNER_TEMP" || "${builder_dir##*/}" != hsd.???????? ||
+      "$DOCKER_CONFIG" != "$builder_dir/config" ]]; then
+  echo "Staging image build requires the disposable rootless socket and runner configuration." >&2
+  exit 1
+fi
+if [[ "$(docker info --format '{{.DockerRootDir}}')" != "$builder_dir/data" ||
+      "$(docker info --format '{{json .SecurityOptions}}')" != *rootless* ]]; then
+  echo "Staging image build requires the runner's verified rootless daemon." >&2
+  exit 1
+fi
 prefix=ghcr.io/quarj0/hookstride-staging
 tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 labels=(--label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" --label "org.opencontainers.image.revision=$GITHUB_SHA")

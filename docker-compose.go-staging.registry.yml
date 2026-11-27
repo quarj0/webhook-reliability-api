@@ -108,7 +108,8 @@ services:
       <<: *go-db
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
-      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://egress-proxy:3128
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://hookstride-go-delivery-egress:3128
+      HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER: "1"
     networks:
       worker-db: {}
       delivery-egress: {}
@@ -124,7 +125,8 @@ services:
     image: ${HOOKSTRIDE_STAGING_GO_EGRESS_IMAGE:?Set verified Go egress image digest}
     networks:
       proxy-uplink: {}
-      delivery-egress: {}
+      delivery-egress:
+        aliases: [hookstride-go-delivery-egress]
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "squid", "-k", "check"]
