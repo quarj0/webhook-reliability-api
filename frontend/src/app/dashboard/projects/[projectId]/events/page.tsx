@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
 import { ActivityResults } from "@/components/activity-results";
 import { ActivityDestinationSetup } from "@/components/activity-destination-setup";
 import "@/styles/delivery-inspector.css";
@@ -11,7 +10,6 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type {
   DeliveryEvent,
-  DeliveryStats,
   Destination,
   PageResult,
   Project,
@@ -22,7 +20,7 @@ export const metadata = { title: "Delivery logs" };
 type FilterKey =
   | "q" | "status" | "event_type" | "endpoint" | "origin"
   | "source_id" | "http_status" | "from_date" | "to_date";
-type Query = Partial<Record<FilterKey | "page_size" | "page" | "metrics_days", string>>;
+type Query = Partial<Record<FilterKey | "page_size" | "page", string>>;
 const filterKeys: FilterKey[] = [
   "q", "status", "event_type", "endpoint", "origin",
   "source_id", "http_status", "from_date", "to_date",
@@ -53,9 +51,6 @@ export default async function EventsPage({
   filters.set("page_size", ["5","10","20","50","100"].includes(query.page_size ?? "") ? query.page_size! : "5");
   const search = new URLSearchParams(filters);
   search.set("page", page);
-  const metricsDays = ["1", "7", "30"].includes(query.metrics_days ?? "")
-    ? query.metrics_days!
-    : "7";
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
   const optionalGet = (path: string) =>
@@ -69,11 +64,8 @@ export default async function EventsPage({
     }
   }
   const projectRequest = djangoFetch(base, {}, token).catch(() => null);
-  const stats = optionalJSON<DeliveryStats>("delivery-stats/");
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
   const sources = optionalJSON<{ sources: IncomingSource[] }>("incoming/sources/");
-  const metrics = optionalGet("delivery-metrics/?days=" + metricsDays)
-    .then(readDeliveryMetrics).catch(() => null);
   const [projectResponse, eventResponse] = await Promise.all([
     projectRequest,
     djangoFetch(base + "events/?" + search.toString(), {}, token).catch(() => null),
@@ -88,7 +80,6 @@ export default async function EventsPage({
   const forbidden = projectResponse?.status === 403 || eventResponse?.status === 403;
   if (!project || forbidden || invalid) {
     const retry = new URLSearchParams(search);
-    if (query.metrics_days !== undefined) retry.set("metrics_days", metricsDays);
     return (
       <div className="workspace-main">
         <h1>Delivery logs</h1>
@@ -127,13 +118,7 @@ export default async function EventsPage({
           page={Number(page)} canExport={canExport}
           destinations={destinations} sources={sources}/>
       </Suspense>
-      <div className="inspector-secondary">
-        {canExport && <ActivityDestinationSetup projectId={projectId}/>}
-        <Suspense fallback={null}>
-          <DeliveryProjectSummary stats={stats} metrics={metrics} search={search}
-            baseLink={baseLink} metricsDays={metricsDays} open={query.metrics_days !== undefined}/>
-        </Suspense>
-      </div>
+      {canExport && <ActivityDestinationSetup projectId={projectId}/>}
     </div>
   );
 }
@@ -174,78 +159,5 @@ async function DeliveryResultsSection({
       initialPage={page}
       canExport={canExport}
     />
-  );
-}
-
-async function DeliveryProjectSummary({
-  stats: statsRequest, metrics: metricsRequest, search, baseLink, metricsDays, open,
-}: {
-  stats: Promise<DeliveryStats | null>;
-  metrics: Promise<DeliveryMetrics | null>;
-  search: URLSearchParams;
-  baseLink: string;
-  metricsDays: string;
-  open: boolean;
-}) {
-  const [stats, metrics] = await Promise.all([statsRequest, metricsRequest]);
-  if (!stats?.events) return <p className="workspace-muted">Project delivery summary is temporarily unavailable.</p>;
-  return (
-    <details className="inspector-project-summary" open={open}>
-      <summary>Project delivery summary</summary>
-      <section className="stats-row" aria-label="Project delivery totals">
-        {([
-          ["TOTAL", stats.events.total],
-          ["DELIVERED", stats.events.delivered],
-          ["FAILED", stats.events.failed],
-          ["PENDING", stats.events.pending],
-        ] as const).map(([label, value]) => (
-          <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
-        ))}
-      </section>
-      <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
-        {stats.events.total > 0
-          ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
-          : "No accepted events recorded for this project yet."}
-        {" "}Pending events are included in the denominator; this is not service uptime.
-      </p>
-
-      {metrics && (
-        <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
-          <div className="workspace-card-head">
-            <div>
-              <h2>Delivery performance</h2>
-              <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
-            </div>
-            <nav aria-label="Metric reporting window" className="workspace-actions">
-              {(["1", "7", "30"] as const).map((days) => {
-                const args = new URLSearchParams(search);
-                args.set("metrics_days", days);
-                return (
-                  <Link key={days} href={baseLink + "?" + args.toString()}
-                    aria-current={metricsDays === days ? "page" : undefined}
-                    className="text-link">
-                    {days}d
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-          <p>
-            <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
-            <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
-            <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
-            <strong>{metrics.events.terminal_success_rate === null
-              ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
-            <strong>{metrics.attempts.mean_duration_ms === null
-              ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
-          </p>
-          <p className="workspace-muted">
-            Terminal success excludes pending events; attempts include retries.
-            This is not service uptime or billable-event usage.
-          </p>
-        </section>
-      )}
-
-    </details>
   );
 }

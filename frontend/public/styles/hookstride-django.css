@@ -8159,3 +8159,10 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .destination-test-step h2 svg,
 .destination-test-step p svg { display: inline-block; vertical-align: text-bottom; }
 
+.console-shell .analytics-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  margin-block: .75rem;
+}
+.destination-local details { margin-block-start: 1rem; }
+.destination-modes label:has(input:disabled) { cursor: default; }
+
