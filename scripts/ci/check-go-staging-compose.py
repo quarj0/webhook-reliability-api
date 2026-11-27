@@ -8,7 +8,8 @@ from pathlib import Path
 import yaml
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--dashboard-network")
+parser.add_argument("--dashboard-network", default="hookstride-staging-go-history")
+parser.add_argument("--django", action="store_true")
 args = parser.parse_args()
 
 # Coolify's proxy can stay attached to this bridge between deployments.
@@ -20,6 +21,17 @@ assert yaml.safe_load(source.read_text())["networks"]["api-access"] == {}, (
 compose = json.load(sys.stdin)
 networks = compose["networks"]
 services = compose["services"]
+
+assert networks["dashboard"]["name"] == args.dashboard_network
+dashboard_members = {
+    name for name, service in services.items() if "dashboard" in service.get("networks", {})
+}
+if args.django:
+    assert networks["dashboard"]["internal"]
+    assert not networks["dashboard"].get("external", False)
+    assert dashboard_members == {"api"}
+    assert set(services["api"]["networks"]) == {"default", "dashboard"}
+    sys.exit(0)
 
 worker = services["go-worker"]
 proxy = services["egress-proxy"]
@@ -37,18 +49,10 @@ assert set(postgres["networks"]) == {"control-db", "worker-db"}
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
-api_networks = {"control-db", "api-access"}
-if args.dashboard_network:
-    api_networks.add("dashboard")
-    assert networks["dashboard"]["external"]
-    assert networks["dashboard"]["name"] == args.dashboard_network
-    assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
-    assert {
-        name for name, service in services.items() if "dashboard" in service.get("networks", {})
-    } == {"go-api"}
-else:
-    assert "dashboard" not in networks
-assert set(api["networks"]) == api_networks
+assert networks["dashboard"]["external"]
+assert dashboard_members == {"go-api"}
+assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
+assert set(api["networks"]) == {"control-db", "api-access", "dashboard"}
 assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
 assert {
     name for name, service in services.items() if "api-access" in service.get("networks", {})
