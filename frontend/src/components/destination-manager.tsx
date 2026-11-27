@@ -29,10 +29,12 @@ export function DestinationManager({
   projectId,
   initial,
   canManage,
+  apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
   canManage: boolean;
+  apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
   const [secret, setSecret] = useState("");
@@ -42,6 +44,7 @@ export function DestinationManager({
   const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
+  const sampleDestination = items.find(item => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
 
   function startEdit(item: Destination) {
@@ -204,12 +207,7 @@ export function DestinationManager({
         aria-labelledby="destinations-heading"
       >
         <div className="workspace-card-head">
-          <div>
-            <h2 id="destinations-heading">Your destinations</h2>
-            <Link className="step-link" href="/docs#webhook-security">
-              Signature verification ↗
-            </Link>
-          </div>
+          <h2 id="destinations-heading">Your destinations</h2>
           <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
         </div>
         {items.length ? (
@@ -355,6 +353,56 @@ export function DestinationManager({
           </div>
         )}
       </section>
+      {sampleDestination && apiOrigin && !created && (
+        <DestinationTestExample apiOrigin={apiOrigin} destinationId={sampleDestination.id}/>
+      )}
     </div>
+  );
+}
+
+function DestinationTestExample({ apiOrigin, destinationId }: {
+  apiOrigin: string;
+  destinationId: string;
+}) {
+  const integrationCode = [
+    "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
+    '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    '  -H "Idempotency-Key: task-T-104-updated" \\',
+    '  -d \'{"endpoint":"' +
+      destinationId +
+      '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
+  ].join("\n");
+  return (
+    <section className="integration-card" id="integration">
+      <div className="integration-head">
+        <div>
+          <span className="kicker">INTEGRATION</span>
+          <h2>Send a test event</h2>
+        </div>
+      </div>
+      <div className="example-window">
+        <div className="code-topline">
+          <span>
+            <i />
+            <i />
+            <i /> TERMINAL / CURL
+          </span>
+          <button
+            type="button"
+            className="copy-code"
+            data-hs-copy="integration-code"
+          >
+            Copy code
+          </button>
+        </div>
+        <pre id="integration-code">
+          <code>{integrationCode}</code>
+        </pre>
+      </div>
+      <p className="code-caption">
+        Set <code>HOOKSTRIDE_API_KEY</code> in your backend environment.
+      </p>
+    </section>
   );
 }

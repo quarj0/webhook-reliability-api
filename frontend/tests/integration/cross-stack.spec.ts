@@ -106,8 +106,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const allowance = page.getByRole("region", { name: "Delivery usage" });
   await expect(allowance).toContainText("EVENTS REMAINING");
   await expect(allowance).toContainText("1,000");
+  await expect(page.getByRole("heading", { name: "API keys", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Add a destination", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Send a test event", exact: true })).toHaveCount(0);
+  await expect(page.getByText("INBOUND GATEWAY", { exact: true })).toHaveCount(0);
+  const projectNavigation = page.getByRole("navigation", { name: "Project sections" });
+  await expect(projectNavigation.getByRole("link", { name: /Destinations/ })).toBeVisible();
+  await expect(projectNavigation.getByRole("link", { name: /Incoming webhooks/ })).toBeVisible();
   expect(await page.getByRole("heading", { name: "Delivery health" }).evaluate((heading) => {
-    const setup = document.querySelector(".dashboard-two-col");
+    const setup = document.querySelector(".hs-project-keys");
     return Boolean(setup && (heading.compareDocumentPosition(setup) & Node.DOCUMENT_POSITION_FOLLOWING));
   })).toBe(true);
   for (const theme of ["light", "dark"]) {
@@ -243,6 +250,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
   await page.reload();
   await expect(page.getByText("CI Receiver", { exact: true })).toBeVisible();
+  const destinationsList = page.getByRole("region", { name: "Your destinations" });
+  await expect(destinationsList.getByRole("link", { name: /Signature verification/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Send a test event", exact: true })).toBeVisible();
+  await expect(page.locator("#integration-code")).toContainText(createdDestination.destination!.id!);
 
   await page.getByRole("link", { name: "Connections", exact: true }).click();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
