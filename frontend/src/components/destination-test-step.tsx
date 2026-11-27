@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, FlaskConical, X } from "lucide-react";
 
 import type { Destination } from "@/lib/types";
@@ -21,7 +21,7 @@ const resultMessage: Record<DeliveryResult["state"], string> = {
 type Outcome =
   | { state: "ready" }
   | { state: "sending" }
-  | { state: "go" }
+  | { state: "go"; error?: string; submitting?: boolean }
   | DeliveryResult
   | { state: "error"; message: string; canRetry: boolean };
 
@@ -32,6 +32,7 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
 }) {
   const [outcome, setOutcome] = useState<Outcome>({ state: "ready" });
   const inFlight = useRef(false);
+  const goRequestId = useRef<string | null>(null);
   const activity = `/dashboard/projects/${projectId}/events`;
   const pendingId = outcome.state === "accepted" ? outcome.id : null;
 
@@ -128,6 +129,33 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
     }
   }
 
+  async function sendGoTest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    const form = event.currentTarget;
+    const input = form.elements.namedItem("delivery_key") as HTMLInputElement;
+    const key = input.value.trim();
+    goRequestId.current ??= crypto.randomUUID();
+    inFlight.current = true;
+    setOutcome({ state: "go", submitting: true });
+    try {
+      const response = await fetch(`/api/projects/${projectId}/destinations/${destination.id}/go-test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Hookstride-Delivery-Key": key },
+        body: JSON.stringify({ request_id: goRequestId.current }),
+      });
+      const result = await response.json() as { id?: string; detail?: string };
+      if (response.status === 202 && typeof result.id === "string") {
+        form.reset();
+        setOutcome({ state: "accepted", id: result.id });
+      } else setOutcome({ state: "go", error: result.detail || "Go did not confirm the test." });
+    } catch {
+      setOutcome({ state: "go", error: "Could not confirm the Go test. Retry this test." });
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
   return (
     <section className="workspace-card destination-test-step" aria-label="Test destination">
       <div className="workspace-card-head">
@@ -136,7 +164,7 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
           <p>Verify that your receiver accepts a signed request. A test uses one event unit.</p>
         </div>
         <button type="button" className="workspace-button workspace-button-alt" onClick={onDone}
-          disabled={outcome.state === "sending"}>Done</button>
+          disabled={outcome.state === "sending" || (outcome.state === "go" && outcome.submitting)}>Done</button>
       </div>
       {"id" in outcome ? (
         <p role="status">
@@ -147,12 +175,20 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
         </p>
       ) : outcome.state === "go" ? (
         <>
-          <p>This project uses Go delivery. Send this test from the staging host with a project API key.</p>
-          <pre className="event-json"><code>{`curl --fail-with-body -X POST "$HOOKSTRIDE_GO_API_ORIGIN/api/v1/events/" \
-  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{"endpoint":"${destination.id}","event_type":"webhook.test","payload":{"source":"destination_setup"}}'`}</code></pre>
-          <Link href={activity}>Open delivery logs</Link>
+          <form className="workspace-form-grid" onSubmit={(event) => void sendGoTest(event)}>
+            <label className="workspace-field">
+              <span>Project delivery API key</span>
+              <input type="password" name="delivery_key" autoComplete="off" placeholder="whrk_…"
+                required maxLength={65} disabled={outcome.submitting}/>
+            </label>
+            {outcome.error && <p className="error workspace-full" role="alert">{outcome.error}</p>}
+            <div className="workspace-actions workspace-full">
+              <button type="submit" className="workspace-button" disabled={outcome.submitting}>
+                {outcome.submitting ? "Sending…" : "Send Go signed test"}
+              </button>
+              <Link href={activity}>Open delivery logs</Link>
+            </div>
+          </form>
         </>
       ) : (
         <>

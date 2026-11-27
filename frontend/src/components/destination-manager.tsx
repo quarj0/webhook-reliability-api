@@ -38,7 +38,7 @@ export function DestinationManager({
 }) {
   const [items, setItems] = useState(initial);
   const [secret, setSecret] = useState("");
-  const [created, setCreated] = useState<Destination | null>(null);
+  const [testing, setTesting] = useState<Destination | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
@@ -194,14 +194,14 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           onCreated={(destination, signingSecret) => {
-            setCreated(destination);
+            setTesting(destination);
             setItems((previous) => [destination, ...previous]);
             setSecret(signingSecret);
           }}
         />
       )}
-      {created && !secret && <DestinationTestStep projectId={projectId} destination={created}
-        onDone={() => setCreated(null)}/>}
+      {testing && !secret && <DestinationTestStep key={testing.id} projectId={projectId} destination={testing}
+        onDone={() => setTesting(null)}/>}
       <section
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
@@ -252,6 +252,13 @@ export function DestinationManager({
                         </Link>
                         {canManage && (
                           <>
+                            {item.is_active && (
+                              <button type="button" className="destination-action"
+                                disabled={busy || Boolean(testing)}
+                                onClick={() => setTesting(item)}>
+                                Test receiver
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="destination-action"
@@ -353,7 +360,7 @@ export function DestinationManager({
           </div>
         )}
       </section>
-      {sampleDestination && apiOrigin && !created && (
+      {sampleDestination && apiOrigin && !testing && (
         <DestinationTestExample apiOrigin={apiOrigin} destinationId={sampleDestination.id}/>
       )}
     </div>

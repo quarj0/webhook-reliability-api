@@ -261,6 +261,26 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("heading", { name: "Send a test event", exact: true })).toBeVisible();
   await expect(page.locator("#integration-code")).toContainText(createdDestination.destination!.id!);
 
+  const previewGoTest = "**/api/support/project-actions/preview";
+  const submitGoTest = "**/api/projects/" + projectId + "/destinations/" + createdDestination.destination!.id! + "/go-test";
+  await page.route(previewGoTest, route => route.fulfill({ status: 409, json: { code: "GO_DELIVERY_REQUIRED" } }));
+  await page.route(submitGoTest, async route => {
+    expect(await route.request().headerValue("X-Hookstride-Delivery-Key")).toBe("whrk_" + "a".repeat(16) + "_" + "b".repeat(43));
+    await route.fulfill({ status: 202, json: { id: "aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa" } });
+  });
+  const goResult = "**/api/projects/" + projectId + "/events/aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa";
+  await page.route(goResult, route => route.fulfill({ json: { status: "delivered" } }));
+  await destinationsList.getByRole("button", { name: "Test receiver" }).click();
+  const goDestinationTest = page.getByRole("region", { name: "Test destination" });
+  await goDestinationTest.getByRole("button", { name: "Send signed test", exact: true }).click();
+  await goDestinationTest.getByLabel("Project delivery API key").fill("whrk_" + "a".repeat(16) + "_" + "b".repeat(43));
+  await goDestinationTest.getByRole("button", { name: "Send Go signed test" }).click();
+  await expect(goDestinationTest.getByRole("status")).toContainText("Receiver accepted the signed test.");
+  await goDestinationTest.getByRole("button", { name: "Done" }).click();
+  await page.unroute(previewGoTest);
+  await page.unroute(submitGoTest);
+  await page.unroute(goResult);
+
   await page.getByRole("link", { name: "Connections", exact: true }).click();
   const providerCards = page.getByRole("group", { name: "Provider" });
   await expect(providerCards.getByRole("radio", { name: /Custom/ })).toBeChecked();
