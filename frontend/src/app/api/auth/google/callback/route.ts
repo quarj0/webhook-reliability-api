@@ -29,6 +29,7 @@ type Verified = {
   detail?: string;
   requires_mfa?: boolean;
   enrollment_required?: boolean;
+  can_skip_enrollment?: boolean;
   challenge?: string;
 };
 
@@ -106,6 +107,7 @@ export async function GET(request: NextRequest) {
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
       method: "POST",
+      headers: { "X-Hookstride-MFA-Flow": "next" },
       body: JSON.stringify({
         id_token: token.id_token,
         nonce: state.nonce,
@@ -131,6 +133,7 @@ export async function GET(request: NextRequest) {
         sealPendingMfaProof({
           challenge: verified.challenge,
           enrollmentRequired: Boolean(verified.enrollment_required),
+          canSkip: verified.can_skip_enrollment === true,
         }),
         cookieOptions(new Date(Date.now() + 600_000).toISOString()),
       );

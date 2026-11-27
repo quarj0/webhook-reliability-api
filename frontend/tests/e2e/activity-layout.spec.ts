@@ -1,7 +1,10 @@
 import { expect, test } from "@playwright/test";
 
 // Verify the real workspace stylesheet at desktop and mobile widths without
-// needing a production session or a live webhook event.
+// needing a production session or a live webhook event. Keep React hydration
+// from replacing the markup this stylesheet-only test inserts.
+test.use({ javaScriptEnabled: false });
+
 test("delivery overview stays unboxed and failed statuses stay readable", async ({ page }) => {
   await page.goto("/login");
   await page.evaluate(() => {

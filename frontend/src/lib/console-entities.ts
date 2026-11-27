@@ -59,6 +59,7 @@ export type BillingResponse = {
 };
 
 export type IncomingSource = {
+  runtime?: "go";
   ingest_origin?: string;
   id: string;
   name: string;

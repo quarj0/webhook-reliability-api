@@ -151,7 +151,7 @@ export function validRequestOrigin(request: Request): boolean {
   }
 }
 
-export type MFAProof = { challenge: string; enrollmentRequired: boolean };
+export type MFAProof = { challenge: string; enrollmentRequired: boolean; canSkip?: boolean };
 
 export function sealPendingMfaProof(proof: MFAProof): string {
   return sealToken(JSON.stringify({
@@ -175,7 +175,8 @@ export async function pendingMfaProof(): Promise<MFAProof | null> {
       Number.isSafeInteger(data.expiresAt) &&
       data.expiresAt > Date.now() &&
       data.expiresAt <= Date.now() + MFA_PENDING_LIFETIME_MS
-      ? { challenge: data.challenge, enrollmentRequired: data.enrollmentRequired }
+      ? { challenge: data.challenge, enrollmentRequired: data.enrollmentRequired,
+          canSkip: data.canSkip === true }
       : null;
   } catch {
     return null;

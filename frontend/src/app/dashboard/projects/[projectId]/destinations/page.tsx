@@ -69,6 +69,7 @@ export default async function DestinationsPage({
         projectId={projectId}
         initial={destinations.results}
         canManage={canManage}
+        reachabilityRequired={project.destination_reachability}
         apiOrigin={await apiOrigin}
       />
       {destinations.next && (

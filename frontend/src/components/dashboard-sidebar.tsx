@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
@@ -16,6 +16,7 @@ export function DashboardSidebar({
   supportStaff = false,
 }: Props) {
   const pathname = usePathname();
+  const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const match = pathname.match(
     /^\/dashboard\/projects\/([a-f\d-]{36})(?:\/|$)/i,
@@ -85,6 +86,10 @@ export function DashboardSidebar({
     );
   }
   function renderItem(item: NavItem) {
+    const path = item.href.split("#")[0];
+    function prefetch() {
+      if (path !== pathname) router.prefetch(path);
+    }
     return (
       <Link
         key={item.label}
@@ -92,6 +97,8 @@ export function DashboardSidebar({
         className={selected(item) ? "current" : ""}
         aria-current={selected(item) ? "page" : undefined}
         onClick={() => setExpanded(false)}
+        onMouseEnter={prefetch}
+        onFocus={prefetch}
       >
         <span className="nav-symbol" aria-hidden="true">
           {item.icon}
