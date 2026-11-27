@@ -1,16 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { Check, FlaskConical } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Check, FlaskConical, X } from "lucide-react";
 
 import type { Destination } from "@/lib/types";
+
+type DeliveryResult = {
+  state: "accepted" | "delivered" | "failed" | "unconfirmed";
+  id: string;
+};
+
+const resultMessage: Record<DeliveryResult["state"], string> = {
+  accepted: "Test accepted for delivery. Waiting for the receiver.",
+  delivered: "Receiver accepted the signed test.",
+  failed: "The signed test failed.",
+  unconfirmed: "Test delivery is still unconfirmed.",
+};
 
 type Outcome =
   | { state: "ready" }
   | { state: "sending" }
   | { state: "go" }
-  | { state: "accepted"; id: string }
+  | DeliveryResult
   | { state: "error"; message: string; canRetry: boolean };
 
 export function DestinationTestStep({ projectId, destination, onDone }: {
@@ -21,6 +33,47 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
   const [outcome, setOutcome] = useState<Outcome>({ state: "ready" });
   const inFlight = useRef(false);
   const activity = `/dashboard/projects/${projectId}/events`;
+  const pendingId = outcome.state === "accepted" ? outcome.id : null;
+
+  useEffect(() => {
+    if (!pendingId) return;
+    const controller = new AbortController();
+    let nextCheck: number | undefined;
+    const deadline = window.setTimeout(() => {
+      controller.abort();
+      window.clearTimeout(nextCheck);
+      setOutcome({ state: "unconfirmed", id: pendingId });
+    }, 20_000);
+
+    const checkResult = async () => {
+      try {
+        const response = await fetch(`/api/projects/${projectId}/events/${pendingId}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (response.ok) {
+          const result = await response.json() as { status?: string } | null;
+          if (!controller.signal.aborted && (result?.status === "delivered" || result?.status === "failed")) {
+            window.clearTimeout(deadline);
+            setOutcome({ state: result.status, id: pendingId });
+            return;
+          }
+        }
+      } catch {
+        // A failed status read does not establish a failed delivery.
+      }
+      if (!controller.signal.aborted) {
+        nextCheck = window.setTimeout(() => void checkResult(), 2_000);
+      }
+    };
+
+    void checkResult();
+    return () => {
+      controller.abort();
+      window.clearTimeout(deadline);
+      window.clearTimeout(nextCheck);
+    };
+  }, [projectId, pendingId]);
 
   async function sendTest() {
     if (inFlight.current) return;
@@ -85,9 +138,11 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
         <button type="button" className="workspace-button workspace-button-alt" onClick={onDone}
           disabled={outcome.state === "sending"}>Done</button>
       </div>
-      {outcome.state === "accepted" ? (
+      {"id" in outcome ? (
         <p role="status">
-          <Check size={16} aria-hidden/> Test accepted for delivery.{" "}
+          {outcome.state === "delivered" && <Check size={16} aria-hidden/>}
+          {outcome.state === "failed" && <X size={16} aria-hidden/>}
+          {resultMessage[outcome.state]}{" "}
           <Link href={activity + "/" + outcome.id}>View the delivery result</Link>
         </p>
       ) : outcome.state === "go" ? (

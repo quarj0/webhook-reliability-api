@@ -240,6 +240,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(testDestination.getByRole("status")).toContainText("Test accepted for delivery.");
   await expect(testDestination.getByRole("link", { name: "View the delivery result" }))
     .toHaveAttribute("href", /\/events\/[a-f0-9-]{36}$/);
+  const testStatusRoute = "**/api/projects/" + projectId + "/events/*";
+  await page.route(testStatusRoute, route => route.fulfill({ json: { status: "delivered" } }));
+  await expect(testDestination.getByRole("status")).toContainText("Receiver accepted the signed test.");
+  await page.unroute(testStatusRoute);
   await testDestination.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
