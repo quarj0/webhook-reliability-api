@@ -12,7 +12,7 @@ import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 import { signInDestination } from "@/lib/support-ticket";
 
 
-type MFAStatus = { pending: boolean; enrollment_required?: boolean };
+type MFAStatus = { pending: boolean; enrollment_required?: boolean; can_skip?: boolean };
 type Enrollment = { uri?: string; secret?: string; detail?: string };
 type Complete = {
   success?: boolean;
@@ -21,13 +21,15 @@ type Complete = {
 };
 
 function redirectAfterMfa(): string {
-  return signInDestination(new URLSearchParams(window.location.search).get("next"));
+  const search = new URLSearchParams(window.location.search);
+  return search.get("settings") === "1" ? "/dashboard/security" : signInDestination(search.get("next"));
 }
 
 export default function MFAPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
+  const [canSkip, setCanSkip] = useState(false);
   const [uri, setUri] = useState("");
   const [manualKey, setManualKey] = useState("");
   const [qrImage, setQrImage] = useState("");
@@ -53,6 +55,7 @@ export default function MFAPage() {
           return;
         }
         if (cancelled) return;
+        setCanSkip(status.enrollment_required === true && status.can_skip === true);
         if (status.enrollment_required) {
           setEnrolling(true);
           const setup = await fetch("/api/auth/mfa/enroll", { method: "POST" });
@@ -84,7 +87,7 @@ export default function MFAPage() {
     };
   }, [router]);
 
-  async function finish(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+  async function finish(event: FormEvent<HTMLFormElement> | null, pastedCode?: string, skip = false) {
     event?.preventDefault();
     if (submitting.current) return;
     submitting.current = true;
@@ -94,7 +97,7 @@ export default function MFAPage() {
       const response = await fetch("/api/auth/mfa/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: (pastedCode ?? code).trim() }),
+        body: JSON.stringify(skip ? { skip: true } : { code: (pastedCode ?? code).trim() }),
       });
       const result = (await response.json()) as Complete;
       if (!response.ok || !result.success) {
@@ -212,6 +215,13 @@ export default function MFAPage() {
               {busy ? "Verifying…" : "Verify and continue"}
             </button>
           </form>
+        )}
+        {!loading && canSkip && !recovery.length && (
+          <div className="mt-5">
+            <p className="muted mb-2 text-sm">We recommend an authenticator. You can add one later in Account settings.</p>
+            <button type="button" className="muted underline" disabled={busy}
+              onClick={() => void finish(null, undefined, true)}>Skip for now</button>
+          </div>
         )}
         <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3 text-sm">
           <Link className="muted underline" href="/login">

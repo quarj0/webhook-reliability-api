@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AuthenticatorSettings } from "@/components/authenticator-settings";
 import { RecoveryCodeRotation } from "@/components/recovery-code-rotation";
 import { redirect } from "next/navigation";
 
@@ -6,11 +7,12 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
 export const metadata = { title: "Authenticator" };
+type AuthenticatorStatus = { enabled: boolean; email: string; can_disable?: boolean };
 
 export default async function AuthenticatorSecurityPage() {
   const token = await sessionToken();
   if (!token) redirect("/login");
-  let status: { enabled: boolean; email: string } | null = null;
+  let status: AuthenticatorStatus;
   try {
     const response = await djangoFetch(
       "/control/v1/security/authenticator/",
@@ -19,7 +21,8 @@ export default async function AuthenticatorSecurityPage() {
     );
     if (response.status === 401 || response.status === 403) redirect("/login");
     if (!response.ok) throw new Error("Status unavailable");
-    status = (await response.json()) as { enabled: boolean; email: string };
+    status = (await response.json()) as AuthenticatorStatus;
+    if (!status) throw new Error("Status unavailable");
   } catch (error) {
     if (error && typeof error === "object" && "digest" in error) throw error;
     return (
@@ -41,7 +44,7 @@ export default async function AuthenticatorSecurityPage() {
           <h1>Authenticator</h1>
         </div>
         <span className="workspace-badge">
-          {status.enabled ? "MFA enabled" : "MFA not enrolled"}
+          {status.enabled ? "Two-step verification on" : "Two-step verification off"}
         </span>
       </header>
       <section className="workspace-card">
@@ -50,7 +53,7 @@ export default async function AuthenticatorSecurityPage() {
             <h2>
               {status.enabled
                 ? "Your authenticator is active"
-                : "Authenticator setup is pending"}
+                : "Set up an authenticator"}
             </h2>
             <p>
               {status.enabled
@@ -59,17 +62,18 @@ export default async function AuthenticatorSecurityPage() {
             </p>
           </div>
           <span className="workspace-badge">
-            {status.enabled ? "✓ Protected" : "Setup required"}
+            {status.enabled ? "✓ Protected" : "Recommended"}
           </span>
         </div>
         <p className="workspace-note">
           {status.enabled
             ? "Use your authenticator or an unused recovery code for privileged sign-in."
-            : "Complete authenticator enrollment at sign-in to access owner and administrator operations."}
+            : "An authenticator protects account access and enables Control token management."}
         </p>
+        <AuthenticatorSettings enabled={status.enabled} canDisable={status.can_disable === true} />
       </section>
       {status.enabled && <RecoveryCodeRotation />}
-      <section className="workspace-card">
+      {status.enabled && <section className="workspace-card">
         <div className="workspace-card-head">
           <div>
             <h2>Recovery and account access</h2>
@@ -92,7 +96,7 @@ export default async function AuthenticatorSecurityPage() {
         >
           Contact account support →
         </Link>
-      </section>
+      </section>}
     </div>
   );
 }

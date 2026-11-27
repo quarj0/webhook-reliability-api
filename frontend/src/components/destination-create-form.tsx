@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Globe, Terminal } from "lucide-react";
+import { CircleCheck, CircleX, Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
@@ -22,8 +22,9 @@ function errorMessage(body: Feedback, fallback: string) {
   return typeof first === "string" ? first : fallback;
 }
 
-export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
+export function DestinationCreateForm({ projectId, reachabilityRequired, onCreated, onCancel }: {
   projectId: string;
+  reachabilityRequired?: boolean;
   onCreated: (destination: Destination, signingSecret: string) => void;
   onCancel?: () => void;
 }) {
@@ -31,16 +32,44 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [probe, setProbe] = useState<{ url: string; reachable: boolean; message: string }>();
+  const [port, setPort] = useState("3000");
   const [hydrated, setHydrated] = useState(false);
   const titleId = useId();
   const base = "/api/projects/" + projectId + "/destinations";
+  const receiverURL = url.trim();
+  const feedback = probe?.url === receiverURL ? probe : null;
+  const validPort = /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535;
   // The submit button activates only after its client handler is mounted.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setHydrated(true), []);
 
+  async function checkReceiver() {
+    if (checking || busy) return;
+    setChecking(true);
+    setProbe(undefined);
+    try {
+      const response = await fetch(base + "/reachability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: receiverURL }),
+      });
+      const data = (await response.json()) as Feedback & { reachable?: boolean };
+      const reachable = response.ok && data.reachable === true;
+      setProbe({ url: receiverURL, reachable, message: reachable ? "Hookstride reached this URL."
+        : errorMessage(data, response.ok ? "Hookstride could not reach this receiver."
+          : "Destination check is unavailable.") });
+    } catch {
+      setProbe({ url: receiverURL, reachable: false, message: "Destination check is unavailable." });
+    } finally {
+      setChecking(false);
+    }
+  }
+
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (mode !== "https" || busy) return;
+    if (mode !== "https" || busy || (reachabilityRequired && !feedback?.reachable)) return;
     setBusy(true);
     try {
       const receiver = new URL(url.trim());
@@ -61,6 +90,7 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
       onCreated(data.destination, data.signing_secret ?? "");
       setName("");
       setUrl("");
+      setProbe(undefined);
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -97,22 +127,28 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
       </fieldset>
       {mode === "local" ? (
         <div className="destination-local">
-          <h3>Use an HTTPS tunnel</h3>
+          <h3>Connect a local receiver</h3>
+          <label className="workspace-field">
+            <span>Local port</span>
+            <input inputMode="numeric" pattern="[0-9]{1,5}" value={port}
+              onChange={(event) => setPort(event.target.value)} maxLength={5} />
+          </label>
           <ol>
-            <li>Start your webhook receiver on your local port, for example 3000.</li>
-            <li>Point your tunnel at that port and copy its public HTTPS URL with the receiver path.</li>
+            <li>Start the receiver on the selected port.</li>
+            <li>Run an HTTPS tunnel on that port and copy its public URL with the receiver path.</li>
             <li>Save that URL as a destination, then send a signed test.</li>
           </ol>
+          {validPort && <pre className="event-json"><code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code></pre>}
           <button type="button" className="workspace-button" onClick={() => setMode("https")}>
-            Use an HTTPS tunnel
+            Enter the tunnel URL
           </button>
-          <details>
+          {!reachabilityRequired && <details>
             <summary>Preview incoming events with the CLI</summary>
             <p>For environments with local forwarding enabled, choose a source in{" "}
               <Link href={`/dashboard/projects/${projectId}/incoming`}>Connections</Link> and use an MFA-verified Control token.</p>
-            <pre className="event-json"><code>{`hookstride --env dev --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
+            {validPort && <pre className="event-json"><code>{`hookstride --env dev --project ${projectId} listen ${Number(port)} --path /webhooks`}</code></pre>}
             <p className="workspace-muted">Use the environment that hosts your source.</p>
-          </details>
+          </details>}
         </div>
       ) : (
       <form className="workspace-form-grid" onSubmit={create}>
@@ -132,10 +168,22 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
             type="url"
             required
             value={url}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => { setUrl(e.target.value); setProbe(undefined); }}
             placeholder="https://api.example.com/webhooks/hookstride/"
           />
         </label>
+        {reachabilityRequired && (
+          <div className="workspace-actions workspace-full">
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={!hydrated || !receiverURL || busy || checking} onClick={() => void checkReceiver()}>
+              {checking ? "Checking URL…" : "Check URL"}
+            </button>
+            <span role="status" className={feedback?.reachable ? "workspace-note" : "workspace-muted"}>
+              {feedback?.reachable ? <CircleCheck size={16} aria-hidden="true" /> :
+                feedback ? <CircleX size={16} aria-hidden="true" /> : null} {feedback?.message}
+            </span>
+          </div>
+        )}
         <p className="workspace-muted workspace-full">
           Save the signing secret after creation. Configure your receiver to verify the signature,
           then send a test event and check Delivery logs. Hookstride retries temporary delivery failures.
@@ -144,7 +192,7 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
           <button
             className="workspace-button"
             type="submit"
-            disabled={busy || !hydrated}
+            disabled={busy || checking || !hydrated || (reachabilityRequired && !feedback?.reachable)}
           >
             {busy ? "Saving…" : "Add destination →"}
           </button>

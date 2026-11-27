@@ -16,6 +16,7 @@ export type Subscription = {
 };
 
 export type Project = {
+  destination_reachability?: boolean;
   id: string;
   account_id: string;
   account_name: string;

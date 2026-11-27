@@ -82,7 +82,9 @@ export default async function IncomingPage({
     await Promise.all([
       responses[0].json() as Promise<Project>,
       responses[1].json() as Promise<PageResult<Destination>>,
-      responses[2].json() as Promise<{ sources: IncomingSource[]; shopify_ingest_origin?: string }>,
+      responses[2].json() as Promise<{
+        sources: IncomingSource[]; shopify_ingest_origin?: string; go_custom_enabled?: boolean;
+      }>,
       responses[3].json() as Promise<{ routes: IncomingRoute[] }>,
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
       responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
@@ -114,6 +116,7 @@ export default async function IncomingPage({
         destinations={destinations.results}
         initialSources={sources.sources}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
+        goCustomEnabled={sources.go_custom_enabled}
         initialRoutes={routes.routes}
         initialBindings={bindings.bindings}
         initialKeys={registration.keys}

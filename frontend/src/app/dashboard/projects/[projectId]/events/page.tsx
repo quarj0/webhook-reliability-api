@@ -118,7 +118,8 @@ export default async function EventsPage({
           page={Number(page)} canExport={canExport}
           destinations={destinations} sources={sources}/>
       </Suspense>
-      {canExport && <ActivityDestinationSetup projectId={projectId}/>}
+      {canExport && <ActivityDestinationSetup projectId={projectId}
+        reachabilityRequired={project.destination_reachability}/>}
     </div>
   );
 }
