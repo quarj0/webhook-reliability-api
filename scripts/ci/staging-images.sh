@@ -2,7 +2,7 @@
 # Called only by the disposable, verified rootless builder after dev runtime checks.
 set -Eeuo pipefail
 [[ "$GITHUB_REPOSITORY" == quarj0/webhook-reliability-api && "$GITHUB_EVENT_NAME" == push ]]
-[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ci-optimization ]]
+[[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]
 [[ "$(id -un)" == gha-hookstride-ci && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
 [[ "$DOCKER_HOST" == "unix://$XDG_RUNTIME_DIR/docker.sock" && "$XDG_RUNTIME_DIR" == "$RUNNER_TEMP"/hsd.*/run ]]
 [[ "$DOCKER_CONFIG" == "$(dirname "$XDG_RUNTIME_DIR")/config" ]]
