@@ -103,7 +103,10 @@ jobs:
     # Dev images run with a disposable rootless daemon on the CI-only runner.
     if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
-    timeout-minutes: 45
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
     concurrency:
       group: staging-docker-${{ github.ref }}
       cancel-in-progress: false
@@ -116,10 +119,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Validate rootless builder script
-        run: bash -n scripts/ci/rootless-docker.sh
+      - name: Validate rootless builder scripts
+        run: |
+          bash -n scripts/ci/rootless-docker.sh
+          bash -n scripts/ci/staging-images.sh
       - name: Build and verify isolated dev image and egress policy
-        run: bash scripts/ci/rootless-docker.sh backend-dev
+        env:
+          HOOKSTRIDE_STAGE_GHCR_ENABLED: ${{ vars.HOOKSTRIDE_STAGE_GHCR_ENABLED }}
+          GHCR_TOKEN: ${{ github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true' && github.token || '' }}
+        run: |
+          rm -f "$RUNNER_TEMP/hookstride-staging-images.json"
+          bash scripts/ci/rootless-docker.sh backend-dev
+      - name: Record staging candidate image digests
+        if: github.ref == 'refs/heads/backend-dev' && vars.HOOKSTRIDE_STAGE_GHCR_ENABLED == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: hookstride-staging-images-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hookstride-staging-images.json
+          if-no-files-found: error
+          retention-days: 14
 
   deploy-staging:
     name: Deploy verified backend-dev commit to Coolify
