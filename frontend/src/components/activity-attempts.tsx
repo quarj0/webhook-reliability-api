@@ -1,0 +1,84 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+import { inspectorTime, attemptDuration } from "@/lib/inspector-display";
+import type { DeliveryAttempt, DeliveryEvent, DeliveryEventDetail } from "@/lib/types";
+
+type Row = Pick<DeliveryAttempt, "attempt_number" | "created_at" | "status_code" | "error"> & {
+  eventId: string;
+  eventType: string;
+  duration: string;
+};
+type Result = { snapshot: string; rows: Row[]; unavailable: boolean };
+
+export function ActivityAttempts({ projectId, events, inspect }: {
+  projectId: string;
+  events: DeliveryEvent[];
+  inspect: (id: string, attempt: number) => void;
+}) {
+  const snapshot = JSON.stringify(events.filter(event => event.attempt_count > 0)
+    .map(event => [event.id, event.event_type, event.attempt_count]));
+  const [result, setResult] = useState<Result>();
+  useEffect(() => {
+    const controller = new AbortController();
+    const visible = JSON.parse(snapshot) as [string, string, number][];
+    async function readAttempts() {
+      const rows: Row[] = [];
+      let unavailable = false;
+      for (let offset = 0; offset < visible.length && !controller.signal.aborted; offset += 4) {
+        await Promise.all(visible.slice(offset, offset + 4).map(async ([eventId, eventType]) => {
+          try {
+            const response = await fetch(`/api/projects/${projectId}/events/${eventId}`, {
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            if (!response.ok) throw new Error("Attempt history unavailable.");
+            const event: DeliveryEventDetail = await response.json();
+            rows.push(...event.attempts.map(attempt => ({
+              eventId, eventType,
+              attempt_number: attempt.attempt_number,
+              created_at: attempt.created_at,
+              status_code: attempt.status_code,
+              error: attempt.error,
+              duration: attemptDuration(attempt),
+            })));
+          } catch {
+            unavailable = true;
+          }
+        }));
+      }
+      if (!controller.signal.aborted) {
+        rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+        setResult({ snapshot, rows, unavailable });
+      }
+    }
+    void readAttempts();
+    return () => controller.abort();
+  }, [projectId, snapshot]);
+
+  if (result?.snapshot !== snapshot) return <p className="workspace-empty" role="status">Loading attempts…</p>;
+  return <>
+    {result.unavailable && <p className="workspace-muted" role="status">Some attempts could not be loaded.</p>}
+    {result.rows.length === 0 ? <p className="workspace-empty">No attempts on this delivery page.</p> :
+      <div className="inspector-table-scroll">
+        <table className="inspector-table">
+          <thead><tr>
+            <th scope="col">Time (UTC)</th><th scope="col">Event</th><th scope="col">Attempt</th>
+            <th scope="col">HTTP</th><th scope="col">Duration</th><th scope="col">Outcome</th>
+          </tr></thead>
+          <tbody>{result.rows.map(attempt => (
+            <tr key={attempt.eventId + ":" + attempt.attempt_number}>
+              <td>{inspectorTime(attempt.created_at)}</td>
+              <td><button type="button" className="inspector-row-link"
+                onClick={() => inspect(attempt.eventId, attempt.attempt_number)}>{attempt.eventType}</button></td>
+              <td>{attempt.attempt_number}</td>
+              <td>{attempt.status_code ?? "—"}</td>
+              <td>{attempt.duration}</td>
+              <td>{attempt.error || (attempt.status_code ? "HTTP " + attempt.status_code : "—")}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>}
+  </>;
+}

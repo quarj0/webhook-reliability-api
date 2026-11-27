@@ -1,6 +1,7 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Search } from "lucide-react";
 
 export type InspectorField = { key: string; label: string; options?: {value: string; label: string}[] };
 
@@ -14,19 +15,41 @@ export function InspectorFilter({ fields, filters, apply }: {
   const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const panel = list.current;
+    const option = panel?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!panel || !option) return;
+    const bounds = option.getBoundingClientRect();
+    const viewport = panel.getBoundingClientRect();
+    if (bounds.top < viewport.top) panel.scrollTop -= viewport.top - bounds.top;
+    if (bounds.bottom > viewport.bottom) panel.scrollTop += bounds.bottom - viewport.bottom;
+  }, [open, active]);
   const colon = draft.indexOf(":");
   const field = colon < 0 ? undefined : fields.find(f => f.key === draft.slice(0, colon).trim());
   const value = (field ? draft.slice(colon + 1) : draft).trim();
   const choices = field
     ? (field.options ?? []).filter(o => (o.label + " " + o.value).toLowerCase().includes(value.toLowerCase()))
     : fields.filter(f => (f.key + " " + f.label).toLowerCase().includes(value.toLowerCase()));
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      const target = event.target;
+      if (event.key !== "/" || event.altKey || event.ctrlKey || event.metaKey ||
+          (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable], dialog[open]"))) return;
+      event.preventDefault();
+      input.current?.focus();
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+
   function commit(key: string, text: string) {
     const next = {...filters};
     if (text) next[key] = text;
     else delete next[key];
     apply(next);
-    setDraft(""); setActive(-1); setOpen(false);
     input.current?.focus();
+    setDraft(""); setActive(-1); setOpen(false);
   }
   function pick(index: number) {
     const choice = choices[index];
@@ -36,7 +59,8 @@ export function InspectorFilter({ fields, filters, apply }: {
     } else if (field) commit(field.key, choice.value);
   }
   return <div className="inspector-filter">
-    <div className="workspace-field">
+    <div className="inspector-search-input">
+      <Search size={16} aria-hidden/>
       <input ref={input} type="search" value={draft} autoComplete="off" maxLength={180}
         placeholder="Filter deliveries, e.g. status:failed"
         onChange={event => {setDraft(event.target.value); setOpen(true); setActive(-1);}}
@@ -50,7 +74,6 @@ export function InspectorFilter({ fields, filters, apply }: {
             if (choices.length) {
               const index = e.key === "ArrowDown" ? (active + 1) % choices.length : (active <= 0 ? choices.length - 1 : active - 1);
               setActive(index);
-              document.getElementById(id + index)?.scrollIntoView({block:"nearest"});
             }
           } else if (e.key === "Enter") {
             e.preventDefault();
@@ -60,13 +83,23 @@ export function InspectorFilter({ fields, filters, apply }: {
           }
         }}/>
     </div>
-    {open && <div id={id} role="listbox" aria-label="Filter suggestions" className="inspector-options">
-      {choices.map((choice, i) => <div key={"key" in choice ? choice.key : choice.value}
-        role="option" aria-selected={i === active} id={id + i}
-        onMouseDown={e => e.preventDefault()} onClick={() => pick(i)}>
-        {"key" in choice && <code>{choice.key}: </code>}{choice.label}
-      </div>)}
-      {choices.length === 0 && <div role="presentation">{field?.options ? "No matching values" : "Press Enter to apply"}</div>}
+    {open && <div className="inspector-suggestions">
+      <div ref={list} id={id} role="listbox" aria-label="Filter suggestions" className="inspector-options">
+        {choices.map((choice, i) => (
+          <div key={"key" in choice ? choice.key : choice.value}
+            role="option" aria-selected={i === active} id={id + i}
+            onMouseDown={event => event.preventDefault()} onClick={() => pick(i)}>
+            {"key" in choice && <code>{choice.key}:</code>}{choice.label}
+          </div>
+        ))}
+        {choices.length === 0 && <div role="presentation">{field?.options
+          ? "No matching values" : "Press Enter to apply"}</div>}
+      </div>
+      <div className="inspector-filter-hints" aria-hidden>
+        <span><kbd>↑</kbd> <kbd>↓</kbd> Select</span>
+        <span><kbd>Enter</kbd> Apply</span>
+        <span><kbd>Esc</kbd> Close</span>
+      </div>
     </div>}
     <div className="workspace-actions">{fields.filter(f => filters[f.key]).map(f =>
       <button type="button" key={f.key} className="workspace-filter-link is-current"
