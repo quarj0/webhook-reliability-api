@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"hash"
@@ -129,4 +130,34 @@ func TestInboundConcurrentDelivery(t *testing.T) {
 	runClaim(t, ctx, worker, true)
 	checkAttempt(t, ctx, pool, eventID, 1, 204, "delivered", "delivered")
 	runClaim(t, ctx, worker, false)
+}
+
+func TestShopifyInboundUsesSignedBody(t *testing.T) {
+	body := []byte(`{"id":875,"name":"#1001"}`)
+	secret := "shopify-test-signing-secret"
+	header := "X-Shopify-Hmac-Sha256"
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	signature := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	headers := make(http.Header)
+	headers.Set(header, signature)
+	headers.Set("X-Shopify-Topic", "orders/create")
+	headers.Set("X-Shopify-Webhook-Id", "one")
+	source := inboundSource{Provider: "shopify"}
+	now := time.Now()
+	if !inboundSignature(source.Provider, secret, headers, body, now) {
+		t.Fatal("valid Shopify signature was rejected")
+	}
+	if inboundSignature(source.Provider, secret, headers, append(body, ' '), now) {
+		t.Fatal("modified body was accepted")
+	}
+	digest := sha256.Sum256(body)
+	message, err := parseInbound(source, body)
+	if err != nil || message.Type != "shopify.event" || message.Key != hex.EncodeToString(digest[:]) {
+		t.Fatalf("expected static event type and signed-body digest, got %+v (%v)", message, err)
+	}
+	headers.Add(header, signature)
+	if inboundSignature(source.Provider, secret, headers, body, now) {
+		t.Fatal("duplicate signature headers were accepted")
+	}
 }
