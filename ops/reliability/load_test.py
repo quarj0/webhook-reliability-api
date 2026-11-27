@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,7 +18,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from monitor import secure_origin
-from synthetic import send_and_verify
+from synthetic import probe_api_origin, send_and_verify
 
 
 def percentile(values, percent):
@@ -28,11 +29,13 @@ def percentile(values, percent):
     return round(ordered[index], 2)
 
 
-def validate_target(api_origin, receiver_origin, total, concurrency, rate):
-    api = secure_origin(api_origin)
+def validate_target(api_origin, receiver_origin, total, concurrency, rate, *, require_go=False):
+    api = probe_api_origin(api_origin, require_go)
     receiver = secure_origin(receiver_origin)
     hostname = urlsplit(api).hostname or ""
-    if not any(tag in hostname for tag in ("-dev.", "-staging.", ".staging.", "localhost")):
+    if hostname not in {"localhost", "127.0.0.1", "::1"} and not any(
+        tag in hostname for tag in ("-dev.", "-staging.", ".staging.")
+    ):
         raise ValueError("Load tests require an explicitly named staging/dev API origin.")
     if api == receiver:
         raise ValueError("The owned test receiver must be independent of the API origin.")
@@ -71,10 +74,18 @@ def measure(
     seconds,
     limiter=None,
     opener=None,
+    probe_options=None,
 ):
-    if limiter is not None:
+    if limiter is not None and not probe_options:
         limiter.wait()
     started = time.monotonic()
+
+    def before_submit():
+        nonlocal started
+        if limiter is not None:
+            limiter.wait()
+        started = time.monotonic()
+
     result = send_and_verify(
         api_origin,
         receiver_origin,
@@ -83,6 +94,7 @@ def measure(
         receipt_token,
         poll_seconds=seconds,
         opener=opener,
+        **({"before_submit": before_submit, **probe_options} if probe_options else {}),
     )
     return {
         "result": result["result"],
@@ -90,6 +102,7 @@ def measure(
         "http_status": result.get("http_status"),
         "http_error_reason": result.get("http_error_reason"),
         "acceptance_confirmed": result.get("acceptance_confirmed"),
+        "acceptance_ms": result.get("acceptance_ms"),
         "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
     }
 
@@ -108,6 +121,7 @@ def execute(
     sleeper=time.sleep,
     clock=time.monotonic,
     opener=None,
+    probe_options=None,
 ):
     samples = []
     started = clock()
@@ -126,6 +140,7 @@ def execute(
                     seconds=poll_seconds,
                     limiter=limiter,
                     opener=opener,
+                    probe_options=probe_options,
                 )
             )
         for task in as_completed(futures):
@@ -135,6 +150,7 @@ def execute(
         x.get("acceptance_confirmed") is True or x["result"] == "delivered" for x in samples
     )
     delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
+    acceptance_samples = [x["acceptance_ms"] for x in samples if x.get("acceptance_ms") is not None]
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -172,6 +188,11 @@ def execute(
         "external_delivery_elapsed_ms": {
             "p50": percentile(delivered_samples, 50),
             "p95": percentile(delivered_samples, 95),
+            "p99": percentile(delivered_samples, 99),
+        },
+        "http_acceptance_ms": {
+            "samples": len(acceptance_samples),
+            **{f"p{percent}": percentile(acceptance_samples, percent) for percent in (50, 95, 99)},
         },
         "notes": "End-to-end result includes receiver polling; pending is not terminal failure. "
         "These measurements do not establish maximum service capacity or an SLA.",
@@ -188,6 +209,10 @@ def main(argv=None):
     parser.add_argument("--rate", type=float, default=1.0)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-test-only", action="store_true")
+    parser.add_argument("--require-go", action="store_true")
+    parser.add_argument(
+        "--inbound-source", help="UUID of an isolated Custom source routed to the test destination"
+    )
     parser.add_argument("--output")
     args = parser.parse_args(argv)
     try:
@@ -197,7 +222,12 @@ def main(argv=None):
             args.total,
             args.concurrency,
             args.rate,
+            require_go=args.require_go,
         )
+        if args.inbound_source:
+            if not args.require_go:
+                raise ValueError("--inbound-source requires --require-go.")
+            uuid.UUID(args.inbound_source)
     except ValueError as exc:
         parser.error(str(exc))
     if not args.execute:
@@ -209,6 +239,14 @@ def main(argv=None):
     token = os.environ.get("HOOKSTRIDE_TEST_RECEIPT_TOKEN", "")
     if not key.startswith("whrk_") or len(token) < 32:
         parser.error("Isolated test credentials are required.")
+    probe_options = None
+    if args.require_go:
+        probe_options = {"require_go": True}
+        if args.inbound_source:
+            secret = os.environ.get("HOOKSTRIDE_TEST_INBOUND_SECRET", "")
+            if not secret:
+                parser.error("Set HOOKSTRIDE_TEST_INBOUND_SECRET for the isolated Custom source.")
+            probe_options.update(inbound_source=args.inbound_source, inbound_secret=secret)
     output = execute(
         api,
         receiver,
@@ -218,7 +256,10 @@ def main(argv=None):
         total=args.total,
         concurrency=args.concurrency,
         rate=args.rate,
+        probe_options=probe_options,
     )
+    if args.require_go:
+        output["direction"] = "inbound" if args.inbound_source else "outbound"
     report = json.dumps(output, indent=2, sort_keys=True)
     if args.output:
         Path(args.output).write_text(report + "\n", encoding="utf-8")

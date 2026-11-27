@@ -1,5 +1,6 @@
 """Lost HTTP acceptance acknowledgements must not be reported as lost deliveries."""
 
+import hmac
 import json
 import sys
 import unittest
@@ -162,6 +163,53 @@ class CapacityTransportTests(unittest.TestCase):
                 require_go=True,
             )
         self.assertEqual(result["stage"], "go_runtime")
+
+    def test_go_inbound_reconciles_the_dispatched_event_and_signed_probe(self):
+        go = {"X-Hookstride-Data-Plane": "go"}
+        source_id = "00000000-0000-0000-0000-000000000003"
+        inbound_receipt_id = "00000000-0000-0000-0000-000000000004"
+        secret = "test-inbound-secret"
+        probe = ""
+
+        def server(request):
+            nonlocal probe
+            if request.url.path == "/health/":
+                return httpx.Response(200, headers=go, json={"runtime": "go"})
+            if request.method == "POST":
+                self.assertEqual(request.url.path, f"/ingest/v1/{source_id}/")
+                self.assertNotIn("Authorization", request.headers)
+                stamp = request.headers["X-Webhook-Timestamp"].encode()
+                digest = hmac.digest(secret.encode(), stamp + b"." + request.content, "sha256")
+                self.assertEqual(request.headers["X-Webhook-Signature"], "sha256=" + digest.hex())
+                body = json.loads(request.content)
+                self.assertEqual(body["id"], body["probe_id"])
+                self.assertEqual(body["type"], synthetic.EVENT_TYPE)
+                probe = body["probe_id"]
+                return httpx.Response(200, headers=go, json={
+                    "id": inbound_receipt_id, "event_type": synthetic.EVENT_TYPE,
+                    "routed": 1, "duplicate": False,
+                })
+            if request.url.host == "receiver.example.com":
+                self.assertEqual(request.url.path, f"/receipts/{probe}")
+                return httpx.Response(200, json={
+                    "received": True, "event_id": EVENT_ID, "verified": True,
+                })
+            self.assertEqual(request.url.path, f"/api/v1/events/{EVENT_ID}/")
+            return httpx.Response(200, headers=go, json={
+                "id": EVENT_ID, "endpoint": DESTINATION, "event_type": synthetic.EVENT_TYPE,
+                "status": "delivered", "payload": {"probe_id": probe},
+            })
+
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "https://go-staging.example.com", "https://receiver.example.com",
+                DESTINATION, "test-only", "test-only", opener=opener, require_go=True,
+                inbound_source=source_id, inbound_secret=secret,
+            )
+        self.assertEqual(result["stage"], "go_reconciled")
+        self.assertTrue(result["acceptance_confirmed"])
+        self.assertEqual(result["event_id"], EVENT_ID)
+        self.assertNotIn(secret, json.dumps(result))
 
     def test_go_probe_http_origin_is_limited_to_explicit_loopback(self):
         self.assertEqual(

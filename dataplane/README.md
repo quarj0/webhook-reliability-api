@@ -309,6 +309,12 @@ on `backend-dev` using `docker-compose.go-staging.yml`. GitHub Actions deploys
 the verified revision to Django staging first and then to Go staging. The
 GitHub staging environment's `COOLIFY_STAGING_TOKEN` must be able to read
 the Coolify staging environment and read, update and deploy both applications.
+Coolify 4.7.9 hides the custom Compose start command unless the API token
+has `read:sensitive` access to the Go app. To preserve the Django token's
+existing permissions, set `COOLIFY_GO_STAGING_READ_TOKEN` in the GitHub staging
+environment to a token with `read` and `read:sensitive` access to the Go app.
+CI uses it only for the Go application configuration reads. The Go deployment
+checks command visibility before it changes the app.
 Coolify's native auto deploy is disabled when CI pins the verified commit.
 
 The API publishes on the host's loopback address. Set
@@ -341,6 +347,20 @@ The probe checks the Go runtime before sending and verifies that a signed
 receipt matches the same delivered event in Go. A successful report has the
 `go_reconciled` stage. A timeout leaves the result unknown so a temporary
 delay is visible without being counted as loss.
+
+For hosted load checks, run `ops/reliability/load_test.py --require-go` against
+the isolated Go staging origin or its loopback listener on the VPS. Use a
+test-only destination backed by the signature-verifying receipt receiver.
+Run the outbound case first, then add `--inbound-source SOURCE_UUID` for the
+incoming case. The dedicated Custom source must match
+`hookstride.synthetic.delivery` and route it to that one destination. Supply
+the API key and receiver read token through `HOOKSTRIDE_TEST_API_KEY` and
+`HOOKSTRIDE_TEST_RECEIPT_TOKEN`, and the Custom signing secret through
+`HOOKSTRIDE_TEST_INBOUND_SECRET` for the incoming case. Start with one event
+per direction before increasing the rate and total within the available
+staging quota. `--execute --confirm-test-only` opts into sending traffic.
+The report records HTTP acceptance and independently verified delivery
+percentiles. Delivery confirmation includes receiver polling.
 
 ### Connect the staging dashboard
 
