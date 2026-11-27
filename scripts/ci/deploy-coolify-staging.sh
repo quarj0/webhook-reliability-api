@@ -53,13 +53,31 @@ if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" '
   echo "::error::The target is not the expected $target staging application."
   exit 1
 fi
-unset app
-
 # Pin the checked SHA so a newer untested push cannot be deployed.
 body="$(jq -nc --arg sha "$GITHUB_SHA" '{git_commit_sha:$sha,is_auto_deploy_enabled:false}')"
+if [[ "$target" == go ]]; then
+  # Coolify injects the resource network even for services with explicit bridges.
+  go_start="docker compose --project-name $uuid up -d && sh deploy/egress/enforce_worker_isolation.sh $uuid --repair go"
+  current_start="$(jq -r '.docker_compose_custom_start_command // ""' <<< "$app")"
+  if [[ -n "$current_start" && "$current_start" != "$go_start" ]]; then
+    echo "::error::The Go staging app has a different custom start command. Reconcile it with the worker isolation hook."
+    exit 1
+  fi
+  body="$(jq -c --arg start "$go_start" '. + {docker_compose_custom_start_command:$start}' <<< "$body")"
+fi
+unset app
 patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
   "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"
 jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
+if [[ "$target" == go ]]; then
+  app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    "${headers[@]}" "$api/applications/$uuid")"
+  jq -e --arg start "$go_start" '.docker_compose_custom_start_command == $start' <<< "$app" >/dev/null || {
+    echo "::error::Coolify did not save the Go worker isolation hook."
+    exit 1
+  }
+  unset app
+fi
 
 response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"
 deployment="$(jq -er --arg uuid "$uuid" '

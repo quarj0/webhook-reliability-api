@@ -266,7 +266,20 @@ The config-sync image installs locked Python wheels and runs the management
 command directly. Dashboard asset collection stays in the Django web build.
 The filtering proxy shares an internal network with the worker and has a
 separate Internet connection. The worker's only other network leads to its
-private database.
+private database. The worker uses a proxy alias scoped to the egress bridge.
+
+Coolify can attach the worker to its externally routed resource bridge.
+The staging deployment sets a custom start command that runs the isolation
+hook after Docker Compose starts. The hook removes external worker networks
+and verifies that both private bridges are present. The Go worker refuses to
+start with a direct default route.
+
+If configuring the staging app manually, set its Custom start command to
+the following, substituting the Go app's Compose project label for PROJECT.
+
+```sh
+docker compose --project-name PROJECT up -d && sh deploy/egress/enforce_worker_isolation.sh PROJECT --repair go
+```
 
 Set these values in the staging operator's secret environment:
 

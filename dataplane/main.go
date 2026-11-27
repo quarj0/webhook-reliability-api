@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project|check-health}"
+	const usage = "usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -22,6 +22,11 @@ func main() {
 	case "check-health":
 		if err := checkHealth(); err != nil {
 			log.Fatal("Go data plane health check failed")
+		}
+		return
+	case "check-worker-network":
+		if err := checkWorkerNetwork(); err != nil {
+			log.Fatal(err)
 		}
 		return
 	case "serve", "init-schema", "deliver-synthetic", "deliver-project":
