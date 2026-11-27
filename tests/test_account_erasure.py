@@ -1,0 +1,230 @@
+import os
+from datetime import timedelta
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import psycopg
+import pytest
+from django.core.management import call_command
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.controlplane.base import User
+from apps.controlplane.models import (
+    AccountErasure,
+    AccountMembership,
+    BillingRecord,
+    ControlToken,
+    ProjectSubscription,
+    RetainedFinancialRecord,
+)
+from apps.ingress.models import IncomingSource
+from apps.webhooks.models import Account, Endpoint, Event, Project
+
+START = "/control/v1/account/deletion/"
+CONFIRM = START + "confirm/"
+BROWSER = "6" * 64
+
+
+@pytest.fixture
+def customer(db, settings):
+    settings.ACCOUNT_ERASURE_ENABLED = True
+    settings.HOOKSTRIDE_FRONTEND_ORIGIN = "https://app.example.test"
+    settings.ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS = 365
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
+    user = User.objects.create_user(username="erase@example.test", email="erase@example.test")
+    account = Account.objects.create(name="Personal", slug="personal")
+    AccountMembership.objects.create(user=user, account=account, role="owner")
+    project = Project.objects.create(name="Project", slug="project", account=account)
+    return user, account, project
+
+
+def session(user):
+    token, _ = ControlToken.issue(
+        user=user,
+        name="Dashboard session",
+        expires_at=timezone.now() + timedelta(hours=1),
+        mfa_verified=True,
+    )
+    client = APIClient()
+    client.force_authenticate(user=user, token=token)
+    return client, token
+
+
+def request_link(client):
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 202
+    link = sender.call_args.args[2].splitlines()[-1]
+    return parse_qs(urlsplit(link).fragment)["token"][0]
+
+
+@patch("apps.security.account_erasure_api.journal_scope")
+def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, customer):
+    user, account, project = customer
+    endpoint = Endpoint.objects.create(project=project, name="Test", url="https://example.test")
+    event = Event.objects.create(endpoint=endpoint, event_type="test.event", payload={})
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="team", provider="direct"
+    )
+    payment = BillingRecord.objects.create(
+        subscription=subscription,
+        provider="direct",
+        external_id="example-charge",
+        amount_minor=2500,
+        currency="GHS",
+        status="succeeded",
+        occurred_at=timezone.now(),
+    )
+    other = User.objects.create_user(username="other@example.test", email="other@example.test")
+    shared = Account.objects.create(name="Shared", slug="shared")
+    AccountMembership.objects.create(user=other, account=shared, role="owner")
+    AccountMembership.objects.create(user=user, account=shared, role="developer")
+    client, _ = session(user)
+    response = client.get(START)
+    assert response.data["workspaces"] == ["Personal"]
+    token = request_link(client)
+    another, _ = session(user)
+    assert (
+        another.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code
+        == 403
+    )
+    assert (
+        client.post(CONFIRM, {"browser": "8" * 64, "token": token}, format="json").status_code
+        == 403
+    )
+    assert client.get(CONFIRM).status_code == 405
+    payload = {"browser": BROWSER, "token": token}
+    assert client.post(CONFIRM, payload, format="json").status_code == 202
+    assert client.post(CONFIRM, payload, format="json").status_code == 403
+    account.refresh_from_db()
+    user.refresh_from_db()
+    assert not account.is_active and not user.is_active
+    job = AccountErasure.objects.get(user=user)
+    assert job.token_digest == ""
+    with (
+        patch(
+            "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+        ) as go,
+    ):
+        call_command("process_account_erasure")
+        journal.assert_called_once()
+        go.assert_called_once_with([str(project.pk)], purge=False)
+        AccountErasure.objects.filter(pk=job.pk).update(purge_after=timezone.now())
+        call_command("process_account_erasure")
+        go.assert_called_with([str(project.pk)], purge=True)
+    assert not User.objects.filter(pk=user.pk).exists()
+    assert not Account.objects.filter(pk=account.pk).exists()
+    assert not Event.objects.filter(pk=event.pk).exists()
+    assert Account.objects.filter(pk=shared.pk, is_active=True).exists()
+    assert not BillingRecord.objects.filter(pk=payment.pk).exists()
+    retained = RetainedFinancialRecord.objects.get(payment_id=payment.pk)
+    assert retained.details["amount_minor"] == 2500
+    assert user.email not in str(retained.details)
+
+
+def test_last_owner_must_transfer_shared_workspace(customer):
+    user, account, _ = customer
+    other = User.objects.create_user(username="member@example.test", email="member@example.test")
+    AccountMembership.objects.create(user=other, account=account, role="viewer")
+    client, _ = session(user)
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
+        sender.assert_not_called()
+    assert not AccountErasure.objects.filter(user=user).exists()
+
+
+@patch("apps.security.account_erasure_api.journal_scope")
+def test_expired_token_and_ingress_purge(journal, customer):
+    user, _, project = customer
+    client, _ = session(user)
+    token = request_link(client)
+    AccountErasure.objects.filter(user=user).update(
+        expires_at=timezone.now() - timedelta(seconds=1)
+    )
+    assert (
+        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 403
+    )
+    token = request_link(client)
+    source = IncomingSource.objects.create(
+        project=project,
+        provider="custom",
+        name="Test",
+        signing_secret="example-test-secret",
+    )
+    assert (
+        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
+    )
+    AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
+    with patch("apps.controlplane.management.commands.process_account_erasure.go_project_erasure"):
+        call_command("process_account_erasure")
+    journal.assert_called_once()
+    assert not IncomingSource.objects.filter(pk=source.pk).exists()
+
+
+def test_external_journal_go_purge_and_restore_guard(customer, settings):
+    from pathlib import Path
+    from urllib.parse import urlsplit
+    from uuid import uuid4
+
+    from apps.controlplane.account_erasure_stores import journal_entries, journal_scope
+
+    dsn = os.getenv("HOOKSTRIDE_ERASURE_TEST_DATABASE_URL")
+    if not dsn:
+        pytest.skip("Set a disposable PostgreSQL erasure fixture DSN.")
+    parsed = urlsplit(dsn)
+    assert parsed.hostname == "127.0.0.1" and parsed.path == "/hookstride_erasure_test"
+    settings.ACCOUNT_ERASURE_JOURNAL_DSN = dsn
+    settings.ACCOUNT_ERASURE_GO_DATABASE_URL = dsn
+    settings.ACCOUNT_ERASURE_JOURNAL_KEY = "fixture-journal-key" * 3
+    user, account, project = customer
+    user_id, account_id, project_id = user.pk, account.pk, project.pk
+    with psycopg.connect(dsn) as go:
+        for filename in ["schema.sql", "delivery_schema.sql"]:
+            go.execute((Path("dataplane") / filename).read_text())
+        go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (project_id,))
+    call_command("process_account_erasure", "--init-journal")
+    client, _ = session(user)
+    token = request_link(client)
+    assert (
+        client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
+    )
+    job = AccountErasure.objects.get(user_id=user_id)
+    extra_account, extra_project = uuid4(), uuid4()
+    # Record newly confirmed scope when the original response did not finish.
+    job.workspace_ids = [str(extra_account)]
+    job.project_ids = [str(extra_project)]
+    journal_scope(job)
+    call_command("process_account_erasure")
+    with psycopg.connect(dsn) as go:
+        assert go.execute(
+            "SELECT active FROM hookstride_data.projects WHERE id = %s",
+            (project_id,),
+        ).fetchone() == (False,)
+    AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
+    call_command("process_account_erasure")
+    [entry] = list(journal_entries())
+    assert entry[0] == user_id
+    assert set(entry[2]) == {account_id, extra_account}
+    assert set(entry[3]) == {project_id, extra_project}
+    with psycopg.connect(dsn) as go:
+        assert (
+            go.execute(
+                "SELECT id FROM hookstride_data.projects WHERE id = ANY(%s::uuid[])",
+                ([project_id, extra_project],),
+            ).fetchone()
+            is None
+        )
+        # Simulate an older Go-only snapshot being restored.
+        go.execute(
+            "INSERT INTO hookstride_data.projects(id) VALUES (%s), (%s)",
+            (project_id, extra_project),
+        )
+    call_command("process_account_erasure", "--restore-offline")
+    with psycopg.connect(dsn) as go:
+        assert (
+            go.execute(
+                "SELECT id FROM hookstride_data.projects WHERE id = ANY(%s::uuid[])",
+                ([project_id, extra_project],),
+            ).fetchone()
+            is None
+        )

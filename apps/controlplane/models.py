@@ -365,3 +365,27 @@ class WorkspaceAuditEvent(models.Model):
                 name="ctl_workspace_audit_recent",
             ),
         ]
+
+
+class AccountErasure(models.Model):
+    """Browser approval followed by a resumable account purge."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="erasure",
+    )
+    session = models.ForeignKey(ControlToken, null=True, on_delete=models.SET_NULL)
+    token_digest = models.CharField(max_length=64, blank=True)
+    browser_digest = models.CharField(max_length=64, blank=True)
+    expires_at = models.DateTimeField()
+    confirmed_at = models.DateTimeField(null=True)
+    purge_after = models.DateTimeField(null=True)
+    workspace_ids = models.JSONField(default=list)
+    project_ids = models.JSONField(default=list)
+
+
+class RetainedFinancialRecord(models.Model):
+    """Restricted, expiring financial facts detached from deleted identities."""
+
+    payment_id = models.UUIDField(unique=True)
+    details = models.JSONField()
+    expires_at = models.DateTimeField(db_index=True)

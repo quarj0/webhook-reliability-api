@@ -35,6 +35,7 @@ from apps.ingress.forwarding_api import (
     LocalSessionPollView,
     LocalSessionRevokeView,
 )
+from apps.security.account_erasure_api import AccountErasureConfirmView, AccountErasureStartView
 from apps.security.account_security_api import (
     AuthenticatorStatusView,
     ManagementTokenIssueView,
@@ -80,6 +81,11 @@ from .views import (
 )
 
 urlpatterns = [
+    path("account/deletion/", AccountErasureStartView.as_view(), name="account-erasure-start"),
+    path(
+        "account/deletion/confirm/", AccountErasureConfirmView.as_view(),
+        name="account-erasure-confirm",
+    ),
     path("projects/<uuid:project_id>/local-sessions/", LocalSessionListView.as_view()),
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/poll/",
