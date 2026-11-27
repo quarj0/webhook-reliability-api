@@ -70,6 +70,7 @@ export function DashboardSidebar({
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
     ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
+    { label: "Account settings", icon: "⚙", href: "/dashboard/account", active: pathname.startsWith("/dashboard/account") },
     { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
     { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
   ];
