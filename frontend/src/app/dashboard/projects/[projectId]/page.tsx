@@ -31,11 +31,20 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const responses = await Promise.all([
+  const required = Promise.all([
     djangoFetch(root, {}, token),
     djangoFetch(root + "usage/", {}, token),
     djangoFetch(root + "api-keys/", {}, token),
   ]);
+  const optionalGet = (path: string) =>
+    djangoFetch(root + path, { signal: AbortSignal.timeout(3000) }, token).catch(() => null);
+  const supplementary = Promise.all([
+    optionalGet("events/?page=1"),
+    optionalGet("destinations/"),
+    docsApiBaseUrl().catch(() => null),
+    optionalGet("delivery-metrics/?days=1"),
+  ]);
+  const responses = await required;
   if (responses[0].status === 404) notFound();
   if (responses.some((r) => r.status === 401)) redirect("/login");
   if (responses.some((r) => !r.ok)) {
@@ -55,12 +64,7 @@ export default async function ProjectPage({
     responses[0].headers.get("allow")?.split(",").some((method) => method.trim() === "DELETE");
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
-  const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
-    djangoFetch(root + "events/?page=1", {}, token).catch(() => null),
-    djangoFetch(root + "destinations/", {}, token).catch(() => null),
-    docsApiBaseUrl(),
-    djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
-  ]);
+  const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await supplementary;
   const activity: DeliveryEvent[] = activityResponse?.ok
     ? (
         (await activityResponse.json()) as PageResult<DeliveryEvent>
@@ -73,7 +77,7 @@ export default async function ProjectPage({
     project.role ?? "",
   );
   const sampleDestination = destinations.find((item) => item.is_active);
-  const integrationCode = sampleDestination
+  const integrationCode = sampleDestination && apiOrigin
     ? [
         "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
         '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
