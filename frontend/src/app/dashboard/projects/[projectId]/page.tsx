@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { Suspense } from "react";
 
-import { readDeliveryMetrics } from "@/lib/delivery-metrics";
+import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
 import { KeyManager } from "@/components/key-manager";
 import { DestinationManager } from "@/components/destination-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
@@ -31,67 +32,32 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const required = Promise.all([
-    djangoFetch(root, {}, token),
-    djangoFetch(root + "usage/", {}, token),
-    djangoFetch(root + "api-keys/", {}, token),
-  ]);
-  const optionalGet = (path: string) =>
-    djangoFetch(root + path, { signal: AbortSignal.timeout(3000) }, token);
-  async function optionalPage<T>(path: string): Promise<PageResult<T> | null> {
+  const response = djangoFetch(root, {}, token);
+  const optional = async <T,>(path: string, parse: (result: Response) => Promise<T>): Promise<T | null> => {
     try {
-      const response = await optionalGet(path);
-      if (!response.ok) return null;
-      const data = await response.json() as PageResult<T>;
-      return Array.isArray(data?.results) ? data : null;
+      const result = await djangoFetch(root + path, { signal: AbortSignal.timeout(3000) }, token);
+      return result.ok ? await parse(result) : null;
     } catch {
       return null;
     }
+  };
+  const usage = optional<Usage>("usage/", result => result.json());
+  const keys = optional<ApiKey[]>("api-keys/", result => result.json());
+  const events = optional<PageResult<DeliveryEvent>>("events/?page_size=6", result => result.json());
+  const destinations = optional<PageResult<Destination>>("destinations/", result => result.json());
+  const metrics = optional("delivery-metrics/?days=1", readDeliveryMetrics);
+  const apiOrigin = docsApiBaseUrl().catch(() => null);
+  const projectResponse = await response;
+  if (projectResponse.status === 404) notFound();
+  if (projectResponse.status === 401) redirect("/login");
+  if (!projectResponse.ok) {
+    return <p role="alert" className="error">The project could not be loaded from the backend.</p>;
   }
-  const supplementary = Promise.all([
-    optionalPage<DeliveryEvent>("events/?page=1"),
-    optionalPage<Destination>("destinations/"),
-    docsApiBaseUrl().catch(() => null),
-    optionalGet("delivery-metrics/?days=1").then(readDeliveryMetrics).catch(() => null),
-  ]);
-  const responses = await required;
-  if (responses[0].status === 404) notFound();
-  if (responses.some((r) => r.status === 401)) redirect("/login");
-  if (responses.some((r) => !r.ok)) {
-    return (
-      <p role="alert" className="error">
-        The project could not be loaded from the backend.
-      </p>
-    );
-  }
-  const [project, usage, keys] = await Promise.all([
-    responses[0].json() as Promise<Project>,
-    responses[1].json() as Promise<Usage>,
-    responses[2].json() as Promise<ApiKey[]>,
-  ]);
-  // The dashboard and control API can be deployed independently.
+  const project = await projectResponse.json() as Project;
   const canDelete = project.role === "owner" &&
-    responses[0].headers.get("allow")?.split(",").some((method) => method.trim() === "DELETE");
-  // Same recent-delivery panel as the Django production dashboard. Failure of
-  // optional activity retrieval must not hide usable project credentials.
-  const [activityPage, destinationPage, apiOrigin, metrics] = await supplementary;
-  const activity = activityPage?.results.slice(0, 6) ?? [];
-  const destinations = destinationPage?.results ?? [];
-  const canManageDestinations = ["owner", "admin", "developer"].includes(
-    project.role ?? "",
-  );
-  const sampleDestination = destinations.find((item) => item.is_active);
-  const integrationCode = sampleDestination && apiOrigin
-    ? [
-        "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
-        '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
-        '  -H "Content-Type: application/json" \\',
-        '  -H "Idempotency-Key: task-T-104-updated" \\',
-        '  -d \'{"endpoint":"' +
-          sampleDestination.id +
-          '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
-      ].join("\n")
-    : "";
+    projectResponse.headers.get("allow")?.split(",").some(method => method.trim() === "DELETE");
+  const canManageDestinations = ["owner", "admin", "developer"].includes(project.role ?? "");
+
   return (
     <div>
       <section className="console-hero">
@@ -143,13 +109,61 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
+      <Suspense fallback={<p className="workspace-muted" role="status">Loading delivery overview…</p>}>
+        <ProjectDeliverySummary project={project} usage={usage} events={events} metrics={metrics}/>
+      </Suspense>
+      <section className="dashboard-two-col" aria-label="Project integration management">
+        <div id="destinations" className="dashboard-destinations">
+          <Suspense fallback={<p className="workspace-muted" role="status">Loading destinations…</p>}>
+            <ProjectDestinations projectId={projectId} page={destinations} canManage={canManageDestinations}/>
+          </Suspense>
+        </div>
+        <Suspense fallback={<p className="workspace-muted" role="status">Loading API keys…</p>}>
+          <ProjectKeys projectId={projectId} keys={keys} canManage={canManageDestinations}/>
+        </Suspense>
+      </section>
+      <Suspense fallback={<p className="workspace-muted" role="status">Loading the test event example…</p>}>
+        <ProjectIntegration destinations={destinations} apiOrigin={apiOrigin}/>
+      </Suspense>
+      <section className="connections-section" id="connections">
+        <div className="section-line">
+          <div>
+            <span className="kicker">INBOUND GATEWAY</span>
+            <h2>Incoming webhooks</h2>
+          </div>
+        </div>
+
+        <Link
+          className="workspace-button workspace-button-alt"
+          href={"/dashboard/projects/" + projectId + "/incoming"}
+        >
+          Manage incoming connections ↗
+        </Link>
+      </section>
+      {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
+    </div>
+  );
+}
+
+async function ProjectDeliverySummary({ project, usage, events, metrics }: {
+  project: Project;
+  usage: Promise<Usage | null>;
+  events: Promise<PageResult<DeliveryEvent> | null>;
+  metrics: Promise<DeliveryMetrics | null>;
+}) {
+  const [snapshot, activityPage, deliveryMetrics] = await Promise.all([usage, events, metrics]);
+  if (!snapshot?.current) return <p role="alert" className="error">Delivery usage is unavailable.</p>;
+  const activity = Array.isArray(activityPage?.results) ? activityPage.results.slice(0, 6) : [];
+  const projectId = project.id;
+  return (
+    <>
       <DeliveryOverview
         key={projectId}
         projectId={projectId}
-        initialUsage={usage}
+        initialUsage={snapshot}
         initialEvents={activity}
         initialRefreshFailed={!activityPage}
-        initialMetrics={metrics}
+        initialMetrics={deliveryMetrics}
         monthlyEventQuota={project.monthly_event_quota}
         planCode={project.subscription?.plan_code}
       />
@@ -168,32 +182,52 @@ export default async function ProjectPage({
           Your first delivery will appear in the delivery logs.
         </p>
       )}
-      <section
-        className="dashboard-two-col"
-        aria-label="Project integration management"
-      >
-        <div id="destinations" className="dashboard-destinations">
-          {destinationPage ? (
-            <DestinationManager
-              projectId={projectId}
-              initial={destinations}
-              canManage={canManageDestinations}
-            />
-          ) : (
-            <p className="error" role="alert">
-              Destinations could not be loaded.{" "}
-              <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
-                Try again →
-              </Link>
-            </p>
-          )}
-        </div>
-        <KeyManager
-          projectId={projectId}
-          initialKeys={keys}
-          canManage={canManageDestinations}
-        />
-      </section>
+    </>
+  );
+}
+
+async function ProjectDestinations({ projectId, page, canManage }: {
+  projectId: string;
+  page: Promise<PageResult<Destination> | null>;
+  canManage: boolean;
+}) {
+  const result = await page;
+  if (!Array.isArray(result?.results)) return (
+    <p className="error" role="alert">
+      Destinations could not be loaded. <Link href={`/dashboard/projects/${projectId}/destinations`}>Open destinations</Link>
+    </p>
+  );
+  return <DestinationManager projectId={projectId} initial={result.results} canManage={canManage}/>;
+}
+
+async function ProjectKeys({ projectId, keys, canManage }: {
+  projectId: string;
+  keys: Promise<ApiKey[] | null>;
+  canManage: boolean;
+}) {
+  const result = await keys;
+  return Array.isArray(result) ? <KeyManager projectId={projectId} initialKeys={result} canManage={canManage}/>
+    : <p className="error" role="alert">API keys could not be loaded.</p>;
+}
+
+async function ProjectIntegration({ destinations, apiOrigin: origin }: {
+  destinations: Promise<PageResult<Destination> | null>;
+  apiOrigin: Promise<string | null>;
+}) {
+  const [page, apiOrigin] = await Promise.all([destinations, origin]);
+  const sampleDestination = Array.isArray(page?.results) ? page.results.find(item => item.is_active) : undefined;
+  const integrationCode = sampleDestination && apiOrigin
+    ? [
+        "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
+        '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
+        '  -H "Content-Type: application/json" \\',
+        '  -H "Idempotency-Key: task-T-104-updated" \\',
+        '  -d \'{"endpoint":"' +
+          sampleDestination.id +
+          '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
+      ].join("\n")
+    : "";
+  return (
       <section className="integration-card" id="integration">
         <div className="integration-head">
           <div>
@@ -232,22 +266,5 @@ export default async function ProjectPage({
           </div>
         )}
       </section>
-      <section className="connections-section" id="connections">
-        <div className="section-line">
-          <div>
-            <span className="kicker">INBOUND GATEWAY</span>
-            <h2>Incoming webhooks</h2>
-          </div>
-        </div>
-
-        <Link
-          className="workspace-button workspace-button-alt"
-          href={"/dashboard/projects/" + projectId + "/incoming"}
-        >
-          Manage incoming connections ↗
-        </Link>
-      </section>
-      {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
-    </div>
   );
 }
