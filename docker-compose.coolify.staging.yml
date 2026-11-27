@@ -42,6 +42,12 @@ x-app-env: &app-env
   # Inbound remains opt-in after independent review and network/WAF validation.
   WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
   WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # Account deletion is enabled only for commissioned staging stores.
+  HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED: "${HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED:-0}"
+  HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN: "${HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN:-}"
+  HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY: "${HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY:-}"
+  HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL: "${HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL:-}"
+  HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS: "${HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS:-0}"
   # Staging Squid listens only on this private egress-network address.
   # Use its fixed IP to avoid ambiguous service-name resolution across networks.
   # This must be available to Django at startup, including the migrate service.

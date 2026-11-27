@@ -164,8 +164,9 @@ def test_expired_token_and_ingress_purge(journal, customer):
 def test_external_journal_go_purge_and_restore_guard(customer, settings):
     from pathlib import Path
     from urllib.parse import urlsplit
+    from uuid import uuid4
 
-    from apps.controlplane.account_erasure_stores import journal_entries
+    from apps.controlplane.account_erasure_stores import journal_entries, journal_scope
 
     dsn = os.getenv("HOOKSTRIDE_ERASURE_TEST_DATABASE_URL")
     if not dsn:
@@ -187,6 +188,12 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     assert (
         client.post(CONFIRM, {"browser": BROWSER, "token": token}, format="json").status_code == 202
     )
+    job = AccountErasure.objects.get(user_id=user_id)
+    extra_account, extra_project = uuid4(), uuid4()
+    # Record newly confirmed scope when the original response did not finish.
+    job.workspace_ids = [str(extra_account)]
+    job.project_ids = [str(extra_project)]
+    journal_scope(job)
     call_command("process_account_erasure")
     with psycopg.connect(dsn) as go:
         assert go.execute(
@@ -196,23 +203,28 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
     call_command("process_account_erasure")
     [entry] = list(journal_entries())
-    assert entry[0] == user_id and entry[2] == [account_id] and entry[3] == [project_id]
+    assert entry[0] == user_id
+    assert set(entry[2]) == {account_id, extra_account}
+    assert set(entry[3]) == {project_id, extra_project}
     with psycopg.connect(dsn) as go:
         assert (
             go.execute(
-                "SELECT id FROM hookstride_data.projects WHERE id = %s",
-                (project_id,),
+                "SELECT id FROM hookstride_data.projects WHERE id = ANY(%s::uuid[])",
+                ([project_id, extra_project],),
             ).fetchone()
             is None
         )
         # Simulate an older Go-only snapshot being restored.
-        go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (project_id,))
+        go.execute(
+            "INSERT INTO hookstride_data.projects(id) VALUES (%s), (%s)",
+            (project_id, extra_project),
+        )
     call_command("process_account_erasure", "--restore-offline")
     with psycopg.connect(dsn) as go:
         assert (
             go.execute(
-                "SELECT id FROM hookstride_data.projects WHERE id = %s",
-                (project_id,),
+                "SELECT id FROM hookstride_data.projects WHERE id = ANY(%s::uuid[])",
+                ([project_id, extra_project],),
             ).fetchone()
             is None
         )

@@ -75,9 +75,11 @@ procedure in staging before enabling them for customers.
   Django and Go database snapshots, with independent operational backups.
 - Configure `HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL` for the Go database
   that stores the projects eligible for erasure and initialize its current
-  schema. Use the approved financial retention period in
+  schema. Verify that the private database endpoint is reachable from the
+  Django staging worker. Use the approved financial retention period in
   `HOOKSTRIDE_ACCOUNT_ERASURE_FINANCIAL_RETENTION_DAYS`. Deploy the API,
-  worker and scheduler with the same settings.
+  worker and scheduler with the same settings. The staging Compose passes the
+  values through from Coolify runtime environment variables.
 - With public access still disabled, enable
   `HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED` in the operator environment and run
   `python manage.py process_account_erasure --init-journal`. Verify email

@@ -41,10 +41,16 @@ def journal_scope(job):
     with journal_connection() as connection:
         connection.execute(
             """
-            INSERT INTO hookstride_account_erasures
+            INSERT INTO hookstride_account_erasures AS recorded
             (user_id, identity_digest, workspace_ids, project_ids, confirmed_at)
             VALUES (%s, %s, %s::uuid[], %s::uuid[], %s)
-            ON CONFLICT (user_id, identity_digest) DO NOTHING
+            ON CONFLICT (user_id, identity_digest) DO UPDATE SET
+                workspace_ids = ARRAY(
+                    SELECT DISTINCT unnest(recorded.workspace_ids || EXCLUDED.workspace_ids)
+                ),
+                project_ids = ARRAY(
+                    SELECT DISTINCT unnest(recorded.project_ids || EXCLUDED.project_ids)
+                )
         """,
             (
                 job.user_id,
