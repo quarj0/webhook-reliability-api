@@ -67,7 +67,12 @@ assert all(
     "ipv4_address" not in (service["networks"]["delivery-egress"] or {})
     for service in (worker, proxy)
 )
-assert worker["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == "http://egress-proxy:3128"
+assert proxy["networks"]["delivery-egress"]["aliases"] == ["hookstride-go-delivery-egress"]
+assert not (proxy["networks"]["proxy-uplink"] or {}).get("aliases")
+assert worker["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == (
+    "http://hookstride-go-delivery-egress:3128"
+)
+assert worker["environment"]["HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER"] == "1"
 assert "DATABASE_URL" not in worker["environment"]
 assert "PGPASSWORD" not in sync["environment"]
 assert proxy["build"]["dockerfile"] == "deploy/egress/Dockerfile.go-staging"
