@@ -497,3 +497,56 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     assert control.get(root + "events/" + event_id + "/").status_code == 503
     settings.GO_DASHBOARD_READ_TOKEN = rotated
     assert control.get(root + "events/").json()["count"] == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_dashboard_destination_test_uses_go_and_deduplicates_retries(
+    staging_project, go_intake, monkeypatch, settings
+):
+    go, _ = go_intake
+    project = staging_project()
+    endpoint = Endpoint.objects.create(
+        project=project, name="Staging receiver", url=f"https://{RECEIVER_HOST}/hookstride"
+    )
+    foreign = staging_project()
+    other_endpoint = Endpoint.objects.create(
+        project=foreign, name="Other receiver", url=f"https://{RECEIVER_HOST}/other"
+    )
+    _, api_key = APIKey.issue(project=project, name="Fixture")
+    _, other_key = APIKey.issue(project=foreign, name="Foreign fixture")
+    monkeypatch.setenv(
+        "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(bytes(range(32))).decode()
+    )
+    call_command("sync_go_project", project=project.id, enable_delivery=True)
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    settings.GO_DASHBOARD_ORIGIN = str(go.base_url)
+    member = get_user_model().objects.create_user(username="test-member")
+    membership = AccountMembership.objects.create(
+        account=project.account, user=member, role=AccountMembership.Role.VIEWER
+    )
+    _, token = ControlToken.issue(
+        user=member, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5)
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    root = f"/control/v1/projects/{project.id}/destinations/"
+    test_url = root + f"{endpoint.id}/go-test/"
+    data = {"request_id": str(uuid4())}
+
+    def send(url, key):
+        return control.post(url, data, format="json", HTTP_X_HOOKSTRIDE_DELIVERY_KEY=key)
+
+    assert send(test_url, api_key).status_code == 403
+    membership.role = AccountMembership.Role.DEVELOPER
+    membership.save(update_fields=["role"])
+    assert send(root + f"{other_endpoint.id}/go-test/", api_key).status_code == 404
+    assert send(test_url, other_key).status_code == 400
+    accepted = send(test_url, api_key)
+    assert accepted.status_code == 202
+    event_id = accepted.json()["id"]
+    assert send(test_url, api_key).json() == {"id": event_id}
+    assert not UsageMonthly.objects.filter(project=project).exists()
+    event = go.get(f"/api/v1/events/{event_id}/", headers={"Authorization": f"Bearer {api_key}"})
+    assert event.status_code == 200
+    assert event.json()["event_type"] == "webhook.test"
+    assert event.json()["payload"] == {"source": "destination_setup"}
