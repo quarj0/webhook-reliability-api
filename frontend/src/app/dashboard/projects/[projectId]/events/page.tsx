@@ -84,11 +84,11 @@ export default async function EventsPage({
     projectResponse?.ok ? projectResponse.json().catch(() => null) as Promise<Project | null> : null,
     eventResponse?.ok ? eventResponse.json().catch(() => null) as Promise<PageResult<DeliveryEvent> | null> : null,
   ]);
-  if (!project || !events || !Array.isArray(events.results)) {
+  const invalid = eventResponse?.status === 400 || eventResponse?.status === 404;
+  const forbidden = projectResponse?.status === 403 || eventResponse?.status === 403;
+  if (!project || forbidden || invalid) {
     const retry = new URLSearchParams(search);
     if (query.metrics_days !== undefined) retry.set("metrics_days", metricsDays);
-    const invalid = eventResponse?.status === 400 || eventResponse?.status === 404;
-    const forbidden = projectResponse?.status === 403 || eventResponse?.status === 403;
     return (
       <div className="workspace-main">
         <h1>Delivery logs</h1>
@@ -123,7 +123,7 @@ export default async function EventsPage({
       </header>
 
       <Suspense fallback={<p className="workspace-muted" role="status">Loading delivery filters…</p>}>
-        <DeliveryResultsSection projectId={projectId} events={events} filters={filters} search={search}
+        <DeliveryResultsSection projectId={projectId} events={Array.isArray(events?.results) ? events : null} filters={filters} search={search}
           page={Number(page)} canExport={canExport}
           destinations={destinations} sources={sources}/>
       </Suspense>
@@ -143,7 +143,7 @@ async function DeliveryResultsSection({
   destinations: destinationRequest, sources: sourceRequest,
 }: {
   projectId: string;
-  events: PageResult<DeliveryEvent>;
+  events: PageResult<DeliveryEvent> | null;
   filters: URLSearchParams;
   search: URLSearchParams;
   page: number;

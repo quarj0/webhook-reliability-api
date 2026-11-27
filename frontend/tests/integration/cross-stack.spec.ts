@@ -129,10 +129,21 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
-  // A failed background refresh must not make old activity appear live.
-  await page.goto("/dashboard/projects/" + projectId + "/events");
+  const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
+  await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
+  await expect(page.getByRole("heading", { name: "Delivery inspector", exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Filter deliveries" })).toBeVisible();
+  await expect(page.getByText("Delivery history is temporarily unavailable.")).toBeVisible();
+  await expect(page.getByText("0 results", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Retry delivery logs" }).click();
+  await expect(page.getByText("No deliveries match the selected filters.")).toBeVisible();
+  await expect(page).toHaveURL(/q=history-outage-fixture/);
+  await expect(page.getByRole("combobox", { name: "Events per page" })).toHaveValue("10");
+
+  await page.goto(deliveryLogs);
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("heading", { name: "Delivery inspector", exact: true })).toBeVisible();
+  await expect(page.getByText("No deliveries yet. Send a test event to see it here.")).toBeVisible();
   const filter = page.getByRole("combobox", { name: "Filter deliveries" });
   await filter.focus();
   const filterResults = page.getByRole("listbox", { name: "Filter suggestions" });
@@ -167,7 +178,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const staleActivity = page.getByText("Live updates are unavailable. Showing the last available activity; updates retry automatically.");
   await expect(staleActivity).toBeVisible();
-  await expect(page.getByText("No deliveries match the selected filters.")).toBeVisible();
+  await expect(page.getByText("No deliveries yet. Send a test event to see it here.")).toBeVisible();
   await page.setViewportSize({ width: 320, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   await page.unroute(activityRoute);
