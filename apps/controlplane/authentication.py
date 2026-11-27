@@ -4,6 +4,8 @@ from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 
+from apps.security.mfa_policy import deferred_enrollment
+
 from .models import AccountMembership, ControlToken, UserMFA
 
 
@@ -35,7 +37,9 @@ class ControlPlaneTokenAuthentication(BaseAuthentication):
 
         if not token.is_usable() or not token.matches(raw_token):
             raise AuthenticationFailed("Invalid or expired control-plane token.")
-        if AccountMembership.objects.filter(
+        if token.dashboard_without_mfa and not deferred_enrollment(token.user):
+            raise AuthenticationFailed("Sign in again to verify your authenticator.")
+        if not token.dashboard_without_mfa and AccountMembership.objects.filter(
             user=token.user,
             is_active=True,
             role__in=[AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN],

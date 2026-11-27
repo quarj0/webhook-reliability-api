@@ -366,8 +366,9 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_dashboard_shopify_source_routes_only_through_go(
-    staging_project, monkeypatch, settings, request
+@pytest.mark.parametrize("provider", ["shopify", "custom"])
+def test_dashboard_managed_source_routes_only_through_go(
+    staging_project, monkeypatch, settings, request, provider
 ):
     import hmac
 
@@ -385,44 +386,58 @@ def test_dashboard_shopify_source_routes_only_through_go(
     settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
     settings.GO_INBOUND_ORIGIN = "https://go-staging.example.test"
 
-    user = get_user_model().objects.create_user(username="shopify-developer")
+    user = get_user_model().objects.create_user(username="go-inbound-developer")
     AccountMembership.objects.create(account=project.account, user=user, role="developer")
     _, token = ControlToken.issue(
         user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5)
     )
     _, api_key = APIKey.issue(project=project, name="Fixture")
     endpoint = Endpoint.objects.create(
-        project=project, name="Shopify receiver", url=f"https://{RECEIVER_HOST}/shopify"
+        project=project, name="Test receiver", url=f"https://{RECEIVER_HOST}/webhooks"
     )
     control = APIClient()
     control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
     sources = f"/control/v1/projects/{project.id}/incoming/sources/"
     secret = "sample-shopify-app-secret-not-used-outside-this-test"
     config = {
-        "name": "Shopify",
-        "provider": "shopify",
+        "name": "Go test source",
+        "provider": provider,
         "routing": "rules",
         "default_destination": str(endpoint.id),
-        "signing_secret": secret,
     }
+    if provider == "shopify":
+        config["signing_secret"] = secret
     source = control.post(sources, config, format="json")
     assert source.status_code == 201, source.json()
     assert source.json()["ingest_origin"] == settings.GO_INBOUND_ORIGIN
-    assert secret not in source.content.decode()
+    assert source.json()["runtime"] == "go"
+    if provider == "shopify":
+        assert secret not in source.content.decode()
+        assert control.post(sources, config, format="json").status_code == 400
+    else:
+        secret = source.json()["signing_secret"]
     assert secret not in control.get(sources).content.decode()
-    assert control.post(sources, config, format="json").status_code == 400
     path = "/ingest/v1/" + source.json()["id"] + "/"
     assert control.post(path, {}, format="json").status_code == 404
     assert go.post(path, json={}).status_code == 404
 
     call_command("sync_go_project", project=project.id, enable_delivery=True)
-    raw = b'{"test":true,"product":"fixture"}'
-    signature = base64.b64encode(hmac.digest(secret.encode(), raw, "sha256")).decode()
-    headers = {"Content-Type": "application/json", "X-Shopify-Hmac-Sha256": signature}
+    raw = b'{"id":"fixture","type":"hookstride.synthetic.delivery","test":true}'
+    headers = {"Content-Type": "application/json"}
+    if provider == "shopify":
+        headers["X-Shopify-Hmac-Sha256"] = base64.b64encode(
+            hmac.digest(secret.encode(), raw, "sha256")
+        ).decode()
+    else:
+        stamp = str(int(time.time()))
+        headers["X-Webhook-Timestamp"] = stamp
+        digest = hmac.digest(secret.encode(), stamp.encode() + b"." + raw, "sha256")
+        headers["X-Webhook-Signature"] = "sha256=" + digest.hex()
     assert go.post(path, content=b'{"changed":true}', headers=headers).status_code == 401
     first = go.post(path, content=raw, headers=headers)
     assert first.status_code == 200, first.text
-    assert first.json()["routed"] == 1 and first.json()["event_type"] == "shopify.event"
+    event_type = "shopify.event" if provider == "shopify" else "hookstride.synthetic.delivery"
+    assert first.json()["routed"] == 1 and first.json()["event_type"] == event_type
     again = go.post(path, content=raw, headers={**headers, "X-Shopify-Topic": "other/topic"})
     assert again.json()["duplicate"] and again.json()["id"] == first.json()["id"]
     history = go.get("/api/v1/events/", headers={"Authorization": f"Bearer {api_key}"}).json()
@@ -434,9 +449,10 @@ def test_dashboard_shopify_source_routes_only_through_go(
         ).fetchone()
         assert secret.encode() not in ciphertext
 
-    Endpoint.objects.filter(pk=endpoint.pk).update(is_active=False)
-    call_command("sync_go_project", project=project.id, enable_delivery=True)
-    assert go.post(path, content=raw, headers=headers).status_code == 404
+    if provider == "shopify":
+        Endpoint.objects.filter(pk=endpoint.pk).update(is_active=False)
+        call_command("sync_go_project", project=project.id, enable_delivery=True)
+        assert go.post(path, content=raw, headers=headers).status_code == 404
 
 
 @pytest.mark.django_db(transaction=True)

@@ -149,7 +149,7 @@ def _lock_shopify_credentials(project, secret, *, exclude=None):
         raise ValidationError({"signing_secret": "This Shopify signing secret is already in use."})
 
 
-def _source_dict(source, shopify_origin=""):
+def _source_dict(source, go_origin=""):
     return {
         "id": str(source.pk),
         "name": source.name,
@@ -158,7 +158,7 @@ def _source_dict(source, shopify_origin=""):
         "reference_path": source.reference_path,
         "is_active": source.is_active,
         "created_at": source.created_at,
-        **({"ingest_origin": shopify_origin} if source.provider == "shopify" else {}),
+        **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
     }
 
 
@@ -170,6 +170,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
+                "go_custom_enabled": bool(shopify_origin),
                 "sources": [
                     _source_dict(src, shopify_origin)
                     for src in IncomingSource.objects.filter(project=project)
@@ -185,6 +186,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
+        go_custom = data["provider"] == "custom" and bool(shopify_ingest_origin(project))
+        if go_custom and (
+            data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
+        ):
+            raise ValidationError({"routing": "Go Custom sources use event-rule routing."})
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
             or not default_destination
@@ -216,6 +222,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 project=project,
                 signing_secret=secret,
                 is_active=active,
+                go_managed=go_custom,
                 **data,
             )
             route = (
@@ -298,6 +305,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
         ):
             raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
+        if source.go_managed and data.get("match_path"):
+            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
         endpoint = get_object_or_404(
             Endpoint,
             pk=data["endpoint"],

@@ -14,6 +14,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.reachability import DestinationProbeView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -45,7 +46,13 @@ from apps.security.account_security_api import (
     RecoveryCodeRotationView,
 )
 from apps.security.google_api import GoogleTokenView
-from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
+from apps.security.mfa_api import (
+    MFACompleteView,
+    MFAEnrollmentDeferView,
+    MFAEnrollmentStartView,
+    MFASettingsDisableView,
+    MFASettingsStartView,
+)
 from apps.security.support_api import SupportContactView
 from apps.support.api import (
     StaffTicketDetailView,
@@ -122,6 +129,7 @@ urlpatterns = [
         "auth/mfa/enroll/", MFAEnrollmentStartView.as_view(), name="control-mfa-enroll"
     ),
     path("auth/mfa/complete/", MFACompleteView.as_view(), name="control-mfa-complete"),
+    path("auth/mfa/defer/", MFAEnrollmentDeferView.as_view(), name="control-mfa-defer"),
     path("me/", MeView.as_view(), name="control-me"),
     path(
         "support/contact/", SupportContactView.as_view(), name="control-support-contact"
@@ -143,6 +151,11 @@ urlpatterns = [
         "security/authenticator/",
         AuthenticatorStatusView.as_view(),
         name="control-authenticator-status",
+    ),
+    path("security/authenticator/start/", MFASettingsStartView.as_view(), name="control-mfa-start"),
+    path(
+        "security/authenticator/disable/", MFASettingsDisableView.as_view(),
+        name="control-mfa-disable",
     ),
     path(
         "security/management-token/",
@@ -244,6 +257,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/",
         DestinationListView.as_view(),
         name="control-destination-list",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/reachability/",
+        DestinationProbeView.as_view(),
+        name="control-destination-reachability",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/",

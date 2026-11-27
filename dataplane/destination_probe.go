@@ -1,0 +1,88 @@
+package main
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+func runDestinationProbeServer() {
+	proxy, err := parseDeliveryProxy(os.Getenv("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
+	token := os.Getenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
+	client := syntheticReceiverClient(proxy)
+	client.Timeout = 3 * time.Second
+	server := http.Server{
+		Addr: ":8088", Handler: destinationProbeRoutes(project, token, client),
+		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second,
+		WriteTimeout: 6 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 * 1024,
+	}
+	if err := server.ListenAndServe(); err != nil {
+		log.Fatal("Go destination probe server failed")
+	}
+}
+
+func destinationProbeRoutes(project, token string, client *http.Client) http.Handler {
+	ready := uuidPattern.MatchString(project) && strings.HasPrefix(token, "whdr_") &&
+		len(token) == len("whdr_")+64
+	digest := sha256.Sum256([]byte(token + "\x00" + project))
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/v1/destination-probes/{$}", bounded(make(chan struct{}, 4),
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Hookstride-Data-Plane", "go")
+			if !ready {
+				writeError(w, http.StatusServiceUnavailable, "destination check is unavailable")
+				return
+			}
+			key, ok := dashboardHistoryKeyDigest(r)
+			if !ok || subtle.ConstantTimeCompare(key[:], digest[:]) != 1 {
+				writeError(w, http.StatusUnauthorized, "invalid project credential")
+				return
+			}
+			probeDestination(w, r, client)
+		}))
+	return mux
+}
+
+func probeDestination(w http.ResponseWriter, r *http.Request, client *http.Client) {
+	var input struct {
+		URL string `json:"url"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	var trailing json.RawMessage
+	if decoder.Decode(&input) != nil || decoder.Decode(&trailing) != io.EOF ||
+		len(input.URL) > 500 || !validReceiverURL(input.URL) {
+		writeError(w, http.StatusBadRequest, "enter an HTTPS destination URL on port 443")
+		return
+	}
+	head, err := http.NewRequestWithContext(r.Context(), http.MethodHead, input.URL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid destination URL")
+		return
+	}
+	head.Header.Set("User-Agent", "Hookstride-Destination-Check")
+	response, err := client.Do(head)
+	if err != nil {
+		if errors.Is(err, errProxyUnavailable) || errors.Is(err, errProxyTunnel) {
+			writeError(w, http.StatusServiceUnavailable, "destination check is temporarily unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"reachable": false})
+		return
+	}
+	defer response.Body.Close()
+	code := response.StatusCode
+	// A receiver can be POST-only or require delivery authentication.
+	reachable := (code >= 200 && code < 300) || code == 401 || code == 403 || code == 405
+	writeJSON(w, http.StatusOK, map[string]any{"reachable": reachable, "status": code})
+}

@@ -236,6 +236,8 @@ def _validated(project, action, payload, *, user=None):
         source = get_object_or_404(
             IncomingSource, pk=data["source"], project=project, routing="rules"
         )
+        if source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True
         )
@@ -257,6 +259,8 @@ def _validated(project, action, payload, *, user=None):
         except (ValueError, TypeError, AttributeError):
             raise ValidationError("Invalid route.") from None
         route = get_object_or_404(EventRoute, pk=route_id, source__project=project)
+        if route.source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         if route.source.routing != "rules":
             raise ValidationError("This connection does not use event routes.")
         if expected & set(payload) and (
@@ -446,6 +450,8 @@ def _perform(project, action, payload, *, request=None):
         source = get_object_or_404(
             IncomingSource, pk=data["source"], project=project, routing="rules"
         )
+        if source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True
         )
@@ -464,6 +470,8 @@ def _perform(project, action, payload, *, request=None):
             EventRoute.objects.select_for_update(),
             pk=payload["route_id"], source__project=project,
         )
+        if route.source.uses_go:
+            raise ValidationError("Use Connections to configure Go source routing.")
         if "expected_endpoint" in payload and (
             str(route.endpoint_id) != str(payload["expected_endpoint"])
             or route.event_pattern != payload["expected_event_pattern"]

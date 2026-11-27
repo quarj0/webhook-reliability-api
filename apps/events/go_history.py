@@ -61,8 +61,9 @@ def uses_go_history(project):
     return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
 
 
-def go_api_url(path):
-    origin = urlsplit(settings.GO_DASHBOARD_ORIGIN)
+def go_api_url(path, *, base_origin=None):
+    base_origin = settings.GO_DASHBOARD_ORIGIN if base_origin is None else base_origin
+    origin = urlsplit(base_origin)
     if (
         origin.scheme not in {"http", "https"}
         or not origin.hostname
@@ -73,7 +74,7 @@ def go_api_url(path):
         or origin.path not in ("", "/")
     ):
         raise ValueError("Invalid private Go API origin")
-    return settings.GO_DASHBOARD_ORIGIN.rstrip("/") + "/api/v1/" + path
+    return base_origin.rstrip("/") + "/api/v1/" + path
 
 
 def _read(project, path, params=None, *, event=False):

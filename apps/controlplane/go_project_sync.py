@@ -9,7 +9,7 @@ from django.db import connection, transaction
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
-from apps.controlplane.go_inbound_sync import seal_shopify_sources, sync_inbound_sources
+from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -112,7 +112,7 @@ def read_configuration(
             keys=active_keys,
             destinations=destination_names,
             delivery=delivery,
-            inbound=seal_shopify_sources(project_id, inbound_key) if inbound_key else (),
+            inbound=seal_managed_sources(project_id, inbound_key) if inbound_key else (),
         )
 
 

@@ -142,6 +142,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     role = serializers.SerializerMethodField()
     subscription = ProjectSubscriptionSerializer(read_only=True)
+    destination_reachability = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -155,12 +156,18 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "account_name",
             "role",
             "subscription",
+            "destination_reachability",
             "created_at",
         ]
 
     def get_role(self, obj: Project) -> str | None:
         role_map = self.context.get("role_map", {})
         return role_map.get(str(obj.account_id))
+
+    def get_destination_reachability(self, obj: Project) -> bool:
+        from apps.destinations.reachability import probe_enabled
+
+        return probe_enabled(obj)
 
 
 class ProjectCreateSerializer(serializers.Serializer):

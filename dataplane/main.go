@@ -14,11 +14,14 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
 	switch os.Args[1] {
+	case "serve-probes":
+		runDestinationProbeServer()
+		return
 	case "check-health":
 		if err := checkHealth(); err != nil {
 			log.Fatal("Go data plane health check failed")
