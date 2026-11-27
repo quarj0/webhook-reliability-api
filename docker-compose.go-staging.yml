@@ -65,6 +65,22 @@ services:
         condition: service_completed_successfully
     restart: unless-stopped
 
+  go-destination-probe:
+    <<: *go
+    command: ["serve-probes"]
+    environment:
+      HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
+      HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN: ${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://hookstride-go-delivery-egress:3128
+    networks:
+      dashboard:
+        aliases: [hookstride-go-destination-probe]
+      delivery-egress: {}
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    restart: unless-stopped
+
   config-sync:
     image: hookstride-go-staging-sync:local
     build:

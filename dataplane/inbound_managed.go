@@ -62,8 +62,8 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 	aad := []byte("hookstride:go-inbound:v1:" + s.project + ":" + id)
 	plain, err := s.cipher.Open(nil, snapshot[:nonceSize], snapshot[nonceSize:], aad)
 	if err != nil || json.Unmarshal(plain, &source) != nil ||
-		source.ID != id || source.Project != s.project || source.Provider != "shopify" ||
-		len(source.Secret) < 16 || len(source.Routes) == 0 {
+		source.ID != id || source.Project != s.project || len(source.Secret) < 16 ||
+		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
 		return inboundSource{}, false, invalid
 	}
 	source.snapshot = snapshot

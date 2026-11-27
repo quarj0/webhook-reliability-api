@@ -69,6 +69,7 @@ class ControlToken(models.Model):
     last_used_at = models.DateTimeField(null=True, blank=True)
     revoked_at = models.DateTimeField(null=True, blank=True)
     mfa_verified_at = models.DateTimeField(null=True, blank=True)
+    dashboard_without_mfa = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -81,7 +82,7 @@ class ControlToken(models.Model):
 
     @classmethod
     def issue(
-        cls, *, user, name: str, expires_at, mfa_verified=False
+        cls, *, user, name: str, expires_at, mfa_verified=False, dashboard_without_mfa=False
     ) -> tuple[ControlToken, str]:
         raw_token, prefix, digest = generate_control_token_material()
         token = cls.objects.create(
@@ -92,6 +93,7 @@ class ControlToken(models.Model):
             last_four=raw_token[-4:],
             expires_at=expires_at,
             mfa_verified_at=timezone.now() if mfa_verified else None,
+            dashboard_without_mfa=dashboard_without_mfa,
         )
         return token, raw_token
 
@@ -263,6 +265,7 @@ class UserMFA(models.Model):
     )
     encrypted_secret = models.TextField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    enrollment_deferred = models.BooleanField(default=False)
     last_counter = models.BigIntegerField(default=-1)
     recovery_digests = models.JSONField(default=list)
     created_at = models.DateTimeField(auto_now_add=True)

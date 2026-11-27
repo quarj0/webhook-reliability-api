@@ -286,7 +286,7 @@
                   {% csrf_token %}<input type="hidden" name="project_id" value="{{ project.id }}">
                   <h3>Event rule</h3>
                   <label><span>Source</span><select name="source_id" required>
-                    {% for source in sources %}{% if source.routing == "rules" and source.provider != "shopify" %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}
+                    {% for source in sources %}{% if source.routing == "rules" and not source.uses_go %}<option value="{{ source.id }}">{{ source.name }}</option>{% endif %}{% endfor %}
                   </select></label>
                   <label><span>Destination</span><select name="endpoint_id" required>{% for endpoint in ready_endpoints %}<option value="{{ endpoint.id }}">{{ endpoint.name }}</option>{% endfor %}</select></label>
                   <label><span>Event type</span><input name="event_pattern" maxlength="160" value="*" placeholder="order.*"></label>

@@ -36,6 +36,7 @@ if args.django:
 worker = services["go-worker"]
 proxy = services["egress-proxy"]
 api = services["go-api"]
+probe = services["go-destination-probe"]
 sync = services["config-sync"]
 postgres = services["postgres"]
 
@@ -50,7 +51,13 @@ assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 assert networks["dashboard"]["external"]
-assert dashboard_members == {"go-api"}
+assert dashboard_members == {"go-api", "go-destination-probe"}
+assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
+assert probe["networks"]["dashboard"]["aliases"] == ["hookstride-go-destination-probe"]
+assert "HOOKSTRIDE_DATA_PLANE_DATABASE_URL" not in probe["environment"]
+assert probe["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == (
+    "http://hookstride-go-delivery-egress:3128"
+)
 assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
 assert set(api["networks"]) == {"control-db", "api-access", "dashboard"}
 assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
@@ -62,7 +69,7 @@ assert not networks["api-access"].get("external", False)
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})
-} == {"go-worker", "egress-proxy"}
+} == {"go-worker", "egress-proxy", "go-destination-probe"}
 assert all(
     "ipv4_address" not in (service["networks"]["delivery-egress"] or {})
     for service in (worker, proxy)

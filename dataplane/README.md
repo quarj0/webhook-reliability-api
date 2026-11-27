@@ -11,8 +11,10 @@ SHA-256 digests of API keys. Fixture project, key, destination and quota data
 are seeded directly by the Go integration tests. Dedicated staging projects can
 also use Django-managed keys and destinations through the configuration sync
 described below, and the staging dashboard can read Go delivery history.
-Provider ingress, dashboard replay, tunnels, and production
-entitlements are future work.
+Signed provider ingress is supported by the private staging pilot. Shopify
+and new Custom sources can be provisioned by the dashboard once the staging
+Go ingress origin is configured. Native tunnels and production entitlements
+remain separate work.
 
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
@@ -316,6 +318,12 @@ The API publishes on the host's loopback address. Set
 for this project's submissions and delivery lookups. The Django Coolify
 staging application serves its own origin during migration.
 
+The Go destination probe service uses the private dashboard bridge for
+authenticated checks and the same filtered egress proxy as the delivery worker.
+It has no published port or database credentials. The check sends an HTTPS
+HEAD request, does not follow redirects, and treats a response from a
+POST-only receiver as reachable. A signed POST still verifies actual delivery.
+
 `init-schema` runs once and exits successfully before the API and config sync
 start. Keep its `restart: "no"` policy explicit so Coolify leaves the completed
 container stopped.
@@ -480,8 +488,8 @@ their original idempotency keys.
 
 The Go API accepts signed JSON at `POST /ingest/v1/{source_id}/` when the
 operator mounts a read-only secret file into the Go API container and sets
-`HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` to its container path. An unset path
-disables the receiver. The pilot uses the existing loopback staging listener.
+`HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` to its container path. The file-backed
+pilot uses the existing loopback staging listener.
 Reload source configuration by redeploying the API.
 
 The file contains a JSON array. Each source has a unique UUID `id`, the
@@ -503,9 +511,9 @@ with different bytes returns HTTP 409. Compact receipts persist independently
 of terminal delivery log retention. The outbound worker signs each queued
 delivery and uses its stable ID across retries. Receivers must deduplicate
 that ID if a worker loses confirmation after the receiver processes a request.
-#### Dashboard-managed Shopify staging
+#### Dashboard-managed Shopify and Custom sources
 
-Shopify can receive a dedicated Go HTTPS ingest URL when the staging edge
+Shopify and new Custom sources can receive a Go HTTPS ingest URL when the staging edge
 publishes only the signed ingress path. Leave the feature disabled until the
 edge route, request size/rate limits, and exposure of this staging project have
 been verified. Do not route any Go event, dashboard, or database endpoints
@@ -518,11 +526,13 @@ encryption key. The Go API and config-sync share the dedicated inbound key.
 Clear `HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` before enabling managed sources.
 Configure the dedicated public HTTPS origin as `HOOKSTRIDE_GO_INBOUND_ORIGIN`
 on Django staging after verifying the edge. Only the configured Go pilot
-project can set up a Shopify connection. Do not reuse Shopify app signing
+project can set up these managed connections. Existing Custom sources keep
+their current URL and delivery runtime. New Go-managed Custom sources route by
+event type and can use the copyable signed test URL in Connections. Do not reuse Shopify app signing
 secrets across sources in that project.
 
 The control API stores encrypted connection credentials and destination
 routing. Config-sync projects encrypted snapshots to the Go database on its
-normal refresh interval. The Go API verifies Shopify's native signature on the
-original body, deduplicates retries, and charges and routes the event in Go.
+normal refresh interval. Go verifies the provider signature on the original
+body, deduplicates retries, and charges and routes the event.
 Allow one sync interval after creating a source or changing its settings.

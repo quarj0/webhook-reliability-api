@@ -1,4 +1,4 @@
-"""Project encrypted Shopify source configuration into the Go data plane."""
+"""Project encrypted managed source configuration into the Go data plane."""
 
 import base64
 import json
@@ -7,6 +7,7 @@ import os
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from django.core.exceptions import ImproperlyConfigured
+from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
 
@@ -23,13 +24,14 @@ def inbound_config_key(encoded):
     return key
 
 
-def seal_shopify_sources(project_id, key):
+def seal_managed_sources(project_id, key):
     cipher = AESGCM(key)
     sealed = []
     sources = IncomingSource.objects.filter(
+        Q(provider=IncomingSource.Provider.SHOPIFY) |
+        Q(provider=IncomingSource.Provider.CUSTOM, go_managed=True),
         project_id=project_id,
         is_active=True,
-        provider=IncomingSource.Provider.SHOPIFY,
         routing=IncomingSource.Routing.RULES,
         reference_path="",
     ).order_by("id")
@@ -38,21 +40,24 @@ def seal_shopify_sources(project_id, key):
         is_active=True,
         endpoint__is_active=True,
         endpoint__project_id=project_id,
-        event_pattern__in=("*", "shopify.event"),
         match_path="",
         match_value="",
-    ).order_by("source_id", "endpoint_id")
+    ).filter(
+        ~Q(source__provider="shopify") | Q(event_pattern__in=("*", "shopify.event")),
+    ).order_by("source_id", "event_pattern", "endpoint_id")
     by_source = {}
-    for source, destination in routes.values_list("source_id", "endpoint_id"):
-        by_source.setdefault(source, set()).add(str(destination))
+    for source, pattern, destination in routes.values_list(
+        "source_id", "event_pattern", "endpoint_id",
+    ):
+        by_source.setdefault(source, set()).add((pattern, str(destination)))
     for source in sources:
         destinations = by_source.get(source.id)
-        if not destinations:
+        if not destinations and source.provider == IncomingSource.Provider.SHOPIFY:
             continue
         try:
             secret = source.get_signing_secret()
         except (ImproperlyConfigured, ValueError):
-            logger.warning("A Shopify source could not be synchronized. Check ingress encryption.")
+            logger.warning("A Go source could not be synchronized. Check ingress encryption.")
             continue
         if len(secret) < 16:
             continue
@@ -62,11 +67,11 @@ def seal_shopify_sources(project_id, key):
             {
                 "id": str(source.id),
                 "project": str(project_id),
-                "provider": "shopify",
+                "provider": source.provider,
                 "secret": secret,
                 "routes": [
-                    {"event_pattern": "shopify.event", "destination": destination}
-                    for destination in sorted(destinations)
+                    {"event_pattern": pattern, "destination": destination}
+                    for pattern, destination in sorted(destinations or ())
                 ],
             }
         ).encode()
