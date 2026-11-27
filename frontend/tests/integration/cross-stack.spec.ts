@@ -217,6 +217,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const destinationShown = await destinationSecret.locator(".hs-secret-dialog-value").textContent();
   expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(true);
   await destinationSecret.getByRole("button", { name: "Done" }).click();
+  const testDestination = page.getByRole("region", { name: "Test destination" });
+  await testDestination.getByRole("button", { name: "Send signed test" }).click();
+  await expect(testDestination.getByRole("status")).toContainText("Test accepted for delivery.");
+  await expect(testDestination.getByRole("link", { name: "View the delivery result" }))
+    .toHaveAttribute("href", /\/events\/[a-f0-9-]{36}$/);
+  await testDestination.getByRole("button", { name: "Done" }).click();
   // Verify durable backend persistence after a full page reload.
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
@@ -296,7 +302,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Exact allowance facts and confirmed Support actions use the real backend.
   await supportQuestion.fill("How many event units remain?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
+  await expect(supportPanel).toContainText("999 event units remaining", { timeout: 15_000 });
   await page.getByRole("button", { name: "Project assistance", exact: true }).click();
   const userActions = page.getByRole("region", { name: "More confirmed actions" });
   await expect(userActions).toBeVisible();
@@ -310,7 +316,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await userActions.getByRole("button", { name: "Confirm this action" }).click();
   await expect(userActions.getByText("Event accepted for delivery. Check Activity for the result.", { exact: true })).toBeVisible();
-  await expect(supportPanel).toContainText("999 of 1000 event units remaining");
+  await expect(supportPanel).toContainText("998 of 1000 event units remaining");
   await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 

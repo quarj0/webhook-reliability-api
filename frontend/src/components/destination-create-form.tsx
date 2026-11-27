@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
@@ -84,11 +85,13 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
         <label>
           <input type="radio" name={titleId + "-mode"} checked={mode === "https"}
             onChange={() => setMode("https")}/>
+          <Globe size={18} aria-hidden/>
           <span><strong>HTTPS receiver</strong><small>Send signed events to a public webhook URL.</small></span>
         </label>
         <label>
           <input type="radio" name={titleId + "-mode"} checked={mode === "local"}
             onChange={() => setMode("local")}/>
+          <Terminal size={18} aria-hidden/>
           <span><strong>Local development</strong><small>Preview incoming webhooks with the CLI.</small></span>
         </label>
       </fieldset>

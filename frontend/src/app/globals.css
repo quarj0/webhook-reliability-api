@@ -3353,3 +3353,8 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .destination-modes small { display: block; color: var(--muted); margin-top: .2rem; }
 .destination-local ol { margin: .65rem 0; padding-inline-start: 1.25rem; list-style: decimal; }
 .destination-local li { margin-bottom: .4rem; }
+
+.destination-modes label > svg { flex: none; color: var(--teal); }
+.destination-test-step { margin-block: 1rem; }
+.destination-test-step h2 svg,
+.destination-test-step p svg { display: inline-block; vertical-align: text-bottom; }

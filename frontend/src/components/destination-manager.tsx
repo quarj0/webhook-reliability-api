@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { Fragment, FormEvent, useState } from "react";
 import Link from "next/link";
 
+import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
@@ -35,6 +36,7 @@ export function DestinationManager({
 }) {
   const [items, setItems] = useState(initial);
   const [secret, setSecret] = useState("");
+  const [created, setCreated] = useState<Destination | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
@@ -189,11 +191,14 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           onCreated={(destination, signingSecret) => {
+            setCreated(destination);
             setItems((previous) => [destination, ...previous]);
             setSecret(signingSecret);
           }}
         />
       )}
+      {created && !secret && <DestinationTestStep projectId={projectId} destination={created}
+        onDone={() => setCreated(null)}/>}
       <section
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
