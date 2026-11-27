@@ -186,5 +186,6 @@ jobs:
         if: steps.verify.outputs.deploy == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/deploy-coolify-staging.sh go
