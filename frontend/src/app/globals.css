@@ -3318,3 +3318,38 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .pricing-grid .pricing-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .pricing-grid .pricing-price > small { white-space: nowrap; }
 @media (max-width: 980px) { .pricing-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.destination-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .65rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.destination-modes legend {
+  font-weight: 600;
+  margin-bottom: .5rem;
+}
+
+.destination-modes label {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  padding: .75rem;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  cursor: pointer;
+}
+
+.destination-modes label:has(input:checked) {
+  background: var(--soft);
+  border-color: var(--teal);
+}
+
+.destination-modes input { flex: none; margin-block-start: .2rem; accent-color: var(--teal); }
+.destination-modes small { display: block; color: var(--muted); margin-top: .2rem; }
+.destination-local ol { margin: .65rem 0; padding-inline-start: 1.25rem; list-style: decimal; }
+.destination-local li { margin-bottom: .4rem; }

@@ -181,6 +181,10 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
 
   await page.getByRole("button", { name: "Add destination", exact: true }).click();
   const destinationSetup = page.getByRole("region", { name: "Add a destination" });
+  await destinationSetup.getByRole("radio", { name: /Local development/ }).check();
+  await expect(destinationSetup.getByText(/listen 3000/)).toBeVisible();
+  await expect(destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" })).toHaveCount(0);
+  await destinationSetup.getByRole("radio", { name: /HTTPS receiver/ }).check();
   const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });
   await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
