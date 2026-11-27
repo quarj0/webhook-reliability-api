@@ -40,6 +40,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const startResponse = await start;
   expect(startResponse.status(), await startResponse.text()).toBe(200);
   await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+  await expect(page.getByText(
+    `Check ${email} for a verification code to continue creating your workspace.`,
+  )).toBeVisible();
 
   const path = process.env.HOOKSTRIDE_E2E_CODE_FILE;
   if (!path) throw new Error("HOOKSTRIDE_E2E_CODE_FILE is required in CI");
