@@ -140,11 +140,8 @@ networks:
     internal: true
   worker-db:
     internal: true
-  # Coolify loads one Compose file. Opt in to the Django API's existing
-  # staging network here, while the worker and database stay isolated.
-  api-access:
-    name: ${HOOKSTRIDE_GO_STAGING_API_NETWORK:-hookstride-go-staging_api-access}
-    external: ${HOOKSTRIDE_GO_STAGING_API_NETWORK_EXTERNAL:-false}
+  # Keep the existing Compose-managed bridge, which Coolify's proxy also uses.
+  api-access: {}
   source-uplink: {}
   proxy-uplink: {}
   delivery-egress:
