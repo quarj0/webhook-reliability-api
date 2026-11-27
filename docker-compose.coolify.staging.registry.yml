@@ -81,6 +81,9 @@ services:
 
   api:
     <<: *app
+    networks:
+      default: {}
+      dashboard: {}
     environment:
       <<: *app-env
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: "${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:-}"
@@ -200,6 +203,10 @@ services:
 networks:
   default:
     driver: bridge
+  # Django starts first and owns this private network. The Go API joins it.
+  dashboard:
+    name: ${HOOKSTRIDE_GO_DASHBOARD_NETWORK:-hookstride-staging-go-history}
+    internal: true
   proxy_uplink:
     driver: bridge
   egress:
