@@ -27,11 +27,12 @@ require an ownership transfer before deletion.
 
 ## Scope and execution
 
-Proposed ownership rule: purge the user's identity, credentials, session and
-MFA records, and workspaces they solely own. Remove their membership from
-workspaces with another owner. Require an explicit transfer when the requester
-is the only owner of a workspace with other members and the workspace should
-survive. Display the exact scope before confirmation.
+Proposed ownership rule: purge the user's identity, credentials, sessions,
+and MFA records. Purge personal workspaces where they are the only member.
+Remove their membership from workspaces with another owner. If they are the
+last owner of a workspace with other members, require an ownership transfer
+or a separate explicit workspace deletion. Display the exact scope before
+confirmation.
 
 Revoke access and stop acceptance in both runtimes before the purge. Block
 configuration refresh from reintroducing the project while deletion is in
