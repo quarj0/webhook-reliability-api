@@ -25,7 +25,7 @@ function codeFor(secret: string): string {
   return value.toString().padStart(6, "0");
 }
 
-test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page }) => {
+test("real Next.js and Django login, MFA, project and incoming-webhook integration", async ({ page, browser }) => {
   test.setTimeout(150_000); // Multi-step signup, MFA, routing, billing and team checks.
   const longProject = "Staging" + "UnbrokenProjectName".repeat(5);
   await page.route("**/api/display-currency", route => route.fulfill({ json: {
@@ -360,6 +360,30 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.context().addCookies([{ ...browserSession!, value: forgedValue }]);
   await page.goto("/dashboard");
   await expect(page).toHaveURL(/\/login/);
+
+  if (process.env.HOOKSTRIDE_E2E_ERASURE === "1") {
+    await page.context().addCookies([browserSession!]);
+    await page.goto("/dashboard/account");
+    await expect(page.getByRole("heading", { name: "Delete account" })).toBeVisible();
+    await page.getByRole("button", { name: "Email a deletion link" }).click();
+    await expect(page.getByRole("status")).toContainText("Check your email");
+    const deletionLink = (JSON.parse(await readFile(path, "utf8")) as { deletion_link: string }).deletion_link;
+    const other = await browser.newContext({ ignoreHTTPSErrors: true });
+    try {
+      await other.addCookies([browserSession!]);
+      const copied = await other.newPage();
+      await copied.goto(deletionLink);
+      await copied.getByRole("button", { name: "Permanently delete my account" }).click();
+      await expect(copied.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("original signed-in browser");
+    } finally {
+      await other.close();
+    }
+    await page.goto(deletionLink);
+    await page.getByRole("button", { name: "Permanently delete my account" }).click();
+    await expect(page.getByRole("status")).toContainText("Account deletion is queued");
+    await page.goto("/dashboard");
+    await expect(page).toHaveURL(/\/login/);
+  }
 });
 
 test("cross-origin browser mutations remain forbidden", async ({ request }) => {
