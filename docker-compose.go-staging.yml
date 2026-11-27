@@ -46,7 +46,10 @@ services:
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
-    networks: [control-db, api-access]
+    networks:
+      control-db: {}
+      api-access:
+        aliases: [hookstride-go-dashboard]
     ports:
       - "127.0.0.1:${HOOKSTRIDE_GO_STAGING_PORT:-8089}:8088"
     healthcheck:
@@ -137,7 +140,11 @@ networks:
     internal: true
   worker-db:
     internal: true
-  api-access: {}
+  # Coolify loads one Compose file. Opt in to the Django API's existing
+  # staging network here, while the worker and database stay isolated.
+  api-access:
+    name: ${HOOKSTRIDE_GO_STAGING_API_NETWORK:-${COMPOSE_PROJECT_NAME}_api-access}
+    external: ${HOOKSTRIDE_GO_STAGING_API_NETWORK_EXTERNAL:-false}
   source-uplink: {}
   proxy-uplink: {}
   delivery-egress:

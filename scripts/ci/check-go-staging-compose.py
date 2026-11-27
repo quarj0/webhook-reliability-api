@@ -6,6 +6,7 @@ import sys
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--dashboard-network")
+parser.add_argument("--shared-api-network")
 args = parser.parse_args()
 
 compose = json.load(sys.stdin)
@@ -40,6 +41,15 @@ if args.dashboard_network:
 else:
     assert "dashboard" not in networks
 assert set(api["networks"]) == api_networks
+assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
+assert {
+    name for name, service in services.items() if "api-access" in service.get("networks", {})
+} == {"go-api"}
+if args.shared_api_network:
+    assert networks["api-access"]["external"]
+    assert networks["api-access"]["name"] == args.shared_api_network
+else:
+    assert not networks["api-access"].get("external", False)
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})
