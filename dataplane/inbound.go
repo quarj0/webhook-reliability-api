@@ -32,7 +32,16 @@ type inboundAcceptor interface {
 }
 
 func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
-	src, ok := a.sources[strings.ToLower(r.PathValue("source"))]
+	id := strings.ToLower(r.PathValue("source"))
+	src, ok := a.sources[id]
+	if a.managedSources != nil && uuidPattern.MatchString(id) {
+		var err error
+		src, ok, err = a.managedSources.get(r.Context(), id)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+	}
 	if !ok {
 		http.NotFound(w, r)
 		return

@@ -490,3 +490,26 @@ with different bytes returns HTTP 409. Compact receipts persist independently
 of terminal delivery log retention. The outbound worker signs each queued
 delivery and uses its stable ID across retries. Receivers must deduplicate
 that ID if a worker loses confirmation after the receiver processes a request.
+#### Dashboard-managed Shopify staging
+
+Shopify can receive a dedicated Go HTTPS ingest URL when the staging edge
+publishes only the signed ingress path. Leave the feature disabled until the
+edge route, request size/rate limits, and exposure of this staging project have
+been verified. Do not route any Go event, dashboard, or database endpoints
+through this public ingress host.
+
+Configure the Go staging resource with a dedicated 32-byte base64
+`HOOKSTRIDE_GO_INBOUND_CONFIG_KEY` and set
+`HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY` to the staging Django ingress
+encryption key. The Go API and config-sync share the dedicated inbound key.
+Clear `HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` before enabling managed sources.
+Configure the dedicated public HTTPS origin as `HOOKSTRIDE_GO_INBOUND_ORIGIN`
+on Django staging after verifying the edge. Only the configured Go pilot
+project can set up a Shopify connection. Do not reuse Shopify app signing
+secrets across sources in that project.
+
+The control API stores encrypted connection credentials and destination
+routing. Config-sync projects encrypted snapshots to the Go database on its
+normal refresh interval. The Go API verifies Shopify's native signature on the
+original body, deduplicates retries, and charges and routes the event in Go.
+Allow one sync interval after creating a source or changing its settings.

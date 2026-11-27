@@ -96,7 +96,9 @@ class SourceListCreateView(IngressEnabledMixin, ListCreateAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        return IncomingSource.objects.filter(project=self.request.auth.project)
+        return IncomingSource.objects.filter(project=self.request.auth.project).exclude(
+            provider=IncomingSource.Provider.SHOPIFY,
+        )
 
     def get_serializer_class(self):
         if self.request.method == "POST":
@@ -126,7 +128,9 @@ class SourceDetailView(IngressEnabledMixin, RetrieveUpdateAPIView):
     http_method_names = ["get", "patch", "head", "options"]
 
     def get_queryset(self):
-        return IncomingSource.objects.filter(project=self.request.auth.project)
+        return IncomingSource.objects.filter(project=self.request.auth.project).exclude(
+            provider=IncomingSource.Provider.SHOPIFY,
+        )
 
 
 class SourceRotateSecretView(IngressEnabledMixin, APIView):
@@ -136,7 +140,8 @@ class SourceRotateSecretView(IngressEnabledMixin, APIView):
         request=RotateSigningSecretSerializer, responses={200: OpenApiTypes.OBJECT}
     )
     def post(self, request, id):
-        source = get_object_or_404(IncomingSource, id=id, project=request.auth.project)
+        sources = IncomingSource.objects.exclude(provider=IncomingSource.Provider.SHOPIFY)
+        source = get_object_or_404(sources, id=id, project=request.auth.project)
         serializer = RotateSigningSecretSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         secret = serializer.validated_data.get("signing_secret")
@@ -373,6 +378,8 @@ class IncomingWebhookView(IngressEnabledMixin, APIView):
             project__is_active=True,
             project__account__is_active=True,
         )
+        if source.provider == IncomingSource.Provider.SHOPIFY:
+            raise Http404
         if (request.content_type or "").split(";", 1)[
             0
         ].strip().lower() != "application/json":

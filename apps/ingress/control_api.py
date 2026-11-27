@@ -1,6 +1,8 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
 from datetime import timedelta
+from secrets import compare_digest
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -14,6 +16,7 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.events.go_history import uses_go_history
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
@@ -22,7 +25,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
-from apps.webhooks.models import Endpoint
+from apps.webhooks.models import Endpoint, Project
 
 
 class SourceInput(serializers.Serializer):
@@ -110,7 +113,43 @@ def _project(request, project_id, *, write=False):
     return project
 
 
-def _source_dict(source):
+def _shopify_origin(project):
+    if not uses_go_history(project):
+        return ""
+    try:
+        origin = urlsplit(settings.GO_INBOUND_ORIGIN)
+        if (
+            origin.scheme == "https"
+            and origin.hostname
+            and origin.port in (None, 443)
+            and origin.username is None
+            and origin.password is None
+            and origin.path in ("", "/")
+            and not origin.query
+            and not origin.fragment
+        ):
+            return settings.GO_INBOUND_ORIGIN.rstrip("/")
+    except ValueError:
+        pass
+    return ""
+
+
+def _lock_shopify_credentials(project, secret, *, exclude=None):
+    if not _shopify_origin(project):
+        raise ValidationError({"provider": "Shopify is unavailable on this deployment."})
+    if len(secret) < 16:
+        raise ValidationError({"signing_secret": "Enter the Shopify app signing secret."})
+    Project.objects.select_for_update().get(pk=project.pk)
+    sources = IncomingSource.objects.filter(
+        project=project, provider=IncomingSource.Provider.SHOPIFY,
+    ).exclude(pk=exclude)
+    if any(
+        compare_digest(secret.encode(), source.get_signing_secret().encode()) for source in sources
+    ):
+        raise ValidationError({"signing_secret": "This Shopify signing secret is already in use."})
+
+
+def _source_dict(source, shopify_origin=""):
     return {
         "id": str(source.pk),
         "name": source.name,
@@ -119,6 +158,7 @@ def _source_dict(source):
         "reference_path": source.reference_path,
         "is_active": source.is_active,
         "created_at": source.created_at,
+        **({"ingest_origin": shopify_origin} if source.provider == "shopify" else {}),
     }
 
 
@@ -126,10 +166,12 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
+        shopify_origin = _shopify_origin(project)
         return Response(
             {
+                "shopify_ingest_origin": shopify_origin,
                 "sources": [
-                    _source_dict(src)
+                    _source_dict(src, shopify_origin)
                     for src in IncomingSource.objects.filter(project=project)
                 ],
                 "ingest_path": "/ingest/v1/<source_id>/",
@@ -143,6 +185,12 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
+        if data["provider"] == "shopify" and (
+            data["routing"] != IncomingSource.Routing.RULES
+            or not default_destination
+            or data.get("reference_path")
+        ):
+            raise ValidationError({"routing": "Select a destination for Shopify events."})
         if default_destination and data["routing"] != IncomingSource.Routing.RULES:
             raise ValidationError({
                 "default_destination": "Choose event-rule routing to use a default destination."
@@ -162,6 +210,8 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             and not serializer.validated_data.get("signing_secret")
         )
         with transaction.atomic():
+            if data["provider"] == "shopify":
+                _lock_shopify_credentials(project, secret)
             source = IncomingSource.objects.create(
                 project=project,
                 signing_secret=secret,
@@ -174,7 +224,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 )
                 if endpoint else None
             )
-        result = _source_dict(source)
+        result = _source_dict(source, _shopify_origin(project))
         if route:
             result["default_route"] = {
                 "id": str(route.pk),
@@ -202,9 +252,12 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         secret = serializer.validated_data["signing_secret"]
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
-        source.signing_secret = secret
-        source.is_active = True
-        source.save(update_fields=["signing_secret", "is_active", "updated_at"])
+        with transaction.atomic():
+            if source.provider == "shopify":
+                _lock_shopify_credentials(project, secret, exclude=source.pk)
+            source.signing_secret = secret
+            source.is_active = True
+            source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         return Response({"updated": True})
 
 
@@ -241,6 +294,10 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             project=project,
             routing="rules",
         )
+        if source.provider == "shopify" and (
+            data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
+        ):
+            raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
         endpoint = get_object_or_404(
             Endpoint,
             pk=data["endpoint"],
