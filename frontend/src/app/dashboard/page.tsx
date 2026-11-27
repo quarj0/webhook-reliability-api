@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { ArrowRight, Boxes, CheckCircle2 } from "lucide-react";
 import { redirect } from "next/navigation";
+import { Suspense } from "react";
 
 import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 
 import { djangoFetch } from "@/lib/backend";
-import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
+import { dashboardProfile, dashboardProjects, type DashboardMembership } from "@/lib/dashboard-data";
+import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
@@ -16,7 +18,13 @@ function titleCase(value: string | null | undefined, fallback: string) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : fallback;
 }
 
-function ProjectHealthLine({ metrics }: { metrics: DeliveryMetrics | null }) {
+async function ProjectHealthLine({ projectId, token }: { projectId: string; token: string }) {
+  const response = await djangoFetch(
+    "/control/v1/projects/" + projectId + "/delivery-metrics/?days=1",
+    { signal: AbortSignal.timeout(3000) },
+    token,
+  ).catch(() => null);
+  const metrics = await readDeliveryMetrics(response);
   if (!metrics) return null;
   const { total, failed } = metrics.events;
   if (total === 0) return <p className="workspace-muted project-health">No events in the last 24 hours</p>;
@@ -34,25 +42,17 @@ export default async function DashboardPage() {
   let projects: Project[] = [];
   let loadError = false;
   let unauthorized = false;
-  let memberships: {
-    account_id: string;
-    account_name: string;
-    role: string;
-    can_create_project?: boolean;
-  }[] = [];
+  let memberships: DashboardMembership[] = [];
   try {
     const [response, profile] = await Promise.all([
-      djangoFetch("/control/v1/projects/", {}, token),
-      djangoFetch("/control/v1/me/", {}, token),
+      dashboardProjects(token),
+      dashboardProfile(token),
     ]);
     unauthorized = response.status === 401 || profile.status === 401;
-    if (!response.ok || !profile.ok) loadError = true;
+    if (!response.data || !profile.data) loadError = true;
     else {
-      projects = (await response.json()) as Project[];
-      const data = (await profile.json()) as {
-        memberships?: typeof memberships;
-      };
-      memberships = data.memberships ?? [];
+      projects = response.data;
+      memberships = profile.data.memberships ?? [];
     }
   } catch {
     loadError = true;
@@ -60,25 +60,6 @@ export default async function DashboardPage() {
   if (unauthorized) redirect("/login");
   const managedWorkspaces = memberships.filter((member) => ["owner", "admin"].includes(member.role));
   const availableWorkspaces = managedWorkspaces.filter((member) => member.can_create_project !== false);
-
-  // 24-hour delivery health per project, so a failing project is visible
-  // before opening it. Best effort: a slow or failed lookup just hides the line.
-  let health: Record<string, DeliveryMetrics | null> = {};
-  if (!loadError && projects.length) {
-    const entries = await Promise.all(projects.slice(0, 12).map(async (project) => {
-      try {
-        const response = await djangoFetch(
-          "/control/v1/projects/" + project.id + "/delivery-metrics/?days=1",
-          { signal: AbortSignal.timeout(3000) },
-          token,
-        );
-        return [project.id, await readDeliveryMetrics(response)] as const;
-      } catch {
-        return [project.id, null] as const;
-      }
-    }));
-    health = Object.fromEntries(entries);
-  }
 
   return (
     <div>
@@ -117,7 +98,11 @@ export default async function DashboardPage() {
                     {project.account_name} · {titleCase(project.role, "Member")} ·{" "}
                     {titleCase(project.subscription?.plan_code, "Free")}
                   </p>
-                  <ProjectHealthLine metrics={health[project.id] ?? null} />
+                  {index < 12 && (
+                    <Suspense fallback={null}>
+                      <ProjectHealthLine projectId={project.id} token={token} />
+                    </Suspense>
+                  )}
                     <span className="step-link">
                       Open project <ArrowRight size={13} className="inline" />
                     </span>

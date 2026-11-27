@@ -31,11 +31,30 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const responses = await Promise.all([
+  const required = Promise.all([
     djangoFetch(root, {}, token),
     djangoFetch(root + "usage/", {}, token),
     djangoFetch(root + "api-keys/", {}, token),
   ]);
+  const optionalGet = (path: string) =>
+    djangoFetch(root + path, { signal: AbortSignal.timeout(3000) }, token);
+  async function optionalPage<T>(path: string): Promise<PageResult<T> | null> {
+    try {
+      const response = await optionalGet(path);
+      if (!response.ok) return null;
+      const data = await response.json() as PageResult<T>;
+      return Array.isArray(data?.results) ? data : null;
+    } catch {
+      return null;
+    }
+  }
+  const supplementary = Promise.all([
+    optionalPage<DeliveryEvent>("events/?page=1"),
+    optionalPage<Destination>("destinations/"),
+    docsApiBaseUrl().catch(() => null),
+    optionalGet("delivery-metrics/?days=1").then(readDeliveryMetrics).catch(() => null),
+  ]);
+  const responses = await required;
   if (responses[0].status === 404) notFound();
   if (responses.some((r) => r.status === 401)) redirect("/login");
   if (responses.some((r) => !r.ok)) {
@@ -55,25 +74,14 @@ export default async function ProjectPage({
     responses[0].headers.get("allow")?.split(",").some((method) => method.trim() === "DELETE");
   // Same recent-delivery panel as the Django production dashboard. Failure of
   // optional activity retrieval must not hide usable project credentials.
-  const [activityResponse, destinationResponse, apiOrigin, metricsResponse] = await Promise.all([
-    djangoFetch(root + "events/?page=1", {}, token).catch(() => null),
-    djangoFetch(root + "destinations/", {}, token).catch(() => null),
-    docsApiBaseUrl(),
-    djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
-  ]);
-  const activity: DeliveryEvent[] = activityResponse?.ok
-    ? (
-        (await activityResponse.json()) as PageResult<DeliveryEvent>
-      ).results.slice(0, 6)
-    : [];
-  const destinations: Destination[] = destinationResponse?.ok
-    ? ((await destinationResponse.json()) as PageResult<Destination>).results
-    : [];
+  const [activityPage, destinationPage, apiOrigin, metrics] = await supplementary;
+  const activity = activityPage?.results.slice(0, 6) ?? [];
+  const destinations = destinationPage?.results ?? [];
   const canManageDestinations = ["owner", "admin", "developer"].includes(
     project.role ?? "",
   );
   const sampleDestination = destinations.find((item) => item.is_active);
-  const integrationCode = sampleDestination
+  const integrationCode = sampleDestination && apiOrigin
     ? [
         "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
         '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
@@ -140,12 +148,12 @@ export default async function ProjectPage({
         projectId={projectId}
         initialUsage={usage}
         initialEvents={activity}
-        initialRefreshFailed={!activityResponse?.ok}
-        initialMetrics={await readDeliveryMetrics(metricsResponse)}
+        initialRefreshFailed={!activityPage}
+        initialMetrics={metrics}
         monthlyEventQuota={project.monthly_event_quota}
         planCode={project.subscription?.plan_code}
       />
-      {activityResponse?.ok && activity.length === 0 && (
+      {activityPage && activity.length === 0 && (
         <p className="muted">
           New project? Start by{" "}
           <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
@@ -165,7 +173,7 @@ export default async function ProjectPage({
         aria-label="Project integration management"
       >
         <div id="destinations" className="dashboard-destinations">
-          {destinationResponse?.ok ? (
+          {destinationPage ? (
             <DestinationManager
               projectId={projectId}
               initial={destinations}
