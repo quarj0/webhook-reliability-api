@@ -78,13 +78,10 @@ jobs:
           set -euo pipefail
           sh -n deploy/go-staging/refresh-project.sh
           bash -n scripts/ci/deploy-coolify-staging.sh
-          docker compose -f docker-compose.go-staging.yml config --format json | uv run python scripts/ci/check-go-staging-compose.py
+          docker compose --project-name hookstride-ci-go-staging -f docker-compose.go-staging.yml config --format json \
+            | uv run python scripts/ci/check-go-staging-compose.py
           docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml config --format json \
             | uv run python scripts/ci/check-go-staging-compose.py --dashboard-network "$HOOKSTRIDE_GO_DASHBOARD_NETWORK"
-          HOOKSTRIDE_GO_STAGING_API_NETWORK="$HOOKSTRIDE_GO_DASHBOARD_NETWORK" \
-            HOOKSTRIDE_GO_STAGING_API_NETWORK_EXTERNAL=true \
-            docker compose -f docker-compose.go-staging.yml config --format json \
-            | uv run python scripts/ci/check-go-staging-compose.py --shared-api-network "$HOOKSTRIDE_GO_DASHBOARD_NETWORK"
       - uses: actions/setup-go@v6
         with:
           go-version-file: dataplane/go.mod

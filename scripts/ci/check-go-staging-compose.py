@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import re
 import sys
 from pathlib import Path
 
@@ -10,15 +9,13 @@ import yaml
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--dashboard-network")
-parser.add_argument("--shared-api-network")
 args = parser.parse_args()
 
-# Coolify checks the raw network name before Docker Compose resolves it.
+# Coolify's proxy can stay attached to this bridge between deployments.
 source = Path(__file__).resolve().parents[2] / "docker-compose.go-staging.yml"
-raw_network_name = yaml.safe_load(source.read_text())["networks"]["api-access"]["name"]
-assert re.fullmatch(
-    r"\$\{HOOKSTRIDE_GO_STAGING_API_NETWORK:-[A-Za-z0-9][A-Za-z0-9_.-]*\}", raw_network_name
-), "Coolify requires a literal default for the Go API network name."
+assert yaml.safe_load(source.read_text())["networks"]["api-access"] == {}, (
+    "Keep the base API bridge under its existing Compose project."
+)
 
 compose = json.load(sys.stdin)
 networks = compose["networks"]
@@ -56,11 +53,8 @@ assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
 assert {
     name for name, service in services.items() if "api-access" in service.get("networks", {})
 } == {"go-api"}
-if args.shared_api_network:
-    assert networks["api-access"]["external"]
-    assert networks["api-access"]["name"] == args.shared_api_network
-else:
-    assert not networks["api-access"].get("external", False)
+assert networks["api-access"]["name"] == f'{compose["name"]}_api-access'
+assert not networks["api-access"].get("external", False)
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})

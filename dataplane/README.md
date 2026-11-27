@@ -343,15 +343,10 @@ docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{print
   "$DJANGO_STAGING_API_CONTAINER"
 ```
 
-For a Coolify application using the base Compose file, set
-`HOOKSTRIDE_GO_STAGING_API_NETWORK` on the Go application to that staging-only
-Docker network and set `HOOKSTRIDE_GO_STAGING_API_NETWORK_EXTERNAL=true`.
-Only the Go API joins that network, with the alias `hookstride-go-dashboard`.
-The API host port remains bound to loopback. When the override is unset, the
-Go stack creates the dedicated `hookstride-go-staging_api-access` network.
-
-For deployments that can load a Compose overlay, leave the base file's API
-network settings unset. Set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the staging-only Docker network.
+The base Compose file keeps the API bridge's project-managed name so Coolify
+can reuse the existing network across redeployments. For deployments that
+load a Compose overlay, set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the
+staging-only Docker network.
 Start Go with the optional Compose file:
 
 ```sh
