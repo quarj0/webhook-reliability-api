@@ -62,7 +62,7 @@ func inboundConfig(path, pilotProject string) (map[string]inboundSource, error) 
 			return nil, invalid
 		}
 		switch s.Provider {
-		case "custom", "github", "paystack", "stripe":
+		case "custom", "github", "paystack", "stripe", "shopify":
 		default:
 			return nil, invalid
 		}

@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
+	"encoding/base64"
 	"encoding/hex"
 	"hash"
 	"net/http"
@@ -41,6 +42,14 @@ func inboundSignature(provider, secret string, headers http.Header, body []byte,
 		return hmac.Equal(supplied, mac.Sum(nil))
 	}
 	switch provider {
+	case "shopify":
+		supplied, err := base64.StdEncoding.Strict().DecodeString(header("X-Shopify-Hmac-Sha256"))
+		if err != nil || len(supplied) != sha256.Size {
+			return false
+		}
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(body)
+		return hmac.Equal(supplied, mac.Sum(nil))
 	case "github", "custom":
 		key := "X-Hub-Signature-256"
 		stamp := ""

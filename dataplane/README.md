@@ -479,12 +479,14 @@ disables the receiver. The pilot uses the existing loopback staging listener.
 Reload source configuration by redeploying the API.
 
 The file contains a JSON array. Each source has a unique UUID `id`, the
-staging `project` UUID, a `provider` (custom, github, stripe or paystack),
+staging `project` UUID, a `provider` (custom, github, stripe, paystack or shopify),
 a unique provider signing `secret`, and a `routes` array. A route requires
 `event_pattern` and a project-owned `destination` UUID. An optional
 `reference` restricts it to a preconfigured value in the signed body.
 An asterisk at the end of an event pattern matches a prefix. GitHub uses
-the event type `github.event` because the event-name header is unsigned.
+the event type `github.event` because the event-name header is unsigned. Shopify uses the app signing secret and the
+event type `shopify.event`. It deduplicates raw-body retries because the
+Shopify topic and delivery ID headers are outside the signature.
 Keep the source file in deployment secret storage.
 
 Each authenticated upstream message commits one usage debit and a compact

@@ -79,6 +79,9 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 	switch src.Provider {
 	case "github":
 		msg.Type = "github.event"
+	case "shopify":
+		// The body HMAC does not cover Shopify topic or delivery ID headers.
+		msg.Type = "shopify.event"
 	case "paystack":
 		msg.Type = str(data["event"])
 	default:
