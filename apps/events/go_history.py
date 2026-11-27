@@ -61,24 +61,28 @@ def uses_go_history(project):
     return str(project.id) == settings.GO_DASHBOARD_PROJECT_ID.lower()
 
 
+def go_api_url(path):
+    origin = urlsplit(settings.GO_DASHBOARD_ORIGIN)
+    if (
+        origin.scheme not in {"http", "https"}
+        or not origin.hostname
+        or origin.username is not None
+        or origin.password is not None
+        or origin.query
+        or origin.fragment
+        or origin.path not in ("", "/")
+    ):
+        raise ValueError("Invalid private Go API origin")
+    return settings.GO_DASHBOARD_ORIGIN.rstrip("/") + "/api/v1/" + path
+
+
 def _read(project, path, params=None, *, event=False):
     token = settings.GO_DASHBOARD_READ_TOKEN
     try:
-        origin = urlsplit(settings.GO_DASHBOARD_ORIGIN)
-        if (
-            origin.scheme not in {"http", "https"}
-            or not origin.hostname
-            or origin.username is not None
-            or origin.password is not None
-            or origin.query
-            or origin.fragment
-            or origin.path not in ("", "/")
-        ):
-            raise ValueError
         history_key_digest(token, project.id)
         with _client.stream(
             "GET",
-            settings.GO_DASHBOARD_ORIGIN.rstrip("/") + "/api/v1/" + path,
+            go_api_url(path),
             params=params,
             headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.id)},
         ) as response:
