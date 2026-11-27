@@ -47,7 +47,10 @@ services:
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
-    networks: [control-db, api-access]
+    networks:
+      control-db: {}
+      api-access:
+        aliases: [hookstride-go-dashboard]
     ports:
       - "127.0.0.1:${HOOKSTRIDE_GO_STAGING_PORT:-8089}:8088"
     healthcheck:
@@ -103,11 +106,10 @@ services:
       <<: *go-db
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
-      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://10.240.244.3:3128
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://egress-proxy:3128
     networks:
       worker-db: {}
-      egress:
-        ipv4_address: 10.240.244.2
+      delivery-egress: {}
     depends_on:
       config-sync:
         condition: service_healthy
@@ -120,8 +122,7 @@ services:
     image: ${HOOKSTRIDE_STAGING_GO_EGRESS_IMAGE:?Set verified Go egress image digest}
     networks:
       proxy-uplink: {}
-      egress:
-        ipv4_address: 10.240.244.3
+      delivery-egress: {}
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "squid", "-k", "check"]
@@ -135,14 +136,15 @@ networks:
     internal: true
   worker-db:
     internal: true
+  # Keep the existing Compose-managed bridge, which Coolify's proxy also uses.
   api-access: {}
   source-uplink: {}
   proxy-uplink: {}
-  egress:
+  delivery-egress:
     internal: true
     ipam:
       config:
-        - subnet: 10.240.244.0/29
+        - subnet: 10.240.245.0/29
 
 volumes:
   go_staging_data:
