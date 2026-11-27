@@ -3,8 +3,11 @@
 import toast from "react-hot-toast";
 
 import Link from "next/link";
+import { ChevronDown, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { ActivityAttempts } from "./activity-attempts";
+import { inspectorTime } from "@/lib/inspector-display";
 import { InspectorFilter, type InspectorField } from "./inspector-filter";
 import { DeliveryInspector } from "@/components/delivery-inspector";
 import { deliveryTimeLabel } from "@/lib/delivery-time";
@@ -35,7 +38,9 @@ export function ActivityResults({
   const [busy, setBusy] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [live, setLive] = useState(true);
-  const [inspectedId, setInspectedId] = useState<string | null>(null);
+  const [view, setView] = useState<"Deliveries" | "Attempts">("Deliveries");
+  const [inspection, setInspection] = useState<{ id: string; attempt?: number } | null>(null);
+  const inspectedId = inspection?.id;
 
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
@@ -186,146 +191,122 @@ export function ActivityResults({
   };
 
   return (
-    <section className="workspace-card" aria-labelledby="activity-results" aria-busy={busy}>
-      <div className="workspace-card-head">
-        <div>
-          <h2 id="activity-results">Delivery inspector</h2>
-          <p aria-live="polite">{events.count.toLocaleString()} matching events</p>
-        </div>
-        <div className="activity-export-actions">
-          <button type="button" className="workspace-button workspace-button-alt"
-            onClick={() => setLive((current) => !current)}>
-            {live ? "Pause live updates" : "Resume live updates"}
-          </button>
-          {canExport && (
-            events.count > 0 ? (
-              <>
-                <a className="workspace-button workspace-button-alt" href={exportLink("csv")}>
-                  Export CSV
-                </a>
-                <a className="workspace-button workspace-button-alt" href={exportLink("json")}>
-                  Export JSON
-                </a>
-              </>
-            ) : (
-              <span className="workspace-muted">Nothing to export</span>
-            )
-          )}
-        </div>
+    <section className="inspector-results" aria-label="Delivery results" aria-busy={busy}>
+      <div className="inspector-view-row">
+        <nav className="inspector-view-toggle" aria-label="Inspector views">
+          {(["Deliveries", "Attempts"] as const).map(item => (
+            <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>
+              {item}
+            </button>
+          ))}
+        </nav>
+        <nav className="inspector-status-filters" aria-label="Filter delivery status">
+          {statuses.map(status => (
+            <button key={status || "all"} type="button" disabled={busy}
+              aria-pressed={selected === status}
+              onClick={() => {
+                if (status === selected) return;
+                const next = { ...filters };
+                if (status) next.status = status;
+                else delete next.status;
+                void load(next, 1);
+              }}>{status ? status[0].toUpperCase() + status.slice(1) : "All"}</button>
+          ))}
+        </nav>
       </div>
-      {canExport && events.count > 200 && (
-        <p className="workspace-muted" role="note">
-          {events.count > 2000
-            ? "Exports are limited to 200 matching events in JSON and 2,000 in CSV."
-            : "JSON exports include at most 200 matching events; CSV includes up to 2,000."}
-          {" "}Narrow your filters to avoid incomplete downloads.
-        </p>
-      )}
-      <InspectorFilter fields={fields} filters={filters} apply={next => void load(next, 1)}/>
-      <nav className="workspace-filter" aria-label="Filter delivery status">
-        {statuses.map((status) => (
-          <button
-            key={status || "all"}
-            type="button"
-            disabled={busy}
-            aria-pressed={selected === status}
-            className={"workspace-filter-link" + (selected === status ? " is-current" : "")}
-            style={{
-              background: selected === status ? "var(--soft)" : "transparent",
-              cursor: busy ? "wait" : "pointer",
-              fontFamily: "inherit",
-            }}
-            onClick={() => {
-              if (status === selected) return;
-              const next = { ...filters };
-              if (status) next.status = status;
-              else delete next.status;
-              void load(next, 1);
-            }}
-          >
-            {status ? status[0].toUpperCase() + status.slice(1) : "All"}
-          </button>
-        ))}
-      </nav>
-      
+      <div className="inspector-search-row">
+        <InspectorFilter fields={fields} filters={filters} apply={next => void load(next, 1)}/>
+        <span className="workspace-muted inspector-result-count" aria-live="polite">
+          {events.count.toLocaleString()} {view === "Deliveries" ? "results" : "deliveries"}
+        </span>
+        <button type="button" className="inspector-icon-button"
+          aria-label={live ? "Pause live updates" : "Resume live updates"}
+          title={live ? "Pause live updates" : "Resume live updates"} onClick={() => setLive(!live)}>
+          {live ? <Pause size={16} aria-hidden/> : <Play size={16} aria-hidden/>}
+        </button>
+      </div>
+
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
       {live && refreshFailed && <p className="workspace-muted" role="status">
         Live updates are unavailable. Showing the last available activity; updates retry automatically.
       </p>}
-      {events.results.length ? (
-        <div className="workspace-scroll">
-          <table className="workspace-table activity-table">
+      {view === "Attempts" ? (
+        <ActivityAttempts projectId={projectId} events={events.results}
+          inspect={(id, attempt) => setInspection({ id, attempt })}/>
+      ) : events.results.length ? (
+        <div className="inspector-table-scroll">
+          <table className="inspector-table inspector-delivery-table">
             <thead>
               <tr>
-                <th scope="col">Event</th><th scope="col">Origin</th><th scope="col">Destination</th>
-                <th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Delivery time</th><th scope="col">Created (UTC)</th>
+                <th scope="col">Time (UTC)</th><th scope="col">Destination</th><th scope="col">Event</th>
+                <th scope="col">Status</th><th scope="col">Delivery time</th><th scope="col">Attempts</th>
               </tr>
             </thead>
             <tbody>
-              {events.results.map((event) => (
-                <tr key={event.id}>
-                  <td data-label="Event">
-                    <Link
-                      className="activity-event-link"
-                      href={baseLink + "/" + event.id}
+              {events.results.map(event => (
+                <tr key={event.id} onClick={click => {
+                  if (!(click.target instanceof Element) || click.target.closest("a") ||
+                      window.getSelection()?.toString()) return;
+                  const link = click.currentTarget.querySelector("a");
+                  link?.focus();
+                  link?.click();
+                }}>
+                  <td>{inspectorTime(event.created_at)}</td>
+                  <td>{event.destination_name}</td>
+                  <td>
+                    <Link className="inspector-row-link" href={baseLink + "/" + event.id}
                       aria-label={"View delivery details for " + event.event_type + ", " + event.id}
                       prefetch={false}
-                      onClick={(click) => {
+                      onClick={click => {
                         if (click.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey ||
-                          click.shiftKey || click.altKey) return;
+                            click.shiftKey || click.altKey) return;
                         click.preventDefault();
-                        setInspectedId(event.id);
-                      }}
-                    >
-                      <strong>{event.event_type}</strong>
-                      <code className="workspace-muted activity-id">{event.id}</code>
-                    </Link>
+                        setInspection({ id: event.id });
+                      }}>{event.event_type}</Link>
                   </td>
-                  <td data-label="Origin">{event.origin}</td>
-                  <td data-label="Destination">{event.destination_name}</td>
-                  <td data-label="Status">
-                    <span className={"activity-status status-" + event.status}>{event.status}</span>
-                    {event.status === "failed" && !event.next_attempt_at && (
-                      <small className="workspace-muted activity-status-note">No retries scheduled</small>
-                    )}
-                    {event.status === "pending" && event.next_attempt_at && (
-                      <small className="workspace-muted activity-status-note">
-                        Retry scheduled {new Date(event.next_attempt_at).toLocaleTimeString("en-GB", {
-                          timeZone: "UTC", hour: "2-digit", minute: "2-digit", second: "2-digit",
-                        })} UTC
-                      </small>
-                    )}
-                  </td>
-                  <td data-label="Attempts">{event.attempt_count}</td>
-                  <td data-label="Delivery time">{deliveryTimeLabel(event.created_at, event.delivered_at)}</td>
-                  <td data-label="Created">
-                    {new Date(event.created_at).toLocaleString("en-GB", {
-                      timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
-                    })}
-                  </td>
+                  <td><span className={"activity-status status-" + event.status}>{event.status}</span></td>
+                  <td>{deliveryTimeLabel(event.created_at, event.delivered_at)}</td>
+                  <td>{event.attempt_count}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <div className="workspace-empty">No deliveries match the selected filters.
-          <span className="workspace-empty-hint">Clear a filter or widen the date range to see more results.</span></div>
+        <p className="workspace-empty">No deliveries match the selected filters.</p>
       )}
-      <nav className="workspace-pagination" aria-label="Event pages">
-        <select aria-label="Events per page" value={filters.page_size || "5"} disabled={busy}
-          onChange={e => void load({...filters, page_size:e.target.value},1)}>
-          {[5,10,20,50,100].map(size => <option key={size} value={size}>{size} per page</option>)}
-        </select>
-        <span className="workspace-muted">Page {page} · {events.count} events</span>
-
-        <button className="workspace-button workspace-button-alt" type="button" aria-label="Previous page"
-          disabled={busy || page <= 1} onClick={() => void load(filters,page-1)}>‹</button>
-        <button className="workspace-button workspace-button-alt" type="button" aria-label="Next page"
-          disabled={busy || !events.next} onClick={() => void load(filters,page+1)}>›</button>
-      </nav>
-      {inspectedId && <DeliveryInspector key={inspectedId} projectId={projectId} eventId={inspectedId}
-        onClose={() => setInspectedId(null)}/>}
+      <footer className="inspector-list-footer">
+        <div className="inspector-export">
+          {canExport && events.count > 0 && <>
+            <a href={exportLink("csv")}>Export CSV</a>
+            <a href={exportLink("json")}>Export JSON</a>
+          </>}
+          {canExport && events.count > 200 && <small className="workspace-muted">
+            Export limits are 200 events for JSON and 2,000 for CSV.
+          </small>}
+        </div>
+        <nav className="inspector-pager" aria-label="Event pages">
+          <span className="workspace-muted">{view === "Attempts" ? "Delivery page" : "Page"} {page}</span>
+          <label className="inspector-page-size">
+            <select aria-label="Events per page" value={filters.page_size || "5"} disabled={busy}
+              onChange={event => void load({ ...filters, page_size: event.target.value }, 1)}>
+              {[5, 10, 20, 50, 100].map(size => (
+                <option key={size} value={size}>{size} per page</option>
+              ))}
+            </select>
+            <ChevronDown size={14} aria-hidden/>
+          </label>
+          <div className="inspector-page-arrows">
+            <button className="inspector-icon-button" type="button" aria-label="Previous page"
+              disabled={busy || page <= 1} onClick={() => void load(filters, page - 1)}><ChevronLeft size={16} aria-hidden/></button>
+            <button className="inspector-icon-button" type="button" aria-label="Next page"
+              disabled={busy || !events.next} onClick={() => void load(filters, page + 1)}><ChevronRight size={16} aria-hidden/></button>
+          </div>
+        </nav>
+      </footer>
+      {inspection && <DeliveryInspector key={inspection.id} projectId={projectId}
+        eventId={inspection.id} initialAttempt={inspection.attempt} canReplay={canExport}
+        onClose={() => setInspection(null)}/>}
     </section>
   );
 }

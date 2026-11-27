@@ -104,67 +104,10 @@ export default async function EventsPage({
             ← Overview
           </Link>
           <p className="kicker">DELIVERY LOGS · {project.name}</p>
-          <h1>Webhook delivery logs</h1>
-          <p>Trace outgoing events, inspect every attempt and debug integrations without exposing secrets.</p>
+          <h1>Delivery inspector</h1>
+          <p>Inspect signed deliveries, responses, and retries.</p>
         </div>
-        <span className="workspace-badge">{stats.events.total.toLocaleString()} events</span>
       </header>
-
-      <section className="stats-row" aria-label="Project delivery totals">
-        {([
-          ["TOTAL", stats.events.total],
-          ["DELIVERED", stats.events.delivered],
-          ["FAILED", stats.events.failed],
-          ["PENDING", stats.events.pending],
-        ] as const).map(([label, value]) => (
-          <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
-        ))}
-      </section>
-      <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
-        {stats.events.total > 0
-          ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
-          : "No accepted events recorded for this project yet."}
-        {" "}Pending events are included in the denominator; this is not service uptime.
-      </p>
-
-      {metrics && (
-        <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
-          <div className="workspace-card-head">
-            <div>
-              <h2>Delivery performance</h2>
-              <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
-            </div>
-            <nav aria-label="Metric reporting window" className="workspace-actions">
-              {(["1", "7", "30"] as const).map((days) => {
-                const args = new URLSearchParams(search);
-                args.set("metrics_days", days);
-                return (
-                  <Link key={days} href={baseLink + "?" + args.toString()}
-                    aria-current={metricsDays === days ? "page" : undefined}
-                    className="text-link">
-                    {days}d
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-          <p>
-            <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
-            <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
-            <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
-            <strong>{metrics.events.terminal_success_rate === null
-              ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
-            <strong>{metrics.attempts.mean_duration_ms === null
-              ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
-          </p>
-          <p className="workspace-muted">
-            Terminal success excludes pending events; attempts include retries.
-            This is not service uptime or billable-event usage.
-          </p>
-        </section>
-      )}
-
-      {canExport && <ActivityDestinationSetup projectId={projectId}/>}
 
       <ActivityResults
         key={projectId + ":" + search.toString()}
@@ -185,6 +128,66 @@ export default async function EventsPage({
         initialPage={Number(page)}
         canExport={canExport}
       />
+      <div className="inspector-secondary">
+        {canExport && <ActivityDestinationSetup projectId={projectId}/>}
+        <details className="inspector-project-summary" open={query.metrics_days !== undefined}>
+          <summary>Project delivery summary</summary>
+          <section className="stats-row" aria-label="Project delivery totals">
+            {([
+              ["TOTAL", stats.events.total],
+              ["DELIVERED", stats.events.delivered],
+              ["FAILED", stats.events.failed],
+              ["PENDING", stats.events.pending],
+            ] as const).map(([label, value]) => (
+              <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
+            ))}
+          </section>
+          <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
+            {stats.events.total > 0
+              ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
+              : "No accepted events recorded for this project yet."}
+            {" "}Pending events are included in the denominator; this is not service uptime.
+          </p>
+
+          {metrics && (
+            <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
+              <div className="workspace-card-head">
+                <div>
+                  <h2>Delivery performance</h2>
+                  <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
+                </div>
+                <nav aria-label="Metric reporting window" className="workspace-actions">
+                  {(["1", "7", "30"] as const).map((days) => {
+                    const args = new URLSearchParams(search);
+                    args.set("metrics_days", days);
+                    return (
+                      <Link key={days} href={baseLink + "?" + args.toString()}
+                        aria-current={metricsDays === days ? "page" : undefined}
+                        className="text-link">
+                        {days}d
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </div>
+              <p>
+                <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
+                <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
+                <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
+                <strong>{metrics.events.terminal_success_rate === null
+                  ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
+                <strong>{metrics.attempts.mean_duration_ms === null
+                  ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
+              </p>
+              <p className="workspace-muted">
+                Terminal success excludes pending events; attempts include retries.
+                This is not service uptime or billable-event usage.
+              </p>
+            </section>
+          )}
+
+        </details>
+      </div>
     </div>
   );
 }
