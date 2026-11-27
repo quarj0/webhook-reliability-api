@@ -2,12 +2,23 @@
 
 import argparse
 import json
+import re
 import sys
+from pathlib import Path
+
+import yaml
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--dashboard-network")
 parser.add_argument("--shared-api-network")
 args = parser.parse_args()
+
+# Coolify checks the raw network name before Docker Compose resolves it.
+source = Path(__file__).resolve().parents[2] / "docker-compose.go-staging.yml"
+raw_network_name = yaml.safe_load(source.read_text())["networks"]["api-access"]["name"]
+assert re.fullmatch(
+    r"\$\{HOOKSTRIDE_GO_STAGING_API_NETWORK:-[A-Za-z0-9][A-Za-z0-9_.-]*\}", raw_network_name
+), "Coolify requires a literal default for the Go API network name."
 
 compose = json.load(sys.stdin)
 networks = compose["networks"]
