@@ -94,14 +94,7 @@ fi
 
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
-export XDG_RUNTIME_DIR="$base/run"
-export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
-export DOCKER_CONFIG="$base/config"
-export DOCKER_BUILDKIT=1
-export BUILDKIT_PROGRESS=plain
-unset DOCKER_CONTEXT
-
+socket_base=""
 daemon_pid=""
 compose_started=0
 cleanup() {
@@ -149,6 +142,12 @@ cleanup() {
       status=1
     fi
   fi
+  if [[ -d "$socket_base" && "$socket_base" == /tmp/hsd.* ]]; then
+    if ! rm -rf -- "$socket_base"; then
+      echo "Rootless socket directory could not be fully removed." >&2
+      status=1
+    fi
+  fi
   if [[ -n "${slirp_helper_dir:-}" ]]; then
     rm -rf -- "$slirp_helper_dir" || status=1
   fi
@@ -156,11 +155,22 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Containerd creates nested Unix sockets under the exec root. Deep runner
+# paths can exceed the socket path limit, so keep runtime files under /tmp.
+socket_base="$(mktemp -d /tmp/hsd.XXXXXXXX)"
+mkdir -m 700 -p "$socket_base/run" "$socket_base/exec" "$base/data" "$base/config"
+export XDG_RUNTIME_DIR="$socket_base/run"
+export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
+export DOCKER_CONFIG="$base/config"
+export DOCKER_BUILDKIT=1
+export BUILDKIT_PROGRESS=plain
+unset DOCKER_CONTEXT
+
 echo "Starting disposable rootless Docker daemon."
 dockerd-rootless.sh \
   --host="$DOCKER_HOST" \
   --data-root="$base/data" \
-  --exec-root="$base/exec" \
+  --exec-root="$socket_base/exec" \
   --storage-driver=overlay2 \
   --pidfile="$base/dockerd.pid" \
   >"$base/dockerd.log" 2>&1 &
