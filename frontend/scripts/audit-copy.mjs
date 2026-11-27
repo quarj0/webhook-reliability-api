@@ -67,7 +67,7 @@ expectIncludes("src/app/how-it-works/page.tsx", "What can Hookstride do?");
 expectIncludes("src/app/integrations/page.tsx", "incoming connections for Stripe");
 expectIncludes("src/components/plan-features.tsx", "incoming gateway");
 expectIncludes("src/app/docs/page.tsx", "Receivers must handle duplicates");
-expectIncludes("src/app/dashboard/projects/[projectId]/page.tsx", "task.updated");
+expectIncludes("src/components/destination-manager.tsx", "task.updated");
 expectIncludes("src/app/dashboard/projects/[projectId]/incoming/page.tsx", "Could not load incoming connections");
 expectIncludes("src/app/dashboard/security/page.tsx", "this invalidates the previous codes");
 expectIncludes("src/app/support/page.tsx", "Leave out passwords");
