@@ -26,7 +26,7 @@ export function ActivityResults({
   projectId, initialEvents, initialFilters, initialPage, canExport, fields,
 }: {
   projectId: string;
-  initialEvents: PageResult<DeliveryEvent>;
+  initialEvents: PageResult<DeliveryEvent> | null;
   initialFilters: Filters;
   initialPage: number;
   canExport: boolean;
@@ -60,6 +60,7 @@ export function ActivityResults({
       if (!response.ok) throw new Error("Could not refresh the delivery logs. Please try again.");
       const result = (await response.json()) as PageResult<DeliveryEvent>;
       if (controller.signal.aborted) return;
+      if (!Array.isArray(result?.results)) throw new Error("Could not read the delivery logs.");
       setEvents(result);
       setRefreshFailed(false);
       setFilters(nextFilters);
@@ -182,6 +183,7 @@ export function ActivityResults({
   }, [projectId, filters, page, busy, live, inspectedId]);
 
   const selected = filters.status ?? "";
+  const hasFilters = Object.entries(filters).some(([key, value]) => key !== "page_size" && value);
   const exportQuery = new URLSearchParams(filters);
   const exportBase = "/api/projects/" + projectId + "/events/export?";
   const exportLink = (format: string) => {
@@ -217,7 +219,9 @@ export function ActivityResults({
       <div className="inspector-search-row">
         <InspectorFilter fields={fields} filters={filters} apply={next => void load(next, 1)}/>
         <span className="workspace-muted inspector-result-count" aria-live="polite">
-          {events.count.toLocaleString()} {view === "Deliveries" ? "results" : "deliveries"}
+          {events
+            ? events.count.toLocaleString() + (view === "Deliveries" ? " results" : " deliveries")
+            : "Results unavailable"}
         </span>
         <button type="button" className="inspector-icon-button"
           aria-label={live ? "Pause live updates" : "Resume live updates"}
@@ -227,10 +231,16 @@ export function ActivityResults({
       </div>
 
       {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
-      {live && refreshFailed && <p className="workspace-muted" role="status">
+      {events && live && refreshFailed && <p className="workspace-muted" role="status">
         Live updates are unavailable. Showing the last available activity; updates retry automatically.
       </p>}
-      {view === "Attempts" ? (
+      {!events ? (
+        <div className="workspace-empty">
+          <p role="alert">Delivery history is temporarily unavailable.</p>
+          <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
+            onClick={() => void load(filters, page, false)}>Retry delivery logs</button>
+        </div>
+      ) : view === "Attempts" ? (
         <ActivityAttempts projectId={projectId} events={events.results}
           inspect={(id, attempt) => setInspection({ id, attempt })}/>
       ) : events.results.length ? (
@@ -273,15 +283,17 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <p className="workspace-empty">No deliveries match the selected filters.</p>
+        <p className="workspace-empty">{hasFilters
+          ? "No deliveries match the selected filters."
+          : "No deliveries yet. Send a test event to see it here."}</p>
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">
-          {canExport && events.count > 0 && <>
+          {canExport && events && events.count > 0 && <>
             <a href={exportLink("csv")}>Export CSV</a>
             <a href={exportLink("json")}>Export JSON</a>
           </>}
-          {canExport && events.count > 200 && <small className="workspace-muted">
+          {canExport && events && events.count > 200 && <small className="workspace-muted">
             Export limits are 200 events for JSON and 2,000 for CSV.
           </small>}
         </div>
@@ -300,7 +312,7 @@ export function ActivityResults({
             <button className="inspector-icon-button" type="button" aria-label="Previous page"
               disabled={busy || page <= 1} onClick={() => void load(filters, page - 1)}><ChevronLeft size={16} aria-hidden/></button>
             <button className="inspector-icon-button" type="button" aria-label="Next page"
-              disabled={busy || !events.next} onClick={() => void load(filters, page + 1)}><ChevronRight size={16} aria-hidden/></button>
+              disabled={busy || !events?.next} onClick={() => void load(filters, page + 1)}><ChevronRight size={16} aria-hidden/></button>
           </div>
         </nav>
       </footer>
