@@ -24,6 +24,7 @@ class IncomingSource(models.Model):
         PAYSTACK = "paystack", "Paystack HMAC SHA-512"
         GITHUB = "github", "GitHub HMAC SHA-256"
         STRIPE = "stripe", "Stripe signed timestamp"
+        SHOPIFY = "shopify", "Shopify HMAC SHA-256"
 
     class Routing(models.TextChoices):
         RULES = "rules", "Event subscriptions"

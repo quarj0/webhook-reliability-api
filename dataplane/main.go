@@ -96,9 +96,19 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	managedSources, err := configureManagedInbound(
+		reader, os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"),
+		os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_KEY"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if managedSources != nil && len(sources) > 0 {
+		log.Fatal("choose either managed inbound configuration or the private pilot file")
+	}
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{sources: sources, inbound: postgresStore{writer},
+		Handler: api{sources: sources, managedSources: managedSources, inbound: postgresStore{writer},
 			writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,

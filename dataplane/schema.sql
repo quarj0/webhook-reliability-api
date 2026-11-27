@@ -11,6 +11,16 @@ ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at 
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
     CHECK (log_retention_days > 0);
 
+CREATE TABLE IF NOT EXISTS hookstride_data.inbound_source_configs (
+    id uuid PRIMARY KEY,
+    project_id uuid NOT NULL REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    config bytea NOT NULL,
+    expires_at timestamptz NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS inbound_source_configs_project_idx
+    ON hookstride_data.inbound_source_configs(project_id);
+
 CREATE TABLE IF NOT EXISTS hookstride_data.api_keys (
     digest bytea PRIMARY KEY CHECK (octet_length(digest) = 32),
     project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),

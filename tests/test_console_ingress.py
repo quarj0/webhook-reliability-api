@@ -83,6 +83,44 @@ class DashboardIngressTests(TestCase):
             ReferenceBinding.objects.get(source=source).endpoint_id, self.destination.id
         )
 
+    def test_shopify_console_displays_go_url_and_blocks_legacy_secret_writes(self):
+        secret = "fixture-only-shopify-signing-secret"
+        source_data = {
+            "project_id": str(self.project.id),
+            "name": "Shopify fixture",
+            "provider": "shopify",
+            "routing": "rules",
+            "signing_secret": secret,
+        }
+        denied = self.client.post(reverse("console-source-create"), source_data)
+        self.assertContains(denied, "Set up Shopify in the Go dashboard.")
+        self.assertFalse(IncomingSource.objects.exists())
+
+        source = IncomingSource.objects.create(
+            project=self.project, name="Shopify fixture",
+            provider="shopify", routing="rules", signing_secret=secret,
+        )
+        legacy_source = IncomingSource.objects.create(
+            project=self.project, name="Legacy fixture",
+            provider="custom", routing="rules", signing_secret="fixture-only-custom-secret",
+        )
+        with self.settings(
+            GO_DASHBOARD_PROJECT_ID=str(self.project.pk),
+            GO_INBOUND_ORIGIN="https://go-fixture.example.test",
+        ):
+            console = self.client.get(reverse("console"))
+            self.assertContains(console, f"https://go-fixture.example.test/ingest/v1/{source.pk}/")
+            self.assertContains(console, f"http://testserver/ingest/v1/{legacy_source.pk}/")
+            self.assertNotContains(console, f"http://testserver/ingest/v1/{source.pk}/")
+        self.assertContains(self.client.get(reverse("console")), "Go ingress URL unavailable.")
+        rotation = self.client.post(reverse("console-source-secret"), {
+            "project_id": str(self.project.id), "source_id": str(source.id),
+            "signing_secret": "alternate-fixture-shopify-secret",
+        })
+        self.assertEqual(rotation.status_code, 404)
+        source.refresh_from_db()
+        self.assertEqual(source.get_signing_secret(), secret)
+
     def test_stripe_source_can_be_created_disabled_before_whsec_exists(self):
         response = self.client.post(
             reverse("console-source-create"),

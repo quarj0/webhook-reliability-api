@@ -313,6 +313,7 @@ SPECTACULAR_SETTINGS = {
             ("paystack", "Paystack HMAC SHA-512"),
             ("github", "GitHub HMAC SHA-256"),
             ("stripe", "Stripe signed timestamp"),
+            ("shopify", "Shopify HMAC SHA-256"),
         ],
         "SubscriptionProviderEnum": [
             ("direct", "Direct"),
@@ -571,6 +572,7 @@ HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip(
 GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
 GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
 GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
+GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 
 # Unreleased opt-in local preview; independent of destination delivery.
