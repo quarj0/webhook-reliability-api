@@ -189,7 +189,10 @@ case "$mode" in
     export DJANGO_SECRET_KEY='ci-only-not-a-real-password-and-please-change-for-deploy-1234567890'
     export DJANGO_ALLOWED_HOSTS='api-dev.example.com'
     export POSTGRES_PASSWORD='ci-only-docker-postgres-password'
-    docker -H "$DOCKER_HOST" build -t hookstride-api-dev:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-api-dev:ci .
     compose_started=1
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
@@ -231,6 +234,9 @@ case "$mode" in
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
     hook_worker=""
+    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ci-optimization ]]; then
+      bash scripts/ci/staging-images.sh
+    fi
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed on rootless Docker."
