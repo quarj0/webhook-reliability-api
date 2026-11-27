@@ -16,7 +16,8 @@ if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-re
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization ]]; then
+      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
+      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -234,7 +235,7 @@ case "$mode" in
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
     hook_worker=""
-    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ci-optimization ]]; then
+    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]; then
       bash scripts/ci/staging-images.sh
     fi
     ;;
