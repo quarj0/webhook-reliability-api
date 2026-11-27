@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr]
   workflow_dispatch:
 
 permissions:
@@ -101,7 +101,7 @@ jobs:
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.
-    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization')
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.event_name == 'push' && (github.ref == 'refs/heads/backend-dev' || github.ref == 'refs/heads/ops/staging-ci-optimization' || github.ref == 'refs/heads/ops/staging-ghcr')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 60
     permissions:
