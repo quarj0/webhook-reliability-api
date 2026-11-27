@@ -243,7 +243,11 @@ case "$mode" in
     sh deploy/egress/enforce_worker_isolation.sh "$COMPOSE_PROJECT_NAME" --repair
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
-    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
+    # Stop the test worker after disabling its restart policy. Combining
+    # force removal with a restartable process can race RootlessKit teardown.
+    docker -H "$DOCKER_HOST" update --restart=no "$hook_worker" >/dev/null
+    docker -H "$DOCKER_HOST" stop --time 2 "$hook_worker" >/dev/null
+    docker -H "$DOCKER_HOST" rm "$hook_worker" >/dev/null
     hook_worker=""
     if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]; then
       bash scripts/ci/staging-images.sh
