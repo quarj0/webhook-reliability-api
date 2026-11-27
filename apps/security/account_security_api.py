@@ -24,15 +24,15 @@ from apps.security.mfa_policy import authenticator_optional
 class AuthenticatorStatusView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request):
-        return Response(
-            {
-                "enabled": has_mfa(request.user),
-                "email": request.user.email,
-                "can_disable": authenticator_optional(request.user)
-                and request.auth.name == "Dashboard session"
-                and request.auth.mfa_verified_at is not None,
-            }
-        )
+        enabled = has_mfa(request.user)
+        data = {"enabled": enabled, "email": request.user.email}
+        if (
+            enabled and authenticator_optional(request.user)
+            and request.auth.name == "Dashboard session"
+            and request.auth.mfa_verified_at is not None
+        ):
+            data["can_disable"] = True
+        return Response(data)
 
 
 MANAGEMENT_PREFIX = "Management API access"
