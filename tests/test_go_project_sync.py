@@ -25,6 +25,7 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
 from ops.reliability.receiver import PROBE_EVENT
@@ -80,6 +81,26 @@ def test_source_scope_and_eligibility(staging_project):
     usage.delete()
     ProjectSubscription.objects.create(project=project, plan_code="flex", provider="direct")
     assert read_configuration(project.id).disabled_reason
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize(
+    ("project_quota", "expected"), [(None, 1000), (1000, 1000), (5000, 1000), (200, 200)]
+)
+def test_pilot_sync_uses_effective_free_workspace_quota(
+    settings, project_quota, expected
+):
+    settings.CONTROL_DEFAULT_EVENT_QUOTA = 1000
+    account = Account.objects.create(name="Go pilot", slug="go-pilot")
+    project = create_project(account_id=account.id, name="Smoke", slug="smoke")
+    if project.monthly_event_quota != project_quota:
+        project.monthly_event_quota = project_quota
+        project.save(update_fields=["monthly_event_quota"])
+
+    config = read_configuration(project.id)
+
+    assert config.disabled_reason is None
+    assert config.limit == expected
 
 
 @pytest.mark.django_db(transaction=True)
