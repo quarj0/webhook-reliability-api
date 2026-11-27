@@ -15,7 +15,8 @@ if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-re
   exit 1
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
-   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
+      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
