@@ -13,6 +13,11 @@ import (
 )
 
 func runProjectWorker(ctx, startup context.Context, dsn string) {
+	if os.Getenv("HOOKSTRIDE_GO_REQUIRE_ISOLATED_WORKER") == "1" {
+		if err := checkWorkerNetwork(); err != nil {
+			log.Fatal(err)
+		}
+	}
 	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
 	if !uuidPattern.MatchString(project) {
 		log.Fatal("set HOOKSTRIDE_GO_DELIVERY_PROJECT_ID to the staging project ID")
