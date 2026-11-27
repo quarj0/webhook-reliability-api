@@ -4,6 +4,7 @@ import toast from "react-hot-toast";
 
 import { FormEvent, useState } from "react";
 import Link from "next/link";
+import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
@@ -16,7 +17,13 @@ import type {
 } from "@/lib/console-entities";
 import type { Destination } from "@/lib/types";
 
-const providers = ["custom", "paystack", "github", "stripe"] as const;
+const providers = [
+  { value: "custom", label: "Custom", description: "Verify requests from your own application.", Icon: Code2 },
+  { value: "paystack", label: "Paystack", description: "Receive payment and transfer events.", Icon: Wallet },
+  { value: "github", label: "GitHub", description: "Receive build and repository events.", Icon: Github },
+  { value: "stripe", label: "Stripe", description: "Receive payment and subscription events.", Icon: CreditCard },
+] as const;
+type Provider = (typeof providers)[number]["value"];
 type Reply = {
   detail?: unknown;
   id?: string;
@@ -55,7 +62,7 @@ export function IncomingManager({
   const [keys, setKeys] = useState(initialKeys);
   const [sourceName, setSourceName] = useState("");
   const [referencePath, setReferencePath] = useState("");
-  const [provider, setProvider] = useState<string>("custom");
+  const [provider, setProvider] = useState<Provider>("custom");
   const [routing, setRouting] = useState<string>("rules");
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
@@ -381,6 +388,25 @@ export function IncomingManager({
             onSubmit={createSource}
             className="mt-6 grid gap-3 md:grid-cols-2"
           >
+            <fieldset className="destination-modes md:col-span-2" disabled={busy}>
+              <legend>Provider</legend>
+              {providers.map(({ value, label, description, Icon }) => (
+                <label key={value}>
+                  <input type="radio" name="incoming-provider" value={value}
+                    checked={provider === value} onChange={() => {
+                      setProvider(value);
+                      setSecret("");
+                    }}/>
+                  <Icon size={18} aria-hidden/>
+                  <span><strong>{label}</strong><small>{description}</small></span>
+                </label>
+              ))}
+              <label>
+                <input type="radio" name="incoming-provider" value="shopify" disabled/>
+                <ShoppingBag size={18} aria-hidden/>
+                <span><strong>Shopify</strong><small>Available through Go staging setup. Dashboard setup is unavailable.</small></span>
+              </label>
+            </fieldset>
             <label>
               <span className="mb-2 block text-sm">Source name</span>
               <input
@@ -391,23 +417,6 @@ export function IncomingManager({
                 onChange={(e) => setSourceName(e.target.value)}
                 placeholder="Device telemetry or GitHub updates"
               />
-            </label>
-            <label>
-              <span className="mb-2 block text-sm">Provider</span>
-              <select
-                className="field"
-                value={provider}
-                onChange={(e) => {
-                  setProvider(e.target.value);
-                  setSecret("");
-                }}
-              >
-                {providers.map((x) => (
-                  <option key={x} value={x}>
-                    {x}
-                  </option>
-                ))}
-              </select>
             </label>
             <label>
               <span className="mb-2 block text-sm">Routing mode</span>

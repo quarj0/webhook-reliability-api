@@ -293,9 +293,6 @@
 }
 .inspector-page-size svg { position: absolute; right: .6rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
 
-.inspector-project-summary { margin-top: 1rem; }
-.inspector-project-summary summary { cursor: pointer; font-weight: 600; }
-.inspector-project-summary .stats-row { margin-top: .8rem; }
 
 .inspector-summary {
   display: grid;

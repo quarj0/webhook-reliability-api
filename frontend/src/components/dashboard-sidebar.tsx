@@ -57,6 +57,7 @@ export function DashboardSidebar({
           { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
           { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
           { label: "Delivery logs", icon: "◴", href: projectBase + "/events" },
+          { label: "Analytics", icon: "▥", href: projectBase + "/analytics" },
         ]
       : []),
     ...(projectBase && ["owner", "admin"].includes(role)

@@ -137,6 +137,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByText("Queue clear", { exact: true })).toBeVisible();
 
   const deliveryLogs = "/dashboard/projects/" + projectId + "/events";
+  await page.getByRole("link", { name: "Analytics", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Project delivery totals" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Delivery performance" })).toBeVisible();
+  const reportingWindow = page.getByRole("navigation", { name: "Reporting window" });
+  await reportingWindow.getByRole("link", { name: "30 days" }).click();
+  await expect(reportingWindow.getByRole("link", { name: "30 days" })).toHaveAttribute("aria-current", "page");
   await page.goto(deliveryLogs + "?q=history-outage-fixture&page_size=10");
   await expect(page.getByRole("heading", { name: "Delivery inspector", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Filter deliveries" })).toBeVisible();
@@ -200,9 +206,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Add destination", exact: true }).click();
   const destinationSetup = page.getByRole("region", { name: "Add a destination" });
   await destinationSetup.getByRole("radio", { name: /Local development/ }).check();
-  await expect(destinationSetup.getByText(/listen 3000/)).toBeVisible();
+  await expect(destinationSetup.getByRole("button", { name: "Use an HTTPS tunnel" })).toBeVisible();
   await expect(destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" })).toHaveCount(0);
-  await destinationSetup.getByRole("radio", { name: /HTTPS receiver/ }).check();
+  await destinationSetup.getByRole("button", { name: "Use an HTTPS tunnel" }).click();
   const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });
   await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
@@ -256,6 +262,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.locator("#integration-code")).toContainText(createdDestination.destination!.id!);
 
   await page.getByRole("link", { name: "Connections", exact: true }).click();
+  const providerCards = page.getByRole("group", { name: "Provider" });
+  await expect(providerCards.getByRole("radio", { name: /Custom/ })).toBeChecked();
+  await expect(providerCards.getByRole("radio", { name: /Shopify/ })).toBeDisabled();
+  await providerCards.getByRole("radio", { name: /GitHub/ }).check();
+  await expect(page.getByLabel(/Provider verification secret/)).toBeVisible();
+  await providerCards.getByRole("radio", { name: /Custom/ }).check();
   await page.getByRole("textbox", { name: "Source name" }).fill("CI inbound");
   await page.getByRole("combobox", { name: "Default destination" })
     .selectOption({ label: "CI Receiver" });

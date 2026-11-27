@@ -92,19 +92,26 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
           <input type="radio" name={titleId + "-mode"} checked={mode === "local"}
             onChange={() => setMode("local")}/>
           <Terminal size={18} aria-hidden/>
-          <span><strong>Local development</strong><small>Preview incoming webhooks with the CLI.</small></span>
+          <span><strong>Local development</strong><small>Receive signed webhooks on your local receiver.</small></span>
         </label>
       </fieldset>
       {mode === "local" ? (
         <div className="destination-local">
-          <p>The CLI previews events from an incoming connection on deployments that enable local forwarding.</p>
+          <h3>Use an HTTPS tunnel</h3>
           <ol>
-            <li>Choose a source in <Link href={`/dashboard/projects/${projectId}/incoming`}>Connections</Link>.</li>
-            <li>Start your local receiver and provide an MFA-verified management token through <code>HOOKSTRIDE_CONTROL_TOKEN</code>.</li>
-            <li>Run the command with your receiver port and path, then select the source when prompted.</li>
+            <li>Start your webhook receiver on your local port, for example 3000.</li>
+            <li>Point your tunnel at that port and copy its public HTTPS URL with the receiver path.</li>
+            <li>Save that URL as a destination, then send a signed test.</li>
           </ol>
-          <pre className="event-json"><code>{`hookstride --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
-          <p className="workspace-muted">Select the matching CLI environment for your project.</p>
+          <button type="button" className="workspace-button" onClick={() => setMode("https")}>
+            Use an HTTPS tunnel
+          </button>
+          <details>
+            <summary>Preview incoming events with the CLI</summary>
+            <p>For environments with local forwarding enabled, choose a source in{" "}
+              <Link href={`/dashboard/projects/${projectId}/incoming`}>Connections</Link> and use an MFA-verified Control token.</p>
+            <pre className="event-json"><code>{`hookstride --env <dev|production> --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
+          </details>
         </div>
       ) : (
       <form className="workspace-form-grid" onSubmit={create}>
