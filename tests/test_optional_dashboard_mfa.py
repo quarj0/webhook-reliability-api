@@ -1,10 +1,12 @@
 import time
+from datetime import timedelta
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from apps.controlplane.models import ControlToken
-from apps.security.mfa import _totp
+from apps.security.mfa import _totp, check_code, start_enrollment
 from apps.security.mfa_api import issue_api_challenge
 from apps.security.passwordless import verified_user
 
@@ -76,3 +78,15 @@ class OptionalDashboardMFATests(TestCase):
         response = self.post("auth/mfa/defer/", {"challenge": issue_api_challenge(self.user)})
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ControlToken.objects.exists())
+
+    def test_disable_rejects_further_guesses_after_five_attempts(self):
+        _, secret = start_enrollment(self.user)
+        check_code(self.user, _totp(secret, int(time.time()) // 30), enrolling=True)
+        _, token = ControlToken.issue(
+            user=self.user, name="Dashboard session", mfa_verified=True,
+            expires_at=timezone.now() + timedelta(minutes=2),
+        )
+        route = "security/authenticator/disable/"
+        for _ in range(5):
+            self.assertEqual(self.post(route, {"code": "000000000"}, token).status_code, 400)
+        self.assertEqual(self.post(route, {"code": "000000000"}, token).status_code, 429)

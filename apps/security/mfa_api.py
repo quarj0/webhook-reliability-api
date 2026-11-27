@@ -16,6 +16,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.controlplane.base import (
@@ -202,6 +203,7 @@ class MFADisableInput(serializers.Serializer):
 
 class MFASettingsDisableView(ControlPlaneAuthenticatedView):
     throttle_scope = "mfa_rotation"
+    throttle_classes = [ScopedRateThrottle]
 
     @extend_schema(request=MFADisableInput, responses={200: OpenApiTypes.OBJECT})
     @transaction.atomic
