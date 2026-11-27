@@ -67,7 +67,12 @@ jobs:
           run_install: false
       - name: Install locked frontend dependencies
         working-directory: frontend
-        run: pnpm install --frozen-lockfile --prefer-offline
+        timeout-minutes: 6
+        run: |
+          if ! pnpm install --frozen-lockfile --prefer-offline; then
+            echo "::warning::Retrying the locked pnpm install with fewer concurrent registry requests."
+            pnpm install --frozen-lockfile --prefer-offline --network-concurrency=4
+          fi
       - name: Install Chromium
         working-directory: frontend
         run: pnpm exec playwright install chromium

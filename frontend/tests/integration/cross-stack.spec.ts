@@ -40,6 +40,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const startResponse = await start;
   expect(startResponse.status(), await startResponse.text()).toBe(200);
   await expect(page.getByRole("heading", { name: "Verify your email" })).toBeVisible();
+  await expect(page.getByText(
+    `Check ${email} for a verification code to continue creating your workspace.`,
+  )).toBeVisible();
 
   const path = process.env.HOOKSTRIDE_E2E_CODE_FILE;
   if (!path) throw new Error("HOOKSTRIDE_E2E_CODE_FILE is required in CI");
@@ -131,6 +134,12 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.waitForLoadState("networkidle");
   await expect(page.getByRole("heading", { name: "Delivery inspector", exact: true })).toBeVisible();
   const filter = page.getByRole("combobox", { name: "Filter deliveries" });
+  await filter.focus();
+  const filterResults = page.getByRole("listbox", { name: "Filter suggestions" });
+  await expect(filterResults).toBeVisible();
+  await filter.press("ArrowUp");
+  await expect.poll(() => filterResults.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(filter).toBeFocused();
   await filter.fill("stat");
   await filter.press("ArrowDown");
   await filter.press("Enter");
@@ -141,7 +150,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page).toHaveURL(/status=failed/);
   await page.getByRole("button", {name:"Remove Delivery status filter"}).click();
   await expect(page).not.toHaveURL(/status=failed/);
-  await expect(page.getByRole("combobox",{name:"Events per page"})).toHaveValue("5");
+  const pageSize = page.getByRole("combobox", { name: "Events per page" });
+  await expect(pageSize).toHaveValue("5");
+  await expect(pageSize.getByRole("option")).toHaveText(
+    ["5 per page", "10 per page", "20 per page", "50 per page", "100 per page"],
+  );
+  await pageSize.selectOption("10");
+  await expect(page).toHaveURL(/page_size=10/);
+  await expect(page.getByRole("button", { name: "Previous page" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
+  await page.getByRole("button", { name: "Attempts", exact: true }).click();
+  await expect(page.getByText("No attempts on this delivery page.")).toBeVisible();
+  await page.getByRole("button", { name: "Deliveries", exact: true }).click();
   const activityRoute = "**/api/projects/" + projectId + "/events*";
   await page.route(activityRoute, route => route.fulfill({ status: 503, body: "Unavailable" }));
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));

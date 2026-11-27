@@ -1,23 +1,31 @@
 "use client";
 
 import Link from "next/link";
+import { Link2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { DeliveryAttemptTimeline, JsonPanel } from "@/components/delivery-attempt-timeline";
-import { deliveryTimeLabel } from "@/lib/delivery-time";
+import toast from "react-hot-toast";
+
+import { JsonPanel } from "@/components/delivery-attempt-timeline";
+import { ReplayButton } from "@/components/replay-button";
+import { attemptDuration, inspectorTime } from "@/lib/inspector-display";
 import type { DeliveryEventDetail } from "@/lib/types";
 
-export function DeliveryInspector({ projectId, eventId, onClose }: {
+const sections = ["Request", "Response", "Attempts", "Overview"] as const;
+
+export function DeliveryInspector({ projectId, eventId, initialAttempt, canReplay, onClose }: {
   projectId: string;
   eventId: string;
+  initialAttempt?: number;
+  canReplay: boolean;
   onClose: () => void;
 }) {
   const [result, setResult] = useState<DeliveryEventDetail | "unavailable" | null>(null);
-  const [section, setSection] = useState<"Overview"|"Request"|"Response"|"Attempts">("Overview");
-  const [attemptIndex,setAttemptIndex] = useState(0);
-  const attempt = result && result !== "unavailable" ? result.attempts[attemptIndex] : undefined;
+  const [section, setSection] = useState<(typeof sections)[number]>("Request");
+  const [attemptNumber, setAttemptNumber] = useState(initialAttempt);
   const dialog = useRef<HTMLDialogElement>(null);
+  const detailPath = `/projects/${projectId}/events/${eventId}`;
+  const fullPath = "/dashboard" + detailPath;
 
-  const detailPath = "/projects/" + projectId + "/events/" + eventId;
   function dismiss() {
     dialog.current?.close();
     onClose();
@@ -33,68 +41,109 @@ export function DeliveryInspector({ projectId, eventId, onClose }: {
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api" + detailPath, { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
+      .then(async response => {
         if (!response.ok) throw new Error("Could not load delivery details.");
         return await response.json() as DeliveryEventDetail;
       })
-      .then((detail) => { if (!controller.signal.aborted) setResult(detail); })
+      .then(detail => { if (!controller.signal.aborted) setResult(detail); })
       .catch(() => { if (!controller.signal.aborted) setResult("unavailable"); });
     return () => controller.abort();
   }, [detailPath]);
 
+  const event = result && result !== "unavailable" ? result : null;
+  const attempt = event?.attempts.find(item => item.attempt_number === attemptNumber)
+    ?? event?.attempts.reduce<typeof event.attempts[number] | undefined>(
+      (latest, item) => !latest || item.attempt_number > latest.attempt_number ? item : latest, undefined,
+    );
+
   return (
     <dialog ref={dialog} className="delivery-inspector" aria-labelledby="delivery-inspector-heading"
-      onCancel={(event) => { event.preventDefault(); dismiss(); }}>
+      onCancel={event => { event.preventDefault(); dismiss(); }}
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const bounds = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < bounds.left || event.clientX > bounds.right) dismiss();
+      }}>
       <header className="delivery-inspector-header">
-        <div>
-          <h2 id="delivery-inspector-heading">{result && result !== "unavailable"
-            ? result.event_type : "Delivery inspector"}</h2>
-          <Link className="workspace-back" href={"/dashboard" + detailPath}>Open full details</Link>
+        <h2 id="delivery-inspector-heading">Delivery details</h2>
+        <div className="inspector-detail-actions">
+          <button type="button" className="inspector-icon-button" aria-label="Copy delivery link" title="Copy delivery link"
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(new URL(fullPath, window.location.origin).href);
+                toast.success("Delivery link copied.");
+              } catch {
+                toast.error("Could not copy the delivery link.");
+              }
+            }}><Link2 size={16} aria-hidden/></button>
+          {canReplay && event && ["delivered", "failed"].includes(event.status) &&
+            <ReplayButton projectId={projectId} eventId={eventId}/>}
+          <button type="button" className="inspector-icon-button" aria-label="Close" onClick={dismiss}>
+            <X size={17} aria-hidden/>
+          </button>
         </div>
-        <button type="button" className="workspace-button workspace-button-alt" onClick={dismiss}>Close</button>
       </header>
       <div className="delivery-inspector-content">
         {result === null && <p role="status">Loading delivery details…</p>}
         {result === "unavailable" && <p role="alert">Could not load delivery details.</p>}
-        {result && result !== "unavailable" && (
-          <>
-            <nav className="workspace-filter" aria-label="Delivery detail sections">
-              {(["Overview","Request","Response","Attempts"] as const).map(item => (
-                <button type="button" key={item} aria-pressed={item === section} onClick={() => setSection(item)}
-                  className={"workspace-filter-link" + (item === section ? " is-current" : "")}>{item}</button>
-              ))}
-            </nav>
-            {section === "Overview" && <><dl className="event-facts activity-facts">
-              <div><dt>Event ID</dt><dd>{result.id}</dd></div>
-              <div><dt>Status</dt><dd className={"activity-status status-" + result.status}>{result.status}</dd></div>
-              <div><dt>Destination</dt><dd>{result.destination_name}</dd></div>
-              <div><dt>Origin</dt><dd>{result.origin}</dd></div>
-              <div><dt>Accepted</dt><dd>{new Date(result.created_at).toLocaleString("en-GB", { timeZone: "UTC" })} UTC</dd></div>
-              <div><dt>Time to delivery</dt><dd>{deliveryTimeLabel(result.created_at, result.delivered_at)}</dd></div>
-              {result.next_attempt_at && (
-                <div><dt>Next retry</dt><dd>{new Date(result.next_attempt_at).toLocaleString("en-GB", { timeZone: "UTC" })} UTC</dd></div>
-              )}
-            </dl>
-            {result.last_error && <p className="activity-error">{result.last_error}</p>}
-            <JsonPanel label="Event payload (redacted)" value={result.payload}/></>}
-            {(section === "Request" || section === "Response") && <>
-              {result.attempts.length > 0 && <label className="workspace-field">Attempt
-                <select value={attemptIndex} onChange={event => setAttemptIndex(Number(event.target.value))}>
-                  {result.attempts.map((item,index) => <option key={item.attempt_number} value={index}>Attempt {item.attempt_number}</option>)}
-                </select></label>}
-              {!attempt ? <p>No delivery attempts yet.</p> : section === "Request" ? <>
-                <p>{attempt.request_method || "POST"} {attempt.request_url || result.endpoint_url}</p>
-                <JsonPanel label="Request headers" value={attempt.request_headers}/>
-                <JsonPanel label="Request body" value={attempt.request_body || "Not recorded"}/>
-              </> : <>
-                <p>{attempt.status_code ? "HTTP " + attempt.status_code : "No HTTP response recorded"}</p>
-                <JsonPanel label="Response headers" value={attempt.response_headers}/>
-                <JsonPanel label="Response body" value={attempt.response_body || "Not recorded"}/>
-              </>}
+        {event && <>
+          <dl className="inspector-summary">
+            <div><dt>Event</dt><dd><code>{event.event_type}</code></dd></div>
+            <div><dt>Status</dt><dd><span className={"activity-status status-" + event.status}>{event.status}</span></dd></div>
+            <div><dt>HTTP</dt><dd>{attempt?.status_code ?? "—"}</dd></div>
+            <div><dt>Duration</dt><dd>{attemptDuration(attempt)}</dd></div>
+            {attempt?.due_wait_ms != null &&
+              <div><dt>Queue wait</dt><dd>{attempt.due_wait_ms} ms</dd></div>}
+            {attempt?.internal_pre_dispatch_ms != null &&
+              <div><dt>Hookstride processing</dt><dd>{attempt.internal_pre_dispatch_ms} ms</dd></div>}
+            <div><dt>Destination</dt><dd>{event.destination_name}</dd></div>
+            <div><dt>URL</dt><dd><code>{event.endpoint_url || "—"}</code></dd></div>
+            <div><dt>Origin</dt><dd>{event.origin}</dd></div>
+          </dl>
+          <nav className="inspector-detail-tabs" aria-label="Delivery detail sections">
+            {sections.map(item => (
+              <button type="button" key={item} aria-pressed={item === section} onClick={() => setSection(item)}>
+                {item}
+              </button>
+            ))}
+          </nav>
+          <section className="inspector-detail-section" aria-label={section}>
+            {section === "Overview" && <>
+              <dl className="inspector-summary">
+                <div><dt>Event ID</dt><dd><code>{event.id}</code></dd></div>
+                <div><dt>Accepted</dt><dd>{inspectorTime(event.created_at)} UTC</dd></div>
+                {event.next_attempt_at && <div><dt>Next retry</dt><dd>{inspectorTime(event.next_attempt_at)} UTC</dd></div>}
+              </dl>
+              <JsonPanel label="Event payload (redacted)" value={event.payload}/>
+              <Link className="workspace-back" href={fullPath}>Open full delivery details</Link>
             </>}
-            {section === "Attempts" && <DeliveryAttemptTimeline attempts={result.attempts} endpointUrl={result.endpoint_url}/>}
-          </>
-        )}
+            {section === "Attempts" && <>
+              <h3>Delivery timeline</h3>
+              {event.attempts.length === 0 && <p>No delivery attempts yet.</p>}
+              {event.attempts.map(item => (
+                <button className="inspector-attempt-button" type="button" key={item.attempt_number}
+                  aria-pressed={item.attempt_number === attempt?.attempt_number}
+                  onClick={() => { setAttemptNumber(item.attempt_number); setSection("Request"); }}>
+                  <strong>Attempt {item.attempt_number}</strong>
+                  <span>{item.status_code ? "HTTP " + item.status_code : "No HTTP status"} · {attemptDuration(item)}</span>
+                  <small>{inspectorTime(item.created_at)}{item.error ? " · " + item.error : ""}</small>
+                </button>
+              ))}
+            </>}
+            {(section === "Request" || section === "Response") && (!attempt ?
+              <p>No delivery attempts yet.</p> : section === "Request" ? <>
+                <h3>Request · attempt {attempt.attempt_number}</h3>
+                <p className="inspector-request-line"><code>{attempt.request_method || "POST"} {attempt.request_url || event.endpoint_url}</code></p>
+                <JsonPanel label="Headers" value={attempt.request_headers}/>
+                <JsonPanel label="Body" value={attempt.request_body || "Not recorded"}/>
+              </> : <>
+                <h3>Response · attempt {attempt.attempt_number}</h3>
+                {attempt.error && <p className="activity-error">{attempt.error}</p>}
+                <JsonPanel label="Headers" value={attempt.response_headers}/>
+                <JsonPanel label="Body" value={attempt.response_body || "Not recorded"}/>
+              </>)}
+          </section>
+        </>}
       </div>
     </dialog>
   );
