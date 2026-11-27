@@ -105,7 +105,10 @@ jobs:
               cmd = ["docker", "compose", "-p", "hookstride-ci-parity", "-f", path]
               for file in extra:
                   cmd.extend(["-f", file])
-              return json.loads(subprocess.check_output(cmd + ["config", "--format", "json"], env=env))
+              rendered = json.loads(subprocess.check_output(cmd + ["config", "--format", "json"], env=env))
+              # Compose keeps the source anchors as extension fields, even after it expands
+              # their values into services. Compare those expanded services and the runtime model.
+              return {key: value for key, value in rendered.items() if not key.startswith("x-")}
           def check(source, candidate, mapping, extra=()):
               expected = copy.deepcopy(render(source, extra))
               actual = render(candidate, extra)
