@@ -6,6 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
+from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
 from apps.controlplane.models import ProjectSubscription
@@ -33,19 +34,20 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
                 cursor.execute("SET LOCAL statement_timeout = '5s'")
 
         project = (
-            Project.objects.filter(id=project_id)
-            .values("account_id", "is_active", "account__is_active", "monthly_event_quota")
+            Project.objects.filter(id=project_id, is_active=True, account__is_active=True)
+            .only("account_id")
             .first()
         )
-        if not project or not project["is_active"] or not project["account__is_active"]:
+        if not project:
             return IntakeConfiguration(disabled_reason="The Django project is missing or inactive.")
 
-        limit = project["monthly_event_quota"]
-        if limit is None or ProjectSubscription.objects.filter(project_id=project_id).exists():
-            return IntakeConfiguration(
-                disabled_reason="Use a dedicated project with a finite quota and no subscription."
-            )
-        siblings = Project.objects.filter(account_id=project["account_id"]).exclude(id=project_id)
+        if (
+            ProjectSubscription.objects.filter(project_id=project_id)
+            .exclude(plan_code="free")
+            .exists()
+        ):
+            return IntakeConfiguration(disabled_reason="The Go pilot project has a paid plan.")
+        siblings = Project.objects.filter(account_id=project.account_id).exclude(id=project_id)
         if siblings.filter(is_active=True).exists():
             return IntakeConfiguration(
                 disabled_reason="The Go pilot workspace has another active Django project."
@@ -65,6 +67,12 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
         if UsageMonthly.objects.filter(project_id=project_id, events_ingested__gt=0).exists():
             return IntakeConfiguration(
                 disabled_reason="This project has Django intake usage. Use a new staging project."
+            )
+
+        limit = workspace_entitlement(project).monthly_limit
+        if limit is None:
+            return IntakeConfiguration(
+                disabled_reason="The Go pilot requires a finite workspace quota."
             )
 
         keys = (

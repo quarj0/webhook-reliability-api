@@ -33,6 +33,8 @@ from apps.webhooks.usage import consume_event_quota
 
 class EventPagination(PageNumberPagination):
     page_size = 25
+    page_size_query_param = "page_size"
+    max_page_size = 100
 
 
 def _filtered_events(request, project):
@@ -129,10 +131,11 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
     )
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
-        if go_history.uses_go_history(project):
-            return Response(go_history.event_page(request, project, EventPagination.page_size))
-        queryset = _filtered_events(request, project)
         paginator = EventPagination()
+        if go_history.uses_go_history(project):
+            page_size = paginator.get_page_size(request)
+            return Response(go_history.event_page(request, project, page_size))
+        queryset = _filtered_events(request, project)
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(
             SafeEventListSerializer(page, many=True).data

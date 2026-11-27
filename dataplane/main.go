@@ -87,9 +87,13 @@ func main() {
 	if listen == "" {
 		listen = "127.0.0.1:" + port
 	}
+	sources, err := inboundConfig(os.Getenv("HOOKSTRIDE_GO_INBOUND_CONFIG_FILE"), os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	srv := http.Server{
 		Addr: listen,
-		Handler: api{
+		Handler: api{sources: sources, inbound: postgresStore{writer},
 			writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,

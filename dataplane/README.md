@@ -469,3 +469,31 @@ the commit completes with synchronous WAL flush. A definitive quota rollback
 falls back to separate transactions to allocate the remaining allowance.
 Ambiguous database failures are returned to clients, which can retry with
 their original idempotency keys.
+
+### Private inbound staging pilot
+
+The Go API accepts signed JSON at `POST /ingest/v1/{source_id}/` when the
+operator mounts a read-only secret file into the Go API container and sets
+`HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` to its container path. An unset path
+disables the receiver. The pilot uses the existing loopback staging listener.
+Reload source configuration by redeploying the API.
+
+The file contains a JSON array. Each source has a unique UUID `id`, the
+staging `project` UUID, a `provider` (custom, github, stripe, paystack or shopify),
+a unique provider signing `secret`, and a `routes` array. A route requires
+`event_pattern` and a project-owned `destination` UUID. An optional
+`reference` restricts it to a preconfigured value in the signed body.
+An asterisk at the end of an event pattern matches a prefix. GitHub uses
+the event type `github.event` because the event-name header is unsigned. Shopify uses the app signing secret and the
+event type `shopify.event`. It deduplicates raw-body retries because the
+Shopify topic and delivery ID headers are outside the signature.
+Keep the source file in deployment secret storage.
+
+Each authenticated upstream message commits one usage debit and a compact
+source-scoped receipt, including messages with zero matching routes.
+All matched destinations acquire durable outbox entries in that transaction.
+Concurrent retries return the original receipt. Reusing a signed event ID
+with different bytes returns HTTP 409. Compact receipts persist independently
+of terminal delivery log retention. The outbound worker signs each queued
+delivery and uses its stable ID across retries. Receivers must deduplicate
+that ID if a worker loses confirmation after the receiver processes a request.

@@ -16,10 +16,10 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 	rows, err := tx.Query(ctx, `
 		WITH inserted AS (
 		    INSERT INTO hookstride_data.events (
-		        project_id, destination_id, event_type, payload, replayed_from, idempotency_key
+		        project_id, destination_id, event_type, payload, replayed_from, idempotency_key, source_id
 		    )
 		    SELECT $1::uuid, endpoint, event_type, COALESCE(payload, 'null'::jsonb),
-		           NULLIF($3, '')::uuid, NULLIF($4, '')
+		           NULLIF($3, '')::uuid, NULLIF($4, ''), NULLIF($5, '')::uuid
 		    FROM jsonb_to_recordset($2::jsonb) AS d(endpoint uuid, event_type text, payload jsonb)
 		    RETURNING id, destination_id, event_type, status, replayed_from, created_at
 		), queued AS (
@@ -29,7 +29,7 @@ func writeOutbox(ctx context.Context, tx pgx.Tx, project string, items []deliver
 		)
 		SELECT id::text, destination_id::text, event_type, status, replayed_from::text, created_at
 		FROM inserted JOIN queued ON event_id = id
-		ORDER BY destination_id`, project, data, input.ReplayedFrom, input.Key)
+		ORDER BY destination_id`, project, data, input.ReplayedFrom, input.Key, input.SourceID)
 	if err != nil {
 		return nil, err
 	}

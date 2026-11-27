@@ -10,13 +10,14 @@ WITH authorized AS MATERIALIZED (
       AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
       AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
 ), matching AS NOT MATERIALIZED (
-    SELECT e.id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key, e.status, e.created_at
+    SELECT e.id,e.source_id, e.destination_id, e.replayed_from, e.event_type, e.idempotency_key, e.status, e.created_at
     FROM authorized p
     JOIN hookstride_data.events e ON e.project_id = p.id
     WHERE ($2::text = '' OR e.status = $2)
       AND ($3::text = '' OR e.event_type = $3)
       AND ($4::text = '' OR e.destination_id = NULLIF($4, '')::uuid)
-      AND ($5::text = '' OR ($5 <> 'incoming' AND (e.replayed_from IS NOT NULL) = ($5 = 'replay')))
+      AND ($5::text = '' OR $5 = CASE WHEN e.source_id IS NOT NULL THEN 'incoming' WHEN e.replayed_from IS NOT NULL THEN 'replay' ELSE 'api' END)
+      AND ($14::text = '' OR e.source_id = NULLIF($14,'')::uuid)
       AND ($6::text = '' OR strpos(lower(e.event_type), lower($6)) > 0 OR EXISTS (
           SELECT 1 FROM hookstride_data.destinations d
           WHERE d.project_id = e.project_id AND d.id = e.destination_id AND strpos(lower(d.name), lower($6)) > 0
@@ -35,7 +36,7 @@ WITH authorized AS MATERIALIZED (
     SELECT jsonb_agg(
         jsonb_build_object(
             'id', e.id,
-            'endpoint', e.destination_id,
+            'endpoint', e.destination_id, 'source_id', e.source_id,
             'replayed_from', e.replayed_from,
             'event_type', e.event_type,
             'idempotency_key', e.idempotency_key,
