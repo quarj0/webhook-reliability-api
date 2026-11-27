@@ -280,9 +280,13 @@ Set these values in the staging operator's secret environment:
 | `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID` | Dedicated staging project UUID |
 | `HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY` | Separate base64-encoded 32-byte key for encrypting Go delivery settings |
 
-Use the dedicated project and HTTPS destination requirements above. Run:
+Use the dedicated project and HTTPS destination requirements above. If you run
+the Go stack without Django staging on the same host, create the private history
+network before starting it:
 
 ```sh
+docker network inspect hookstride-staging-go-history >/dev/null 2>&1 ||
+  docker network create --internal hookstride-staging-go-history
 docker compose -f docker-compose.go-staging.yml up -d --build --wait
 curl -fsS http://127.0.0.1:8089/health/
 ```
@@ -335,24 +339,13 @@ stores only a project-bound hash. This credential authorizes event listing,
 event lookup, activity exports, delivery totals and metrics. Intake and replay require a
 project API key.
 
-If the two stacks run on the same Docker host, identify the private
-network used by the Django **staging** API container:
-
-```sh
-docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{println $name}}{{end}}' \
-  "$DJANGO_STAGING_API_CONTAINER"
-```
-
-Set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the staging-only Docker network.
-Start Go with the optional Compose file:
-
-```sh
-docker compose -f docker-compose.go-staging.yml -f docker-compose.go-staging.dashboard.yml \
-  up -d --build --wait
-```
-
-Only the Go API joins that network. Its host port remains on loopback and the
-Go worker keeps its isolated egress. In the Django staging API, set
+On the same Docker host, Django staging creates the internal
+`hookstride-staging-go-history` bridge and the Go API joins with the
+`hookstride-go-dashboard` alias. Deploy Django first, as the staging workflow
+does. If you set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to a custom network
+name, use the same name in both apps. The APIs share this bridge and the
+Go worker keeps its isolated egress. The Go host port remains on loopback.
+In the Django staging API, set
 `HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID` to the same project UUID and
 `HOOKSTRIDE_GO_DASHBOARD_ORIGIN` to `http://hookstride-go-dashboard:8088`.
 For separate hosts, use a private HTTPS origin reachable from the Django

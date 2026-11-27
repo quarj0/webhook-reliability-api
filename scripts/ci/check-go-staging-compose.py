@@ -3,14 +3,35 @@
 import argparse
 import json
 import sys
+from pathlib import Path
+
+import yaml
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--dashboard-network")
+parser.add_argument("--dashboard-network", default="hookstride-staging-go-history")
+parser.add_argument("--django", action="store_true")
 args = parser.parse_args()
+
+# Coolify's proxy can stay attached to this bridge between deployments.
+source = Path(__file__).resolve().parents[2] / "docker-compose.go-staging.yml"
+assert yaml.safe_load(source.read_text())["networks"]["api-access"] == {}, (
+    "Keep the base API bridge under its existing Compose project."
+)
 
 compose = json.load(sys.stdin)
 networks = compose["networks"]
 services = compose["services"]
+
+assert networks["dashboard"]["name"] == args.dashboard_network
+dashboard_members = {
+    name for name, service in services.items() if "dashboard" in service.get("networks", {})
+}
+if args.django:
+    assert networks["dashboard"]["internal"]
+    assert not networks["dashboard"].get("external", False)
+    assert dashboard_members == {"api"}
+    assert set(services["api"]["networks"]) == {"default", "dashboard"}
+    sys.exit(0)
 
 worker = services["go-worker"]
 proxy = services["egress-proxy"]
@@ -21,29 +42,32 @@ postgres = services["postgres"]
 assert services["init-schema"].get("restart") == "no", (
     "Coolify must leave init-schema stopped after a successful exit."
 )
-assert set(worker["networks"]) == {"worker-db", "egress"}
-assert networks["worker-db"]["internal"] and networks["egress"]["internal"]
+assert set(worker["networks"]) == {"worker-db", "delivery-egress"}
+assert networks["worker-db"]["internal"] and networks["delivery-egress"]["internal"]
 assert networks["control-db"]["internal"]
 assert set(postgres["networks"]) == {"control-db", "worker-db"}
-assert set(proxy["networks"]) == {"proxy-uplink", "egress"}
+assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
-api_networks = {"control-db", "api-access"}
-if args.dashboard_network:
-    api_networks.add("dashboard")
-    assert networks["dashboard"]["external"]
-    assert networks["dashboard"]["name"] == args.dashboard_network
-    assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
-    assert {
-        name for name, service in services.items() if "dashboard" in service.get("networks", {})
-    } == {"go-api"}
-else:
-    assert "dashboard" not in networks
-assert set(api["networks"]) == api_networks
-assert networks["egress"]["ipam"]["config"][0]["subnet"] == "10.240.244.0/29"
-assert worker["networks"]["egress"]["ipv4_address"] == "10.240.244.2"
-assert proxy["networks"]["egress"]["ipv4_address"] == "10.240.244.3"
-assert worker["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == "http://10.240.244.3:3128"
+assert networks["dashboard"]["external"]
+assert dashboard_members == {"go-api"}
+assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
+assert set(api["networks"]) == {"control-db", "api-access", "dashboard"}
+assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
+assert {
+    name for name, service in services.items() if "api-access" in service.get("networks", {})
+} == {"go-api"}
+assert networks["api-access"]["name"] == f'{compose["name"]}_api-access'
+assert not networks["api-access"].get("external", False)
+assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
+assert {
+    name for name, service in services.items() if "delivery-egress" in service.get("networks", {})
+} == {"go-worker", "egress-proxy"}
+assert all(
+    "ipv4_address" not in (service["networks"]["delivery-egress"] or {})
+    for service in (worker, proxy)
+)
+assert worker["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == "http://egress-proxy:3128"
 assert "DATABASE_URL" not in worker["environment"]
 assert "PGPASSWORD" not in sync["environment"]
 assert proxy["build"]["dockerfile"] == "deploy/egress/Dockerfile.go-staging"
