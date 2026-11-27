@@ -2,12 +2,15 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
+import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 export function ActivityDestinationSetup({ projectId }: { projectId: string }) {
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState("");
+  const [created, setCreated] = useState<Destination | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const router = useRouter();
 
@@ -23,12 +26,15 @@ export function ActivityDestinationSetup({ projectId }: { projectId: string }) {
         Add destination
       </button>
       {creating && (
-        <DestinationCreateForm projectId={projectId} onCancel={close} onCreated={(_, signingSecret) => {
+        <DestinationCreateForm projectId={projectId} onCancel={close} onCreated={(destination, signingSecret) => {
           close();
+          setCreated(destination);
           setSecret(signingSecret);
           if (!signingSecret) router.refresh();
         }}/>
       )}
+      {created && !secret && <DestinationTestStep projectId={projectId} destination={created}
+        onDone={() => { setCreated(null); trigger.current?.focus(); }}/>}
       {secret && <OneTimeSecretModal
         secret={secret}
         title="Save your signing secret"

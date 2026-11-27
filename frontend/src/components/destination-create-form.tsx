@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
@@ -25,6 +27,7 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
   onCreated: (destination: Destination, signingSecret: string) => void;
   onCancel?: () => void;
 }) {
+  const [mode, setMode] = useState<"https" | "local">("https");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -37,12 +40,18 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (mode !== "https" || busy) return;
     setBusy(true);
     try {
+      const receiver = new URL(url.trim());
+      if (receiver.protocol !== "https:" || receiver.username || receiver.password || receiver.hash) {
+        toast.error("Enter a public HTTPS URL without credentials or a fragment.");
+        return;
+      }
       const response = await fetch(base, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, url }),
+        body: JSON.stringify({ name: name.trim(), url: url.trim() }),
       });
       const data = (await response.json()) as SecretResponse;
       if (!response.ok || !data.destination) {
@@ -67,10 +76,37 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
       <div className="workspace-card-head">
         <div>
           <h2 id={titleId}>Add a destination</h2>
-          <p>Use an HTTPS endpoint that accepts signed POST requests.</p>
+          <p>Choose where to receive webhooks.</p>
         </div>
         {onCancel && <button type="button" className="workspace-button workspace-button-alt" onClick={onCancel} disabled={busy}>Cancel</button>}
       </div>
+      <fieldset className="destination-modes" disabled={busy}>
+        <legend>Receiver type</legend>
+        <label>
+          <input type="radio" name={titleId + "-mode"} checked={mode === "https"}
+            onChange={() => setMode("https")}/>
+          <Globe size={18} aria-hidden/>
+          <span><strong>HTTPS receiver</strong><small>Send signed events to a public webhook URL.</small></span>
+        </label>
+        <label>
+          <input type="radio" name={titleId + "-mode"} checked={mode === "local"}
+            onChange={() => setMode("local")}/>
+          <Terminal size={18} aria-hidden/>
+          <span><strong>Local development</strong><small>Preview incoming webhooks with the CLI.</small></span>
+        </label>
+      </fieldset>
+      {mode === "local" ? (
+        <div className="destination-local">
+          <p>The CLI previews events from an incoming connection on deployments that enable local forwarding.</p>
+          <ol>
+            <li>Choose a source in <Link href={`/dashboard/projects/${projectId}/incoming`}>Connections</Link>.</li>
+            <li>Start your local receiver and provide an MFA-verified management token through <code>HOOKSTRIDE_CONTROL_TOKEN</code>.</li>
+            <li>Run the command with your receiver port and path, then select the source when prompted.</li>
+          </ol>
+          <pre className="event-json"><code>{`hookstride --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
+          <p className="workspace-muted">Select the matching CLI environment for your project.</p>
+        </div>
+      ) : (
       <form className="workspace-form-grid" onSubmit={create}>
         <label className="workspace-field">
           <span>Destination name</span>
@@ -92,6 +128,10 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
             placeholder="https://api.example.com/webhooks/hookstride/"
           />
         </label>
+        <p className="workspace-muted workspace-full">
+          Save the signing secret after creation. Configure your receiver to verify the signature,
+          then send a test event and check Delivery logs. Hookstride retries temporary delivery failures.
+        </p>
         <div className="workspace-actions workspace-full">
           <button
             className="workspace-button"
@@ -102,6 +142,7 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
           </button>
         </div>
       </form>
+      )}
     </section>
   );
 }
