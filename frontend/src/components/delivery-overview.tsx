@@ -72,9 +72,8 @@ export function DeliveryOverview({
       }
     };
 
-    // Refresh any restored RSC snapshot immediately, then poll only while
-    // visible. Browser focus also catches deliveries made in another tab.
-    void refresh();
+    // A successful server snapshot already fetched these reads for this view.
+    if (initialRefreshFailed) void refresh();
     const interval = window.setInterval(() => { void refresh(); }, POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (document.visibilityState === "visible") void refresh();
@@ -89,7 +88,7 @@ export function DeliveryOverview({
       document.removeEventListener("visibilitychange", onVisibility);
       pending?.abort();
     };
-  }, [projectId]);
+  }, [projectId, initialRefreshFailed]);
 
   const current = snapshot.usage.current;
   const total = Number(current.events_ingested ?? 0);

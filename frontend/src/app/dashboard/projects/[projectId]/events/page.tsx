@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { Suspense } from "react";
 
-import type { DeliveryMetrics } from "@/lib/delivery-metrics";
+import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
 import { ActivityResults } from "@/components/activity-results";
 import { ActivityDestinationSetup } from "@/components/activity-destination-setup";
 import "@/styles/delivery-inspector.css";
@@ -57,43 +58,55 @@ export default async function EventsPage({
     : "7";
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  const [projectResponse, eventResponse, statsResponse, destinationsResponse, sourcesResponse, metricsResponse] =
-    await Promise.all([
-      djangoFetch(base, {}, token),
-      djangoFetch(base + "events/?" + search.toString(), {}, token),
-      djangoFetch(base + "delivery-stats/", {}, token),
-      djangoFetch(base + "destinations/", {}, token).catch(() => null),
-      djangoFetch(base + "incoming/sources/", {}, token).catch(() => null),
-      djangoFetch(base + "delivery-metrics/?days=" + metricsDays, {}, token).catch(() => null),
-    ]);
-  if ([projectResponse, eventResponse, statsResponse].some((r) => r.status === 401))
-    redirect("/login");
-  if (projectResponse.status === 404) notFound();
-  if (!projectResponse.ok || !statsResponse.ok || !eventResponse.ok) {
+  const optionalGet = (path: string) =>
+    djangoFetch(base + path, { signal: AbortSignal.timeout(3000) }, token);
+  async function optionalJSON<T>(path: string): Promise<T | null> {
+    try {
+      const response = await optionalGet(path);
+      return response.ok ? await response.json() as T : null;
+    } catch {
+      return null;
+    }
+  }
+  const projectRequest = djangoFetch(base, {}, token).catch(() => null);
+  const stats = optionalJSON<DeliveryStats>("delivery-stats/");
+  const destinations = optionalJSON<PageResult<Destination>>("destinations/");
+  const sources = optionalJSON<{ sources: IncomingSource[] }>("incoming/sources/");
+  const metrics = optionalGet("delivery-metrics/?days=" + metricsDays)
+    .then(readDeliveryMetrics).catch(() => null);
+  const [projectResponse, eventResponse] = await Promise.all([
+    projectRequest,
+    djangoFetch(base + "events/?" + search.toString(), {}, token).catch(() => null),
+  ]);
+  if (projectResponse?.status === 401 || eventResponse?.status === 401) redirect("/login");
+  if (projectResponse?.status === 404) notFound();
+  const [project, events] = await Promise.all([
+    projectResponse?.ok ? projectResponse.json().catch(() => null) as Promise<Project | null> : null,
+    eventResponse?.ok ? eventResponse.json().catch(() => null) as Promise<PageResult<DeliveryEvent> | null> : null,
+  ]);
+  if (!project || !events || !Array.isArray(events.results)) {
+    const retry = new URLSearchParams(search);
+    if (query.metrics_days !== undefined) retry.set("metrics_days", metricsDays);
+    const invalid = eventResponse?.status === 400 || eventResponse?.status === 404;
+    const forbidden = projectResponse?.status === 403 || eventResponse?.status === 403;
     return (
       <div className="workspace-main">
         <h1>Delivery logs</h1>
         <p role="alert" className="error">
-          Could not load the delivery logs. Check the filters and try again.
+          {forbidden ? "You don’t have access to this delivery history."
+            : invalid ? "This page or filter is invalid. Return to the first page."
+            : "Delivery history is temporarily unavailable."}
         </p>
-        <Link href={baseLink} className="workspace-back">Clear filters</Link>
+        {invalid && !forbidden && <Link href={baseLink} className="workspace-back">Clear filters</Link>}
+        {!invalid && !forbidden && (
+          <form action={baseLink} method="get">
+            {Array.from(retry, ([key, value]) => <input key={key} type="hidden" name={key} value={value}/>)}
+            <button type="submit" className="workspace-back">Retry delivery logs</button>
+          </form>
+        )}
       </div>
     );
   }
-  const [project, events, stats] = await Promise.all([
-    projectResponse.json() as Promise<Project>,
-    eventResponse.json() as Promise<PageResult<DeliveryEvent>>,
-    statsResponse.json() as Promise<DeliveryStats>,
-  ]);
-  const destinations: Destination[] = destinationsResponse?.ok
-    ? ((await destinationsResponse.json()) as PageResult<Destination>).results
-    : [];
-  const sources: IncomingSource[] = sourcesResponse?.ok
-    ? ((await sourcesResponse.json()) as { sources: IncomingSource[] }).sources ?? []
-    : [];
-  const metrics: DeliveryMetrics | null = metricsResponse?.ok
-    ? await metricsResponse.json() as DeliveryMetrics
-    : null;
   const canExport = ["owner", "admin", "developer"].includes(project.role ?? "");
 
   return (
@@ -109,85 +122,130 @@ export default async function EventsPage({
         </div>
       </header>
 
-      <ActivityResults
-        key={projectId + ":" + search.toString()}
-        projectId={projectId}
-        initialEvents={events}
-        initialFilters={Object.fromEntries(filters.entries())}
-        fields={[
-          {key:"status", label:"Delivery status", options:["pending","delivering","delivered","failed"].map(value => ({value,label:value}))},
-          {key:"q", label:"Search event ID, type or destination"},
-          {key:"event_type", label:"Exact event type"},
-          {key:"origin", label:"Origin", options:["api","incoming","replay"].map(value => ({value,label:value}))},
-          {key:"endpoint", label:"Destination", options:destinations.map(d => ({value:d.id,label:d.name}))},
-          {key:"source_id", label:"Incoming source", options:sources.map(s => ({value:s.id,label:s.name}))},
-          {key:"http_status", label:"HTTP status"},
-          {key:"from_date", label:"From date (YYYY-MM-DD)"},
-          {key:"to_date", label:"To date (YYYY-MM-DD)"},
-        ]}
-        initialPage={Number(page)}
-        canExport={canExport}
-      />
+      <Suspense fallback={<p className="workspace-muted" role="status">Loading delivery filters…</p>}>
+        <DeliveryResultsSection projectId={projectId} events={events} filters={filters} search={search}
+          page={Number(page)} canExport={canExport}
+          destinations={destinations} sources={sources}/>
+      </Suspense>
       <div className="inspector-secondary">
         {canExport && <ActivityDestinationSetup projectId={projectId}/>}
-        <details className="inspector-project-summary" open={query.metrics_days !== undefined}>
-          <summary>Project delivery summary</summary>
-          <section className="stats-row" aria-label="Project delivery totals">
-            {([
-              ["TOTAL", stats.events.total],
-              ["DELIVERED", stats.events.delivered],
-              ["FAILED", stats.events.failed],
-              ["PENDING", stats.events.pending],
-            ] as const).map(([label, value]) => (
-              <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
-            ))}
-          </section>
-          <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
-            {stats.events.total > 0
-              ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
-              : "No accepted events recorded for this project yet."}
-            {" "}Pending events are included in the denominator; this is not service uptime.
-          </p>
-
-          {metrics && (
-            <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
-              <div className="workspace-card-head">
-                <div>
-                  <h2>Delivery performance</h2>
-                  <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
-                </div>
-                <nav aria-label="Metric reporting window" className="workspace-actions">
-                  {(["1", "7", "30"] as const).map((days) => {
-                    const args = new URLSearchParams(search);
-                    args.set("metrics_days", days);
-                    return (
-                      <Link key={days} href={baseLink + "?" + args.toString()}
-                        aria-current={metricsDays === days ? "page" : undefined}
-                        className="text-link">
-                        {days}d
-                      </Link>
-                    );
-                  })}
-                </nav>
-              </div>
-              <p>
-                <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
-                <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
-                <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
-                <strong>{metrics.events.terminal_success_rate === null
-                  ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
-                <strong>{metrics.attempts.mean_duration_ms === null
-                  ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
-              </p>
-              <p className="workspace-muted">
-                Terminal success excludes pending events; attempts include retries.
-                This is not service uptime or billable-event usage.
-              </p>
-            </section>
-          )}
-
-        </details>
+        <Suspense fallback={null}>
+          <DeliveryProjectSummary stats={stats} metrics={metrics} search={search}
+            baseLink={baseLink} metricsDays={metricsDays} open={query.metrics_days !== undefined}/>
+        </Suspense>
       </div>
     </div>
+  );
+}
+
+async function DeliveryResultsSection({
+  projectId, events, filters, search, page, canExport,
+  destinations: destinationRequest, sources: sourceRequest,
+}: {
+  projectId: string;
+  events: PageResult<DeliveryEvent>;
+  filters: URLSearchParams;
+  search: URLSearchParams;
+  page: number;
+  canExport: boolean;
+  destinations: Promise<PageResult<Destination> | null>;
+  sources: Promise<{ sources: IncomingSource[] } | null>;
+}) {
+  const [destinationResult, sourceResult] = await Promise.all([destinationRequest, sourceRequest]);
+  const destinations = Array.isArray(destinationResult?.results) ? destinationResult.results : undefined;
+  const sources = Array.isArray(sourceResult?.sources) ? sourceResult.sources : undefined;
+  return (
+    <ActivityResults
+      key={projectId + ":" + search.toString()}
+      projectId={projectId}
+      initialEvents={events}
+      initialFilters={Object.fromEntries(filters.entries())}
+      fields={[
+        {key:"status", label:"Delivery status", options:["pending","delivering","delivered","failed"].map(value => ({value,label:value}))},
+        {key:"q", label:"Search event ID, type or destination"},
+        {key:"event_type", label:"Exact event type"},
+        {key:"origin", label:"Origin", options:["api","incoming","replay"].map(value => ({value,label:value}))},
+        {key:"endpoint", label:"Destination", options:destinations?.map(d => ({value:d.id,label:d.name}))},
+        {key:"source_id", label:"Incoming source", options:sources?.map(s => ({value:s.id,label:s.name}))},
+        {key:"http_status", label:"HTTP status"},
+        {key:"from_date", label:"From date (YYYY-MM-DD)"},
+        {key:"to_date", label:"To date (YYYY-MM-DD)"},
+      ]}
+      initialPage={page}
+      canExport={canExport}
+    />
+  );
+}
+
+async function DeliveryProjectSummary({
+  stats: statsRequest, metrics: metricsRequest, search, baseLink, metricsDays, open,
+}: {
+  stats: Promise<DeliveryStats | null>;
+  metrics: Promise<DeliveryMetrics | null>;
+  search: URLSearchParams;
+  baseLink: string;
+  metricsDays: string;
+  open: boolean;
+}) {
+  const [stats, metrics] = await Promise.all([statsRequest, metricsRequest]);
+  if (!stats?.events) return <p className="workspace-muted">Project delivery summary is temporarily unavailable.</p>;
+  return (
+    <details className="inspector-project-summary" open={open}>
+      <summary>Project delivery summary</summary>
+      <section className="stats-row" aria-label="Project delivery totals">
+        {([
+          ["TOTAL", stats.events.total],
+          ["DELIVERED", stats.events.delivered],
+          ["FAILED", stats.events.failed],
+          ["PENDING", stats.events.pending],
+        ] as const).map(([label, value]) => (
+          <div key={label}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>
+        ))}
+      </section>
+      <p className="workspace-muted" style={{ margin: "8px 0 24px", fontSize: 12 }}>
+        {stats.events.total > 0
+          ? `Delivered share: ${stats.events.success_rate.toFixed(2)}% of ${stats.events.total.toLocaleString()} accepted events recorded for this project.`
+          : "No accepted events recorded for this project yet."}
+        {" "}Pending events are included in the denominator; this is not service uptime.
+      </p>
+
+      {metrics && (
+        <section aria-label="Rolling delivery measurements" className="workspace-metrics-summary">
+          <div className="workspace-card-head">
+            <div>
+              <h2>Delivery performance</h2>
+              <p className="workspace-muted">Accepted events, including completed retries · UTC</p>
+            </div>
+            <nav aria-label="Metric reporting window" className="workspace-actions">
+              {(["1", "7", "30"] as const).map((days) => {
+                const args = new URLSearchParams(search);
+                args.set("metrics_days", days);
+                return (
+                  <Link key={days} href={baseLink + "?" + args.toString()}
+                    aria-current={metricsDays === days ? "page" : undefined}
+                    className="text-link">
+                    {days}d
+                  </Link>
+                );
+              })}
+            </nav>
+          </div>
+          <p>
+            <strong>{metrics.events.total.toLocaleString()}</strong> accepted ·{" "}
+            <strong>{metrics.events.recovered_after_retry.toLocaleString()}</strong> recovered after retry ·{" "}
+            <strong>{metrics.attempts.total.toLocaleString()}</strong> delivery attempts ·{" "}
+            <strong>{metrics.events.terminal_success_rate === null
+              ? "—" : metrics.events.terminal_success_rate.toFixed(2) + "%"}</strong> terminal success ·{" "}
+            <strong>{metrics.attempts.mean_duration_ms === null
+              ? "—" : metrics.attempts.mean_duration_ms.toFixed(1) + " ms"}</strong> mean attempt latency
+          </p>
+          <p className="workspace-muted">
+            Terminal success excludes pending events; attempts include retries.
+            This is not service uptime or billable-event usage.
+          </p>
+        </section>
+      )}
+
+    </details>
   );
 }

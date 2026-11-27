@@ -25,7 +25,7 @@ export async function GET(
   try {
     const [usageResponse, eventsResponse, metricsResponse] = await Promise.all([
       djangoFetch(root + "usage/", {}, token),
-      djangoFetch(root + "events/?page=1", {}, token),
+      djangoFetch(root + "events/?page_size=6", {}, token),
       djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
     ]);
 
