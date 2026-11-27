@@ -22,6 +22,20 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 	if err != nil {
 		return result, err
 	}
+	if source.snapshot != nil {
+		var current bool
+		err := tx.QueryRow(ctx, `
+			SELECT true FROM hookstride_data.inbound_source_configs
+			WHERE id = $1 AND project_id = $2 AND config = $3
+			  AND expires_at > transaction_timestamp()
+			FOR SHARE`, source.ID, source.Project, source.snapshot).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return result, errDestination
+		}
+		if err != nil {
+			return result, err
+		}
+	}
 	result.Type = msg.Type
 	result.Routed = len(msg.Destinations)
 	err = tx.QueryRow(ctx, `INSERT INTO hookstride_data.inbound_receipts(project_id,source_id,external_id,fingerprint,routed)

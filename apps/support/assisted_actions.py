@@ -117,6 +117,14 @@ def _check_expected_destination(endpoint, payload):
         raise ValidationError("Destination details changed. Review them again.")
 
 
+def _validate_source_create(payload):
+    serializer = SourceInput(data=payload)
+    serializer.is_valid(raise_exception=True)
+    if serializer.validated_data["provider"] == IncomingSource.Provider.SHOPIFY:
+        raise ValidationError("Set up Shopify in the Go dashboard.")
+    return serializer.validated_data
+
+
 def _validated(project, action, payload, *, user=None):
     """Validate typed inputs and enforce a hard project boundary before preview."""
     if not isinstance(payload, dict):
@@ -136,15 +144,14 @@ def _validated(project, action, payload, *, user=None):
             raise ValidationError("No project changes to apply.")
         return {"current_name": project.name, "new_name": name}
     if action == "source.create":
-        ser = SourceInput(data=payload)
-        ser.is_valid(raise_exception=True)
+        data = _validate_source_create(payload)
         if set(payload) - {
             "name", "provider", "routing", "reference_path", "signing_secret",
             "default_destination",
         }:
             raise ValidationError("Unexpected connection fields.")
-        destination_id = ser.validated_data.get("default_destination")
-        if destination_id and ser.validated_data["routing"] != "rules":
+        destination_id = data.get("default_destination")
+        if destination_id and data["routing"] != "rules":
             raise ValidationError("A default destination requires event-rule routing.")
         destination = (
             get_object_or_404(
@@ -153,11 +160,11 @@ def _validated(project, action, payload, *, user=None):
             if destination_id else None
         )
         return {
-            "name": ser.validated_data["name"],
-            "provider": ser.validated_data["provider"],
-            "routing": ser.validated_data["routing"],
-            "reference_path": ser.validated_data.get("reference_path", ""),
-            "credential_included": bool(ser.validated_data.get("signing_secret")),
+            "name": data["name"],
+            "provider": data["provider"],
+            "routing": data["routing"],
+            "reference_path": data.get("reference_path", ""),
+            "credential_included": bool(data.get("signing_secret")),
             "default_destination": str(destination.pk) if destination else None,
             "default_destination_name": destination.name if destination else None,
         }
@@ -369,9 +376,7 @@ def _perform(project, action, payload, *, request=None):
         current.save(update_fields=["name", "updated_at"])
         return {"id": str(current.pk), "name": current.name}
     if action == "source.create":
-        ser = SourceInput(data=payload)
-        ser.is_valid(raise_exception=True)
-        data = ser.validated_data.copy()
+        data = _validate_source_create(payload).copy()
         destination_id = data.pop("default_destination", None)
         if destination_id and data["routing"] != "rules":
             raise ValidationError("A default destination requires event-rule routing.")

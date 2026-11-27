@@ -40,6 +40,11 @@ def create_incoming_source(request):
         name = request.POST.get("name", "").strip()
         secret = request.POST.get("signing_secret", "")
         reference_path = request.POST.get("reference_path", "").strip()
+        if provider == IncomingSource.Provider.SHOPIFY:
+            return _render_console(
+                request, project, membership, projects,
+                error="Set up Shopify in the Go dashboard.",
+            )
         if (
             provider not in IncomingSource.Provider.values
             or routing not in IncomingSource.Routing.values
@@ -138,7 +143,7 @@ def configure_incoming_source_secret(request):
     @sensitive_variables("secret")
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource,
+            IncomingSource.objects.exclude(provider=IncomingSource.Provider.SHOPIFY),
             pk=_incoming_uuid(request.POST.get("source_id")),
             project=project,
         )
@@ -183,7 +188,7 @@ def create_incoming_route(request):
 
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource,
+            IncomingSource.objects.exclude(provider=IncomingSource.Provider.SHOPIFY),
             project=project,
             pk=_incoming_uuid(request.POST.get("source_id")),
             routing=IncomingSource.Routing.RULES,

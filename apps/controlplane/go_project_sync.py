@@ -9,6 +9,7 @@ from django.db import connection, transaction
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
 from apps.controlplane.go_history_key import sync_history_key
+from apps.controlplane.go_inbound_sync import seal_shopify_sources, sync_inbound_sources
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
@@ -20,13 +21,16 @@ class IntakeConfiguration:
     keys: tuple[tuple[bytes, datetime | None], ...] = ()
     destinations: tuple[tuple[UUID, str], ...] = ()
     delivery: tuple[tuple[UUID, bytes], ...] = ()
+    inbound: tuple[tuple[UUID, bytes], ...] = ()
 
 
 class ProjectSyncConflict(Exception):
     pass
 
 
-def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> IntakeConfiguration:
+def read_configuration(
+    project_id: UUID, delivery_key: bytes | None = None, inbound_key: bytes | None = None,
+) -> IntakeConfiguration:
     with transaction.atomic(durable=True):
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
@@ -108,11 +112,13 @@ def read_configuration(project_id: UUID, delivery_key: bytes | None = None) -> I
             keys=active_keys,
             destinations=destination_names,
             delivery=delivery,
+            inbound=seal_shopify_sources(project_id, inbound_key) if inbound_key else (),
         )
 
 
 def sync_project(
-    target, project_id: UUID, delivery_key: bytes | None = None, history_key: bytes | None = None
+    target, project_id: UUID, delivery_key: bytes | None = None, history_key: bytes | None = None,
+    inbound_key: bytes | None = None,
 ) -> IntakeConfiguration:
     with target.cursor() as cursor:
         cursor.execute("SET LOCAL lock_timeout = '2s'")
@@ -124,7 +130,7 @@ def sync_project(
             "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
             (f"hookstride-go-project-sync:{project_id}",),
         )
-        config = read_configuration(project_id, delivery_key)
+        config = read_configuration(project_id, delivery_key, inbound_key)
         if config.disabled_reason:
             cursor.execute(
                 """UPDATE hookstride_data.projects SET active = false
@@ -151,6 +157,8 @@ def sync_project(
         sync_destinations(cursor, project_id, config.destinations)
         sync_destination_delivery(cursor, project_id, config.delivery)
         sync_history_key(cursor, project_id, history_key)
+        if not sync_inbound_sources(cursor, project_id, config.inbound):
+            raise ProjectSyncConflict("An inbound source belongs to a different Go project.")
         return config
 
 

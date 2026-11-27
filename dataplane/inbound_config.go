@@ -22,6 +22,7 @@ type inboundSource struct {
 	Provider string         `json:"provider"`
 	Secret   string         `json:"secret"`
 	Routes   []inboundRoute `json:"routes"`
+	snapshot []byte
 }
 
 var routePattern = regexp.MustCompile(`^([a-zA-Z0-9._:-]+\*?|\*)$`)

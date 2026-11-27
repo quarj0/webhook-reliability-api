@@ -51,6 +51,8 @@ class IncomingSourceCreateSerializer(IncomingSourceSerializer):
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate(self, attrs):
+        if attrs["provider"] == IncomingSource.Provider.SHOPIFY:
+            raise serializers.ValidationError({"provider": "Set up Shopify in the Go dashboard."})
         # Stripe creates a whsec_ signing secret only after the destination
         # URL is registered. Permit a disabled source to reserve its URL first.
         if attrs["provider"] == IncomingSource.Provider.CUSTOM and attrs.get(
@@ -131,6 +133,8 @@ class RouteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Source and endpoint must belong to the same project."
             )
+        if source and source.provider == IncomingSource.Provider.SHOPIFY:
+            raise serializers.ValidationError("Use the dashboard to configure Shopify routing.")
         if source and source.routing != IncomingSource.Routing.RULES:
             raise serializers.ValidationError(
                 "Source uses reference routing, not rules."
