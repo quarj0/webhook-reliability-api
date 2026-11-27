@@ -148,6 +148,18 @@ class SupportUserActionTests(TestCase):
             404,
         )
 
+    def test_support_cannot_provision_shopify_without_dashboard_validation(self):
+        body = self.body("source.create", {
+            "name": "Shopify fixture", "provider": "shopify", "routing": "rules",
+            "signing_secret": "fixture-only-shopify-signing-secret",
+            "default_destination": str(self.endpoint.pk),
+        })
+        response = self.post("preview", body)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("Set up Shopify in the Go dashboard.", str(response.data))
+        self.assertFalse(IncomingSource.objects.exists())
+        self.assertFalse(SupportActionApproval.objects.exists())
+
     def test_paid_project_creation_scopes_workspace_and_requires_admin(self):
         grant_test_team(self.account, self.project)
         body = self.body(

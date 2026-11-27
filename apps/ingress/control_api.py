@@ -113,7 +113,7 @@ def _project(request, project_id, *, write=False):
     return project
 
 
-def _shopify_origin(project):
+def shopify_ingest_origin(project):
     if not uses_go_history(project):
         return ""
     try:
@@ -135,7 +135,7 @@ def _shopify_origin(project):
 
 
 def _lock_shopify_credentials(project, secret, *, exclude=None):
-    if not _shopify_origin(project):
+    if not shopify_ingest_origin(project):
         raise ValidationError({"provider": "Shopify is unavailable on this deployment."})
     if len(secret) < 16:
         raise ValidationError({"signing_secret": "Enter the Shopify app signing secret."})
@@ -166,7 +166,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = _project(request, project_id)
-        shopify_origin = _shopify_origin(project)
+        shopify_origin = shopify_ingest_origin(project)
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
@@ -224,7 +224,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 )
                 if endpoint else None
             )
-        result = _source_dict(source, _shopify_origin(project))
+        result = _source_dict(source, shopify_ingest_origin(project))
         if route:
             result["default_route"] = {
                 "id": str(route.pk),
