@@ -126,33 +126,29 @@ jobs:
 
   # All production validation belongs to this workflow. The existing Coolify
   # workflow_run gate therefore waits for browser and integration checks too.
+  # Independent jobs check out the same SHA and use their own local resources.
+  # The workflow conclusion remains the deployment gate; no check is optional.
   frontend:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
-    needs: test
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
-    needs: [test, frontend]
     uses: ./.github/workflows/integration-ci.yml
 
   docker:
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
-      !cancelled() &&
       github.repository == 'quarj0/webhook-reliability-api' &&
-      github.event_name == 'push' && needs.test.result == 'success' &&
-      (((github.ref == 'refs/heads/main' ||
-         github.ref == 'refs/heads/ops/ci-optimization') &&
-        needs.frontend.result == 'success' &&
-        needs.cross-stack.result == 'success') ||
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 45
-    needs: [test, frontend, cross-stack]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
