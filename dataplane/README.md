@@ -343,7 +343,10 @@ docker inspect --format '{{range $name, $_ := .NetworkSettings.Networks}}{{print
   "$DJANGO_STAGING_API_CONTAINER"
 ```
 
-Set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the staging-only Docker network.
+The base Compose file keeps the API bridge's project-managed name so Coolify
+can reuse the existing network across redeployments. For deployments that
+load a Compose overlay, set `HOOKSTRIDE_GO_DASHBOARD_NETWORK` to the
+staging-only Docker network.
 Start Go with the optional Compose file:
 
 ```sh
