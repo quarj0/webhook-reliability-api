@@ -59,6 +59,7 @@ export type BillingResponse = {
 };
 
 export type IncomingSource = {
+  ingest_origin?: string;
   id: string;
   name: string;
   provider: string;

@@ -22,6 +22,7 @@ const providers = [
   { value: "paystack", label: "Paystack", description: "Receive payment and transfer events.", Icon: Wallet },
   { value: "github", label: "GitHub", description: "Receive build and repository events.", Icon: Github },
   { value: "stripe", label: "Stripe", description: "Receive payment and subscription events.", Icon: CreditCard },
+  { value: "shopify", label: "Shopify", description: "Receive store events through Go.", Icon: ShoppingBag },
 ] as const;
 type Provider = (typeof providers)[number]["value"];
 type Reply = {
@@ -31,6 +32,7 @@ type Reply = {
   key?: string;
   created?: boolean;
   default_route?: IncomingRoute;
+  ingest_origin?: string;
 };
 function responseError(body: Reply): string {
   if (typeof body.detail === "string") return body.detail;
@@ -44,6 +46,7 @@ export function IncomingManager({
   canManage,
   destinations,
   initialSources,
+  shopifyIngestOrigin,
   initialRoutes,
   initialBindings,
   initialKeys,
@@ -52,6 +55,7 @@ export function IncomingManager({
   canManage: boolean;
   destinations: Destination[];
   initialSources: IncomingSource[];
+  shopifyIngestOrigin?: string;
   initialRoutes: IncomingRoute[];
   initialBindings: IncomingBinding[];
   initialKeys: IncomingRegistrationKey[];
@@ -136,6 +140,7 @@ export function IncomingManager({
           reference_path: referencePath,
           is_active: provider !== "stripe" || Boolean(secret),
           created_at: new Date().toISOString(),
+          ingest_origin: response.ingest_origin,
         },
         ...old,
       ]);
@@ -322,6 +327,8 @@ export function IncomingManager({
       "Use the webhook secret configured in your GitHub repository. Set content type to application/json. Events normalize to github.event.",
     stripe:
       "Use the webhook endpoint signing secret beginning whsec_. You can create the source first, register its URL with Stripe, then return to set the secret.",
+    shopify:
+      "Use your Shopify app signing secret. After saving, allow one minute for Go to sync the connection before sending a webhook.",
   };
   return (
     <div className="workspace-panels">
@@ -393,19 +400,24 @@ export function IncomingManager({
               {providers.map(({ value, label, description, Icon }) => (
                 <label key={value}>
                   <input type="radio" name="incoming-provider" value={value}
+                    disabled={value === "shopify" && !shopifyIngestOrigin}
                     checked={provider === value} onChange={() => {
                       setProvider(value);
                       setSecret("");
+                      if (value === "shopify") {
+                        setRouting("rules");
+                        setReferencePath("");
+                      }
                     }}/>
                   <Icon size={18} aria-hidden/>
-                  <span><strong>{label}</strong><small>{description}</small></span>
+                  <span>
+                    <strong>{label}</strong>
+                    <small>{value === "shopify" && !shopifyIngestOrigin
+                      ? "Available when the Go ingress URL is configured."
+                      : description}</small>
+                  </span>
                 </label>
               ))}
-              <label>
-                <input type="radio" name="incoming-provider" value="shopify" disabled/>
-                <ShoppingBag size={18} aria-hidden/>
-                <span><strong>Shopify</strong><small>Available through Go staging setup. Dashboard setup is unavailable.</small></span>
-              </label>
             </fieldset>
             <label>
               <span className="mb-2 block text-sm">Source name</span>
@@ -418,6 +430,7 @@ export function IncomingManager({
                 placeholder="Device telemetry or GitHub updates"
               />
             </label>
+            {provider !== "shopify" && (
             <label>
               <span className="mb-2 block text-sm">Routing mode</span>
               <select
@@ -429,22 +442,26 @@ export function IncomingManager({
                 <option value="reference">Reference binding</option>
               </select>
             </label>
+            )}
             {routing === "rules" && (
               <label>
-                <span className="mb-2 block text-sm">Default destination (optional)</span>
+                <span className="mb-2 block text-sm">Default destination{provider === "shopify" ? "" : " (optional)"}</span>
                 <select
                   className="field"
+                  required={provider === "shopify"}
                   value={defaultDestinationId}
                   onChange={e => setDefaultDestinationId(e.target.value)}
                 >
-                  <option value="">No default — only events matching your rules</option>
+                  <option value="">{provider === "shopify"
+                    ? "Choose an active destination"
+                    : "No default — only events matching your rules"}</option>
                   {activeDestinations.map(destination => (
                     <option value={destination.id} key={destination.id}>{destination.name}</option>
                   ))}
                 </select>
-                <span className="workspace-muted text-sm">
+                {provider !== "shopify" && <span className="workspace-muted text-sm">
                   Leave empty to forward only matching events. Add your event rules below after creating the source.
-                </span>
+                </span>}
                 {!activeDestinations.length && (
                   <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">
                     Add a destination first →
@@ -471,7 +488,9 @@ export function IncomingManager({
                       ? "whsec_..."
                       : provider === "github"
                         ? "GitHub repository webhook secret"
-                        : "Provider test secret"
+                        : provider === "shopify"
+                          ? "Shopify app signing secret"
+                          : "Provider test secret"
                   }
                 />
               </label>
@@ -479,6 +498,7 @@ export function IncomingManager({
             <p className="incoming-provider-hint md:col-span-2">
               {providerInstructions[provider]}
             </p>
+            {provider !== "shopify" && (
             <label className="md:col-span-2">
               <span className="mb-2 block text-sm">
                 Reference JSON field (optional)
@@ -491,6 +511,7 @@ export function IncomingManager({
                 placeholder="context.task_id"
               />
             </label>
+            )}
             <button className="btn md:col-span-2" disabled={busy}>
               Create incoming source
             </button>
@@ -527,8 +548,10 @@ export function IncomingManager({
                   </td>
                   <td>{src.provider}</td>
                   <td className="break-all font-mono text-xs">
-                    {ingestOrigin || "<YOUR_DJANGO_API_ORIGIN>"}
-                    {"/ingest/v1/" + src.id + "/"}
+                    {src.provider === "shopify" && !src.ingest_origin
+                      ? "Go ingest URL unavailable"
+                      : (src.ingest_origin || ingestOrigin || "<YOUR_DJANGO_API_ORIGIN>")
+                        + "/ingest/v1/" + src.id + "/"}
                   </td>
                   <td>
                     {src.is_active ? "Active" : "Inactive"}{" "}
@@ -773,7 +796,7 @@ export function IncomingManager({
         destination={selectedDestination}
         routes={routes}
         bindings={bindings}
-        ingestOrigin={ingestOrigin}
+        ingestOrigin={selected?.provider === "shopify" ? selected.ingest_origin : ingestOrigin}
       />
       <section className="workspace-card">
         <h2>Event routing rules</h2>
