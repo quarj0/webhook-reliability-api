@@ -110,7 +110,8 @@ export function DestinationCreateForm({ projectId, onCreated, onCancel }: {
             <summary>Preview incoming events with the CLI</summary>
             <p>For environments with local forwarding enabled, choose a source in{" "}
               <Link href={`/dashboard/projects/${projectId}/incoming`}>Connections</Link> and use an MFA-verified Control token.</p>
-            <pre className="event-json"><code>{`hookstride --env <dev|production> --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
+            <pre className="event-json"><code>{`hookstride --env dev --project ${projectId} listen 3000 --path /webhooks`}</code></pre>
+            <p className="workspace-muted">Use the environment that hosts your source.</p>
           </details>
         </div>
       ) : (
