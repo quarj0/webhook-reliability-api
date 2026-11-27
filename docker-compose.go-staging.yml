@@ -105,11 +105,10 @@ services:
       <<: *go-db
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY: ${HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY:?}
-      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://10.240.244.3:3128
+      HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY: http://egress-proxy:3128
     networks:
       worker-db: {}
-      egress:
-        ipv4_address: 10.240.244.2
+      delivery-egress: {}
     depends_on:
       config-sync:
         condition: service_healthy
@@ -124,8 +123,7 @@ services:
       dockerfile: deploy/egress/Dockerfile.go-staging
     networks:
       proxy-uplink: {}
-      egress:
-        ipv4_address: 10.240.244.3
+      delivery-egress: {}
     security_opt: [no-new-privileges:true]
     healthcheck:
       test: ["CMD", "squid", "-k", "check"]
@@ -142,11 +140,11 @@ networks:
   api-access: {}
   source-uplink: {}
   proxy-uplink: {}
-  egress:
+  delivery-egress:
     internal: true
     ipam:
       config:
-        - subnet: 10.240.244.0/29
+        - subnet: 10.240.245.0/29
 
 volumes:
   go_staging_data:
