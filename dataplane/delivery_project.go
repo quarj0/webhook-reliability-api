@@ -64,6 +64,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		client: client, resolveTarget: resolver, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
+		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}.run(ctx, parallelism)
 }
