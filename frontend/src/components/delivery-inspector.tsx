@@ -7,7 +7,7 @@ import toast from "react-hot-toast";
 
 import { JsonPanel } from "@/components/delivery-attempt-timeline";
 import { ReplayButton } from "@/components/replay-button";
-import { attemptDuration, inspectorTime } from "@/lib/inspector-display";
+import { attemptDuration, attemptTimingLabel, inspectorTime } from "@/lib/inspector-display";
 import type { DeliveryEventDetail } from "@/lib/types";
 
 const sections = ["Request", "Response", "Attempts", "Overview"] as const;
@@ -150,18 +150,18 @@ export function DeliveryInspector({
                 <dd>{attempt?.status_code ?? "—"}</dd>
               </div>
               <div>
-                <dt>Duration</dt>
+                <dt title="Receiver response measures dispatch to response headers; attempt duration is the recorded delivery operation when receiver response is unavailable.">{attemptTimingLabel(attempt)}</dt>
                 <dd>{attemptDuration(attempt)}</dd>
               </div>
               {attempt?.due_wait_ms != null && (
                 <div>
-                  <dt>Queue wait</dt>
+                  <dt title="Time the delivery was eligible for processing before a worker claimed it; excludes scheduled retry delays.">Queue wait</dt>
                   <dd>{attempt.due_wait_ms} ms</dd>
                 </div>
               )}
               {attempt?.internal_pre_dispatch_ms != null && (
                 <div>
-                  <dt>Hookstride processing</dt>
+                  <dt title="Worker processing before dispatch, including claiming and preparing the signed request.">Pre-dispatch processing</dt>
                   <dd>{attempt.internal_pre_dispatch_ms} ms</dd>
                 </div>
               )}

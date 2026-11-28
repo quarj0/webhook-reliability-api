@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { inspectorTime, attemptDuration } from "@/lib/inspector-display";
+import { inspectorTime, attemptDuration, attemptTimingLabel } from "@/lib/inspector-display";
 import type {
   DeliveryAttempt,
   DeliveryEvent,
@@ -16,6 +16,7 @@ type Row = Pick<
   eventId: string;
   eventType: string;
   duration: string;
+  timingLabel: string;
 };
 type Result = { snapshot: string; rows: Row[]; unavailable: boolean };
 
@@ -69,6 +70,7 @@ export function ActivityAttempts({
                     status_code: attempt.status_code,
                     error: attempt.error,
                     duration: attemptDuration(attempt),
+                    timingLabel: attemptTimingLabel(attempt),
                   })),
                 );
               } catch {
@@ -110,7 +112,7 @@ export function ActivityAttempts({
                 <th scope="col">Event</th>
                 <th scope="col">Attempt</th>
                 <th scope="col">HTTP</th>
-                <th scope="col">Duration</th>
+                <th scope="col">Timing</th>
                 <th scope="col">Outcome</th>
               </tr>
             </thead>
@@ -131,7 +133,7 @@ export function ActivityAttempts({
                   </td>
                   <td>{attempt.attempt_number}</td>
                   <td>{attempt.status_code ?? "—"}</td>
-                  <td>{attempt.duration}</td>
+                  <td title={attempt.timingLabel}>{attempt.duration} <small>{attempt.timingLabel}</small></td>
                   <td>
                     {attempt.error ||
                       (attempt.status_code

@@ -62,7 +62,7 @@ export function DeliveryAttemptTimeline({
                 {attempt.duration_ms != null && (
                   <span className="workspace-muted">
                     {" "}
-                    · {attempt.duration_ms} ms
+                    · {attempt.duration_ms} ms attempt duration
                   </span>
                 )}
               </div>
@@ -73,19 +73,19 @@ export function DeliveryAttemptTimeline({
               <dl className="activity-attempt-timings">
                 {attempt.due_wait_ms != null && (
                   <div>
-                    <dt>Queue wait</dt>
+                    <dt title="Time eligible for processing before a worker claimed the delivery.">Queue wait</dt>
                     <dd>{attempt.due_wait_ms} ms</dd>
                   </div>
                 )}
                 {attempt.internal_pre_dispatch_ms != null && (
                   <div>
-                    <dt>Hookstride processing</dt>
+                    <dt title="Worker processing before dispatch, including preparing the request.">Pre-dispatch processing</dt>
                     <dd>{attempt.internal_pre_dispatch_ms} ms</dd>
                   </div>
                 )}
                 {attempt.receiver_response_ms != null && (
                   <div>
-                    <dt>Receiver response</dt>
+                    <dt title="Time from dispatch to receiving response headers.">Receiver response</dt>
                     <dd>{attempt.receiver_response_ms} ms</dd>
                   </div>
                 )}
