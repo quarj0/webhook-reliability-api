@@ -16,6 +16,10 @@ var (
 )
 
 func syntheticReceiverClient(proxy *url.URL) *http.Client {
+	return deliveryReceiverClient(proxy, deliveryParallelism)
+}
+
+func deliveryReceiverClient(proxy *url.URL, parallelism int) *http.Client {
 	dialer := &net.Dialer{Timeout: 2 * time.Second}
 	return &http.Client{
 		Transport: &http.Transport{
@@ -41,8 +45,8 @@ func syntheticReceiverClient(proxy *url.URL) *http.Client {
 			ForceAttemptHTTP2:      true,
 			TLSHandshakeTimeout:    3 * time.Second,
 			MaxResponseHeaderBytes: 16 * 1024,
-			MaxIdleConnsPerHost:    deliveryParallelism,
-			MaxConnsPerHost:        deliveryParallelism,
+			MaxIdleConnsPerHost:    parallelism,
+			MaxConnsPerHost:        parallelism,
 			IdleConnTimeout:        30 * time.Second,
 			DisableCompression:     true,
 		},

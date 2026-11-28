@@ -34,7 +34,11 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool := openPool(startup, dsn, deliveryParallelism)
+	parallelism, err := configuredDeliveryParallelism()
+	if err != nil {
+		log.Fatal(err)
+	}
+	pool := openPool(startup, dsn, int32(parallelism))
 	defer pool.Close()
 	var ready bool
 	if err := pool.QueryRow(startup, `
@@ -46,7 +50,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 
-	client := syntheticReceiverClient(proxy)
+	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	retentionDone := make(chan struct{})
 	go func() {
@@ -57,8 +61,8 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	log.Print("Go staging project delivery worker started")
 	deliveryWorker{
 		store: postgresStore{pool}, target: deliveryTarget{scope: destinationScope{project: project}},
-		client: client, resolveTarget: resolver,
-	}.run(ctx, deliveryParallelism)
+		client: client, resolveTarget: resolver, notify: deliveryNotificationsEnabled(),
+	}.run(ctx, parallelism)
 }
 
 func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (deliveryTarget, error), error) {

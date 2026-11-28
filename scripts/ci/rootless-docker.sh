@@ -4,14 +4,16 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
-# and can only run from the same trusted branch used for staging deploys.
+# except for the explicitly allowed delivery benchmark branch.
 expected_event=push
-if [[ "$mode" == go-* ]]; then
+if [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
+  expected_event=workflow_dispatch
+elif [[ "$mode" == go-delivery-load && "$GITHUB_REF" == refs/heads/backend-dev ]]; then
   expected_event=workflow_dispatch
 fi
 if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
@@ -22,7 +24,8 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
-   [[ $mode == go-* && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
+   [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -203,8 +206,8 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics)
-    # Closed-loop benchmarks with fixture credentials, no worker, and a
+  go-load|go-diagnostics|go-delivery-load)
+    # Closed-loop benchmarks with fixture credentials and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
     # fixture does not measure RootlessKit's port forwarding overhead.
@@ -238,9 +241,13 @@ case "$mode" in
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
     load_status=0
-    for test_name in TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark; do
+    tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
+    if [[ "$mode" == go-delivery-load ]]; then
+      tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
+    fi
+    for test_name in "${tests[@]}"; do
       docker -H "$DOCKER_HOST" exec \
-        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 \
+        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
         -test.timeout=8m -test.v || load_status=1
     done

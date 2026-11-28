@@ -14,7 +14,11 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool := openPool(startup, dsn, deliveryParallelism)
+	parallelism, err := configuredDeliveryParallelism()
+	if err != nil {
+		log.Fatal(err)
+	}
+	pool := openPool(startup, dsn, int32(parallelism))
 	defer pool.Close()
 	var ready bool
 	if err := pool.QueryRow(startup, `
@@ -31,10 +35,10 @@ func runSyntheticWorker(ctx, startup context.Context, dsn string) {
 		log.Fatal("delivery schema or active synthetic destination is unavailable")
 	}
 
-	client := syntheticReceiverClient(proxy)
+	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	log.Print("data-plane synthetic delivery worker started")
-	deliveryWorker{store: postgresStore{pool}, target: target, client: client}.run(ctx, deliveryParallelism)
+	deliveryWorker{store: postgresStore{pool}, target: target, client: client, notify: deliveryNotificationsEnabled()}.run(ctx, parallelism)
 }
 
 func syntheticDeliveryConfig() (deliveryTarget, *url.URL, error) {
