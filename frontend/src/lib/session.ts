@@ -16,7 +16,6 @@ export const MFA_COOKIE = "hookstride_mfa_pending";
 const WEB_SESSION_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MFA_PENDING_LIFETIME_MS = 10 * 60 * 1000;
 
-
 function key(): Buffer {
   const secret = process.env.HOOKSTRIDE_SESSION_SECRET;
   if (!secret || secret.length < 32) {
@@ -58,7 +57,10 @@ export function unsealToken(value: string): string | null {
   }
 }
 
-export function sealSessionToken(token: string, backendExpiresAt: string): string {
+export function sealSessionToken(
+  token: string,
+  backendExpiresAt: string,
+): string {
   const backendExpiry = Date.parse(backendExpiresAt);
   const now = Date.now();
   if (
@@ -68,11 +70,13 @@ export function sealSessionToken(token: string, backendExpiresAt: string): strin
   ) {
     throw new Error("Invalid session token or expiration.");
   }
-  return sealToken(JSON.stringify({
-    version: 1,
-    token,
-    expiresAt: Math.min(backendExpiry, now + WEB_SESSION_LIFETIME_MS),
-  }));
+  return sealToken(
+    JSON.stringify({
+      version: 1,
+      token,
+      expiresAt: Math.min(backendExpiry, now + WEB_SESSION_LIFETIME_MS),
+    }),
+  );
 }
 
 export function unsealSessionToken(value: string): string | null {
@@ -151,13 +155,19 @@ export function validRequestOrigin(request: Request): boolean {
   }
 }
 
-export type MFAProof = { challenge: string; enrollmentRequired: boolean; canSkip?: boolean };
+export type MFAProof = {
+  challenge: string;
+  enrollmentRequired: boolean;
+  canSkip?: boolean;
+};
 
 export function sealPendingMfaProof(proof: MFAProof): string {
-  return sealToken(JSON.stringify({
-    ...proof,
-    expiresAt: Date.now() + MFA_PENDING_LIFETIME_MS,
-  }));
+  return sealToken(
+    JSON.stringify({
+      ...proof,
+      expiresAt: Date.now() + MFA_PENDING_LIFETIME_MS,
+    }),
+  );
 }
 
 export async function pendingMfaProof(): Promise<MFAProof | null> {
@@ -175,8 +185,11 @@ export async function pendingMfaProof(): Promise<MFAProof | null> {
       Number.isSafeInteger(data.expiresAt) &&
       data.expiresAt > Date.now() &&
       data.expiresAt <= Date.now() + MFA_PENDING_LIFETIME_MS
-      ? { challenge: data.challenge, enrollmentRequired: data.enrollmentRequired,
-          canSkip: data.canSkip === true }
+      ? {
+          challenge: data.challenge,
+          enrollmentRequired: data.enrollmentRequired,
+          canSkip: data.canSkip === true,
+        }
       : null;
   } catch {
     return null;

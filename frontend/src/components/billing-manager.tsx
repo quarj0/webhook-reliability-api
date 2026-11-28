@@ -1,7 +1,11 @@
 "use client";
 
 import toast from "react-hot-toast";
-import { CurrencyControls, DisplayCurrencyProvider, DisplayPrice } from "@/components/display-currency";
+import {
+  CurrencyControls,
+  DisplayCurrencyProvider,
+  DisplayPrice,
+} from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 
 import { useEffect, useState } from "react";
@@ -19,10 +23,19 @@ const money = (currency: string, minor: number) =>
     maximumFractionDigits: 2,
   });
 
-type BillingManagerProps = { projectId: string; initial: BillingResponse; reference?: string; projectLabel?: string };
+type BillingManagerProps = {
+  projectId: string;
+  initial: BillingResponse;
+  reference?: string;
+  projectLabel?: string;
+};
 
 export function BillingManager(props: BillingManagerProps) {
-  return <DisplayCurrencyProvider><BillingManagerContent {...props} /></DisplayCurrencyProvider>;
+  return (
+    <DisplayCurrencyProvider>
+      <BillingManagerContent {...props} />
+    </DisplayCurrencyProvider>
+  );
 }
 
 function BillingManagerContent({
@@ -73,12 +86,18 @@ function BillingManagerContent({
   async function checkout(plan: string) {
     if (
       busy ||
-      !window.confirm("Continue to Paystack? The charge is " + formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major) + ". Your bank may apply its own exchange rate and fees.")
+      !window.confirm(
+        "Continue to Paystack? The charge is " +
+          formatMoney(
+            initial.plans[plan].currency,
+            initial.plans[plan].amount_major,
+          ) +
+          ". Your bank may apply its own exchange rate and fees.",
+      )
     )
       return;
     setBusy(true);
-    
-    
+
     try {
       const reply = await act("/checkout", { plan_code: plan });
       if (!reply.authorization_url)
@@ -103,8 +122,7 @@ function BillingManagerContent({
   async function verify(ref: string) {
     if (busy) return;
     setBusy(true);
-    
-    
+
     try {
       const reply = await act("/verify", { reference: ref });
       const messages: Record<string, string> = {
@@ -115,9 +133,13 @@ function BillingManagerContent({
         unpaid: "Paystack has not completed this transaction.",
         pending: "Verification is in progress. Please retry shortly.",
       };
-      const message = messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown");
-      if (["succeeded", "already"].includes(reply.status || "")) toast.success(message);
-      else if (["failed", "abandoned"].includes(reply.status || "")) toast.error(message);
+      const message =
+        messages[reply.status || ""] ||
+        "Payment status: " + (reply.status || "unknown");
+      if (["succeeded", "already"].includes(reply.status || ""))
+        toast.success(message);
+      else if (["failed", "abandoned"].includes(reply.status || ""))
+        toast.error(message);
       else toast(message);
       router.refresh();
     } catch (e) {
@@ -128,8 +150,6 @@ function BillingManagerContent({
   }
   return (
     <div className="workspace-panels">
-      
-      
       {reference && (
         <section className="workspace-card" aria-labelledby="return-heading">
           <div className="workspace-card-head">
@@ -186,8 +206,9 @@ function BillingManagerContent({
           <div>
             <h2 id="plan-heading">Choose your plan</h2>
             <p>
-              Checkout is charged in the plan’s settlement currency shown below. Payments are prepaid and
-              processed by Paystack. By purchasing you agree to the{" "}
+              Checkout is charged in the plan’s settlement currency shown below.
+              Payments are prepaid and processed by Paystack. By purchasing you
+              agree to the{" "}
               <Link href="/billing-policy" className="underline">
                 Billing and Refund Policy
               </Link>{" "}
@@ -202,15 +223,22 @@ function BillingManagerContent({
         </div>
         <CurrencyControls />
         <PlanFeatures />
-        <div className="workspace-plan-grid billing-plan-options" aria-label="Available plans">
+        <div
+          className="workspace-plan-grid billing-plan-options"
+          aria-label="Available plans"
+        >
           <article className="workspace-plan billing-plan-row">
             <div className="billing-plan-copy">
               <span className="kicker">STARTER</span>
               <h3>Free</h3>
-              <p>1,000 accepted events each calendar month. No card required.</p>
+              <p>
+                1,000 accepted events each calendar month. No card required.
+              </p>
             </div>
             <div className="billing-plan-controls">
-              <strong><DisplayPrice amount={0} /></strong>
+              <strong>
+                <DisplayPrice amount={0} />
+              </strong>
               {planCode === "free" ? (
                 <span className="workspace-badge">Your plan</span>
               ) : (
@@ -221,22 +249,32 @@ function BillingManagerContent({
           {Object.entries(initial.plans).map(([code, plan]) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
-                <span className="kicker">{code === "team" ? "PREPAID" : "USAGE-BASED"}</span>
+                <span className="kicker">
+                  {code === "team" ? "PREPAID" : "USAGE-BASED"}
+                </span>
                 <h3>{title(code)}</h3>
                 <p>
                   {plan.billing_kind === "credits"
-                    ? plan.credits_per_purchase.toLocaleString() + " prepaid event credits per bundle."
+                    ? plan.credits_per_purchase.toLocaleString() +
+                      " prepaid event credits per bundle."
                     : plan.monthly_event_quota?.toLocaleString() +
                       " accepted events per calendar month. Access lasts 30 days."}
                 </p>
-                {plan.description && <p className="workspace-muted">{plan.description}</p>}
+                {plan.description && (
+                  <p className="workspace-muted">{plan.description}</p>
+                )}
               </div>
               <div className="billing-plan-controls">
                 <strong>
-                  <DisplayPrice amount={plan.amount_major} settlementCurrency={plan.currency} />
+                  <DisplayPrice
+                    amount={plan.amount_major}
+                    settlementCurrency={plan.currency}
+                  />
                 </strong>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
-                  <span className="workspace-muted">Use remaining Flex credits first</span>
+                  <span className="workspace-muted">
+                    Use remaining Flex credits first
+                  </span>
                 ) : (
                   <button
                     type="button"
@@ -244,7 +282,11 @@ function BillingManagerContent({
                     disabled={busy}
                     onClick={() => void checkout(code)}
                   >
-                    {busy ? "Working…" : plan.billing_kind === "credits" ? "Buy credits →" : "Choose Team →"}
+                    {busy
+                      ? "Working…"
+                      : plan.billing_kind === "credits"
+                        ? "Buy credits →"
+                        : "Choose Team →"}
                   </button>
                 )}
               </div>
@@ -285,20 +327,34 @@ function BillingManagerContent({
                   <tr key={refund.id}>
                     <td data-label="Date">
                       {new Date(refund.updated_at).toLocaleDateString("en-GB", {
-                        day: "numeric", month: "short", year: "numeric",
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
                       })}
                     </td>
-                    <td data-label="Payment"><code>{refund.payment_reference}</code></td>
-                    <td data-label="Amount">{money(refund.currency, refund.amount_minor)}</td>
+                    <td data-label="Payment">
+                      <code>{refund.payment_reference}</code>
+                    </td>
+                    <td data-label="Amount">
+                      {money(refund.currency, refund.amount_minor)}
+                    </td>
                     <td data-label="Status">
-                      <span className={"billing-status billing-status-" + refund.status}>
+                      <span
+                        className={
+                          "billing-status billing-status-" + refund.status
+                        }
+                      >
                         {title(refund.status.replace("-", " "))}
                       </span>
                     </td>
                     <td data-label="Billing access">
-                      {refund.requires_review ? "Under review"
-                        : refund.entitlement_adjusted ? "Adjusted"
-                        : refund.status === "processed" ? "No change" : "Pending"}
+                      {refund.requires_review
+                        ? "Under review"
+                        : refund.entitlement_adjusted
+                          ? "Adjusted"
+                          : refund.status === "processed"
+                            ? "No change"
+                            : "Pending"}
                     </td>
                   </tr>
                 ))}
@@ -343,7 +399,9 @@ function BillingManagerContent({
                       <code>{item.reference}</code>
                     </td>
                     <td data-label="Plan">{title(item.plan_code)}</td>
-                    <td data-label="Amount">{money(item.currency, item.amount_minor)}</td>
+                    <td data-label="Amount">
+                      {money(item.currency, item.amount_minor)}
+                    </td>
                     <td data-label="Status">
                       <span
                         className={

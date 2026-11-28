@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { DeliveryAttemptTimeline, JsonPanel } from "@/components/delivery-attempt-timeline";
+import {
+  DeliveryAttemptTimeline,
+  JsonPanel,
+} from "@/components/delivery-attempt-timeline";
 import { ReplayButton } from "@/components/replay-button";
 import { guidanceForDelivery } from "@/lib/delivery-diagnostics";
 import { djangoFetch } from "@/lib/backend";
@@ -23,93 +26,174 @@ export default async function EventDetailPage({
   if (!token) redirect("/login");
   const [projectResponse, eventResponse] = await Promise.all([
     djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
-    djangoFetch("/control/v1/projects/" + projectId + "/events/" + eventId + "/", {}, token),
+    djangoFetch(
+      "/control/v1/projects/" + projectId + "/events/" + eventId + "/",
+      {},
+      token,
+    ),
   ]);
   if (projectResponse.status === 404 || eventResponse.status === 404)
     notFound();
   if (projectResponse.status === 401 || eventResponse.status === 401)
     redirect("/login");
   if (!projectResponse.ok || !eventResponse.ok) {
-    return <p role="alert" className="error">Could not load event details.</p>;
+    return (
+      <p role="alert" className="error">
+        Could not load event details.
+      </p>
+    );
   }
   const [project, event] = await Promise.all([
     projectResponse.json() as Promise<Project>,
     eventResponse.json() as Promise<DeliveryEventDetail>,
   ]);
-  const canReplay = ["owner", "admin", "developer"].includes(project.role ?? "") &&
+  const canReplay =
+    ["owner", "admin", "developer"].includes(project.role ?? "") &&
     ["delivered", "failed"].includes(event.status);
-  const lastAttempt = event.attempts.reduce<typeof event.attempts[number] | null>(
+  const lastAttempt = event.attempts.reduce<
+    (typeof event.attempts)[number] | null
+  >(
     (latest, attempt) =>
-      latest === null || attempt.attempt_number > latest.attempt_number ? attempt : latest,
+      latest === null || attempt.attempt_number > latest.attempt_number
+        ? attempt
+        : latest,
     null,
   );
   const guidance = guidanceForDelivery(
-    event.status, lastAttempt?.status_code ?? null, Boolean(event.next_attempt_at),
+    event.status,
+    lastAttempt?.status_code ?? null,
+    Boolean(event.next_attempt_at),
   );
   return (
     <div className="workspace-main activity-explorer">
       <header className="workspace-heading">
         <div>
-          <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/events"}>
+          <Link
+            className="workspace-back"
+            href={"/dashboard/projects/" + projectId + "/events"}
+          >
             ← Back to delivery logs
           </Link>
           <p className="kicker">DELIVERY INSPECTOR</p>
           <h1>{event.event_type}</h1>
-          <p>{project.name} · {new Date(event.created_at).toLocaleString("en-GB", {
-            timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
-          })} UTC</p>
+          <p>
+            {project.name} ·{" "}
+            {new Date(event.created_at).toLocaleString("en-GB", {
+              timeZone: "UTC",
+              dateStyle: "medium",
+              timeStyle: "medium",
+            })}{" "}
+            UTC
+          </p>
         </div>
         <div className="workspace-actions">
-          <span className={"activity-status status-" + event.status}>{event.status}</span>
-          {canReplay && <ReplayButton projectId={projectId} eventId={eventId}/>}
+          <span className={"activity-status status-" + event.status}>
+            {event.status}
+          </span>
+          {canReplay && (
+            <ReplayButton projectId={projectId} eventId={eventId} />
+          )}
         </div>
       </header>
       <section className="workspace-card activity-overview">
         <div className="workspace-card-head">
           <h2>Delivery overview</h2>
-          <span className="workspace-muted">Sensitive fields and credentials are redacted.</span>
+          <span className="workspace-muted">
+            Sensitive fields and credentials are redacted.
+          </span>
         </div>
         <dl className="event-facts activity-facts">
-          <div><dt>Event ID</dt><dd>{event.id}</dd></div>
-          <div><dt>Destination</dt><dd>{event.destination_name}</dd></div>
-          <div><dt>Endpoint</dt><dd>{event.endpoint_url}</dd></div>
-          <div><dt>Origin</dt><dd>{event.origin}</dd></div>
-          <div><dt>Attempts</dt><dd>{event.attempt_count}</dd></div>
+          <div>
+            <dt>Event ID</dt>
+            <dd>{event.id}</dd>
+          </div>
+          <div>
+            <dt>Destination</dt>
+            <dd>{event.destination_name}</dd>
+          </div>
+          <div>
+            <dt>Endpoint</dt>
+            <dd>{event.endpoint_url}</dd>
+          </div>
+          <div>
+            <dt>Origin</dt>
+            <dd>{event.origin}</dd>
+          </div>
+          <div>
+            <dt>Attempts</dt>
+            <dd>{event.attempt_count}</dd>
+          </div>
           {event.delivered_at && (
-            <div><dt>Delivered in</dt><dd>{deliveryTimeLabel(event.created_at, event.delivered_at)}</dd></div>
+            <div>
+              <dt>Delivered in</dt>
+              <dd>{deliveryTimeLabel(event.created_at, event.delivered_at)}</dd>
+            </div>
           )}
           {event.status === "failed" && !event.next_attempt_at && (
-            <div><dt>Retries</dt><dd>None scheduled · stopped after {event.attempt_count} {event.attempt_count === 1 ? "attempt" : "attempts"}</dd></div>
+            <div>
+              <dt>Retries</dt>
+              <dd>
+                None scheduled · stopped after {event.attempt_count}{" "}
+                {event.attempt_count === 1 ? "attempt" : "attempts"}
+              </dd>
+            </div>
           )}
-          <div><dt>API key</dt><dd>
-            {event.api_key_identifier
-              ? event.api_key_name + " · " + event.api_key_identifier
-              : "Not recorded"}
-          </dd></div>
+          <div>
+            <dt>API key</dt>
+            <dd>
+              {event.api_key_identifier
+                ? event.api_key_name + " · " + event.api_key_identifier
+                : "Not recorded"}
+            </dd>
+          </div>
           {event.client_user_agent && (
-            <div><dt>Client</dt><dd>{event.client_user_agent}</dd></div>
+            <div>
+              <dt>Client</dt>
+              <dd>{event.client_user_agent}</dd>
+            </div>
           )}
           {event.next_attempt_at && (
-            <div><dt>Next retry</dt><dd>{new Date(event.next_attempt_at).toLocaleString("en-GB", {
-              timeZone: "UTC",
-            })} UTC</dd></div>
+            <div>
+              <dt>Next retry</dt>
+              <dd>
+                {new Date(event.next_attempt_at).toLocaleString("en-GB", {
+                  timeZone: "UTC",
+                })}{" "}
+                UTC
+              </dd>
+            </div>
           )}
           {event.replayed_from && (
-            <div><dt>Replayed from</dt><dd>
-              <Link className="workspace-back" href={
-                "/dashboard/projects/" + projectId + "/events/" + event.replayed_from
-              }>{event.replayed_from}</Link>
-            </dd></div>
+            <div>
+              <dt>Replayed from</dt>
+              <dd>
+                <Link
+                  className="workspace-back"
+                  href={
+                    "/dashboard/projects/" +
+                    projectId +
+                    "/events/" +
+                    event.replayed_from
+                  }
+                >
+                  {event.replayed_from}
+                </Link>
+              </dd>
+            </div>
           )}
         </dl>
         {event.inbound && (
           <section className="activity-inbound">
             <h2>Incoming provider</h2>
-            <p>{event.inbound.source_name} · {event.inbound.provider}</p>
+            <p>
+              {event.inbound.source_name} · {event.inbound.provider}
+            </p>
             <p className="workspace-muted">
-              Accepted {new Date(event.inbound.received_at).toLocaleString("en-GB", {
+              Accepted{" "}
+              {new Date(event.inbound.received_at).toLocaleString("en-GB", {
                 timeZone: "UTC",
-              })} UTC · {event.inbound.route_count} routed destinations
+              })}{" "}
+              UTC · {event.inbound.route_count} routed destinations
             </p>
             <code className="activity-id">{event.inbound.message_id}</code>
           </section>
@@ -121,7 +205,10 @@ export default async function EventDetailPage({
           </div>
         )}
         {event.status !== "delivered" && (
-          <section className="activity-diagnostic" aria-labelledby="delivery-guidance-heading">
+          <section
+            className="activity-diagnostic"
+            aria-labelledby="delivery-guidance-heading"
+          >
             <h2 id="delivery-guidance-heading">What to check next</h2>
             <strong>{guidance.title}</strong>
             <p>{guidance.detail}</p>
@@ -130,9 +217,12 @@ export default async function EventDetailPage({
             </Link>
           </section>
         )}
-        <JsonPanel label="Event payload (redacted)" value={event.payload}/>
+        <JsonPanel label="Event payload (redacted)" value={event.payload} />
       </section>
-      <DeliveryAttemptTimeline attempts={event.attempts} endpointUrl={event.endpoint_url}/>
+      <DeliveryAttemptTimeline
+        attempts={event.attempts}
+        endpointUrl={event.endpoint_url}
+      />
     </div>
   );
 }

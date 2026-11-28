@@ -14,7 +14,11 @@ export default defineConfig({
   projects: [
     { name: "chromium", use: { ...devices["Desktop Chrome"] } },
     // Pure function and HTTP contract checks do not depend on viewport or touch.
-    { name: "mobile-chromium", grepInvert: /@device-independent/, use: { ...devices["Pixel 7"] } },
+    {
+      name: "mobile-chromium",
+      grepInvert: /@device-independent/,
+      use: { ...devices["Pixel 7"] },
+    },
   ],
   webServer: {
     command: "npm run start -- -p 3211",
@@ -23,7 +27,8 @@ export default defineConfig({
     timeout: 90_000,
     env: {
       HOOKSTRIDE_BACKEND_ORIGIN: "https://example.test",
-      HOOKSTRIDE_SESSION_SECRET: "staging-browser-tests-only-secret-at-least-32-chars",
+      HOOKSTRIDE_SESSION_SECRET:
+        "staging-browser-tests-only-secret-at-least-32-chars",
     },
   },
 });

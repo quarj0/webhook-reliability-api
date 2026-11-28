@@ -1,5 +1,5 @@
 export const DISPLAY_CURRENCIES = ["GHS", "USD", "EUR"] as const;
-export type DisplayCurrency = typeof DISPLAY_CURRENCIES[number];
+export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
 export type CurrencyChoice = DisplayCurrency;
 export type DisplayRates = { USD: number; EUR: number; updatedAt: string };
 
@@ -7,30 +7,71 @@ export type DisplayRates = { USD: number; EUR: number; updatedAt: string };
  *  currency themselves; nothing is inferred from their location. */
 export const DEFAULT_DISPLAY_CURRENCY: DisplayCurrency = "GHS";
 export const CURRENCY_NAMES: Record<DisplayCurrency, string> = {
-  GHS: "Ghanaian cedi", USD: "US dollar", EUR: "Euro",
+  GHS: "Ghanaian cedi",
+  USD: "US dollar",
+  EUR: "Euro",
 };
 export function validCurrencyChoice(value: unknown): value is DisplayCurrency {
   return DISPLAY_CURRENCIES.includes(value as DisplayCurrency);
 }
 export function formatMoney(currency: string, major: number) {
-  return new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "code",
-    minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(major);
+  return new Intl.NumberFormat("en", {
+    style: "currency",
+    currency,
+    currencyDisplay: "code",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(major);
 }
-export function displayPrice(major: number, settlementCurrency: string, selected: DisplayCurrency, rates: DisplayRates | null) {
+export function displayPrice(
+  major: number,
+  settlementCurrency: string,
+  selected: DisplayCurrency,
+  rates: DisplayRates | null,
+) {
   if (settlementCurrency !== "GHS" || selected === "GHS" || major === 0) {
-    return { amount: major, currency: major === 0 && settlementCurrency === "GHS" ? selected : settlementCurrency, estimated: false };
+    return {
+      amount: major,
+      currency:
+        major === 0 && settlementCurrency === "GHS"
+          ? selected
+          : settlementCurrency,
+      estimated: false,
+    };
   }
   const rate = rates?.[selected];
-  return rate ? { amount: major * rate, currency: selected, estimated: true }
+  return rate
+    ? { amount: major * rate, currency: selected, estimated: true }
     : { amount: major, currency: settlementCurrency, estimated: false };
 }
-export function parseDisplayRates(value: unknown, now = Date.now()): DisplayRates | null {
+export function parseDisplayRates(
+  value: unknown,
+  now = Date.now(),
+): DisplayRates | null {
   if (!value || typeof value !== "object") return null;
   const data = value as Record<string, unknown>;
   const stamp = Number(data.time_last_update_unix) * 1000;
   const rates = data.rates as Record<string, unknown> | undefined;
-  if (data.result !== "success" || data.base_code !== "GHS" || !rates || rates.GHS !== 1 ||
-      !Number.isFinite(stamp) || stamp > now + 3_600_000 || now - stamp > 72 * 3_600_000 ||
-      ![rates.USD, rates.EUR].every(rate => typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate < 1000)) return null;
-  return { USD: rates.USD as number, EUR: rates.EUR as number, updatedAt: new Date(stamp).toISOString() };
+  if (
+    data.result !== "success" ||
+    data.base_code !== "GHS" ||
+    !rates ||
+    rates.GHS !== 1 ||
+    !Number.isFinite(stamp) ||
+    stamp > now + 3_600_000 ||
+    now - stamp > 72 * 3_600_000 ||
+    ![rates.USD, rates.EUR].every(
+      (rate) =>
+        typeof rate === "number" &&
+        Number.isFinite(rate) &&
+        rate > 0 &&
+        rate < 1000,
+    )
+  )
+    return null;
+  return {
+    USD: rates.USD as number,
+    EUR: rates.EUR as number,
+    updatedAt: new Date(stamp).toISOString(),
+  };
 }

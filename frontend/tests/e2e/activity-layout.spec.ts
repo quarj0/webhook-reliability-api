@@ -5,7 +5,9 @@ import { expect, test } from "@playwright/test";
 // from replacing the markup this stylesheet-only test inserts.
 test.use({ javaScriptEnabled: false });
 
-test("delivery overview stays unboxed and failed statuses stay readable", async ({ page }) => {
+test("delivery overview stays unboxed and failed statuses stay readable", async ({
+  page,
+}) => {
   await page.goto("/login");
   await page.evaluate(() => {
     document.body.innerHTML = `
@@ -46,14 +48,16 @@ test("delivery overview stays unboxed and failed statuses stay readable", async 
   });
 
   await expect(page.locator(".activity-table th")).toHaveCount(6);
-  await expect(page.getByRole("link", { name: /webhook.test/i })).toHaveAttribute(
-    "href", /\/dashboard\/projects\/example\/events\/example$/,
-  );
+  await expect(
+    page.getByRole("link", { name: /webhook.test/i }),
+  ).toHaveAttribute("href", /\/dashboard\/projects\/example\/events\/example$/);
 
   for (const width of [320, 390, 650, 768, 1024]) {
     await page.setViewportSize({ width, height: 850 });
     const layout = await page.evaluate(() => {
-      const fact = document.querySelector<HTMLElement>(".activity-facts > div")!;
+      const fact = document.querySelector<HTMLElement>(
+        ".activity-facts > div",
+      )!;
       const facts = document.querySelector<HTMLElement>(".activity-facts")!;
       const status = document.querySelector<HTMLElement>(".activity-status")!;
       const link = document.querySelector<HTMLElement>(".activity-event-link")!;
@@ -64,7 +68,8 @@ test("delivery overview stays unboxed and failed statuses stay readable", async 
         factShadow: getComputedStyle(fact).boxShadow,
         factRadius: getComputedStyle(fact).borderRadius,
         overviewShadow: getComputedStyle(view).boxShadow,
-        factColumns: getComputedStyle(facts).gridTemplateColumns.split(" ").length,
+        factColumns:
+          getComputedStyle(facts).gridTemplateColumns.split(" ").length,
         statusWhiteSpace: getComputedStyle(status).whiteSpace,
         statusClipped: status.scrollWidth > status.clientWidth + 2,
         eventCursor: getComputedStyle(link).cursor,
@@ -81,9 +86,13 @@ test("delivery overview stays unboxed and failed statuses stay readable", async 
     expect(layout.factColumns).toBe(width <= 650 ? 1 : width <= 900 ? 2 : 3);
   }
 
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+  });
   await expect(page.locator(".activity-facts > div").first()).toBeVisible();
-  const darkBackground = await page.locator(".activity-facts > div").first()
-    .evaluate(element => getComputedStyle(element).backgroundColor);
+  const darkBackground = await page
+    .locator(".activity-facts > div")
+    .first()
+    .evaluate((element) => getComputedStyle(element).backgroundColor);
   expect(darkBackground).toBe("rgba(0, 0, 0, 0)");
 });

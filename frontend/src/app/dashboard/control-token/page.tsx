@@ -7,7 +7,11 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
 export const metadata = { title: "Control token" };
-type TokenHistory = { tokens: ManagementCredential[]; has_more: boolean; next_page: number | null };
+type TokenHistory = {
+  tokens: ManagementCredential[];
+  has_more: boolean;
+  next_page: number | null;
+};
 
 export default async function ControlTokenPage() {
   const token = await sessionToken();
@@ -16,7 +20,9 @@ export default async function ControlTokenPage() {
   let legacyMode = false;
   try {
     const response = await djangoFetch(
-      "/control/v1/security/management-tokens/", {}, token,
+      "/control/v1/security/management-tokens/",
+      {},
+      token,
     );
     if (response.status === 401) redirect("/login");
     if (response.status === 404) {
@@ -38,20 +44,27 @@ export default async function ControlTokenPage() {
       </div>
     );
   }
-  if (!history) return (
-    <div className="workspace-main">
-      <header className="workspace-heading"><h1>Control API access</h1></header>
-      <section className="workspace-card">
-        <p>Turn on two-step verification to manage Control API tokens.</p>
-        <Link className="workspace-button" href="/dashboard/security">Open Authenticator</Link>
-      </section>
-    </div>
-  );
+  if (!history)
+    return (
+      <div className="workspace-main">
+        <header className="workspace-heading">
+          <h1>Control API access</h1>
+        </header>
+        <section className="workspace-card">
+          <p>Turn on two-step verification to manage Control API tokens.</p>
+          <Link className="workspace-button" href="/dashboard/security">
+            Open Authenticator
+          </Link>
+        </section>
+      </div>
+    );
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
         <div>
-          <Link href="/dashboard" className="workspace-back">← Overview</Link>
+          <Link href="/dashboard" className="workspace-back">
+            ← Overview
+          </Link>
           <p className="kicker">SECURITY &amp; INTEGRATIONS</p>
           <h1>Control API access</h1>
           <p>Issue, identify and revoke account-wide management tokens.</p>

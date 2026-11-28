@@ -72,10 +72,10 @@ export default function HowPage() {
             </p>
             <p>
               Hookstride can also verify incoming webhooks from supported
-              providers and route matching events to your applications.
-              Event filters, trusted
-              references and bounded fan-out let teams share integrations
-              without giving Hookstride control of their business logic.{" "}
+              providers and route matching events to your applications. Event
+              filters, trusted references and bounded fan-out let teams share
+              integrations without giving Hookstride control of their business
+              logic.{" "}
               <a href="/integrations">Explore integrations and routing →</a>
             </p>
             <div
@@ -334,8 +334,8 @@ export default function HowPage() {
             </h2>
             <p>
               Provider integrations are optional; you can send booking,
-              messaging, logistics, or SaaS events from your own backend
-              without linking an upstream provider. <strong>API credentials</strong> let
+              messaging, logistics, or SaaS events from your own backend without
+              linking an upstream provider. <strong>API credentials</strong> let
               your application call a provider.{" "}
               <strong>Webhook signing credentials</strong> let a receiver verify
               an incoming notification. <strong>Hookstride project keys</strong>{" "}
@@ -377,7 +377,8 @@ export default function HowPage() {
                       <strong>
                         Connections → Incoming sources → Stripe → Signing secret
                       </strong>
-                      , or your own Stripe webhook receiver if you handle verification yourself
+                      , or your own Stripe webhook receiver if you handle
+                      verification yourself
                     </td>
                   </tr>
                   <tr>
@@ -394,9 +395,8 @@ export default function HowPage() {
                       Keep this API key in your backend. For incoming
                       verification, prefer a dedicated endpoint signing secret
                       when timestamped signatures are available. Legacy
-                      signatures may require this{" "}
-                      <em>full-access API key</em>; review the risk before
-                      sharing it with any webhook relay.
+                      signatures may require this <em>full-access API key</em>;
+                      review the risk before sharing it with any webhook relay.
                     </td>
                   </tr>
                   <tr>
@@ -416,7 +416,6 @@ export default function HowPage() {
                 </tbody>
               </table>
             </div>
-
           </section>
 
           <section className="explainer-section" id="setup">
@@ -470,13 +469,14 @@ export default function HowPage() {
                 <summary>What does each plan include?</summary>
                 <p>
                   Free, Team and Flex include the same core delivery features:
-                  HMAC signatures, retries, idempotency, replay, searchable logs,
-                  delivery health, and the API, CLI and dashboard. Workspace
-                  permissions apply on every plan. Free includes 1,000 accepted
-                  events each calendar month. Team is GHS 99 for a 30-day pass,
-                  with 100,000 accepted events per calendar month while active.
-                  Flex is GHS 30 for 10,000 credits that carry forward until used.
-                  Payments do not renew automatically. <Link href="/#pricing">Compare pricing</Link>.
+                  HMAC signatures, retries, idempotency, replay, searchable
+                  logs, delivery health, and the API, CLI and dashboard.
+                  Workspace permissions apply on every plan. Free includes 1,000
+                  accepted events each calendar month. Team is GHS 99 for a
+                  30-day pass, with 100,000 accepted events per calendar month
+                  while active. Flex is GHS 30 for 10,000 credits that carry
+                  forward until used. Payments do not renew automatically.{" "}
+                  <Link href="/#pricing">Compare pricing</Link>.
                 </p>
               </details>
               <details>
@@ -487,8 +487,8 @@ export default function HowPage() {
                   searchable logs, replay and idempotency. Incoming connections
                   verify Stripe, Paystack, GitHub and custom HMAC senders and
                   route matching events to one or more configured destinations.
-                  Manage destinations, routing and delivery activity through
-                  the dashboard, API and CLI, with free and prepaid plans.
+                  Manage destinations, routing and delivery activity through the
+                  dashboard, API and CLI, with free and prepaid plans.
                 </p>
               </details>
               <details>
@@ -546,14 +546,13 @@ export default function HowPage() {
                   Can I send one event to multiple destinations?
                 </summary>
                 <p>
-                  Yes. The standard events endpoint sends to one destination.
-                  To notify several project destinations in one operation, use
-                  the optional <code>POST /api/v1/events/fanout/</code> endpoint
+                  Yes. The standard events endpoint sends to one destination. To
+                  notify several project destinations in one operation, use the
+                  optional <code>POST /api/v1/events/fanout/</code> endpoint
                   with an Idempotency-Key. Each destination receives its own
                   signed, independently retried event and consumes one event
-                  allowance unit. The incoming gateway can
-                  also route a verified upstream notification to multiple
-                  destinations.
+                  allowance unit. The incoming gateway can also route a verified
+                  upstream notification to multiple destinations.
                 </p>
               </details>
               <details>
@@ -576,13 +575,14 @@ export default function HowPage() {
                   Does Hookstride receive external provider webhooks too?
                 </summary>
                 <p>
-                  Yes. Hookstride supports incoming webhook verification and routing. Configure
-                  an incoming source, the provider's signing secret, and a route
-                  to an active destination. The core events API remains
-                  available without incoming connections. The gateway supports
-                  built-in signed source formats. For another sender, verify
-                  events in your backend and send through Hookstride&apos;s API,
-                  or use a compatible sender you control with Custom HMAC.
+                  Yes. Hookstride supports incoming webhook verification and
+                  routing. Configure an incoming source, the provider's signing
+                  secret, and a route to an active destination. The core events
+                  API remains available without incoming connections. The
+                  gateway supports built-in signed source formats. For another
+                  sender, verify events in your backend and send through
+                  Hookstride&apos;s API, or use a compatible sender you control
+                  with Custom HMAC.
                 </p>
               </details>
             </div>

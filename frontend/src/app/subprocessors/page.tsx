@@ -18,10 +18,10 @@ export default function SubprocessorsPage() {
       lastUpdated="8 November 2026"
     >
       <p>
-        We use service providers where necessary to operate Hookstride.
-        Their role depends on the feature you use and the information involved.
-        Not every provider is a subprocessor: for example, a payment service
-        or sign-in provider may independently control information you submit
+        We use service providers where necessary to operate Hookstride. Their
+        role depends on the feature you use and the information involved. Not
+        every provider is a subprocessor: for example, a payment service or
+        sign-in provider may independently control information you submit
         directly to it.
       </p>
       <LegalSection title="1. Categories of service providers">
@@ -35,12 +35,12 @@ export default function SubprocessorsPage() {
             verification, account-security and support messages.
           </li>
           <li>
-            <strong>Payment processing:</strong> completing checkout,
-            verifying transactions and handling payment disputes or refunds.
+            <strong>Payment processing:</strong> completing checkout, verifying
+            transactions and handling payment disputes or refunds.
           </li>
           <li>
-            <strong>Optional sign-in services:</strong> authenticating users
-            who choose an external identity provider.
+            <strong>Optional sign-in services:</strong> authenticating users who
+            choose an external identity provider.
           </li>
           <li>
             <strong>Customer support:</strong> processing requests and
@@ -49,10 +49,9 @@ export default function SubprocessorsPage() {
         </ul>
         <p>
           The relevant providers and data involved can differ by feature and
-          environment.
-          Organizations needing verified provider identities, processing
-          locations or contractual details can contact privacy support before
-          submitting regulated data.
+          environment. Organizations needing verified provider identities,
+          processing locations or contractual details can contact privacy
+          support before submitting regulated data.
         </p>
       </LegalSection>
       <LegalSection title="2. Customer-selected senders and destinations">
@@ -67,11 +66,10 @@ export default function SubprocessorsPage() {
         <p>
           Depending on their function, providers may process account contact
           details, network/security information, event contents, delivery
-          metadata, payment references or support correspondence. Processing
-          and access may occur across borders. We limit disclosures to the
-          relevant purpose and apply required contractual and transfer
-          safeguards where applicable; no specific data-residency location
-          is promised.
+          metadata, payment references or support correspondence. Processing and
+          access may occur across borders. We limit disclosures to the relevant
+          purpose and apply required contractual and transfer safeguards where
+          applicable; no specific data-residency location is promised.
         </p>
         <p>
           See our{" "}
@@ -91,7 +89,10 @@ export default function SubprocessorsPage() {
           communicate material processing changes where required by law or
           agreement. To request an up-to-date provider list or raise a
           data-protection concern,{" "}
-          <Link href="/support?topic=privacy#send-message" className="underline">
+          <Link
+            href="/support?topic=privacy#send-message"
+            className="underline"
+          >
             contact privacy support
           </Link>
           . Please do not send secrets or webhook payloads in the request.

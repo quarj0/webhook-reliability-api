@@ -40,7 +40,11 @@ export function StatusAnnouncement() {
 
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.source !== frame.current?.contentWindow || event.origin !== "null") return;
+      if (
+        event.source !== frame.current?.contentWindow ||
+        event.origin !== "null"
+      )
+        return;
       const data = event.data;
       if (data?.type !== channel || typeof data.text !== "string") return;
       setMessage(data.text.trim().slice(0, 1000));
@@ -61,16 +65,38 @@ export function StatusAnnouncement() {
         referrerPolicy="no-referrer"
         srcDoc={widgetDocument}
         onLoad={() => frame.current?.contentWindow?.postMessage(channel, "*")}
-        style={{ position: "absolute", width: 1, height: 1, border: 0, opacity: 0, pointerEvents: "none" }}
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          border: 0,
+          opacity: 0,
+          pointerEvents: "none",
+        }}
       />
       {message && (
-        <div role="status" className="status-announcement" style={{
-          background: "#172532", color: "#fff", padding: "10px 20px",
-          textAlign: "center", fontSize: 14, lineHeight: 1.5,
-          overflowWrap: "anywhere",
-        }}>
+        <div
+          role="status"
+          className="status-announcement"
+          style={{
+            background: "#172532",
+            color: "#fff",
+            padding: "10px 20px",
+            textAlign: "center",
+            fontSize: 14,
+            lineHeight: 1.5,
+            overflowWrap: "anywhere",
+          }}
+        >
           {message}{" "}
-          <a href={statusUrl} style={{ color: "#ffae93", textDecoration: "underline", fontWeight: 600 }}>
+          <a
+            href={statusUrl}
+            style={{
+              color: "#ffae93",
+              textDecoration: "underline",
+              fontWeight: 600,
+            }}
+          >
             View status
           </a>
         </div>

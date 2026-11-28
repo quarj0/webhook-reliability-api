@@ -46,7 +46,7 @@ export function DestinationManager({
   const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
-  const sampleDestination = items.find(item => item.is_active);
+  const sampleDestination = items.find((item) => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
 
   function startEdit(item: Destination) {
@@ -56,7 +56,10 @@ export function DestinationManager({
     setEditUrl(item.url);
   }
 
-  async function saveEdit(event: FormEvent<HTMLFormElement>, item: Destination) {
+  async function saveEdit(
+    event: FormEvent<HTMLFormElement>,
+    item: Destination,
+  ) {
     event.preventDefault();
     const newName = editName.trim();
     const newUrl = editUrl.trim();
@@ -111,7 +114,9 @@ export function DestinationManager({
         toast.error(errorMessage(data, "Could not delete destination."));
         return;
       }
-      setItems((previous) => previous.filter((current) => current.id !== item.id));
+      setItems((previous) =>
+        previous.filter((current) => current.id !== item.id),
+      );
       if (editingId === item.id) setEditingId(null);
       toast.success("Destination deleted.");
     } catch {
@@ -123,8 +128,7 @@ export function DestinationManager({
 
   async function toggle(item: Destination) {
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id, {
@@ -158,8 +162,7 @@ export function DestinationManager({
     )
       return;
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id + "/rotate-secret", {
@@ -171,7 +174,9 @@ export function DestinationManager({
         return;
       }
       setSecret(data.signing_secret);
-      toast.success("Secret rotated. Update your receiver's verification secret.");
+      toast.success(
+        "Secret rotated. Update your receiver's verification secret.",
+      );
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -181,8 +186,6 @@ export function DestinationManager({
 
   return (
     <div className="workspace-panels">
-      
-      
       {secret && (
         <OneTimeSecretModal
           secret={secret}
@@ -203,15 +206,23 @@ export function DestinationManager({
           }}
         />
       )}
-      {testing && !secret && <DestinationTestStep key={testing.id} projectId={projectId} destination={testing}
-        onDone={() => setTesting(null)}/>}
+      {testing && !secret && (
+        <DestinationTestStep
+          key={testing.id}
+          projectId={projectId}
+          destination={testing}
+          onDone={() => setTesting(null)}
+        />
+      )}
       <section
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
       >
         <div className="workspace-card-head">
           <h2 id="destinations-heading">Your destinations</h2>
-          <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
+          <span className="workspace-badge">
+            {items.length} {items.length === 1 ? "destination" : "destinations"}
+          </span>
         </div>
         {items.length ? (
           <div className="workspace-scroll destination-list-scroll">
@@ -227,130 +238,146 @@ export function DestinationManager({
               <tbody>
                 {items.map((item) => (
                   <Fragment key={item.id}>
-                  <tr className="destination-row">
-                    <td data-label="Destination">
-                      <strong>{item.name}</strong>
-                      <br />
-                      <code className="workspace-muted">{item.id}</code>
-                    </td>
-                    <td className="workspace-url" data-label="Receiving URL">{item.url}</td>
-                    <td data-label="Status">
-                      <span className="workspace-badge destination-status-badge">
-                        {item.is_active ? "Active" : "Paused"}
-                      </span>
-                    </td>
-                    <td data-label="Actions">
-                      <div className="workspace-actions workspace-row-actions destination-actions">
-                        <Link
-                          className="destination-action"
-                          href={
-                            "/dashboard/projects/" +
-                            projectId +
-                            "/destinations/" +
-                            item.id +
-                            "/delivery"
-                          }
-                        >
-                          Delivery settings ↗
-                        </Link>
-                        {canManage && (
-                          <>
-                            {item.is_active && (
-                              <button type="button" className="destination-action"
-                                disabled={busy || Boolean(testing)}
-                                onClick={() => setTesting(item)}>
-                                Test receiver
+                    <tr className="destination-row">
+                      <td data-label="Destination">
+                        <strong>{item.name}</strong>
+                        <br />
+                        <code className="workspace-muted">{item.id}</code>
+                      </td>
+                      <td className="workspace-url" data-label="Receiving URL">
+                        {item.url}
+                      </td>
+                      <td data-label="Status">
+                        <span className="workspace-badge destination-status-badge">
+                          {item.is_active ? "Active" : "Paused"}
+                        </span>
+                      </td>
+                      <td data-label="Actions">
+                        <div className="workspace-actions workspace-row-actions destination-actions">
+                          <Link
+                            className="destination-action"
+                            href={
+                              "/dashboard/projects/" +
+                              projectId +
+                              "/destinations/" +
+                              item.id +
+                              "/delivery"
+                            }
+                          >
+                            Delivery settings ↗
+                          </Link>
+                          {canManage && (
+                            <>
+                              {item.is_active && (
+                                <button
+                                  type="button"
+                                  className="destination-action"
+                                  disabled={busy || Boolean(testing)}
+                                  onClick={() => setTesting(item)}
+                                >
+                                  Test receiver
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="destination-action"
+                                disabled={busy}
+                                aria-expanded={editingId === item.id}
+                                onClick={() =>
+                                  editingId === item.id
+                                    ? setEditingId(null)
+                                    : startEdit(item)
+                                }
+                              >
+                                {editingId === item.id ? "Cancel edit" : "Edit"}
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              className="destination-action"
-                              disabled={busy}
-                              aria-expanded={editingId === item.id}
-                              onClick={() =>
-                                editingId === item.id ? setEditingId(null) : startEdit(item)
-                              }
-                            >
-                              {editingId === item.id ? "Cancel edit" : "Edit"}
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action"
-                              disabled={busy}
-                              onClick={() => void toggle(item)}
-                            >
-                              {item.is_active ? "Pause" : "Resume"}
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action destination-action-danger"
-                              disabled={busy}
-                              onClick={() => void rotate(item)}
-                            >
-                              Rotate secret
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action destination-action-danger"
-                              disabled={busy}
-                              onClick={() => void remove(item)}
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {canManage && editingId === item.id && (
-                    <tr className="destination-edit-row">
-                      <td colSpan={4}>
-                        <form
-                          className="workspace-form-grid destination-edit-form"
-                          onSubmit={(event) => void saveEdit(event, item)}
-                          aria-label={`Edit ${item.name}`}
-                        >
-                          <label className="workspace-field">
-                            <span>Destination name</span>
-                            <input
-                              required
-                              maxLength={120}
-                              value={editName}
-                              disabled={busy}
-                              onChange={(event) => setEditName(event.target.value)}
-                            />
-                          </label>
-                          <label className="workspace-field">
-                            <span>HTTPS webhook URL</span>
-                            <input
-                              required
-                              type="url"
-                              maxLength={500}
-                              value={editUrl}
-                              disabled={busy}
-                              onChange={(event) => setEditUrl(event.target.value)}
-                            />
-                          </label>
-                          <div className="workspace-actions workspace-full">
-                            <button className="workspace-button" disabled={busy} type="submit">
-                              {busy ? "Saving…" : "Save changes"}
-                            </button>
-                            <button
-                              className="workspace-button workspace-button-alt"
-                              disabled={busy}
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <p className="workspace-muted workspace-full destination-edit-help">
-                            Changes apply to future deliveries. Existing attempts stay in history.
-                          </p>
-                        </form>
+                              <button
+                                type="button"
+                                className="destination-action"
+                                disabled={busy}
+                                onClick={() => void toggle(item)}
+                              >
+                                {item.is_active ? "Pause" : "Resume"}
+                              </button>
+                              <button
+                                type="button"
+                                className="destination-action destination-action-danger"
+                                disabled={busy}
+                                onClick={() => void rotate(item)}
+                              >
+                                Rotate secret
+                              </button>
+                              <button
+                                type="button"
+                                className="destination-action destination-action-danger"
+                                disabled={busy}
+                                onClick={() => void remove(item)}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  )}
+                    {canManage && editingId === item.id && (
+                      <tr className="destination-edit-row">
+                        <td colSpan={4}>
+                          <form
+                            className="workspace-form-grid destination-edit-form"
+                            onSubmit={(event) => void saveEdit(event, item)}
+                            aria-label={`Edit ${item.name}`}
+                          >
+                            <label className="workspace-field">
+                              <span>Destination name</span>
+                              <input
+                                required
+                                maxLength={120}
+                                value={editName}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  setEditName(event.target.value)
+                                }
+                              />
+                            </label>
+                            <label className="workspace-field">
+                              <span>HTTPS webhook URL</span>
+                              <input
+                                required
+                                type="url"
+                                maxLength={500}
+                                value={editUrl}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  setEditUrl(event.target.value)
+                                }
+                              />
+                            </label>
+                            <div className="workspace-actions workspace-full">
+                              <button
+                                className="workspace-button"
+                                disabled={busy}
+                                type="submit"
+                              >
+                                {busy ? "Saving…" : "Save changes"}
+                              </button>
+                              <button
+                                className="workspace-button workspace-button-alt"
+                                disabled={busy}
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                            <p className="workspace-muted workspace-full destination-edit-help">
+                              Changes apply to future deliveries. Existing
+                              attempts stay in history.
+                            </p>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -364,13 +391,19 @@ export function DestinationManager({
         )}
       </section>
       {sampleDestination && apiOrigin && !testing && (
-        <DestinationTestExample apiOrigin={apiOrigin} destinationId={sampleDestination.id}/>
+        <DestinationTestExample
+          apiOrigin={apiOrigin}
+          destinationId={sampleDestination.id}
+        />
       )}
     </div>
   );
 }
 
-function DestinationTestExample({ apiOrigin, destinationId }: {
+function DestinationTestExample({
+  apiOrigin,
+  destinationId,
+}: {
   apiOrigin: string;
   destinationId: string;
 }) {

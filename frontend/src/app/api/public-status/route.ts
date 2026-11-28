@@ -55,7 +55,10 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
     return unavailable("backend_unexpected_status");
   }
   if (!response.headers.get("content-type")?.includes("application/json")) {
-    console.warn("[hookstride] status probe: unexpected_content_type", response.status);
+    console.warn(
+      "[hookstride] status probe: unexpected_content_type",
+      response.status,
+    );
     return unavailable("backend_response_invalid");
   }
   try {
@@ -66,19 +69,28 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
       return unavailable("backend_response_invalid");
     }
     let checked_at = new Date().toISOString();
-    if ("database_probe" in parsed && parsed.database_probe &&
-        typeof parsed.database_probe === "object" &&
-        "mode" in parsed.database_probe && parsed.database_probe.mode === "sampled") {
+    if (
+      "database_probe" in parsed &&
+      parsed.database_probe &&
+      typeof parsed.database_probe === "object" &&
+      "mode" in parsed.database_probe &&
+      parsed.database_probe.mode === "sampled"
+    ) {
       const sample = parsed.database_probe;
       if (!("checked_at" in sample) || typeof sample.checked_at !== "string") {
         return unavailable("backend_response_invalid");
       }
       const timestamp = Date.parse(sample.checked_at);
       const age = Date.now() - timestamp;
-      const interval = "interval_seconds" in sample ? sample.interval_seconds : null;
-      if (!Number.isFinite(timestamp) || typeof interval !== "number" ||
-          ![1800, 3600, 7200, 21600, 43200, 86400].includes(interval) ||
-          age < 0 || age > (interval + 60) * 1000) {
+      const interval =
+        "interval_seconds" in sample ? sample.interval_seconds : null;
+      if (
+        !Number.isFinite(timestamp) ||
+        typeof interval !== "number" ||
+        ![1800, 3600, 7200, 21600, 43200, 86400].includes(interval) ||
+        age < 0 ||
+        age > (interval + 60) * 1000
+      ) {
         return unavailable("backend_response_invalid");
       }
       checked_at = sample.checked_at;
@@ -89,7 +101,10 @@ async function inspect(upstreamUrl: string): Promise<Snapshot> {
     if (parsed.status === "degraded" || parsed.status === "not_ready") {
       return { status: "degraded", checked_at };
     }
-    console.warn("[hookstride] status probe: unexpected_status", response.status);
+    console.warn(
+      "[hookstride] status probe: unexpected_status",
+      response.status,
+    );
     return unavailable("backend_unexpected_status");
   } catch {
     console.warn("[hookstride] status probe: invalid_backend_response");

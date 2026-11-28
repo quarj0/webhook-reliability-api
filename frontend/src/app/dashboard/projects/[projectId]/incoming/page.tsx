@@ -34,7 +34,9 @@ export default async function IncomingPage({
   ]);
   if (responses.some((r) => r.status === 401)) redirect("/login");
   if (responses[0].status === 404) notFound();
-  const gatewayUnavailable = responses[0].ok && responses[1].ok &&
+  const gatewayUnavailable =
+    responses[0].ok &&
+    responses[1].ok &&
     responses.slice(2).every((response) => response.status === 404);
   if (responses.some((r) => !r.ok))
     return (
@@ -48,7 +50,11 @@ export default async function IncomingPage({
               ← Overview
             </Link>
             <p className="kicker">INCOMING CONNECTIONS</p>
-            <h1>{gatewayUnavailable ? "Incoming webhooks are unavailable" : "Could not load incoming connections"}</h1>
+            <h1>
+              {gatewayUnavailable
+                ? "Incoming webhooks are unavailable"
+                : "Could not load incoming connections"}
+            </h1>
             <p>
               {gatewayUnavailable
                 ? "Incoming connections are not available right now. Your existing outgoing destinations and deliveries are unaffected."
@@ -57,7 +63,11 @@ export default async function IncomingPage({
           </div>
         </header>
         <section className="workspace-card">
-          <h2>{gatewayUnavailable ? "Outgoing webhooks are still available" : "Try again"}</h2>
+          <h2>
+            {gatewayUnavailable
+              ? "Outgoing webhooks are still available"
+              : "Try again"}
+          </h2>
           <p>
             {gatewayUnavailable
               ? "You can continue managing destinations while incoming connections are unavailable."
@@ -83,7 +93,9 @@ export default async function IncomingPage({
       responses[0].json() as Promise<Project>,
       responses[1].json() as Promise<PageResult<Destination>>,
       responses[2].json() as Promise<{
-        sources: IncomingSource[]; shopify_ingest_origin?: string; go_custom_enabled?: boolean;
+        sources: IncomingSource[];
+        shopify_ingest_origin?: string;
+        go_custom_enabled?: boolean;
       }>,
       responses[3].json() as Promise<{ routes: IncomingRoute[] }>,
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,

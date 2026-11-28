@@ -20,13 +20,12 @@ export function KeyManager({
   const [days, setDays] = useState("90");
   const [secret, setSecret] = useState("");
 
-
   const [busy, setBusy] = useState(false);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
+
     setSecret("");
     try {
       const response = await fetch("/api/projects/" + projectId + "/keys", {
@@ -60,7 +59,7 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    
+
     try {
       const response = await fetch(
         "/api/projects/" + projectId + "/keys/" + keyId,
@@ -90,8 +89,7 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(
@@ -136,8 +134,7 @@ export function KeyManager({
     )
       return;
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(

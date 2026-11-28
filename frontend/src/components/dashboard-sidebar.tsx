@@ -6,7 +6,12 @@ import { useState } from "react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
-type Props = { email?: string; workspaceName?: string; projects?: Project[]; supportStaff?: boolean };
+type Props = {
+  email?: string;
+  workspaceName?: string;
+  projects?: Project[];
+  supportStaff?: boolean;
+};
 type NavItem = { label: string; icon: string; href: string; active?: boolean };
 
 export function DashboardSidebar({
@@ -71,8 +76,15 @@ export function DashboardSidebar({
   // Account-level pages are not scoped to the open project, so they sit in
   // their own group instead of between project items.
   const accountItems: NavItem[] = [
-    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
-    { label: "Account settings", icon: "⚙", href: "/dashboard/account", active: pathname.startsWith("/dashboard/account") },
+    ...(supportStaff
+      ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }]
+      : []),
+    {
+      label: "Account settings",
+      icon: "⚙",
+      href: "/dashboard/account",
+      active: pathname.startsWith("/dashboard/account"),
+    },
     { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
     { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
   ];
@@ -150,7 +162,9 @@ export function DashboardSidebar({
       >
         {items.map(renderItem)}
         <div role="group" aria-labelledby="nav-account-label">
-          <span id="nav-account-label" className="nav-group-label">Account</span>
+          <span id="nav-account-label" className="nav-group-label">
+            Account
+          </span>
           {accountItems.map(renderItem)}
         </div>
       </nav>

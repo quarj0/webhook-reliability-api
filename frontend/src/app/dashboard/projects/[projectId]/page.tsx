@@ -2,7 +2,10 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { readDeliveryMetrics, type DeliveryMetrics } from "@/lib/delivery-metrics";
+import {
+  readDeliveryMetrics,
+  type DeliveryMetrics,
+} from "@/lib/delivery-metrics";
 import { KeyManager } from "@/components/key-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
 import { DeleteProject } from "@/components/delete-project";
@@ -30,28 +33,48 @@ export default async function ProjectPage({
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
   const response = djangoFetch(root, {}, token);
-  const optional = async <T,>(path: string, parse: (result: Response) => Promise<T>): Promise<T | null> => {
+  const optional = async <T,>(
+    path: string,
+    parse: (result: Response) => Promise<T>,
+  ): Promise<T | null> => {
     try {
-      const result = await djangoFetch(root + path, { signal: AbortSignal.timeout(3000) }, token);
+      const result = await djangoFetch(
+        root + path,
+        { signal: AbortSignal.timeout(3000) },
+        token,
+      );
       return result.ok ? await parse(result) : null;
     } catch {
       return null;
     }
   };
-  const usage = optional<Usage>("usage/", result => result.json());
-  const keys = optional<ApiKey[]>("api-keys/", result => result.json());
-  const events = optional<PageResult<DeliveryEvent>>("events/?page_size=6", result => result.json());
+  const usage = optional<Usage>("usage/", (result) => result.json());
+  const keys = optional<ApiKey[]>("api-keys/", (result) => result.json());
+  const events = optional<PageResult<DeliveryEvent>>(
+    "events/?page_size=6",
+    (result) => result.json(),
+  );
   const metrics = optional("delivery-metrics/?days=1", readDeliveryMetrics);
   const projectResponse = await response;
   if (projectResponse.status === 404) notFound();
   if (projectResponse.status === 401) redirect("/login");
   if (!projectResponse.ok) {
-    return <p role="alert" className="error">The project could not be loaded from the backend.</p>;
+    return (
+      <p role="alert" className="error">
+        The project could not be loaded from the backend.
+      </p>
+    );
   }
-  const project = await projectResponse.json() as Project;
-  const canDelete = project.role === "owner" &&
-    projectResponse.headers.get("allow")?.split(",").some(method => method.trim() === "DELETE");
-  const canManageKeys = ["owner", "admin", "developer"].includes(project.role ?? "");
+  const project = (await projectResponse.json()) as Project;
+  const canDelete =
+    project.role === "owner" &&
+    projectResponse.headers
+      .get("allow")
+      ?.split(",")
+      .some((method) => method.trim() === "DELETE");
+  const canManageKeys = ["owner", "admin", "developer"].includes(
+    project.role ?? "",
+  );
 
   return (
     <div>
@@ -65,9 +88,16 @@ export default async function ProjectPage({
             <span>.</span>
           </h1>
           <p>
-            {project.slug} · {(project.role || "member").replace(/^./, (letter) => letter.toUpperCase())}
+            {project.slug} ·{" "}
+            {(project.role || "member").replace(/^./, (letter) =>
+              letter.toUpperCase(),
+            )}
           </p>
-          <ProjectIdentifier id={project.id} name={project.name} className="mt-2" />
+          <ProjectIdentifier
+            id={project.id}
+            name={project.name}
+            className="mt-2"
+          />
         </div>
         <div className="hero-side">
           <span className="pill">
@@ -104,26 +134,63 @@ export default async function ProjectPage({
           </Link>
         )}
       </nav>
-      <Suspense fallback={<p className="workspace-muted" role="status">Loading delivery overview…</p>}>
-        <ProjectDeliverySummary project={project} usage={usage} events={events} metrics={metrics}/>
+      <Suspense
+        fallback={
+          <p className="workspace-muted" role="status">
+            Loading delivery overview…
+          </p>
+        }
+      >
+        <ProjectDeliverySummary
+          project={project}
+          usage={usage}
+          events={events}
+          metrics={metrics}
+        />
       </Suspense>
-      <Suspense fallback={<p className="workspace-muted" role="status">Loading API keys…</p>}>
-        <ProjectKeys projectId={projectId} keys={keys} canManage={canManageKeys}/>
+      <Suspense
+        fallback={
+          <p className="workspace-muted" role="status">
+            Loading API keys…
+          </p>
+        }
+      >
+        <ProjectKeys
+          projectId={projectId}
+          keys={keys}
+          canManage={canManageKeys}
+        />
       </Suspense>
       {canDelete ? <DeleteProject id={project.id} name={project.name} /> : null}
     </div>
   );
 }
 
-async function ProjectDeliverySummary({ project, usage, events, metrics }: {
+async function ProjectDeliverySummary({
+  project,
+  usage,
+  events,
+  metrics,
+}: {
   project: Project;
   usage: Promise<Usage | null>;
   events: Promise<PageResult<DeliveryEvent> | null>;
   metrics: Promise<DeliveryMetrics | null>;
 }) {
-  const [snapshot, activityPage, deliveryMetrics] = await Promise.all([usage, events, metrics]);
-  if (!snapshot?.current) return <p role="alert" className="error">Delivery usage is unavailable.</p>;
-  const activity = Array.isArray(activityPage?.results) ? activityPage.results.slice(0, 6) : [];
+  const [snapshot, activityPage, deliveryMetrics] = await Promise.all([
+    usage,
+    events,
+    metrics,
+  ]);
+  if (!snapshot?.current)
+    return (
+      <p role="alert" className="error">
+        Delivery usage is unavailable.
+      </p>
+    );
+  const activity = Array.isArray(activityPage?.results)
+    ? activityPage.results.slice(0, 6)
+    : [];
   const projectId = project.id;
   return (
     <DeliveryOverview
@@ -139,12 +206,25 @@ async function ProjectDeliverySummary({ project, usage, events, metrics }: {
   );
 }
 
-async function ProjectKeys({ projectId, keys, canManage }: {
+async function ProjectKeys({
+  projectId,
+  keys,
+  canManage,
+}: {
   projectId: string;
   keys: Promise<ApiKey[] | null>;
   canManage: boolean;
 }) {
   const result = await keys;
-  return Array.isArray(result) ? <KeyManager projectId={projectId} initialKeys={result} canManage={canManage}/>
-    : <p className="error" role="alert">API keys could not be loaded.</p>;
+  return Array.isArray(result) ? (
+    <KeyManager
+      projectId={projectId}
+      initialKeys={result}
+      canManage={canManage}
+    />
+  ) : (
+    <p className="error" role="alert">
+      API keys could not be loaded.
+    </p>
+  );
 }

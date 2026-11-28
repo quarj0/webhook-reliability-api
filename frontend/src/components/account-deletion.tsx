@@ -12,8 +12,13 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
 
   useEffect(() => {
     if (confirm && window.location.hash) {
-      token.current = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
-      window.history.replaceState(window.history.state, "", window.location.pathname);
+      token.current =
+        new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname,
+      );
     }
   }, [confirm]);
 
@@ -27,11 +32,14 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/account/deletion" + (confirm ? "/confirm" : ""), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: confirm ? JSON.stringify({ token: token.current }) : "{}",
-      });
+      const response = await fetch(
+        "/api/account/deletion" + (confirm ? "/confirm" : ""),
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: confirm ? JSON.stringify({ token: token.current }) : "{}",
+        },
+      );
       const result = await response.json();
       if (response.status !== 202) {
         setError(result.detail || "Could not complete the request.");
@@ -48,15 +56,37 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
   }
 
   if (done) {
-    return confirm ? <p role="status">Account deletion is queued and access has been revoked.{" "}
-      <Link href="/">Return to Hookstride</Link></p>
-      : <p role="status">Check your email and open the link in this signed-in browser within 15 minutes.</p>;
+    return confirm ? (
+      <p role="status">
+        Account deletion is queued and access has been revoked.{" "}
+        <Link href="/">Return to Hookstride</Link>
+      </p>
+    ) : (
+      <p role="status">
+        Check your email and open the link in this signed-in browser within 15
+        minutes.
+      </p>
+    );
   }
-  return <>
-    {error && <p className="error" role="alert">{error}</p>}
-    <button type="button" className="workspace-button workspace-button-danger"
-      disabled={busy} onClick={() => void submit()}>
-      {busy ? "Submitting…" : confirm ? "Permanently delete my account" : "Email a deletion link"}
-    </button>
-  </>;
+  return (
+    <>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="workspace-button workspace-button-danger"
+        disabled={busy}
+        onClick={() => void submit()}
+      >
+        {busy
+          ? "Submitting…"
+          : confirm
+            ? "Permanently delete my account"
+            : "Email a deletion link"}
+      </button>
+    </>
+  );
 }

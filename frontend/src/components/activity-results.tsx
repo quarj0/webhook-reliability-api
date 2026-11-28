@@ -3,7 +3,13 @@
 import toast from "react-hot-toast";
 
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ActivityAttempts } from "./activity-attempts";
@@ -23,7 +29,12 @@ function queryString(filters: Filters, page: number): string {
 }
 
 export function ActivityResults({
-  projectId, initialEvents, initialFilters, initialPage, canExport, fields,
+  projectId,
+  initialEvents,
+  initialFilters,
+  initialPage,
+  canExport,
+  fields,
 }: {
   projectId: string;
   initialEvents: PageResult<DeliveryEvent> | null;
@@ -39,40 +50,59 @@ export function ActivityResults({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [live, setLive] = useState(true);
   const [view, setView] = useState<"Deliveries" | "Attempts">("Deliveries");
-  const [inspection, setInspection] = useState<{ id: string; attempt?: number } | null>(null);
+  const [inspection, setInspection] = useState<{
+    id: string;
+    attempt?: number;
+  } | null>(null);
   const inspectedId = inspection?.id;
 
   const inflight = useRef<AbortController | null>(null);
   const baseLink = "/dashboard/projects/" + projectId + "/events";
 
-  async function load(nextFilters: Filters, nextPage: number, updateHistory = true) {
+  async function load(
+    nextFilters: Filters,
+    nextPage: number,
+    updateHistory = true,
+  ) {
     inflight.current?.abort();
     const controller = new AbortController();
     inflight.current = controller;
     setBusy(true);
-    
+
     const query = queryString(nextFilters, nextPage);
     try {
       const response = await fetch(
         "/api/projects/" + projectId + "/events" + (query ? "?" + query : ""),
         { signal: controller.signal, cache: "no-store" },
       );
-      if (!response.ok) throw new Error("Could not refresh the delivery logs. Please try again.");
+      if (!response.ok)
+        throw new Error(
+          "Could not refresh the delivery logs. Please try again.",
+        );
       const result = (await response.json()) as PageResult<DeliveryEvent>;
       if (controller.signal.aborted) return;
-      if (!Array.isArray(result?.results)) throw new Error("Could not read the delivery logs.");
+      if (!Array.isArray(result?.results))
+        throw new Error("Could not read the delivery logs.");
       setEvents(result);
       setRefreshFailed(false);
       setFilters(nextFilters);
       setPage(nextPage);
       if (updateHistory) {
         // This updates the address bar without triggering RSC navigation or scroll-to-top.
-        window.history.pushState(null, "", baseLink + (query ? "?" + query : ""));
+        window.history.pushState(
+          null,
+          "",
+          baseLink + (query ? "?" + query : ""),
+        );
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
         setRefreshFailed(true);
-        toast.error(reason instanceof Error ? reason.message : "Could not refresh the delivery logs.");
+        toast.error(
+          reason instanceof Error
+            ? reason.message
+            : "Could not refresh the delivery logs.",
+        );
       }
     } finally {
       if (inflight.current === controller) inflight.current = null;
@@ -85,16 +115,26 @@ export function ActivityResults({
     const fromLocation = () => {
       const params = new URLSearchParams(window.location.search);
       const rawPage = Number(params.get("page") || "1");
-      const nextPage = Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 9999
-        ? rawPage : 1;
+      const nextPage =
+        Number.isSafeInteger(rawPage) && rawPage > 0 && rawPage <= 9999
+          ? rawPage
+          : 1;
       params.delete("page");
       const supported = new Set([
-        "page_size", "q", "status", "event_type", "endpoint", "origin", "source_id",
-        "http_status", "from_date", "to_date",
+        "page_size",
+        "q",
+        "status",
+        "event_type",
+        "endpoint",
+        "origin",
+        "source_id",
+        "http_status",
+        "from_date",
+        "to_date",
       ]);
       const nextFilters = Object.fromEntries(
-        [...params.entries()].filter(([key, value]) =>
-          supported.has(key) && value.length <= 160,
+        [...params.entries()].filter(
+          ([key, value]) => supported.has(key) && value.length <= 160,
         ),
       );
       nextFilters.page_size ||= "5";
@@ -136,7 +176,13 @@ export function ActivityResults({
     let pending: AbortController | null = null;
 
     const refresh = async () => {
-      if (!active || busy || pending || inflight.current || document.visibilityState !== "visible") {
+      if (
+        !active ||
+        busy ||
+        pending ||
+        inflight.current ||
+        document.visibilityState !== "visible"
+      ) {
         return;
       }
       const controller = new AbortController();
@@ -153,8 +199,13 @@ export function ActivityResults({
         );
         if (!response.ok) throw new Error("Activity refresh unavailable.");
         const latest = (await response.json()) as PageResult<DeliveryEvent>;
-        if (!Array.isArray(latest.results)) throw new Error("Activity refresh unavailable.");
-        if (active && !controller.signal.aborted && Array.isArray(latest.results)) {
+        if (!Array.isArray(latest.results))
+          throw new Error("Activity refresh unavailable.");
+        if (
+          active &&
+          !controller.signal.aborted &&
+          Array.isArray(latest.results)
+        ) {
           setEvents(latest);
           setRefreshFailed(false);
         }
@@ -167,7 +218,9 @@ export function ActivityResults({
       }
     };
 
-    const interval = window.setInterval(() => { void refresh(); }, 12_000);
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, 12_000);
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
     };
@@ -183,7 +236,9 @@ export function ActivityResults({
   }, [projectId, filters, page, busy, live, inspectedId]);
 
   const selected = filters.status ?? "";
-  const hasFilters = Object.entries(filters).some(([key, value]) => key !== "page_size" && value);
+  const hasFilters = Object.entries(filters).some(
+    ([key, value]) => key !== "page_size" && value,
+  );
   const exportQuery = new URLSearchParams(filters);
   const exportBase = "/api/projects/" + projectId + "/events/export?";
   const exportLink = (format: string) => {
@@ -193,18 +248,33 @@ export function ActivityResults({
   };
 
   return (
-    <section className="inspector-results" aria-label="Delivery results" aria-busy={busy}>
+    <section
+      className="inspector-results"
+      aria-label="Delivery results"
+      aria-busy={busy}
+    >
       <div className="inspector-view-row">
         <nav className="inspector-view-toggle" aria-label="Inspector views">
-          {(["Deliveries", "Attempts"] as const).map(item => (
-            <button key={item} type="button" aria-pressed={view === item} onClick={() => setView(item)}>
+          {(["Deliveries", "Attempts"] as const).map((item) => (
+            <button
+              key={item}
+              type="button"
+              aria-pressed={view === item}
+              onClick={() => setView(item)}
+            >
               {item}
             </button>
           ))}
         </nav>
-        <nav className="inspector-status-filters" aria-label="Filter delivery status">
-          {statuses.map(status => (
-            <button key={status || "all"} type="button" disabled={busy}
+        <nav
+          className="inspector-status-filters"
+          aria-label="Filter delivery status"
+        >
+          {statuses.map((status) => (
+            <button
+              key={status || "all"}
+              type="button"
+              disabled={busy}
               aria-pressed={selected === status}
               onClick={() => {
                 if (status === selected) return;
@@ -212,70 +282,139 @@ export function ActivityResults({
                 if (status) next.status = status;
                 else delete next.status;
                 void load(next, 1);
-              }}>{status ? status[0].toUpperCase() + status.slice(1) : "All"}</button>
+              }}
+            >
+              {status ? status[0].toUpperCase() + status.slice(1) : "All"}
+            </button>
           ))}
         </nav>
       </div>
       <div className="inspector-search-row">
-        <InspectorFilter fields={fields} filters={filters} apply={next => void load(next, 1)}/>
-        <span className="workspace-muted inspector-result-count" aria-live="polite">
+        <InspectorFilter
+          fields={fields}
+          filters={filters}
+          apply={(next) => void load(next, 1)}
+        />
+        <span
+          className="workspace-muted inspector-result-count"
+          aria-live="polite"
+        >
           {events
-            ? events.count.toLocaleString() + (view === "Deliveries" ? " results" : " deliveries")
+            ? events.count.toLocaleString() +
+              (view === "Deliveries" ? " results" : " deliveries")
             : "Results unavailable"}
         </span>
-        <button type="button" className="inspector-icon-button"
+        <button
+          type="button"
+          className="inspector-icon-button"
           aria-label={live ? "Pause live updates" : "Resume live updates"}
-          title={live ? "Pause live updates" : "Resume live updates"} onClick={() => setLive(!live)}>
-          {live ? <Pause size={16} aria-hidden/> : <Play size={16} aria-hidden/>}
+          title={live ? "Pause live updates" : "Resume live updates"}
+          onClick={() => setLive(!live)}
+        >
+          {live ? (
+            <Pause size={16} aria-hidden />
+          ) : (
+            <Play size={16} aria-hidden />
+          )}
         </button>
       </div>
 
-      {busy && <p className="workspace-muted" role="status">Updating activity…</p>}
-      {events && live && refreshFailed && <p className="workspace-muted" role="status">
-        Live updates are unavailable. Showing the last available activity; updates retry automatically.
-      </p>}
+      {busy && (
+        <p className="workspace-muted" role="status">
+          Updating activity…
+        </p>
+      )}
+      {events && live && refreshFailed && (
+        <p className="workspace-muted" role="status">
+          Live updates are unavailable. Showing the last available activity;
+          updates retry automatically.
+        </p>
+      )}
       {!events ? (
         <div className="workspace-empty">
           <p role="alert">Delivery history is temporarily unavailable.</p>
-          <button type="button" className="workspace-button workspace-button-alt" disabled={busy}
-            onClick={() => void load(filters, page, false)}>Retry delivery logs</button>
+          <button
+            type="button"
+            className="workspace-button workspace-button-alt"
+            disabled={busy}
+            onClick={() => void load(filters, page, false)}
+          >
+            Retry delivery logs
+          </button>
         </div>
       ) : view === "Attempts" ? (
-        <ActivityAttempts projectId={projectId} events={events.results}
-          inspect={(id, attempt) => setInspection({ id, attempt })}/>
+        <ActivityAttempts
+          projectId={projectId}
+          events={events.results}
+          inspect={(id, attempt) => setInspection({ id, attempt })}
+        />
       ) : events.results.length ? (
         <div className="inspector-table-scroll">
           <table className="inspector-table inspector-delivery-table">
             <thead>
               <tr>
-                <th scope="col">Time (UTC)</th><th scope="col">Destination</th><th scope="col">Event</th>
-                <th scope="col">Status</th><th scope="col">Delivery time</th><th scope="col">Attempts</th>
+                <th scope="col">Time (UTC)</th>
+                <th scope="col">Destination</th>
+                <th scope="col">Event</th>
+                <th scope="col">Status</th>
+                <th scope="col">Delivery time</th>
+                <th scope="col">Attempts</th>
               </tr>
             </thead>
             <tbody>
-              {events.results.map(event => (
-                <tr key={event.id} onClick={click => {
-                  if (!(click.target instanceof Element) || click.target.closest("a") ||
-                      window.getSelection()?.toString()) return;
-                  const link = click.currentTarget.querySelector("a");
-                  link?.focus();
-                  link?.click();
-                }}>
+              {events.results.map((event) => (
+                <tr
+                  key={event.id}
+                  onClick={(click) => {
+                    if (
+                      !(click.target instanceof Element) ||
+                      click.target.closest("a") ||
+                      window.getSelection()?.toString()
+                    )
+                      return;
+                    const link = click.currentTarget.querySelector("a");
+                    link?.focus();
+                    link?.click();
+                  }}
+                >
                   <td>{inspectorTime(event.created_at)}</td>
                   <td>{event.destination_name}</td>
                   <td>
-                    <Link className="inspector-row-link" href={baseLink + "/" + event.id}
-                      aria-label={"View delivery details for " + event.event_type + ", " + event.id}
+                    <Link
+                      className="inspector-row-link"
+                      href={baseLink + "/" + event.id}
+                      aria-label={
+                        "View delivery details for " +
+                        event.event_type +
+                        ", " +
+                        event.id
+                      }
                       prefetch={false}
-                      onClick={click => {
-                        if (click.defaultPrevented || click.button !== 0 || click.metaKey || click.ctrlKey ||
-                            click.shiftKey || click.altKey) return;
+                      onClick={(click) => {
+                        if (
+                          click.defaultPrevented ||
+                          click.button !== 0 ||
+                          click.metaKey ||
+                          click.ctrlKey ||
+                          click.shiftKey ||
+                          click.altKey
+                        )
+                          return;
                         click.preventDefault();
                         setInspection({ id: event.id });
-                      }}>{event.event_type}</Link>
+                      }}
+                    >
+                      {event.event_type}
+                    </Link>
                   </td>
-                  <td><span className={"activity-status status-" + event.status}>{event.status}</span></td>
-                  <td>{deliveryTimeLabel(event.created_at, event.delivered_at)}</td>
+                  <td>
+                    <span className={"activity-status status-" + event.status}>
+                      {event.status}
+                    </span>
+                  </td>
+                  <td>
+                    {deliveryTimeLabel(event.created_at, event.delivered_at)}
+                  </td>
                   <td>{event.attempt_count}</td>
                 </tr>
               ))}
@@ -283,42 +422,79 @@ export function ActivityResults({
           </table>
         </div>
       ) : (
-        <p className="workspace-empty">{hasFilters
-          ? "No deliveries match the selected filters."
-          : "No deliveries yet. Send a test event to see it here."}</p>
+        <p className="workspace-empty">
+          {hasFilters
+            ? "No deliveries match the selected filters."
+            : "No deliveries yet. Send a test event to see it here."}
+        </p>
       )}
       <footer className="inspector-list-footer">
         <div className="inspector-export">
-          {canExport && events && events.count > 0 && <>
-            <a href={exportLink("csv")}>Export CSV</a>
-            <a href={exportLink("json")}>Export JSON</a>
-          </>}
-          {canExport && events && events.count > 200 && <small className="workspace-muted">
-            Export limits are 200 events for JSON and 2,000 for CSV.
-          </small>}
+          {canExport && events && events.count > 0 && (
+            <>
+              <a href={exportLink("csv")}>Export CSV</a>
+              <a href={exportLink("json")}>Export JSON</a>
+            </>
+          )}
+          {canExport && events && events.count > 200 && (
+            <small className="workspace-muted">
+              Export limits are 200 events for JSON and 2,000 for CSV.
+            </small>
+          )}
         </div>
         <nav className="inspector-pager" aria-label="Event pages">
-          <span className="workspace-muted">{view === "Attempts" ? "Delivery page" : "Page"} {page}</span>
+          <span className="workspace-muted">
+            {view === "Attempts" ? "Delivery page" : "Page"} {page}
+          </span>
           <label className="inspector-page-size">
-            <select aria-label="Events per page" value={filters.page_size || "5"} disabled={busy}
-              onChange={event => void load({ ...filters, page_size: event.target.value }, 1)}>
-              {[5, 10, 20, 50, 100].map(size => (
-                <option key={size} value={size}>{size} per page</option>
+            <select
+              aria-label="Events per page"
+              value={filters.page_size || "5"}
+              disabled={busy}
+              onChange={(event) =>
+                void load({ ...filters, page_size: event.target.value }, 1)
+              }
+            >
+              {[5, 10, 20, 50, 100].map((size) => (
+                <option key={size} value={size}>
+                  {size} per page
+                </option>
               ))}
             </select>
-            <ChevronDown size={14} aria-hidden/>
+            <ChevronDown size={14} aria-hidden />
           </label>
           <div className="inspector-page-arrows">
-            <button className="inspector-icon-button" type="button" aria-label="Previous page"
-              disabled={busy || page <= 1} onClick={() => void load(filters, page - 1)}><ChevronLeft size={16} aria-hidden/></button>
-            <button className="inspector-icon-button" type="button" aria-label="Next page"
-              disabled={busy || !events?.next} onClick={() => void load(filters, page + 1)}><ChevronRight size={16} aria-hidden/></button>
+            <button
+              className="inspector-icon-button"
+              type="button"
+              aria-label="Previous page"
+              disabled={busy || page <= 1}
+              onClick={() => void load(filters, page - 1)}
+            >
+              <ChevronLeft size={16} aria-hidden />
+            </button>
+            <button
+              className="inspector-icon-button"
+              type="button"
+              aria-label="Next page"
+              disabled={busy || !events?.next}
+              onClick={() => void load(filters, page + 1)}
+            >
+              <ChevronRight size={16} aria-hidden />
+            </button>
           </div>
         </nav>
       </footer>
-      {inspection && <DeliveryInspector key={inspection.id} projectId={projectId}
-        eventId={inspection.id} initialAttempt={inspection.attempt} canReplay={canExport}
-        onClose={() => setInspection(null)}/>}
+      {inspection && (
+        <DeliveryInspector
+          key={inspection.id}
+          projectId={projectId}
+          eventId={inspection.id}
+          initialAttempt={inspection.attempt}
+          canReplay={canExport}
+          onClose={() => setInspection(null)}
+        />
+      )}
     </section>
   );
 }

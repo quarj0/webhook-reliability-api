@@ -7,7 +7,11 @@ import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
 export const metadata = { title: "Authenticator" };
-type AuthenticatorStatus = { enabled: boolean; email: string; can_disable?: boolean };
+type AuthenticatorStatus = {
+  enabled: boolean;
+  email: string;
+  can_disable?: boolean;
+};
 
 export default async function AuthenticatorSecurityPage() {
   const token = await sessionToken();
@@ -44,7 +48,9 @@ export default async function AuthenticatorSecurityPage() {
           <h1>Authenticator</h1>
         </div>
         <span className="workspace-badge">
-          {status.enabled ? "Two-step verification on" : "Two-step verification off"}
+          {status.enabled
+            ? "Two-step verification on"
+            : "Two-step verification off"}
         </span>
       </header>
       <section className="workspace-card">
@@ -70,33 +76,39 @@ export default async function AuthenticatorSecurityPage() {
             ? "Use your authenticator or an unused recovery code for privileged sign-in."
             : "An authenticator protects account access and enables Control token management."}
         </p>
-        <AuthenticatorSettings enabled={status.enabled} canDisable={status.can_disable === true} />
+        <AuthenticatorSettings
+          enabled={status.enabled}
+          canDisable={status.can_disable === true}
+        />
       </section>
       {status.enabled && <RecoveryCodeRotation />}
-      {status.enabled && <section className="workspace-card">
-        <div className="workspace-card-head">
-          <div>
-            <h2>Recovery and account access</h2>
-            <p>
-              Existing recovery codes cannot be retrieved after they are shown.
-              You can generate a replacement set after MFA verification; this invalidates the previous codes.
-            </p>
+      {status.enabled && (
+        <section className="workspace-card">
+          <div className="workspace-card-head">
+            <div>
+              <h2>Recovery and account access</h2>
+              <p>
+                Existing recovery codes cannot be retrieved after they are
+                shown. You can generate a replacement set after MFA
+                verification; this invalidates the previous codes.
+              </p>
+            </div>
           </div>
-        </div>
-        <p>
-          If you saved your recovery codes, keep them in a password manager or
-          other secure location. If both your authenticator and recovery codes
-          are unavailable, contact support for independent identity review.
-          Email sign-in by itself cannot reset MFA.
-        </p>
-        <p>Never share recovery codes with support.</p>
-        <Link
-          className="workspace-button"
-          href="/support?topic=account#send-message"
-        >
-          Contact account support →
-        </Link>
-      </section>}
+          <p>
+            If you saved your recovery codes, keep them in a password manager or
+            other secure location. If both your authenticator and recovery codes
+            are unavailable, contact support for independent identity review.
+            Email sign-in by itself cannot reset MFA.
+          </p>
+          <p>Never share recovery codes with support.</p>
+          <Link
+            className="workspace-button"
+            href="/support?topic=account#send-message"
+          >
+            Contact account support →
+          </Link>
+        </section>
+      )}
     </div>
   );
 }

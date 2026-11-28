@@ -47,13 +47,11 @@ export function ManagementTokenManager({
   const [issued, setIssued] = useState("");
   const [busy, setBusy] = useState(false);
 
-
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
-    
-    
+
     setIssued("");
     try {
       const response = await fetch("/api/control/security/management-token", {
@@ -70,16 +68,19 @@ export function ManagementTokenManager({
         credential?: ManagementCredential;
       };
       if (!response.ok || !body.token) {
-        throw new Error(body.detail || "Could not generate the management token.");
+        throw new Error(
+          body.detail || "Could not generate the management token.",
+        );
       }
       setIssued(body.token);
       if (body.credential) {
         setTokens((current) => [body.credential!, ...current]);
       }
       setLabel("");
-      toast.success(body.credential
-        ? "Token created. Store its secret now; it will not be shown again."
-        : "Token issued by the older backend. Save it now; history and naming will become available after the backend upgrade."
+      toast.success(
+        body.credential
+          ? "Token created. Store its secret now; it will not be shown again."
+          : "Token issued by the older backend. Save it now; history and naming will become available after the backend upgrade.",
       );
     } catch (err) {
       toast.error((err as Error).message);
@@ -90,16 +91,24 @@ export function ManagementTokenManager({
 
   async function revoke(token: ManagementCredential) {
     if (busy || token.status !== "active") return;
-    if (!window.confirm(
-      "Revoke " + token.name + "? Applications using this token will immediately lose access.",
-    )) return;
+    if (
+      !window.confirm(
+        "Revoke " +
+          token.name +
+          "? Applications using this token will immediately lose access.",
+      )
+    )
+      return;
     setBusy(true);
-    
-    
+
     try {
       const response = await fetch(
         "/api/control/security/management-tokens/" + token.id + "/revoke",
-        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        },
       );
       const body = (await response.json()) as {
         detail?: string;
@@ -108,10 +117,12 @@ export function ManagementTokenManager({
       if (!response.ok || !body.credential) {
         throw new Error(body.detail || "Could not revoke the token.");
       }
-      setTokens((current) => current.map((item) =>
-        item.id === token.id ? body.credential! : item,
-      ));
-      toast.success("Token revoked. Existing integrations using it must be updated.");
+      setTokens((current) =>
+        current.map((item) => (item.id === token.id ? body.credential! : item)),
+      );
+      toast.success(
+        "Token revoked. Existing integrations using it must be updated.",
+      );
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -122,10 +133,12 @@ export function ManagementTokenManager({
   async function loadOlder() {
     if (busy || !page) return;
     setBusy(true);
-    
+
     try {
       const response = await fetch(
-        "/api/control/security/management-tokens?page=" + page + "&page_size=50",
+        "/api/control/security/management-tokens?page=" +
+          page +
+          "&page_size=50",
         { cache: "no-store" },
       );
       const body = (await response.json()) as {
@@ -135,11 +148,16 @@ export function ManagementTokenManager({
         next_page?: number | null;
       };
       if (!response.ok || !Array.isArray(body.tokens)) {
-        throw new Error(body.detail || "Could not load older management tokens.");
+        throw new Error(
+          body.detail || "Could not load older management tokens.",
+        );
       }
       setTokens((current) => {
         const known = new Set(current.map((token) => token.id));
-        return [...current, ...body.tokens!.filter((token) => !known.has(token.id))];
+        return [
+          ...current,
+          ...body.tokens!.filter((token) => !known.has(token.id)),
+        ];
       });
       setMore(Boolean(body.has_more));
       setPage(body.next_page ?? null);
@@ -152,8 +170,6 @@ export function ManagementTokenManager({
 
   return (
     <div className="workspace-panels management-token-manager">
-      
-      
       {legacyMode && (
         <p className="workspace-note" role="status">
           Token history is temporarily unavailable while the development backend
@@ -169,11 +185,17 @@ export function ManagementTokenManager({
           onDone={() => setIssued("")}
         />
       )}
-      <section className="workspace-card management-token-create-card" aria-labelledby="issue-token-heading">
+      <section
+        className="workspace-card management-token-create-card"
+        aria-labelledby="issue-token-heading"
+      >
         <div className="workspace-card-head">
           <div>
             <h2 id="issue-token-heading">Generate a management token</h2>
-            <p>Name the integration so you can identify and revoke its credential later.</p>
+            <p>
+              Name the integration so you can identify and revoke its credential
+              later.
+            </p>
           </div>
         </div>
         <p className="workspace-note">
@@ -181,17 +203,29 @@ export function ManagementTokenManager({
           or destination. The name is a label, not an access restriction. For
           event delivery, prefer a project-scoped API key.
         </p>
-        <form onSubmit={(event) => void issue(event)} className="management-token-create-form">
+        <form
+          onSubmit={(event) => void issue(event)}
+          className="management-token-create-form"
+        >
           <label className="management-token-field">
             <span className="management-token-field-label">App or purpose</span>
-            <input className="management-token-input" type="text" maxLength={80}
-              value={label} onChange={(event) => setLabel(event.target.value)}
-              placeholder="e.g. GitHub Actions QA" required />
+            <input
+              className="management-token-input"
+              type="text"
+              maxLength={80}
+              value={label}
+              onChange={(event) => setLabel(event.target.value)}
+              placeholder="e.g. GitHub Actions QA"
+              required
+            />
           </label>
           <label className="block">
             <span className="block mb-2">Expiry</span>
-            <select className="workspace-input" value={days}
-              onChange={(event) => setDays(event.target.value)}>
+            <select
+              className="workspace-input"
+              value={days}
+              onChange={(event) => setDays(event.target.value)}
+            >
               <option value="7">7 days</option>
               <option value="30">30 days</option>
               <option value="90">90 days</option>
@@ -205,50 +239,106 @@ export function ManagementTokenManager({
           </div>
         </form>
       </section>
-      <section className="workspace-card management-token-history" aria-labelledby="token-history-heading">
+      <section
+        className="workspace-card management-token-history"
+        aria-labelledby="token-history-heading"
+      >
         <div className="workspace-card-head">
           <div>
             <h2 id="token-history-heading">Previously generated tokens</h2>
-            <p>Identifiers and usage history only. The original token value cannot be recovered.</p>
+            <p>
+              Identifiers and usage history only. The original token value
+              cannot be recovered.
+            </p>
           </div>
           <span className="workspace-badge">{tokens.length} shown</span>
         </div>
         {tokens.length ? (
-          <div className="workspace-scroll management-token-scroll" tabIndex={0} role="region" aria-label="Management token history">
+          <div
+            className="workspace-scroll management-token-scroll"
+            tabIndex={0}
+            role="region"
+            aria-label="Management token history"
+          >
             <table className="workspace-table management-token-table">
-              <thead><tr>
-                <th scope="col">App / purpose</th><th scope="col">Identifier</th><th scope="col">Created</th>
-                <th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th><th scope="col">Action</th>
-              </tr></thead>
+              <thead>
+                <tr>
+                  <th scope="col">App / purpose</th>
+                  <th scope="col">Identifier</th>
+                  <th scope="col">Created</th>
+                  <th scope="col">Last used</th>
+                  <th scope="col">Expires</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Action</th>
+                </tr>
+              </thead>
               <tbody>
                 {tokens.map((token) => (
                   <tr key={token.id}>
-                    <td data-label="App / purpose" className="management-token-name"><strong>{token.name}</strong></td>
-                    <td data-label="Identifier" className="management-token-identifier"><code>{token.masked_token}</code></td>
+                    <td
+                      data-label="App / purpose"
+                      className="management-token-name"
+                    >
+                      <strong>{token.name}</strong>
+                    </td>
+                    <td
+                      data-label="Identifier"
+                      className="management-token-identifier"
+                    >
+                      <code>{token.masked_token}</code>
+                    </td>
                     <td data-label="Created">{date(token.created_at)}</td>
                     <td data-label="Last used">{date(token.last_used_at)}</td>
                     <td data-label="Expires">{date(token.expires_at)}</td>
-                    <td data-label="Status" className="management-token-status-cell"><span className={"management-token-status management-token-status-" + token.status}>{token.status}</span></td>
+                    <td
+                      data-label="Status"
+                      className="management-token-status-cell"
+                    >
+                      <span
+                        className={
+                          "management-token-status management-token-status-" +
+                          token.status
+                        }
+                      >
+                        {token.status}
+                      </span>
+                    </td>
                     <td data-label="Action" className="management-token-action">
                       {token.status === "active" ? (
-                        <button type="button" className="workspace-button workspace-button-alt management-token-revoke"
-                          disabled={busy} onClick={() => void revoke(token)}>
+                        <button
+                          type="button"
+                          className="workspace-button workspace-button-alt management-token-revoke"
+                          disabled={busy}
+                          onClick={() => void revoke(token)}
+                        >
                           Revoke
                         </button>
-                      ) : "—"}
+                      ) : (
+                        "—"
+                      )}
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-        ) : <p className="workspace-empty">No management tokens have been generated yet.</p>}
-        {more && page && <div className="workspace-actions">
-          <button type="button" className="workspace-button workspace-button-alt"
-            disabled={busy} onClick={() => void loadOlder()}>
-            {busy ? "Loading…" : "Load older tokens"}
-          </button>
-        </div>}
+        ) : (
+          <p className="workspace-empty">
+            No management tokens have been generated yet.
+          </p>
+        )}
+        {more && page && (
+          <div className="workspace-actions">
+            <button
+              type="button"
+              className="workspace-button workspace-button-alt"
+              disabled={busy}
+              onClick={() => void loadOlder()}
+            >
+              {busy ? "Loading…" : "Load older tokens"}
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

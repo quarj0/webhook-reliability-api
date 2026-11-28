@@ -12,7 +12,10 @@ export async function DELETE(
   }
   const { projectId } = await context.params;
   if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId)) {
-    return NextResponse.json({ detail: "Invalid project ID." }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Invalid project ID." },
+      { status: 400 },
+    );
   }
   const token = await sessionToken();
   if (!token) {

@@ -49,18 +49,25 @@ export function DeliveryOverview({
       pending = controller;
       const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch("/api/projects/" + projectId + "/overview", {
-          cache: "no-store",
-          credentials: "same-origin",
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          "/api/projects/" + projectId + "/overview",
+          {
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          },
+        );
         if (!response.ok) throw new Error("Delivery overview unavailable");
         const result = (await response.json()) as OverviewSnapshot;
         if (!result?.usage?.current || !Array.isArray(result.events)) {
           throw new Error("Invalid delivery overview response");
         }
         if (active && !controller.signal.aborted) {
-          setSnapshot({ usage: result.usage, events: result.events.slice(0, 6), metrics: result.metrics ?? null });
+          setSnapshot({
+            usage: result.usage,
+            events: result.events.slice(0, 6),
+            metrics: result.metrics ?? null,
+          });
           setRefreshFailed(false);
         }
       } catch {
@@ -74,7 +81,9 @@ export function DeliveryOverview({
 
     // A successful server snapshot already fetched these reads for this view.
     if (initialRefreshFailed) void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, POLL_INTERVAL_MS);
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (document.visibilityState === "visible") void refresh();
     };
@@ -98,11 +107,17 @@ export function DeliveryOverview({
   const isFlex = allowance
     ? allowance.allowance_type === "credits"
     : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
-  const quota = allowance ? allowance.event_quota
-    : typeof current.event_quota === "number" ? current.event_quota : monthlyEventQuota;
+  const quota = allowance
+    ? allowance.event_quota
+    : typeof current.event_quota === "number"
+      ? current.event_quota
+      : monthlyEventQuota;
   const remaining = allowance
-    ? (isFlex ? allowance.flex_credits_remaining : allowance.events_remaining)
-    : (current.events_remaining ?? (isFlex || quota == null ? null : Math.max(0, quota - total)));
+    ? isFlex
+      ? allowance.flex_credits_remaining
+      : allowance.events_remaining
+    : (current.events_remaining ??
+      (isFlex || quota == null ? null : Math.max(0, quota - total)));
   const base = "/dashboard/projects/" + projectId;
   const compactMetric = {
     background: "transparent",
@@ -112,7 +127,10 @@ export function DeliveryOverview({
     padding: "5px 0",
     minWidth: 0,
   } as const;
-  const compactValue = { fontSize: "clamp(22px, 2.8vw, 27px)", marginTop: 5 } as const;
+  const compactValue = {
+    fontSize: "clamp(22px, 2.8vw, 27px)",
+    marginTop: 5,
+  } as const;
 
   return (
     <>
@@ -136,15 +154,21 @@ export function DeliveryOverview({
         <div style={compactMetric}>
           <span>{isFlex ? "CREDITS REMAINING" : "EVENTS REMAINING"}</span>
           <strong style={compactValue}>
-            {remaining != null ? remaining.toLocaleString() : isFlex ? "See billing" : "No monthly cap"}
+            {remaining != null
+              ? remaining.toLocaleString()
+              : isFlex
+                ? "See billing"
+                : "No monthly cap"}
           </strong>
           <small
             className="workspace-muted"
             style={{ display: "block", fontSize: 11, marginTop: 3 }}
           >
-            {isFlex ? "Prepaid workspace credits" : quota != null
-              ? `${quota.toLocaleString()} workspace events per calendar month`
-              : "Accepted-event allowance"}
+            {isFlex
+              ? "Prepaid workspace credits"
+              : quota != null
+                ? `${quota.toLocaleString()} workspace events per calendar month`
+                : "Accepted-event allowance"}
           </small>
         </div>
       </section>
@@ -152,7 +176,11 @@ export function DeliveryOverview({
         Accepted events use your allowance. Automatic retries do not. Delivery
         outcomes may include events accepted in an earlier month.
       </p>
-      <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
+      <DeliveryHealth
+        metrics={snapshot.metrics ?? null}
+        projectId={projectId}
+        stale={refreshFailed}
+      />
       <section id="activity" className="content-card activity-card">
         <div className="card-head">
           <div>
@@ -189,15 +217,20 @@ export function DeliveryOverview({
                   hour: "2-digit",
                   minute: "2-digit",
                   timeZone: "UTC",
-                })}{" "}UTC
+                })}{" "}
+                UTC
               </span>
-              <span className="activity-arrow" aria-hidden="true">↗</span>
+              <span className="activity-arrow" aria-hidden="true">
+                ↗
+              </span>
             </Link>
           ))}
           {snapshot.events.length === 0 && (
-            <div className="empty-state">{refreshFailed
-              ? "Recent activity is unavailable. Open delivery logs or try again shortly."
-              : "Your first event will appear here."}</div>
+            <div className="empty-state">
+              {refreshFailed
+                ? "Recent activity is unavailable. Open delivery logs or try again shortly."
+                : "Your first event will appear here."}
+            </div>
           )}
         </div>
       </section>

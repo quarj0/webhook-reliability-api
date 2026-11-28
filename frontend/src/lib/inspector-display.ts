@@ -1,7 +1,9 @@
 import type { DeliveryAttempt } from "@/lib/types";
 
 const utcTime = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "UTC", dateStyle: "medium", timeStyle: "medium",
+  timeZone: "UTC",
+  dateStyle: "medium",
+  timeStyle: "medium",
 });
 
 export function inspectorTime(value: string) {

@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
-import { FailureAlertSettings, type FailureAlertState } from "@/components/failure-alert-settings";
+import {
+  FailureAlertSettings,
+  type FailureAlertState,
+} from "@/components/failure-alert-settings";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
@@ -22,31 +25,50 @@ export default async function AlertsPage({
     djangoFetch(root, {}, token),
     djangoFetch(root + "alerts/", {}, token),
   ]);
-  if (projectResponse.status === 401 || alertsResponse.status === 401) redirect("/login");
-  if (projectResponse.status === 404 || alertsResponse.status === 404) notFound();
+  if (projectResponse.status === 401 || alertsResponse.status === 401)
+    redirect("/login");
+  if (projectResponse.status === 404 || alertsResponse.status === 404)
+    notFound();
   if (alertsResponse.status === 403) {
-    return <p role="alert" className="error">Only workspace owners can manage failure alerts.</p>;
+    return (
+      <p role="alert" className="error">
+        Only workspace owners can manage failure alerts.
+      </p>
+    );
   }
   if (!projectResponse.ok || !alertsResponse.ok) {
-    return <p role="alert" className="error">Failure alerts are unavailable.</p>;
+    return (
+      <p role="alert" className="error">
+        Failure alerts are unavailable.
+      </p>
+    );
   }
   const [project, alerts] = await Promise.all([
     projectResponse.json() as Promise<Project>,
     alertsResponse.json() as Promise<FailureAlertState>,
   ]);
   if (project.role !== "owner") {
-    return <p role="alert" className="error">Only workspace owners can manage failure alerts.</p>;
+    return (
+      <p role="alert" className="error">
+        Only workspace owners can manage failure alerts.
+      </p>
+    );
   }
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
         <div>
-          <Link href={"/dashboard/projects/" + projectId} className="workspace-back">
+          <Link
+            href={"/dashboard/projects/" + projectId}
+            className="workspace-back"
+          >
             ← Overview
           </Link>
           <p className="kicker">PROJECT NOTIFICATIONS</p>
           <h1>Delivery alerts</h1>
-          <p>Review delivery failures without repeatedly checking your dashboard.</p>
+          <p>
+            Review delivery failures without repeatedly checking your dashboard.
+          </p>
         </div>
       </header>
       <FailureAlertSettings projectId={projectId} initial={alerts} />

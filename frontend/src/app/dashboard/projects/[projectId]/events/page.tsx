@@ -18,12 +18,26 @@ import type {
 export const metadata = { title: "Delivery logs" };
 
 type FilterKey =
-  | "q" | "status" | "event_type" | "endpoint" | "origin"
-  | "source_id" | "http_status" | "from_date" | "to_date";
+  | "q"
+  | "status"
+  | "event_type"
+  | "endpoint"
+  | "origin"
+  | "source_id"
+  | "http_status"
+  | "from_date"
+  | "to_date";
 type Query = Partial<Record<FilterKey | "page_size" | "page", string>>;
 const filterKeys: FilterKey[] = [
-  "q", "status", "event_type", "endpoint", "origin",
-  "source_id", "http_status", "from_date", "to_date",
+  "q",
+  "status",
+  "event_type",
+  "endpoint",
+  "origin",
+  "source_id",
+  "http_status",
+  "from_date",
+  "to_date",
 ];
 type IncomingSource = { id: string; name: string; provider: string };
 
@@ -48,7 +62,12 @@ export default async function EventsPage({
       filters.set(key, value);
     }
   }
-  filters.set("page_size", ["5","10","20","50","100"].includes(query.page_size ?? "") ? query.page_size! : "5");
+  filters.set(
+    "page_size",
+    ["5", "10", "20", "50", "100"].includes(query.page_size ?? "")
+      ? query.page_size!
+      : "5",
+  );
   const search = new URLSearchParams(filters);
   search.set("page", page);
   const base = "/control/v1/projects/" + projectId + "/";
@@ -58,53 +77,81 @@ export default async function EventsPage({
   async function optionalJSON<T>(path: string): Promise<T | null> {
     try {
       const response = await optionalGet(path);
-      return response.ok ? await response.json() as T : null;
+      return response.ok ? ((await response.json()) as T) : null;
     } catch {
       return null;
     }
   }
   const projectRequest = djangoFetch(base, {}, token).catch(() => null);
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
-  const sources = optionalJSON<{ sources: IncomingSource[] }>("incoming/sources/");
+  const sources = optionalJSON<{ sources: IncomingSource[] }>(
+    "incoming/sources/",
+  );
   const [projectResponse, eventResponse] = await Promise.all([
     projectRequest,
-    djangoFetch(base + "events/?" + search.toString(), {}, token).catch(() => null),
+    djangoFetch(base + "events/?" + search.toString(), {}, token).catch(
+      () => null,
+    ),
   ]);
-  if (projectResponse?.status === 401 || eventResponse?.status === 401) redirect("/login");
+  if (projectResponse?.status === 401 || eventResponse?.status === 401)
+    redirect("/login");
   if (projectResponse?.status === 404) notFound();
   const [project, events] = await Promise.all([
-    projectResponse?.ok ? projectResponse.json().catch(() => null) as Promise<Project | null> : null,
-    eventResponse?.ok ? eventResponse.json().catch(() => null) as Promise<PageResult<DeliveryEvent> | null> : null,
+    projectResponse?.ok
+      ? (projectResponse.json().catch(() => null) as Promise<Project | null>)
+      : null,
+    eventResponse?.ok
+      ? (eventResponse
+          .json()
+          .catch(() => null) as Promise<PageResult<DeliveryEvent> | null>)
+      : null,
   ]);
-  const invalid = eventResponse?.status === 400 || eventResponse?.status === 404;
-  const forbidden = projectResponse?.status === 403 || eventResponse?.status === 403;
+  const invalid =
+    eventResponse?.status === 400 || eventResponse?.status === 404;
+  const forbidden =
+    projectResponse?.status === 403 || eventResponse?.status === 403;
   if (!project || forbidden || invalid) {
     const retry = new URLSearchParams(search);
     return (
       <div className="workspace-main">
         <h1>Delivery logs</h1>
         <p role="alert" className="error">
-          {forbidden ? "You don’t have access to this delivery history."
-            : invalid ? "This page or filter is invalid. Return to the first page."
-            : "Delivery history is temporarily unavailable."}
+          {forbidden
+            ? "You don’t have access to this delivery history."
+            : invalid
+              ? "This page or filter is invalid. Return to the first page."
+              : "Delivery history is temporarily unavailable."}
         </p>
-        {invalid && !forbidden && <Link href={baseLink} className="workspace-back">Clear filters</Link>}
+        {invalid && !forbidden && (
+          <Link href={baseLink} className="workspace-back">
+            Clear filters
+          </Link>
+        )}
         {!invalid && !forbidden && (
           <form action={baseLink} method="get">
-            {Array.from(retry, ([key, value]) => <input key={key} type="hidden" name={key} value={value}/>)}
-            <button type="submit" className="workspace-back">Retry delivery logs</button>
+            {Array.from(retry, ([key, value]) => (
+              <input key={key} type="hidden" name={key} value={value} />
+            ))}
+            <button type="submit" className="workspace-back">
+              Retry delivery logs
+            </button>
           </form>
         )}
       </div>
     );
   }
-  const canExport = ["owner", "admin", "developer"].includes(project.role ?? "");
+  const canExport = ["owner", "admin", "developer"].includes(
+    project.role ?? "",
+  );
 
   return (
     <div className="workspace-main activity-explorer">
       <header className="workspace-heading">
         <div>
-          <Link className="workspace-back" href={"/dashboard/projects/" + projectId}>
+          <Link
+            className="workspace-back"
+            href={"/dashboard/projects/" + projectId}
+          >
             ← Overview
           </Link>
           <p className="kicker">DELIVERY LOGS · {project.name}</p>
@@ -113,20 +160,43 @@ export default async function EventsPage({
         </div>
       </header>
 
-      <Suspense fallback={<p className="workspace-muted" role="status">Loading delivery filters…</p>}>
-        <DeliveryResultsSection projectId={projectId} events={Array.isArray(events?.results) ? events : null} filters={filters} search={search}
-          page={Number(page)} canExport={canExport}
-          destinations={destinations} sources={sources}/>
+      <Suspense
+        fallback={
+          <p className="workspace-muted" role="status">
+            Loading delivery filters…
+          </p>
+        }
+      >
+        <DeliveryResultsSection
+          projectId={projectId}
+          events={Array.isArray(events?.results) ? events : null}
+          filters={filters}
+          search={search}
+          page={Number(page)}
+          canExport={canExport}
+          destinations={destinations}
+          sources={sources}
+        />
       </Suspense>
-      {canExport && <ActivityDestinationSetup projectId={projectId}
-        reachabilityRequired={project.destination_reachability}/>}
+      {canExport && (
+        <ActivityDestinationSetup
+          projectId={projectId}
+          reachabilityRequired={project.destination_reachability}
+        />
+      )}
     </div>
   );
 }
 
 async function DeliveryResultsSection({
-  projectId, events, filters, search, page, canExport,
-  destinations: destinationRequest, sources: sourceRequest,
+  projectId,
+  events,
+  filters,
+  search,
+  page,
+  canExport,
+  destinations: destinationRequest,
+  sources: sourceRequest,
 }: {
   projectId: string;
   events: PageResult<DeliveryEvent> | null;
@@ -137,9 +207,16 @@ async function DeliveryResultsSection({
   destinations: Promise<PageResult<Destination> | null>;
   sources: Promise<{ sources: IncomingSource[] } | null>;
 }) {
-  const [destinationResult, sourceResult] = await Promise.all([destinationRequest, sourceRequest]);
-  const destinations = Array.isArray(destinationResult?.results) ? destinationResult.results : undefined;
-  const sources = Array.isArray(sourceResult?.sources) ? sourceResult.sources : undefined;
+  const [destinationResult, sourceResult] = await Promise.all([
+    destinationRequest,
+    sourceRequest,
+  ]);
+  const destinations = Array.isArray(destinationResult?.results)
+    ? destinationResult.results
+    : undefined;
+  const sources = Array.isArray(sourceResult?.sources)
+    ? sourceResult.sources
+    : undefined;
   return (
     <ActivityResults
       key={projectId + ":" + search.toString()}
@@ -147,15 +224,36 @@ async function DeliveryResultsSection({
       initialEvents={events}
       initialFilters={Object.fromEntries(filters.entries())}
       fields={[
-        {key:"status", label:"Delivery status", options:["pending","delivering","delivered","failed"].map(value => ({value,label:value}))},
-        {key:"q", label:"Search event ID, type or destination"},
-        {key:"event_type", label:"Exact event type"},
-        {key:"origin", label:"Origin", options:["api","incoming","replay"].map(value => ({value,label:value}))},
-        {key:"endpoint", label:"Destination", options:destinations?.map(d => ({value:d.id,label:d.name}))},
-        {key:"source_id", label:"Incoming source", options:sources?.map(s => ({value:s.id,label:s.name}))},
-        {key:"http_status", label:"HTTP status"},
-        {key:"from_date", label:"From date (YYYY-MM-DD)"},
-        {key:"to_date", label:"To date (YYYY-MM-DD)"},
+        {
+          key: "status",
+          label: "Delivery status",
+          options: ["pending", "delivering", "delivered", "failed"].map(
+            (value) => ({ value, label: value }),
+          ),
+        },
+        { key: "q", label: "Search event ID, type or destination" },
+        { key: "event_type", label: "Exact event type" },
+        {
+          key: "origin",
+          label: "Origin",
+          options: ["api", "incoming", "replay"].map((value) => ({
+            value,
+            label: value,
+          })),
+        },
+        {
+          key: "endpoint",
+          label: "Destination",
+          options: destinations?.map((d) => ({ value: d.id, label: d.name })),
+        },
+        {
+          key: "source_id",
+          label: "Incoming source",
+          options: sources?.map((s) => ({ value: s.id, label: s.name })),
+        },
+        { key: "http_status", label: "HTTP status" },
+        { key: "from_date", label: "From date (YYYY-MM-DD)" },
+        { key: "to_date", label: "To date (YYYY-MM-DD)" },
       ]}
       initialPage={page}
       canExport={canExport}

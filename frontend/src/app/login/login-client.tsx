@@ -8,7 +8,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { signInDestination, supportTicketDestination } from "@/lib/support-ticket";
+import {
+  signInDestination,
+  supportTicketDestination,
+} from "@/lib/support-ticket";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = {
@@ -26,9 +29,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const signup = params.get("signup") === "1";
   const next = params.get("next");
   const ticketDestination = supportTicketDestination(next);
-  const googleHref = signup ? googleLoginUrl + "?intent=signup" :
-    ticketDestination ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination) :
-      googleLoginUrl;
+  const googleHref = signup
+    ? googleLoginUrl + "?intent=signup"
+    : ticketDestination
+      ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination)
+      : googleLoginUrl;
   const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
@@ -43,7 +48,10 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
   }, [googleError]);
 
-  async function submit(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+  async function submit(
+    event: FormEvent<HTMLFormElement> | null,
+    pastedCode?: string,
+  ) {
     event?.preventDefault();
     if (submitting.current) return;
     const requestedWorkspace = workspaceName.trim();
@@ -53,7 +61,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     }
     submitting.current = true;
     setBusy(true);
-    
+
     try {
       const response = await fetch(
         step === "email" ? "/api/auth/start" : "/api/auth/verify",
@@ -189,9 +197,12 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   autoComplete="one-time-code"
                   disabled={busy}
                   value={code}
-                  onPaste={event => pastedVerification(event, "email", value => {
-                    setCode(value); void submit(null, value);
-                  })}
+                  onPaste={(event) =>
+                    pastedVerification(event, "email", (value) => {
+                      setCode(value);
+                      void submit(null, value);
+                    })
+                  }
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase())
                   }
@@ -199,7 +210,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 />
               </div>
             )}
-            
+
             {requiresMfa && (
               <a className="button button-outline" href={legacyUrl}>
                 Complete secure MFA <ArrowRight size={14} />
@@ -224,10 +235,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
           {step === "email" && googleEnabled && (
             <>
               <div className="auth-divider">or</div>
-              <a
-                className="oauth-button"
-                href={googleHref}
-              >
+              <a className="oauth-button" href={googleHref}>
                 {signup ? "Create account with Google" : "Continue with Google"}
               </a>
             </>
@@ -249,7 +257,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               className="auth-switch auth-switch-button"
               onClick={() => {
                 setStep("email");
-                
+
                 setRequiresMfa(false);
               }}
             >
@@ -278,7 +286,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   );
 }
 
-export default function LoginClient({ googleEnabled }: { googleEnabled: boolean }) {
+export default function LoginClient({
+  googleEnabled,
+}: {
+  googleEnabled: boolean;
+}) {
   return (
     <Suspense fallback={<div className="auth-page" aria-busy="true" />}>
       <LoginContent googleEnabled={googleEnabled} />

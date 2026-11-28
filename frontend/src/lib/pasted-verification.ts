@@ -7,8 +7,11 @@ export function pastedVerification(
   verify: (code: string) => void,
 ) {
   let code = event.clipboardData.getData("text").trim().replace(/\s/g, "");
-  const valid = kind === "email" ? /^[A-HJ-NP-Z2-9]{8}$/i.test(code)
-    : /^\d{6}$/.test(code) || kind === "mfa" && /^[a-f0-9]{16}$/i.test(code);
+  const valid =
+    kind === "email"
+      ? /^[A-HJ-NP-Z2-9]{8}$/i.test(code)
+      : /^\d{6}$/.test(code) ||
+        (kind === "mfa" && /^[a-f0-9]{16}$/i.test(code));
   if (!valid) return;
   event.preventDefault();
   code = kind === "email" ? code.toUpperCase() : code.toLowerCase();

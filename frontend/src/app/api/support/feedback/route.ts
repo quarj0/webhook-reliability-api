@@ -39,6 +39,9 @@ export async function POST(request: NextRequest) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Feedback could not be saved." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Feedback could not be saved." },
+      { status: 503 },
+    );
   }
 }

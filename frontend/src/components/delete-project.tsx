@@ -9,12 +9,18 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
   const [pending, startTransition] = useTransition();
 
   function remove() {
-    if (!window.confirm(`Delete ${name}? This cannot be undone from the dashboard.`)) {
+    if (
+      !window.confirm(
+        `Delete ${name}? This cannot be undone from the dashboard.`,
+      )
+    ) {
       return;
     }
     startTransition(async () => {
       try {
-        const response = await fetch(`/api/projects/${id}`, { method: "DELETE" });
+        const response = await fetch(`/api/projects/${id}`, {
+          method: "DELETE",
+        });
         if (response.status === 401) {
           router.replace("/login");
           return;
@@ -33,13 +39,16 @@ export function DeleteProject({ id, name }: { id: string; name: string }) {
   }
 
   return (
-    <section className="workspace-card" aria-labelledby="delete-project-heading">
+    <section
+      className="workspace-card"
+      aria-labelledby="delete-project-heading"
+    >
       <div className="workspace-card-head">
         <div>
           <h2 id="delete-project-heading">Delete project</h2>
           <p>
-            Deleting this project removes workspace access and disables its API keys
-            and destinations. Delivery and billing records are retained.
+            Deleting this project removes workspace access and disables its API
+            keys and destinations. Delivery and billing records are retained.
           </p>
         </div>
       </div>

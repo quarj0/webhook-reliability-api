@@ -15,9 +15,14 @@ export async function POST(
   const token = await sessionToken();
   if (!token)
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
-  const body = await request.json().catch(() => null) as { url?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    url?: unknown;
+  } | null;
   if (typeof body?.url !== "string" || body.url.length > 500)
-    return NextResponse.json({ detail: "Enter a public HTTPS URL." }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Enter a public HTTPS URL." },
+      { status: 400 },
+    );
   try {
     const response = await djangoFetch(
       `/control/v1/projects/${projectId}/destinations/reachability/`,
@@ -29,6 +34,9 @@ export async function POST(
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Destination check is unavailable." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Destination check is unavailable." },
+      { status: 503 },
+    );
   }
 }

@@ -35,15 +35,16 @@ export default function BillingPolicyPage() {
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
             calendar-month event allowance, currently 100,000 accepted events
-            per workspace during the prepaid period. Includes additional projects,
-            team invitations, and 90 days of terminal delivery logs.
+            per workspace during the prepaid period. Includes additional
+            projects, team invitations, and 90 days of terminal delivery logs.
           </li>
           <li>
             <strong>Flex:</strong> prepaid blocks of event credits, currently
             10,000 credits per bundle. Unused credits carry forward while your
             eligible Flex account remains active and are consumed when a new
-            event is accepted or a replay is chargeable. The workspace shares its credits
-            across projects and includes team invitations and 30 days of terminal delivery logs.
+            event is accepted or a replay is chargeable. The workspace shares
+            its credits across projects and includes team invitations and 30
+            days of terminal delivery logs.
           </li>
         </ul>
         <p>
@@ -194,8 +195,12 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="9. Taxes, currencies and pricing changes">
         <p>
-          USD and EUR prices may be shown as estimated equivalents of GHS prices. Checkout charges GHS for the published plans; your bank or card issuer sets the actual conversion rate and may add fees. Reference estimates do not lock an exchange rate. Prices at checkout are shown in the payment currency supported for the relevant
-          checkout, currently Ghanaian cedis for the standard catalog. Currency
+          USD and EUR prices may be shown as estimated equivalents of GHS
+          prices. Checkout charges GHS for the published plans; your bank or
+          card issuer sets the actual conversion rate and may add fees.
+          Reference estimates do not lock an exchange rate. Prices at checkout
+          are shown in the payment currency supported for the relevant checkout,
+          currently Ghanaian cedis for the standard catalog. Currency
           conversion, foreign-exchange charges and card-issuer fees may be
           applied by external providers. You are responsible for taxes
           applicable to your organization, except those Hookstride must collect

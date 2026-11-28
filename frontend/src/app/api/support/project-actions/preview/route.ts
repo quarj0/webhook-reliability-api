@@ -16,13 +16,25 @@ export async function POST(request: NextRequest) {
   try {
     body = await request.text();
     if (body.length > 10000)
-      return NextResponse.json({ detail: "Action is too large." }, { status: 413 });
+      return NextResponse.json(
+        { detail: "Action is too large." },
+        { status: 413 },
+      );
     const data = JSON.parse(body) as Record<string, unknown>;
-    if (!data || typeof data !== "object" || Array.isArray(data) ||
-        !(data.action === "project.create" && data.project_id === null ||
-          typeof data.project_id === "string" && /^[0-9a-f-]{36}$/i.test(data.project_id)) ||
-        typeof data.action !== "string" ||
-        !data.payload || typeof data.payload !== "object" || Array.isArray(data.payload))
+    if (
+      !data ||
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      !(
+        (data.action === "project.create" && data.project_id === null) ||
+        (typeof data.project_id === "string" &&
+          /^[0-9a-f-]{36}$/i.test(data.project_id))
+      ) ||
+      typeof data.action !== "string" ||
+      !data.payload ||
+      typeof data.payload !== "object" ||
+      Array.isArray(data.payload)
+    )
       return NextResponse.json({ detail: "Invalid action." }, { status: 400 });
   } catch {
     return NextResponse.json({ detail: "Invalid action." }, { status: 400 });
@@ -30,14 +42,20 @@ export async function POST(request: NextRequest) {
   try {
     const response = await djangoFetch(
       "/control/v1/support/project-actions/preview/",
-      { method: "POST", body }, token,
+      { method: "POST", body },
+      token,
     );
     return NextResponse.json(await readResponse(response), {
-      status: response.status, headers: { "Cache-Control": "private, no-store" },
+      status: response.status,
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Could not preview the action." }, {
-      status: 503, headers: { "Cache-Control": "no-store" },
-    });
+    return NextResponse.json(
+      { detail: "Could not preview the action." },
+      {
+        status: 503,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
   }
 }

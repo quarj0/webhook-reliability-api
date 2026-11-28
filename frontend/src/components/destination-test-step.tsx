@@ -25,7 +25,11 @@ type Outcome =
   | DeliveryResult
   | { state: "error"; message: string; canRetry: boolean };
 
-export function DestinationTestStep({ projectId, destination, onDone }: {
+export function DestinationTestStep({
+  projectId,
+  destination,
+  onDone,
+}: {
   projectId: string;
   destination: Destination;
   onDone: () => void;
@@ -48,13 +52,19 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
 
     const checkResult = async () => {
       try {
-        const response = await fetch(`/api/projects/${projectId}/events/${pendingId}`, {
-          signal: controller.signal,
-          cache: "no-store",
-        });
+        const response = await fetch(
+          `/api/projects/${projectId}/events/${pendingId}`,
+          {
+            signal: controller.signal,
+            cache: "no-store",
+          },
+        );
         if (response.ok) {
-          const result = await response.json() as { status?: string } | null;
-          if (!controller.signal.aborted && (result?.status === "delivered" || result?.status === "failed")) {
+          const result = (await response.json()) as { status?: string } | null;
+          if (
+            !controller.signal.aborted &&
+            (result?.status === "delivered" || result?.status === "failed")
+          ) {
             window.clearTimeout(deadline);
             setOutcome({ state: result.status, id: pendingId });
             return;
@@ -98,7 +108,11 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
         return;
       }
       if (!preview.ok || typeof draft.approval_id !== "string") {
-        throw new Error(typeof draft.detail === "string" ? draft.detail : "Could not prepare a test delivery.");
+        throw new Error(
+          typeof draft.detail === "string"
+            ? draft.detail
+            : "Could not prepare a test delivery.",
+        );
       }
       confirming = true;
       const confirmation = await fetch("/api/support/project-actions/confirm", {
@@ -113,15 +127,21 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
       } else if (confirmation.status < 500) {
         setOutcome({
           state: "error",
-          message: typeof data.detail === "string" ? data.detail : "The test could not be accepted.",
+          message:
+            typeof data.detail === "string"
+              ? data.detail
+              : "The test could not be accepted.",
           canRetry: true,
         });
       } else throw new Error("Test confirmation unavailable.");
     } catch (reason) {
       setOutcome({
         state: "error",
-        message: confirming ? "The test result is unknown. Check Delivery logs before sending again."
-          : reason instanceof Error ? reason.message : "Could not prepare the test.",
+        message: confirming
+          ? "The test result is unknown. Check Delivery logs before sending again."
+          : reason instanceof Error
+            ? reason.message
+            : "Could not prepare the test.",
         canRetry: !confirming,
       });
     } finally {
@@ -139,51 +159,104 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
     inFlight.current = true;
     setOutcome({ state: "go", submitting: true });
     try {
-      const response = await fetch(`/api/projects/${projectId}/destinations/${destination.id}/go-test`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Hookstride-Delivery-Key": key },
-        body: JSON.stringify({ request_id: goRequestId.current }),
-      });
-      const result = await response.json() as { id?: string; detail?: string };
+      const response = await fetch(
+        `/api/projects/${projectId}/destinations/${destination.id}/go-test`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Hookstride-Delivery-Key": key,
+          },
+          body: JSON.stringify({ request_id: goRequestId.current }),
+        },
+      );
+      const result = (await response.json()) as {
+        id?: string;
+        detail?: string;
+      };
       if (response.status === 202 && typeof result.id === "string") {
         form.reset();
         setOutcome({ state: "accepted", id: result.id });
-      } else setOutcome({ state: "go", error: result.detail || "Go did not confirm the test." });
+      } else
+        setOutcome({
+          state: "go",
+          error: result.detail || "Go did not confirm the test.",
+        });
     } catch {
-      setOutcome({ state: "go", error: "Could not confirm the Go test. Retry this test." });
+      setOutcome({
+        state: "go",
+        error: "Could not confirm the Go test. Retry this test.",
+      });
     } finally {
       inFlight.current = false;
     }
   }
 
   return (
-    <section className="workspace-card destination-test-step" aria-label="Test destination">
+    <section
+      className="workspace-card destination-test-step"
+      aria-label="Test destination"
+    >
       <div className="workspace-card-head">
         <div>
-          <h2><FlaskConical size={18} aria-hidden/> Test {destination.name}</h2>
-          <p>Verify that your receiver accepts a signed request. A test uses one event unit.</p>
+          <h2>
+            <FlaskConical size={18} aria-hidden /> Test {destination.name}
+          </h2>
+          <p>
+            Verify that your receiver accepts a signed request. A test uses one
+            event unit.
+          </p>
         </div>
-        <button type="button" className="workspace-button workspace-button-alt" onClick={onDone}
-          disabled={outcome.state === "sending" || (outcome.state === "go" && outcome.submitting)}>Done</button>
+        <button
+          type="button"
+          className="workspace-button workspace-button-alt"
+          onClick={onDone}
+          disabled={
+            outcome.state === "sending" ||
+            (outcome.state === "go" && outcome.submitting)
+          }
+        >
+          Done
+        </button>
       </div>
       {"id" in outcome ? (
         <p role="status">
-          {outcome.state === "delivered" && <Check size={16} aria-hidden/>}
-          {outcome.state === "failed" && <X size={16} aria-hidden/>}
+          {outcome.state === "delivered" && <Check size={16} aria-hidden />}
+          {outcome.state === "failed" && <X size={16} aria-hidden />}
           {resultMessage[outcome.state]}{" "}
-          <Link href={activity + "/" + outcome.id}>View the delivery result</Link>
+          <Link href={activity + "/" + outcome.id}>
+            View the delivery result
+          </Link>
         </p>
       ) : outcome.state === "go" ? (
         <>
-          <form className="workspace-form-grid" onSubmit={(event) => void sendGoTest(event)}>
+          <form
+            className="workspace-form-grid"
+            onSubmit={(event) => void sendGoTest(event)}
+          >
             <label className="workspace-field">
               <span>Project delivery API key</span>
-              <input type="password" name="delivery_key" autoComplete="off" placeholder="whrk_…"
-                required maxLength={65} disabled={outcome.submitting}/>
+              <input
+                type="password"
+                name="delivery_key"
+                autoComplete="off"
+                placeholder="whrk_…"
+                required
+                maxLength={65}
+                disabled={outcome.submitting}
+              />
             </label>
-            {outcome.error && <p className="error workspace-full" role="alert">{outcome.error}</p>}
+            {outcome.error && (
+              <p className="error workspace-full" role="alert">
+                {outcome.error}
+              </p>
+            )}
             <div className="workspace-actions workspace-full">
-              <button type="submit" className="workspace-button" disabled={outcome.submitting}>
+              <button
+                type="submit"
+                className="workspace-button"
+                disabled={outcome.submitting}
+              >
                 {outcome.submitting ? "Sending…" : "Send Go signed test"}
               </button>
               <Link href={activity}>Open delivery logs</Link>
@@ -193,10 +266,18 @@ export function DestinationTestStep({ projectId, destination, onDone }: {
       ) : (
         <>
           {outcome.state === "error" && <p role="alert">{outcome.message}</p>}
-          {outcome.state !== "error" || outcome.canRetry
-            ? <button type="button" className="workspace-button" disabled={outcome.state === "sending"}
-                onClick={() => void sendTest()}>{outcome.state === "sending" ? "Sending…" : "Send signed test"}</button>
-            : <Link href={activity}>Open delivery logs</Link>}
+          {outcome.state !== "error" || outcome.canRetry ? (
+            <button
+              type="button"
+              className="workspace-button"
+              disabled={outcome.state === "sending"}
+              onClick={() => void sendTest()}
+            >
+              {outcome.state === "sending" ? "Sending…" : "Send signed test"}
+            </button>
+          ) : (
+            <Link href={activity}>Open delivery logs</Link>
+          )}
         </>
       )}
     </section>

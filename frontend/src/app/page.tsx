@@ -102,8 +102,8 @@ export default function HomePage() {
               <p>
                 Register a public HTTPS receiver, send an event or connect a
                 supported incoming sender, and inspect deliveries. Hookstride
-                handles the retry queue and incoming routing while
-                your application decides what each event means.
+                handles the retry queue and incoming routing while your
+                application decides what each event means.
               </p>
             </div>
             <div className="intro-cards">

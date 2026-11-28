@@ -23,28 +23,40 @@ export async function POST(request: NextRequest) {
   const pending = await pendingMfaProof();
   if (!pending)
     return NextResponse.json({ detail: "Sign in again." }, { status: 401 });
-  const body = await request.json().catch(() => null) as { code?: unknown; skip?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as {
+    code?: unknown;
+    skip?: unknown;
+  } | null;
   if (!body || typeof body !== "object") {
     return NextResponse.json({ detail: "Invalid request." }, { status: 400 });
   }
-  const skipping = body.skip === true && pending.canSkip && pending.enrollmentRequired;
-  if (!skipping && (
-    typeof body.code !== "string" ||
-    body.code.length < 6 ||
-    body.code.length > 32
-  )) {
+  const skipping =
+    body.skip === true && pending.canSkip && pending.enrollmentRequired;
+  if (
+    !skipping &&
+    (typeof body.code !== "string" ||
+      body.code.length < 6 ||
+      body.code.length > 32)
+  ) {
     return NextResponse.json(
       { detail: "Enter an authenticator or recovery code." },
       { status: 400 },
     );
   }
   try {
-    const response = await djangoFetch(skipping
-      ? "/control/v1/auth/mfa/defer/" : "/control/v1/auth/mfa/complete/", {
-      method: "POST",
-      body: JSON.stringify(skipping ? { challenge: pending.challenge }
-        : { challenge: pending.challenge, code: body.code }),
-    });
+    const response = await djangoFetch(
+      skipping
+        ? "/control/v1/auth/mfa/defer/"
+        : "/control/v1/auth/mfa/complete/",
+      {
+        method: "POST",
+        body: JSON.stringify(
+          skipping
+            ? { challenge: pending.challenge }
+            : { challenge: pending.challenge, code: body.code },
+        ),
+      },
+    );
     const data = (await readResponse(response)) as Completed;
     if (!response.ok)
       return NextResponse.json(

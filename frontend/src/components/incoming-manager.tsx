@@ -18,11 +18,36 @@ import type {
 import type { Destination } from "@/lib/types";
 
 const providers = [
-  { value: "custom", label: "Custom", description: "Verify requests from your own application.", Icon: Code2 },
-  { value: "paystack", label: "Paystack", description: "Receive payment and transfer events.", Icon: Wallet },
-  { value: "github", label: "GitHub", description: "Receive build and repository events.", Icon: Github },
-  { value: "stripe", label: "Stripe", description: "Receive payment and subscription events.", Icon: CreditCard },
-  { value: "shopify", label: "Shopify", description: "Receive store events through Go.", Icon: ShoppingBag },
+  {
+    value: "custom",
+    label: "Custom",
+    description: "Verify requests from your own application.",
+    Icon: Code2,
+  },
+  {
+    value: "paystack",
+    label: "Paystack",
+    description: "Receive payment and transfer events.",
+    Icon: Wallet,
+  },
+  {
+    value: "github",
+    label: "GitHub",
+    description: "Receive build and repository events.",
+    Icon: Github,
+  },
+  {
+    value: "stripe",
+    label: "Stripe",
+    description: "Receive payment and subscription events.",
+    Icon: CreditCard,
+  },
+  {
+    value: "shopify",
+    label: "Shopify",
+    description: "Receive store events through Go.",
+    Icon: ShoppingBag,
+  },
 ] as const;
 type Provider = (typeof providers)[number]["value"];
 type Reply = {
@@ -74,9 +99,11 @@ export function IncomingManager({
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
   const activeDestinations = destinations.filter((d) => d.is_active);
-  const preferredDestination = activeDestinations.length === 1 ? activeDestinations[0].id : "";
+  const preferredDestination =
+    activeDestinations.length === 1 ? activeDestinations[0].id : "";
   const [destinationId, setDestinationId] = useState(preferredDestination);
-  const [defaultDestinationId, setDefaultDestinationId] = useState(preferredDestination);
+  const [defaultDestinationId, setDefaultDestinationId] =
+    useState(preferredDestination);
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
@@ -84,9 +111,10 @@ export function IncomingManager({
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
   const [newCredential, setNewCredential] = useState("");
-  const [credentialKind, setCredentialKind] = useState<"source" | "registration">("source");
+  const [credentialKind, setCredentialKind] = useState<
+    "source" | "registration"
+  >("source");
   const [newSource, setNewSource] = useState<IncomingSource | null>(null);
-
 
   const [busy, setBusy] = useState(false);
   const [editingSource, setEditingSource] = useState<string | null>(null);
@@ -94,7 +122,8 @@ export function IncomingManager({
   const root = "/api/control/projects/" + projectId + "/incoming/";
   const ingestOrigin =
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
-  const goRuleOnly = provider === "shopify" || (goCustomEnabled && provider === "custom");
+  const goRuleOnly =
+    provider === "shopify" || (goCustomEnabled && provider === "custom");
 
   async function copySourceId(id: string) {
     try {
@@ -106,9 +135,14 @@ export function IncomingManager({
   }
 
   function webhookURL(source: IncomingSource) {
-    const origin = source.ingest_origin || (source.runtime === "go" || source.provider === "shopify"
-      ? "" : ingestOrigin);
-    return origin ? origin.replace(/\/$/, "") + "/ingest/v1/" + source.id + "/" : "";
+    const origin =
+      source.ingest_origin ||
+      (source.runtime === "go" || source.provider === "shopify"
+        ? ""
+        : ingestOrigin);
+    return origin
+      ? origin.replace(/\/$/, "") + "/ingest/v1/" + source.id + "/"
+      : "";
   }
 
   async function copyWebhookURL(source: IncomingSource) {
@@ -137,8 +171,7 @@ export function IncomingManager({
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
-    
+
     setNewCredential("");
     try {
       const payload = {
@@ -147,26 +180,29 @@ export function IncomingManager({
         routing,
         signing_secret: secret,
         reference_path: referencePath,
-        ...(routing === "rules" && defaultDestinationId ? { default_destination: defaultDestinationId } : {}),
+        ...(routing === "rules" && defaultDestinationId
+          ? { default_destination: defaultDestinationId }
+          : {}),
       };
       const response = await act("sources", payload);
       if (!response.id) throw new Error("No source was returned.");
       const connection: IncomingSource = {
-          id: response.id,
-          name: sourceName,
-          provider,
-          routing,
-          reference_path: referencePath,
-          is_active: provider !== "stripe" || Boolean(secret),
-          created_at: new Date().toISOString(),
-          ingest_origin: response.ingest_origin,
-          runtime: response.runtime,
+        id: response.id,
+        name: sourceName,
+        provider,
+        routing,
+        reference_path: referencePath,
+        is_active: provider !== "stripe" || Boolean(secret),
+        created_at: new Date().toISOString(),
+        ingest_origin: response.ingest_origin,
+        runtime: response.runtime,
       };
       setSources((old) => [connection, ...old]);
       setNewSource(connection);
       setCredentialKind("source");
       setNewCredential(response.signing_secret ?? "");
-      if (response.default_route) setRoutes(old => [response.default_route!, ...old]);
+      if (response.default_route)
+        setRoutes((old) => [response.default_route!, ...old]);
       setSourceId(response.id);
       setSourceName("");
       setSecret("");
@@ -187,8 +223,7 @@ export function IncomingManager({
     const value = newProviderSecret.trim();
     if (!value || busy) return;
     setBusy(true);
-    
-    
+
     setNewCredential("");
     try {
       await act("sources/" + source.id + "/secret", { signing_secret: value });
@@ -210,8 +245,7 @@ export function IncomingManager({
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
-    
+
     try {
       const result = await act("routes", {
         source: sourceId,
@@ -246,8 +280,7 @@ export function IncomingManager({
   async function createBinding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
-    
+
     try {
       const result = await act("bindings", {
         source: sourceId,
@@ -276,8 +309,7 @@ export function IncomingManager({
   async function issueKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
-    
+
     setNewCredential("");
     try {
       const result = await act("registration-keys", {
@@ -316,8 +348,7 @@ export function IncomingManager({
   async function revoke(key: IncomingRegistrationKey) {
     if (!window.confirm("Revoke this registration key immediately?")) return;
     setBusy(true);
-    
-    
+
     try {
       await act("registration-keys/" + key.id + "/revoke", {});
       setKeys((old) =>
@@ -394,19 +425,29 @@ export function IncomingManager({
           </span>
         </a>
       </nav>
-      
-      
+
       {newCredential && (
         <OneTimeSecretModal
           secret={newCredential}
-          title={credentialKind === "source" ? "Save your connection signing secret" : "Save your registration key"}
-          description={credentialKind === "source"
-            ? "This secret is shown only once. Store it with your sender's credentials."
-            : "This registration key is shown only once. Store it securely."}
+          title={
+            credentialKind === "source"
+              ? "Save your connection signing secret"
+              : "Save your registration key"
+          }
+          description={
+            credentialKind === "source"
+              ? "This secret is shown only once. Store it with your sender's credentials."
+              : "This registration key is shown only once. Store it securely."
+          }
           copyLabel={credentialKind === "source" ? "Copy secret" : "Copy key"}
-          extraAction={credentialKind === "source" && newSource && webhookURL(newSource) ? {
-            label: "Copy webhook URL", onClick: () => void copyWebhookURL(newSource),
-          } : undefined}
+          extraAction={
+            credentialKind === "source" && newSource && webhookURL(newSource)
+              ? {
+                  label: "Copy webhook URL",
+                  onClick: () => void copyWebhookURL(newSource),
+                }
+              : undefined
+          }
           onDone={() => setNewCredential("")}
         />
       )}
@@ -418,26 +459,39 @@ export function IncomingManager({
             onSubmit={createSource}
             className="mt-6 grid gap-3 md:grid-cols-2"
           >
-            <fieldset className="destination-modes md:col-span-2" disabled={busy}>
+            <fieldset
+              className="destination-modes md:col-span-2"
+              disabled={busy}
+            >
               <legend>Provider</legend>
               {providers.map(({ value, label, description, Icon }) => (
                 <label key={value}>
-                  <input type="radio" name="incoming-provider" value={value}
+                  <input
+                    type="radio"
+                    name="incoming-provider"
+                    value={value}
                     disabled={value === "shopify" && !shopifyIngestOrigin}
-                    checked={provider === value} onChange={() => {
+                    checked={provider === value}
+                    onChange={() => {
                       setProvider(value);
                       setSecret("");
-                      if (value === "shopify" || (value === "custom" && goCustomEnabled)) {
+                      if (
+                        value === "shopify" ||
+                        (value === "custom" && goCustomEnabled)
+                      ) {
                         setRouting("rules");
                         setReferencePath("");
                       }
-                    }}/>
-                  <Icon size={18} aria-hidden/>
+                    }}
+                  />
+                  <Icon size={18} aria-hidden />
                   <span>
                     <strong>{label}</strong>
-                    <small>{value === "shopify" && !shopifyIngestOrigin
-                      ? "Requires a public HTTPS ingress URL for Go staging."
-                      : description}</small>
+                    <small>
+                      {value === "shopify" && !shopifyIngestOrigin
+                        ? "Requires a public HTTPS ingress URL for Go staging."
+                        : description}
+                    </small>
                   </span>
                 </label>
               ))}
@@ -454,39 +508,52 @@ export function IncomingManager({
               />
             </label>
             {!goRuleOnly && (
-            <label>
-              <span className="mb-2 block text-sm">Routing mode</span>
-              <select
-                className="field"
-                value={routing}
-                onChange={(e) => setRouting(e.target.value)}
-              >
-                <option value="rules">Event rules</option>
-                <option value="reference">Reference binding</option>
-              </select>
-            </label>
+              <label>
+                <span className="mb-2 block text-sm">Routing mode</span>
+                <select
+                  className="field"
+                  value={routing}
+                  onChange={(e) => setRouting(e.target.value)}
+                >
+                  <option value="rules">Event rules</option>
+                  <option value="reference">Reference binding</option>
+                </select>
+              </label>
             )}
             {routing === "rules" && (
               <label>
-                <span className="mb-2 block text-sm">Default destination{provider === "shopify" ? "" : " (optional)"}</span>
+                <span className="mb-2 block text-sm">
+                  Default destination
+                  {provider === "shopify" ? "" : " (optional)"}
+                </span>
                 <select
                   className="field"
                   required={provider === "shopify"}
                   value={defaultDestinationId}
-                  onChange={e => setDefaultDestinationId(e.target.value)}
+                  onChange={(e) => setDefaultDestinationId(e.target.value)}
                 >
-                  <option value="">{provider === "shopify"
-                    ? "Choose an active destination"
-                    : "No default — only events matching your rules"}</option>
-                  {activeDestinations.map(destination => (
-                    <option value={destination.id} key={destination.id}>{destination.name}</option>
+                  <option value="">
+                    {provider === "shopify"
+                      ? "Choose an active destination"
+                      : "No default — only events matching your rules"}
+                  </option>
+                  {activeDestinations.map((destination) => (
+                    <option value={destination.id} key={destination.id}>
+                      {destination.name}
+                    </option>
                   ))}
                 </select>
-                {provider !== "shopify" && <span className="workspace-muted text-sm">
-                  Leave empty to forward only matching events. Add your event rules below after creating the source.
-                </span>}
+                {provider !== "shopify" && (
+                  <span className="workspace-muted text-sm">
+                    Leave empty to forward only matching events. Add your event
+                    rules below after creating the source.
+                  </span>
+                )}
                 {!activeDestinations.length && (
-                  <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">
+                  <Link
+                    href={"/dashboard/projects/" + projectId + "/destinations"}
+                    className="guide-link text-sm"
+                  >
                     Add a destination first →
                   </Link>
                 )}
@@ -522,18 +589,18 @@ export function IncomingManager({
               {providerInstructions[provider]}
             </p>
             {!goRuleOnly && (
-            <label className="md:col-span-2">
-              <span className="mb-2 block text-sm">
-                Reference JSON field (optional)
-              </span>
-              <input
-                className="field"
-                maxLength={160}
-                value={referencePath}
-                onChange={(e) => setReferencePath(e.target.value)}
-                placeholder="context.task_id"
-              />
-            </label>
+              <label className="md:col-span-2">
+                <span className="mb-2 block text-sm">
+                  Reference JSON field (optional)
+                </span>
+                <input
+                  className="field"
+                  maxLength={160}
+                  value={referencePath}
+                  onChange={(e) => setReferencePath(e.target.value)}
+                  placeholder="context.task_id"
+                />
+              </label>
             )}
             <button className="btn md:col-span-2" disabled={busy}>
               Create incoming source
@@ -557,7 +624,9 @@ export function IncomingManager({
                     <strong>{src.name}</strong>
                     <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span className="muted text-xs">Source ID</span>
-                      <code className="select-all break-all font-mono text-xs">{src.id}</code>
+                      <code className="select-all break-all font-mono text-xs">
+                        {src.id}
+                      </code>
                       <button
                         type="button"
                         className="text-xs underline underline-offset-2"
@@ -571,12 +640,25 @@ export function IncomingManager({
                   </td>
                   <td>{src.provider}</td>
                   <td>
-                    {webhookURL(src) ? <div className="flex flex-wrap items-center gap-2">
-                      <code className="select-all break-all font-mono text-xs">{webhookURL(src)}</code>
-                      <button type="button" className="text-xs underline underline-offset-2"
-                        aria-label={`Copy webhook URL for ${src.name}`}
-                        onClick={() => void copyWebhookURL(src)}>Copy URL</button>
-                    </div> : <span className="workspace-muted">Ingress URL unavailable</span>}
+                    {webhookURL(src) ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="select-all break-all font-mono text-xs">
+                          {webhookURL(src)}
+                        </code>
+                        <button
+                          type="button"
+                          className="text-xs underline underline-offset-2"
+                          aria-label={`Copy webhook URL for ${src.name}`}
+                          onClick={() => void copyWebhookURL(src)}
+                        >
+                          Copy URL
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="workspace-muted">
+                        Ingress URL unavailable
+                      </span>
+                    )}
                   </td>
                   <td>
                     {src.is_active ? "Active" : "Inactive"}{" "}
@@ -821,8 +903,12 @@ export function IncomingManager({
         destination={selectedDestination}
         routes={routes}
         bindings={bindings}
-        ingestOrigin={selected?.ingest_origin || (selected?.runtime === "go" || selected?.provider === "shopify"
-          ? undefined : ingestOrigin)}
+        ingestOrigin={
+          selected?.ingest_origin ||
+          (selected?.runtime === "go" || selected?.provider === "shopify"
+            ? undefined
+            : ingestOrigin)
+        }
       />
       <section className="workspace-card">
         <h2>Event routing rules</h2>

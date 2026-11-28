@@ -49,7 +49,10 @@ function failure(request: NextRequest, detail: string, next?: string | null) {
 
 export async function GET(request: NextRequest) {
   if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
-    return failure(request, "Google sign-in is disabled on the development site.");
+    return failure(
+      request,
+      "Google sign-in is disabled on the development site.",
+    );
   }
   const raw = request.cookies.get("hookstride_google_oauth")?.value;
   const payload = raw ? unsealToken(raw) : null;
@@ -71,7 +74,10 @@ export async function GET(request: NextRequest) {
     return failure(request, "Google sign-in expired. Please try again.");
   }
   const params = request.nextUrl.searchParams;
-  const next = typeof state.next === "string" ? supportTicketDestination(state.next) : null;
+  const next =
+    typeof state.next === "string"
+      ? supportTicketDestination(state.next)
+      : null;
   const destination = next ?? "/dashboard";
   const fail = (detail: string) => failure(request, detail, next);
   if (params.get("error"))
@@ -99,8 +105,7 @@ export async function GET(request: NextRequest) {
       }),
       signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok)
-      return fail("Google sign-in could not be completed.");
+    if (!response.ok) return fail("Google sign-in could not be completed.");
     const token = (await response.json()) as { id_token?: string };
     if (typeof token.id_token !== "string")
       return fail("Google did not return an identity token.");

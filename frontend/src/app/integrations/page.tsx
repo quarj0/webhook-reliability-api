@@ -15,22 +15,26 @@ const providers = [
   {
     name: "Stripe",
     verification: "Endpoint signing secret",
-    guidance: "Register the Hookstride source URL with Stripe, select its events, then save the endpoint's whsec_ secret.",
+    guidance:
+      "Register the Hookstride source URL with Stripe, select its events, then save the endpoint's whsec_ secret.",
   },
   {
     name: "GitHub",
     verification: "Webhook secret",
-    guidance: "Register the source URL as a GitHub webhook and use the secret configured for that webhook.",
+    guidance:
+      "Register the source URL as a GitHub webhook and use the secret configured for that webhook.",
   },
   {
     name: "Paystack",
     verification: "Webhook signing secret (or legacy API key)",
-    guidance: "Prefer the endpoint's whsec_ signing secret for timestamped Paystack webhooks. Legacy X-Paystack-Signature endpoints use a full-access sk_ API key; assess the credential risk before using that compatibility mode.",
+    guidance:
+      "Prefer the endpoint's whsec_ signing secret for timestamped Paystack webhooks. Legacy X-Paystack-Signature endpoints use a full-access sk_ API key; assess the credential risk before using that compatibility mode.",
   },
   {
     name: "Custom HMAC",
     verification: "Signed JSON",
-    guidance: "Sign the raw JSON payload with the documented timestamp and HMAC-SHA256 scheme.",
+    guidance:
+      "Sign the raw JSON payload with the documented timestamp and HMAC-SHA256 scheme.",
   },
 ] as const;
 
@@ -42,18 +46,21 @@ export default function IntegrationsPage() {
           <span className="eyebrow">INTEGRATIONS &amp; ROUTING</span>
           <h1>Connect the systems you use.</h1>
           <p className="integration-lead">
-            Send events from your backend to public HTTPS receivers with the
-            API or CLI. Use one destination or the outbound fan-out API to notify
+            Send events from your backend to public HTTPS receivers with the API
+            or CLI. Use one destination or the outbound fan-out API to notify
             several destinations, with independent retries and delivery logs.
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
             GitHub and custom HMAC senders. Configure a connection to route
-            verified events by type, exact match or
-            trusted reference to one or more destinations. The outgoing API
-            works independently of incoming connections.
+            verified events by type, exact match or trusted reference to one or
+            more destinations. The outgoing API works independently of incoming
+            connections.
           </p>
-          <div className="integration-choices" aria-label="Choose your workflow">
+          <div
+            className="integration-choices"
+            aria-label="Choose your workflow"
+          >
             <article>
               <span className="eyebrow">OUTBOUND API</span>
               <h2>Send an event</h2>
@@ -68,25 +75,34 @@ export default function IntegrationsPage() {
               <span className="eyebrow">INCOMING WEBHOOK ROUTING</span>
               <h2>Route a provider&apos;s webhooks</h2>
               <p>
-                Configure a supported sender to verify and route
-                its events by type or trusted reference. Multiple matching routes
-                can forward to different applications.
+                Configure a supported sender to verify and route its events by
+                type or trusted reference. Multiple matching routes can forward
+                to different applications.
               </p>
-              <Link href="/docs#inbound-routing">Configure incoming routing →</Link>
+              <Link href="/docs#inbound-routing">
+                Configure incoming routing →
+              </Link>
             </article>
           </div>
 
-          <section className="integration-section" aria-labelledby="providers-title">
+          <section
+            className="integration-section"
+            aria-labelledby="providers-title"
+          >
             <h2 id="providers-title">Incoming signature verification</h2>
             <p>
               These are the incoming signature formats Hookstride can verify
-              directly through its incoming gateway. Applications using
-              other providers can still send verified events through the outgoing API.
+              directly through its incoming gateway. Applications using other
+              providers can still send verified events through the outgoing API.
             </p>
             <div className="integration-table-scroll">
               <table>
                 <thead>
-                  <tr><th scope="col">Sender</th><th scope="col">Verification</th><th scope="col">How to connect</th></tr>
+                  <tr>
+                    <th scope="col">Sender</th>
+                    <th scope="col">Verification</th>
+                    <th scope="col">How to connect</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {providers.map((provider) => (
@@ -108,20 +124,37 @@ export default function IntegrationsPage() {
             </p>
           </section>
 
-          <section className="integration-section" aria-labelledby="routing-title">
+          <section
+            className="integration-section"
+            aria-labelledby="routing-title"
+          >
             <h2 id="routing-title">Routing and delivery formats</h2>
             <div className="integration-feature-list">
               <div>
                 <h3>Event-type routing</h3>
-                <p>Route <code>order.*</code> to one application and <code>customer.updated</code> to another. Multiple matching rules can deliver to several destinations, subject to the configured fan-out limit.</p>
+                <p>
+                  Route <code>order.*</code> to one application and{" "}
+                  <code>customer.updated</code> to another. Multiple matching
+                  rules can deliver to several destinations, subject to the
+                  configured fan-out limit.
+                </p>
               </div>
               <div>
                 <h3>Trusted reference routing</h3>
-                <p>When applications share a sender account, use restricted reference-registration keys to bind an event reference to its intended application rather than trusting user-supplied app names.</p>
+                <p>
+                  When applications share a sender account, use restricted
+                  reference-registration keys to bind an event reference to its
+                  intended application rather than trusting user-supplied app
+                  names.
+                </p>
               </div>
               <div>
                 <h3>Destination-specific payload format</h3>
-                <p>Choose a standard envelope, a JSON representation of the original payload, or bounded field mapping. Every destination gets an independent Hookstride signature.</p>
+                <p>
+                  Choose a standard envelope, a JSON representation of the
+                  original payload, or bounded field mapping. Every destination
+                  gets an independent Hookstride signature.
+                </p>
               </div>
             </div>
             <p>
@@ -134,13 +167,21 @@ export default function IntegrationsPage() {
             </p>
           </section>
 
-          <section className="integration-section integration-next" aria-labelledby="integration-help">
+          <section
+            className="integration-section integration-next"
+            aria-labelledby="integration-help"
+          >
             <h2 id="integration-help">Test with your application</h2>
-            <p>Start with a receiver you control, verify signatures and record event IDs so retries remain safe.</p>
+            <p>
+              Start with a receiver you control, verify signatures and record
+              event IDs so retries remain safe.
+            </p>
             <div className="integration-links">
               <Link href="/docs#receive-webhooks">Receiver examples →</Link>
               <Link href="/docs#provider-credentials">Credential setup →</Link>
-              <a href="https://status.hookstride.com/">Check service status →</a>
+              <a href="https://status.hookstride.com/">
+                Check service status →
+              </a>
               <Link href="/support">Request an integration →</Link>
             </div>
           </section>

@@ -7,7 +7,11 @@ import { CreateProject } from "@/components/create-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
 
 import { djangoFetch } from "@/lib/backend";
-import { dashboardProfile, dashboardProjects, type DashboardMembership } from "@/lib/dashboard-data";
+import {
+  dashboardProfile,
+  dashboardProjects,
+  type DashboardMembership,
+} from "@/lib/dashboard-data";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
@@ -18,7 +22,13 @@ function titleCase(value: string | null | undefined, fallback: string) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : fallback;
 }
 
-async function ProjectHealthLine({ projectId, token }: { projectId: string; token: string }) {
+async function ProjectHealthLine({
+  projectId,
+  token,
+}: {
+  projectId: string;
+  token: string;
+}) {
   const response = await djangoFetch(
     "/control/v1/projects/" + projectId + "/delivery-metrics/?days=1",
     { signal: AbortSignal.timeout(3000) },
@@ -27,11 +37,21 @@ async function ProjectHealthLine({ projectId, token }: { projectId: string; toke
   const metrics = await readDeliveryMetrics(response);
   if (!metrics) return null;
   const { total, failed } = metrics.events;
-  if (total === 0) return <p className="workspace-muted project-health">No events in the last 24 hours</p>;
+  if (total === 0)
+    return (
+      <p className="workspace-muted project-health">
+        No events in the last 24 hours
+      </p>
+    );
   return (
-    <p className={"project-health " + (failed > 0 ? "delivery-health-warning" : "workspace-muted")}>
-      Last 24 hours: {total.toLocaleString()} {total === 1 ? "event" : "events"} ·{" "}
-      {failed.toLocaleString()} failed
+    <p
+      className={
+        "project-health " +
+        (failed > 0 ? "delivery-health-warning" : "workspace-muted")
+      }
+    >
+      Last 24 hours: {total.toLocaleString()} {total === 1 ? "event" : "events"}{" "}
+      · {failed.toLocaleString()} failed
     </p>
   );
 }
@@ -58,8 +78,12 @@ export default async function DashboardPage() {
     loadError = true;
   }
   if (unauthorized) redirect("/login");
-  const managedWorkspaces = memberships.filter((member) => ["owner", "admin"].includes(member.role));
-  const availableWorkspaces = managedWorkspaces.filter((member) => member.can_create_project !== false);
+  const managedWorkspaces = memberships.filter((member) =>
+    ["owner", "admin"].includes(member.role),
+  );
+  const availableWorkspaces = managedWorkspaces.filter(
+    (member) => member.can_create_project !== false,
+  );
 
   return (
     <div>
@@ -69,7 +93,10 @@ export default async function DashboardPage() {
             <div>
               <span className="kicker">WORKSPACE PROJECTS</span>
               <h1>Choose a project</h1>
-              <p className="section-description">Each project keeps its own API keys, destinations and delivery logs.</p>
+              <p className="section-description">
+                Each project keeps its own API keys, destinations and delivery
+                logs.
+              </p>
             </div>
           </div>
           {projects.length === 0 ? (
@@ -85,29 +112,40 @@ export default async function DashboardPage() {
             <div className="setup-grid">
               {projects.map((project, index) => (
                 <div key={project.id} className="setup-step">
-                  <Link href={"/dashboard/projects/" + project.id} className="block">
-                  <span className="step-index">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <span className="step-state">
-                    <CheckCircle2 size={13} className="inline" />{" "}
-                    {project.is_active ? "Active" : "Paused"}
-                  </span>
-                  <h3>{project.name}</h3>
-                  <p>
-                    {project.account_name} · {titleCase(project.role, "Member")} ·{" "}
-                    {titleCase(project.subscription?.plan_code, "Free")}
-                  </p>
-                  {index < 12 && (
-                    <Suspense fallback={null}>
-                      <ProjectHealthLine projectId={project.id} token={token} />
-                    </Suspense>
-                  )}
+                  <Link
+                    href={"/dashboard/projects/" + project.id}
+                    className="block"
+                  >
+                    <span className="step-index">
+                      {String(index + 1).padStart(2, "0")}
+                    </span>
+                    <span className="step-state">
+                      <CheckCircle2 size={13} className="inline" />{" "}
+                      {project.is_active ? "Active" : "Paused"}
+                    </span>
+                    <h3>{project.name}</h3>
+                    <p>
+                      {project.account_name} ·{" "}
+                      {titleCase(project.role, "Member")} ·{" "}
+                      {titleCase(project.subscription?.plan_code, "Free")}
+                    </p>
+                    {index < 12 && (
+                      <Suspense fallback={null}>
+                        <ProjectHealthLine
+                          projectId={project.id}
+                          token={token}
+                        />
+                      </Suspense>
+                    )}
                     <span className="step-link">
                       Open project <ArrowRight size={13} className="inline" />
                     </span>
                   </Link>
-                  <ProjectIdentifier id={project.id} name={project.name} className="mt-3" />
+                  <ProjectIdentifier
+                    id={project.id}
+                    name={project.name}
+                    className="mt-3"
+                  />
                 </div>
               ))}
             </div>
@@ -130,9 +168,14 @@ export default async function DashboardPage() {
             </div>
           </div>
           {availableWorkspaces.length > 0 ? (
-            <CreateProject workspaces={availableWorkspaces}/>
-          ) : managedWorkspaces.length > 0 && (
-            <p>Free workspaces can have one active project. Team and Flex can add more.</p>
+            <CreateProject workspaces={availableWorkspaces} />
+          ) : (
+            managedWorkspaces.length > 0 && (
+              <p>
+                Free workspaces can have one active project. Team and Flex can
+                add more.
+              </p>
+            )
           )}
         </section>
       )}

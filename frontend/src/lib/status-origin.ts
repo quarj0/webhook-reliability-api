@@ -29,7 +29,8 @@ function normalizedSiteOrigin(value: string | undefined): string | null {
       url.pathname !== "/" ||
       url.search ||
       url.hash
-    ) return null;
+    )
+      return null;
     return url.hostname;
   } catch {
     return null;
@@ -41,8 +42,14 @@ function hostnameOnly(value: string | null): string | null {
   // The Host header may include a port; normalize via URL parsing.
   try {
     const url = new URL("https://" + value);
-    if (url.username || url.password || url.pathname !== "/" ||
-        url.search || url.hash) return null;
+    if (
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      return null;
     return url.hostname;
   } catch {
     return null;
@@ -80,24 +87,27 @@ export function resolvePublicStatusTarget(input: {
   const requestBackend = Object.hasOwn(SITE_TO_BACKEND, requestHostname)
     ? SITE_TO_BACKEND[requestHostname]
     : undefined;
-  const headerBackend = headerHostname &&
-    Object.hasOwn(SITE_TO_BACKEND, headerHostname)
-    ? SITE_TO_BACKEND[headerHostname]
-    : undefined;
+  const headerBackend =
+    headerHostname && Object.hasOwn(SITE_TO_BACKEND, headerHostname)
+      ? SITE_TO_BACKEND[headerHostname]
+      : undefined;
 
   // If the runtime also provides a recognized external hostname, it must not
   // contradict the trusted Worker binding. Do not allow a cross-environment
   // fallback from a staging Worker to production.
   const selected = configuredBackend ?? requestBackend ?? headerBackend;
   if (!selected) return { url: null, code: "unrecognized_site" };
-  if ((requestBackend && requestBackend !== selected) ||
-      (headerBackend && headerBackend !== selected)) {
+  if (
+    (requestBackend && requestBackend !== selected) ||
+    (headerBackend && headerBackend !== selected)
+  ) {
     return { url: null, code: "configuration_mismatch" };
   }
   if (input.configuredBackendOrigin) {
-    const matching = selected === "https://api-dev.hookstride.com"
-      ? ALLOWED_DEV_BACKENDS.has(input.configuredBackendOrigin)
-      : input.configuredBackendOrigin === selected;
+    const matching =
+      selected === "https://api-dev.hookstride.com"
+        ? ALLOWED_DEV_BACKENDS.has(input.configuredBackendOrigin)
+        : input.configuredBackendOrigin === selected;
     if (!matching) return { url: null, code: "configuration_mismatch" };
   }
 
