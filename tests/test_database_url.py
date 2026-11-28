@@ -86,6 +86,7 @@ class DatabaseUrlTests(SimpleTestCase):
                 "GOOGLE_OAUTH_CLIENT_SECRET:-",
                 "PAYSTACK_SECRET_KEY:-",
                 "PAYSTACK_WEBHOOK_SECRET:-",
+                "PAYSTACK_RENEWAL_ENCRYPTION_KEY:-",
                 "BILLING_PLANS_JSON:-",
                 "WEBHOOK_INGRESS_ENABLED:-0",
                 "WEBHOOK_INGRESS_ENCRYPTION_KEY:-",
@@ -97,6 +98,11 @@ class DatabaseUrlTests(SimpleTestCase):
             },
         )
         # The redirect policy belongs to Django settings, not Compose.
+        self.assertNotIn("HOOKSTRIDE_RENEWAL_SANDBOX", compose)
+        self.assertIn(
+            'PAYSTACK_RENEWAL_ENCRYPTION_KEY: "${PAYSTACK_RENEWAL_ENCRYPTION_KEY:-}"',
+            compose,
+        )
         self.assertNotIn("DJANGO_SECURE_SSL_REDIRECT:", compose)
         self.assertIn('DJANGO_DEBUG: "0"', compose)
         self.assertIn(
