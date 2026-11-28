@@ -146,10 +146,12 @@ export default function TermsPage() {
           features shown at checkout. Team is a prepaid 30-day access period
           with a calendar-month event allowance; Flex uses prepaid event
           credits. There is no automatic paid-plan renewal in the current
-          offering. An accepted event consumes one applicable unit; automatic
-          retries and idempotent duplicates do not create another accepted
-          event. Manual replays are separately metered as described in the
-          dashboard.
+          offering. Workspace allowances are shared across projects. New outbound
+          events and manual replays consume one unit; outbound fan-out consumes
+          one unit per destination. A distinct accepted incoming notification
+          consumes one unit regardless of routing matches. Automatic retries
+          and idempotent duplicates do not consume additional units. See the
+          Billing and Refund Policy for exhaustion and mixed-plan rules.
         </p>
         <p>
           Paystack or another supported checkout processor handles payment

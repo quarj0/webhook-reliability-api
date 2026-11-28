@@ -206,7 +206,7 @@ export default function HowPage() {
               </li>
               <li>
                 <strong>Hookstride accepts the event.</strong> It persists the
-                event, checks the project's quota, and queues a delivery.
+                event, checks the workspace allowance, and queues a delivery.
               </li>
               <li>
                 <strong>Hookstride calls the destination.</strong> It sends
@@ -465,14 +465,14 @@ export default function HowPage() {
               <details>
                 <summary>What does each plan include?</summary>
                 <p>
-                  Free, Team and Flex include the same core delivery features:
-                  HMAC signatures, retries, idempotency, replay, searchable
-                  logs, delivery health, and the API, CLI and dashboard.
-                  Workspace permissions apply on every plan. Free includes 1,000
-                  accepted events each calendar month. Team is GHS 99 for a
-                  30-day pass, with 100,000 accepted events per calendar month
-                  while active. Flex is GHS 30 for 10,000 credits that carry
-                  forward until used. Payments do not renew automatically.{" "}
+                  Free includes 1,000 workspace event units per calendar month,
+                  one active project, no team invitations and 7 days of
+                  terminal delivery history. Team is GHS 99 for a 30-day
+                  pass with 100,000 monthly event units and 90 days of
+                  history. Flex is GHS 30 per 10,000 prepaid credits with
+                  30 days of history. Team and Flex support additional
+                  projects and invitations. Active Flex credits carry forward.
+                  Payments do not renew automatically.{" "}
                   <Link href="/#pricing">Compare pricing</Link>.
                 </p>
               </details>

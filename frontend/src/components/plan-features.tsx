@@ -2,20 +2,20 @@ export function PlanFeatures() {
   return (
     <div
       className="plan-features"
-      aria-label="Features included with every plan"
+      aria-label="Plan allowances and access"
     >
-      <h3>Same core features on Free, Team and Flex.</h3>
+      <h3>Choose the allowance and access your workspace needs.</h3>
       <p>
-        Every plan includes signed delivery, automatic retries, idempotent
-        ingestion, manual replay, searchable delivery logs, delivery health, and
-        access to the API, CLI and dashboard. Choose a plan for its event
-        allowance and payment model.
+        Free is for one active project without team invitations. Team and Flex
+        support additional projects and invitations. Delivery history retention
+        varies by plan; replay requires an available event and sufficient
+        allowance.
       </p>
       <p>
-        Workspace roles control who can manage destinations, keys, teammates and
-        billing. A paid plan does not change those permissions. The incoming
-        gateway supports verified provider webhooks and routing to project
-        destinations.
+        Workspace roles and plan entitlements determine access. The incoming
+        gateway counts each distinct accepted provider notification once;
+        outbound fan-out counts each destination separately. Automatic retries
+        and idempotent duplicates do not consume additional units.
       </p>
     </div>
   );

@@ -14,10 +14,10 @@ export function PricingPlans() {
         <div className="container">
           <div className="section-intro">
             <span className="eyebrow">PRICING</span>
-            <h2>Start free. Pay only as you grow.</h2>
+            <h2>Choose the plan that fits your workspace.</h2>
             <p>
-              Simple prepaid plans. No automatic recurring charges or surprise
-              overage bills.
+              Start with Free or purchase prepaid access or credits. No automatic
+              renewal or postpaid overage charges.
             </p>
           </div>
           <CurrencyControls />
@@ -30,7 +30,7 @@ export function PricingPlans() {
               </p>
               <p>
                 1,000 accepted events per workspace each calendar month. One
-                project, no team invitations, and 7 days of delivery logs.
+                project, no team invitations, and 7 days of terminal delivery history.
               </p>
               <a className="text-link" href="/login">
                 Start for free →
@@ -45,7 +45,7 @@ export function PricingPlans() {
               <p>
                 100,000 events per workspace each calendar month during prepaid
                 access. Additional projects, team invitations, and 90 days of
-                delivery logs.
+                terminal delivery history.
               </p>
               <a className="text-link" href="/login">
                 Get started with Team →
@@ -58,9 +58,9 @@ export function PricingPlans() {
                 <DisplayPrice amount={30} /> <small>/ 10,000 events</small>
               </p>
               <p>
-                Prepaid credits shared across your workspace. Unused credits
-                roll forward. Additional projects, team invitations, and 30 days
-                of delivery logs.
+                Prepaid credits shared across your workspace. No monthly reset;
+                unused active credits roll forward. Additional projects, team invitations, and 30 days
+                of terminal delivery history.
               </p>
               <a className="text-link" href="/login">
                 Buy credits in your workspace →
@@ -69,10 +69,13 @@ export function PricingPlans() {
           </div>
           <PlanFeatures />
           <p className="pricing-footnote">
-            Each accepted event is counted once. Automatic retries and
-            idempotent duplicates are not charged again; manual replays count.
-            See <a href="/terms">service terms</a> for refunds, billing and
-            fair-use conditions.
+            New outbound events and manual replays consume one unit each; outbound
+            fan-out consumes one per destination. A distinct accepted incoming
+            notification consumes one unit even when routed to several
+            destinations. Automatic retries and idempotent duplicates consume
+            no additional units. Monthly limits stop new intake when exhausted
+            unless eligible Flex credits are available. See our{" "}
+            <a href="/billing-policy">billing policy</a> for details.
           </p>
         </div>
       </section>

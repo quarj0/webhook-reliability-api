@@ -82,21 +82,25 @@ export default function BillingPolicyPage() {
           additional accepted-event unit.
         </p>
         <p>
-          A manual replay is a new processing action and may consume an
-          additional unit under the active plan. For the optional incoming
-          gateway, one distinct upstream notification is counted once even when
-          it routes to several destinations. Your project's usage view is the
-          reference for consumed units and remaining allowance.
+          A manual replay consumes one new event unit. Outbound fan-out consumes
+          one unit per destination and is rejected in full if the applicable
+          allowance is insufficient. For the incoming gateway, one distinct
+          accepted upstream notification is counted once, even if multiple or
+          no destinations match. The workspace allowance is shared across
+          projects; project usage views report the remaining workspace balance.
+          New intake stops when the applicable quota or credits are exhausted.
+          If both Team and eligible Flex entitlements are active, monthly units
+          are used before Flex credits.
         </p>
       </LegalSection>
-      <LegalSection title="4. Billing is project-specific">
+      <LegalSection title="4. Workspace allowances and project payment records">
         <p>
-          Payments, usage, credits, entitlements and transaction history are
-          tied to the project for which a purchase was made. A payment for one
-          project cannot be verified as a purchase for another project.
-          Workspace owners are responsible for selecting the correct project
-          before checkout. Credits are not automatically transferable between
-          projects or accounts.
+          Payment records, verification and refunds remain tied to the purchasing
+          project. A payment for one project cannot be verified against another.
+          Active monthly allowances and eligible Flex credit balances are
+          available across projects in the same workspace; credits are not
+          transferable to another workspace. Owners should select the correct
+          purchasing project before checkout.
         </p>
       </LegalSection>
       <LegalSection title="5. Payment processing">

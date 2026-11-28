@@ -175,15 +175,15 @@ function BillingManagerContent({
       >
         <div className="workspace-card-head">
           <div>
-            <h2 id="current-plan-heading">Current plan: {title(planCode)}</h2>
+            <h2 id="current-plan-heading">Project purchase plan: {title(planCode)}</h2>
           </div>
           <span className="workspace-badge">{title(subscription.status)}</span>
         </div>
         {planCode === "flex" ? (
           <p className="workspace-note">
-            <strong>{credits.toLocaleString()} event credits remaining.</strong>{" "}
-            Each newly accepted or manually replayed event uses one credit.
-            Automatic retries do not.
+            <strong>{credits.toLocaleString()} event credits remaining on this purchase.</strong>{" "}
+            Eligible credits can be used across workspace projects. Automatic
+            retries do not consume additional credits.
           </p>
         ) : subscription.current_period_end ? (
           <p>
@@ -196,8 +196,8 @@ function BillingManagerContent({
           </p>
         ) : (
           <p>
-            You can start on the Free plan. Upgrade when you need a higher
-            monthly event allowance.
+            This project has no recorded prepaid access period. The effective
+            workspace allowance may include purchases on other projects.
           </p>
         )}
       </section>
@@ -232,7 +232,8 @@ function BillingManagerContent({
               <span className="kicker">STARTER</span>
               <h3>Free</h3>
               <p>
-                1,000 accepted events each calendar month. No card required.
+                1,000 workspace event units each calendar month, one active
+                project, no team invitations and 7 days of terminal history.
               </p>
             </div>
             <div className="billing-plan-controls">
@@ -240,7 +241,7 @@ function BillingManagerContent({
                 <DisplayPrice amount={0} />
               </strong>
               {planCode === "free" ? (
-                <span className="workspace-badge">Your plan</span>
+                <span className="workspace-badge">Project plan</span>
               ) : (
                 <span className="workspace-muted">Included when eligible</span>
               )}
@@ -256,9 +257,9 @@ function BillingManagerContent({
                 <p>
                   {plan.billing_kind === "credits"
                     ? plan.credits_per_purchase.toLocaleString() +
-                      " prepaid event credits per bundle."
+                      " prepaid workspace event credits per bundle."
                     : plan.monthly_event_quota?.toLocaleString() +
-                      " accepted events per calendar month. Access lasts 30 days."}
+                      " workspace event units per calendar month. Access lasts 30 days."}
                 </p>
                 {plan.description && (
                   <p className="workspace-muted">{plan.description}</p>
@@ -294,11 +295,13 @@ function BillingManagerContent({
           ))}
         </div>
         <p className="workspace-note workspace-metering-note">
-          How metering works: each newly accepted event consumes one unit.
-          Duplicate requests rejected by idempotency protection and automatic
-          retries do not consume additional units. Manual replays count.
-          Free/Team usage resets each calendar month; Flex balances carry
-          forward until consumed, subject to the{" "}
+          New outbound events and manual replays consume one unit each; outbound
+          fan-out counts each destination. Distinct accepted incoming events
+          count once regardless of routing matches. Automatic retries and
+          idempotent duplicates do not use extra units. Free/Team allowances
+          reset each calendar month; eligible Flex credits carry forward and
+          may cover usage after Team units are exhausted. Payment records are
+          project-specific; allowances are workspace-wide, subject to the{" "}
           <Link href="/billing-policy">Billing and Refund Policy</Link> and{" "}
           <Link href="/terms">Terms</Link>.
         </p>

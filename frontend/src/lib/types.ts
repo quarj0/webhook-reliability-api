@@ -42,6 +42,7 @@ export type ApiKey = {
 export type Usage = {
   allowance?: {
     allowance_type: "credits" | "monthly";
+    workspace_monthly_events?: number;
     event_quota: number | null;
     events_remaining: number | null;
     flex_credits_remaining: number | null;

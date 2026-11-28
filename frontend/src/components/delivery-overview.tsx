@@ -140,7 +140,7 @@ export function DeliveryOverview({
         style={{ margin: "12px 0 18px", gap: "12px 20px" }}
       >
         <div style={compactMetric}>
-          <span>EVENTS THIS MONTH</span>
+          <span>PROJECT EVENTS THIS MONTH</span>
           <strong style={compactValue}>{total.toLocaleString()}</strong>
         </div>
         <div style={compactMetric}>
@@ -158,7 +158,7 @@ export function DeliveryOverview({
               ? remaining.toLocaleString()
               : isFlex
                 ? "See billing"
-                : "No monthly cap"}
+                : allowance && quota === null ? "No monthly cap" : "Unavailable"}
           </strong>
           <small
             className="workspace-muted"
@@ -173,8 +173,15 @@ export function DeliveryOverview({
         </div>
       </section>
       <p className="workspace-muted dashboard-usage-note">
-        Accepted events use your allowance. Automatic retries do not. Delivery
-        outcomes may include events accepted in an earlier month.
+        Project activity is shown separately from the shared workspace allowance.
+        Automatic retries do not consume additional units. Delivery outcomes may
+        include events accepted in an earlier month.
+        {allowance?.workspace_monthly_events != null && (
+          <> Monthly workspace units used: {allowance.workspace_monthly_events.toLocaleString()}.</>
+        )}
+        {!isFlex && allowance?.flex_credits_remaining != null && (
+          <> Flex credits available after monthly units: {allowance.flex_credits_remaining.toLocaleString()}.</>
+        )}
       </p>
       <DeliveryHealth
         metrics={snapshot.metrics ?? null}

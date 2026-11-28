@@ -195,11 +195,11 @@ export default function PrivacyPage() {
       </LegalSection>
       <LegalSection title="9. Retention and deletion">
         <p>
-          <strong>Webhook event history:</strong> the current standard retention
-          setting is 30 days for delivered or terminally failed events,
-          including associated attempts, after which scheduled pruning deletes
-          eligible records. This is a configurable service setting, not a
-          guarantee that every record vanishes exactly 30 days after submission.
+          <strong>Webhook event history:</strong> default retention for terminal
+          events and associated attempts is 7 days on Free, 30 days on Flex and
+          90 days on Team. Scheduled pruning removes eligible records based on
+          the active workspace entitlement and completion time. These windows
+          are configurable, not exact deletion deadlines.
           Pending and in-flight events may be retained while processing,
           investigation or recovery remains necessary.
         </p>

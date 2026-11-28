@@ -30,7 +30,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await page.goto("/#pricing");
   await expect(
     page.getByRole("heading", {
-      name: "Same core features on Free, Team and Flex.",
+      name: "Choose the allowance and access your workspace needs.",
     }),
   ).toBeVisible();
   const option = (code: string) =>
@@ -83,7 +83,7 @@ test("failed default USD conversion keeps exact GHS prices usable", async ({ pag
   ).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
-    page.getByText("Conversion is unavailable. Exact GHS prices are shown."),
+    page.locator(".currency-info").getByText("Conversion is unavailable. Exact GHS prices are shown.", { exact: true }),
   ).toBeVisible();
 });
 
