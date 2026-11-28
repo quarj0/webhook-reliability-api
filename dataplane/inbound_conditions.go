@@ -29,11 +29,11 @@ func validRouteConditions(conditions []routeCondition) bool {
 			}
 		}
 		switch c.Operator {
-		case "equals":
+		case "equals", "not_equals", "prefix":
 			if c.Value == nil || len(*c.Value) > 512 || !utf8.ValidString(*c.Value) || strings.ContainsRune(*c.Value, 0) {
 				return false
 			}
-		case "exists":
+		case "exists", "not_exists":
 			if c.Value != nil {
 				return false
 			}
@@ -50,14 +50,29 @@ func routeConditionsMatch(data map[string]json.RawMessage, conditions []routeCon
 	}
 	for _, c := range conditions {
 		value, found := routeField(data, c.Path)
+		if c.Operator == "not_exists" {
+			if found {
+				return false
+			}
+			continue
+		}
 		if !found {
 			return false
 		}
-		if c.Operator == "equals" {
-			var actual *string
-			if json.Unmarshal(value, &actual) != nil || actual == nil || *actual != *c.Value {
-				return false
-			}
+		if c.Operator == "exists" {
+			continue
+		}
+		var actual *string
+		if json.Unmarshal(value, &actual) != nil || actual == nil {
+			return false
+		}
+		switch c.Operator {
+		case "equals":
+			if *actual != *c.Value { return false }
+		case "not_equals":
+			if *actual == *c.Value { return false }
+		case "prefix":
+			if !strings.HasPrefix(*actual, *c.Value) { return false }
 		}
 	}
 	return true
