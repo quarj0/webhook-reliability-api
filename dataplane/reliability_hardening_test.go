@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -129,5 +130,70 @@ func TestDestinationCircuitRejectsExpiredAndSupersededLease(t *testing.T) {
 	}
 	if permit, err := s.acquireCircuit(ctx, tenant.project, *replacement); err != nil || permit == nil {
 		t.Fatalf("valid replacement blocked: %v", err)
+	}
+}
+
+func TestInboundConditionsExtendedOperatorsAndNestedProjection(t *testing.T) {
+	var data map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"data":{"state":"paid","ref":"order-123","null":null},"secret":"omit"}`), &data); err != nil {
+		t.Fatal(err)
+	}
+	prefix, different := "order-", "unpaid"
+	conditions := []routeCondition{
+		{Path: []string{"data","ref"}, Operator:"prefix", Value:&prefix},
+		{Path: []string{"data","state"}, Operator:"not_equals", Value:&different},
+		{Path: []string{"data","missing"}, Operator:"not_exists"},
+	}
+	if !routeConditionsMatch(data, conditions) {
+		t.Fatal("valid conditions did not match")
+	}
+	for _, path := range [][]string{{"data","missing"},{"data","null"}} {
+		if routeConditionsMatch(data, []routeCondition{{Path:path, Operator:"not_equals", Value:&different}}) {
+			t.Fatal("missing or null coerced into a string")
+		}
+	}
+	if routeConditionsMatch(data, []routeCondition{{Path:[]string{"data","null"}, Operator:"not_exists"}}) {
+		t.Fatal("explicit null treated as absent")
+	}
+	id := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	fields := []payloadField{{Path:[]string{"data","ref"},To:"reference"},{Path:[]string{"data","null"},To:"optional"}}
+	source := inboundSource{Routes:[]inboundRoute{{Pattern:"*",Destination:id}},Transforms:map[string][]payloadField{id:fields}}
+	if !validInboundTransforms(source) {
+		t.Fatal("nested projection rejected")
+	}
+	body, err := projectInboundPayload(data, fields)
+	if err != nil || string(body) != `{"optional":null,"reference":"order-123"}` {
+		t.Fatalf("nested projection: %s %v",body,err)
+	}
+	source.Transforms[id] = append(fields,payloadField{From:"data",Path:[]string{"data","state"},To:"ambiguous"})
+	if validInboundTransforms(source) {
+		t.Fatal("ambiguous source path accepted")
+	}
+}
+
+func TestDestinationCircuitAdaptiveRecovery(t *testing.T) {
+	ctx,pool := deliveryTestDatabase(t)
+	s := postgresStore{pool}
+	tenant := seedTenant(t,ctx,pool,20)
+	scope := destinationScope{tenant.project,tenant.endpoints[0]}
+	if _,err := pool.Exec(ctx,`
+		INSERT INTO hookstride_data.destination_circuits(project_id,destination_id,failures,open_until)
+		VALUES($1::uuid,$2::uuid,5,clock_timestamp()-interval '1 second')`,scope.project,scope.destination); err != nil {
+		t.Fatal(err)
+	}
+	for i,want := range []int{60,120,240} {
+		seedDelivery(t,ctx,s,tenant)
+		job,err := s.claimDelivery(ctx,scope,deliveryLease)
+		if err != nil || job == nil {t.Fatalf("claim: %v",err)}
+		permit,err := s.acquireCircuit(ctx,tenant.project,*job)
+		if err != nil || permit == nil || permit.probe == "" {t.Fatalf("probe: %v",err)}
+		status:=503
+		if ok,err := s.finishDelivery(ctx,*job,deliveryResult{status:&status,outcome:"failed",circuit:permit}); err != nil || !ok {t.Fatalf("finish: %v",err)}
+		var failures,remaining int
+		err=pool.QueryRow(ctx,`
+			SELECT recovery_failures, floor(extract(epoch FROM open_until-clock_timestamp()))::int
+			FROM hookstride_data.destination_circuits WHERE project_id=$1::uuid AND destination_id=$2::uuid`,scope.project,scope.destination).Scan(&failures,&remaining)
+		if err != nil || failures != i+1 || remaining < want-2 || remaining > want {t.Fatalf("probe %d cooldown=%d count=%d err=%v",i,remaining,failures,err)}
+		if _,err := pool.Exec(ctx,"UPDATE hookstride_data.destination_circuits SET open_until=clock_timestamp()-interval '1 second' WHERE project_id=$1::uuid",tenant.project);err != nil {t.Fatal(err)}
 	}
 }
