@@ -105,6 +105,7 @@ jobs:
         shell: bash
         run: |
           uvx --from twine twine check dist/*
+          python cli/check_public_package.py dist
           python - <<'PY'
           import pathlib
           import tomllib
@@ -174,6 +175,7 @@ jobs:
         run: |
           uv build cli --out-dir dist
           uvx --from twine twine check dist/*
+          python cli/check_public_package.py dist
       - name: Generate PyPI provenance attestations
         uses: astral-sh/attest-action@39b6ce43875c196a579e31635b11aa2a2036384a # v0.0.7
         with:
