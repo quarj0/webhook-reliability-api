@@ -16,7 +16,8 @@ if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-re
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization ]]; then
+      "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
+      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -199,7 +200,10 @@ case "$mode" in
     export DJANGO_SECRET_KEY='ci-only-not-a-real-password-and-please-change-for-deploy-1234567890'
     export DJANGO_ALLOWED_HOSTS='api-dev.example.com'
     export POSTGRES_PASSWORD='ci-only-docker-postgres-password'
-    docker -H "$DOCKER_HOST" build -t hookstride-api-dev:ci .
+    docker -H "$DOCKER_HOST" build \
+      --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+      --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+      -t hookstride-api-dev:ci .
     compose_started=1
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml up -d --wait --no-deps egress-proxy
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml exec -T egress-proxy squid -k parse
@@ -239,8 +243,15 @@ case "$mode" in
     sh deploy/egress/enforce_worker_isolation.sh "$COMPOSE_PROJECT_NAME" --repair
     docker -H "$DOCKER_HOST" run --rm --network "$COMPOSE_PROJECT_NAME"_egress --ip 10.240.241.4 \
       hookstride-api-dev:ci python deploy/egress/smoke_check.py --unauthorized-client
-    docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null
+    # Stop the test worker after disabling its restart policy. Combining
+    # force removal with a restartable process can race RootlessKit teardown.
+    docker -H "$DOCKER_HOST" update --restart=no "$hook_worker" >/dev/null
+    docker -H "$DOCKER_HOST" stop --time 2 "$hook_worker" >/dev/null
+    docker -H "$DOCKER_HOST" rm "$hook_worker" >/dev/null
     hook_worker=""
+    if [[ "${HOOKSTRIDE_STAGE_GHCR_ENABLED:-false}" == true || "$GITHUB_REF" == refs/heads/ops/staging-ghcr ]]; then
+      bash scripts/ci/staging-images.sh
+    fi
     ;;
 esac
 echo "Hookstride $mode image and runtime checks passed on rootless Docker."
