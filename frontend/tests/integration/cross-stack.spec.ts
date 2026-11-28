@@ -228,12 +228,15 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const localPort = destinationSetup.getByRole("textbox", { name: "Local port" });
   await expect(localPort).toHaveValue("");
   await expect(localPort).toHaveAttribute("placeholder", "8080");
-  await expect(destinationSetup.getByText("Example using Cloudflare Tunnel")).toHaveCount(0);
+  const tunnelExample = destinationSetup.getByText("Show optional Cloudflare Tunnel example");
+  await expect(tunnelExample).toHaveCount(0);
   await localPort.fill("4173");
-  await expect(destinationSetup.getByText("Example using Cloudflare Tunnel")).toBeVisible();
-  await expect(destinationSetup.getByText("cloudflared tunnel --url http://127.0.0.1:4173", {
+  const tunnelCommand = destinationSetup.getByText("cloudflared tunnel --url http://127.0.0.1:4173", {
     exact: true,
-  })).toBeVisible();
+  });
+  await expect(tunnelCommand).toBeHidden();
+  await tunnelExample.click();
+  await expect(tunnelCommand).toBeVisible();
   await expect(destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" })).toHaveCount(0);
   await destinationSetup.getByRole("button", { name: "Enter the tunnel URL" }).click();
   const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });

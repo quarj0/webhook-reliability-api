@@ -159,18 +159,17 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
           </label>
           <ol>
             <li>Start the receiver on the selected port.</li>
-            <li>Run an HTTPS tunnel of your choice on that port. Copy its public URL with the receiver path.</li>
+            <li>Use your preferred tunnel provider on that port. Copy its public HTTPS URL with the receiver path.</li>
             <li>Save that URL as a destination, then send a signed test.</li>
           </ol>
-          {validPort && (
-            <div>
-              <p className="workspace-muted">Example using Cloudflare Tunnel</p>
-              <pre className="event-json"><code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code></pre>
-            </div>
-          )}
           <button type="button" className="workspace-button" onClick={() => setMode("https")}>
             Enter the tunnel URL
           </button>
+          {validPort && <details>
+            <summary>Show optional Cloudflare Tunnel example</summary>
+            <p className="workspace-muted">If you use Cloudflare Tunnel, this command starts a tunnel to your port.</p>
+            <pre className="event-json"><code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code></pre>
+          </details>}
           {!reachabilityRequired && <details>
             <summary>Preview incoming events with the CLI</summary>
             <p>For environments with local forwarding enabled, choose a source in{" "}
