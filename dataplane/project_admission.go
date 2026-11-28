@@ -16,6 +16,7 @@ type projectAdmission struct {
 	total int
 	perProject, capacity int
 	auth chan struct{}
+	authActive map[[32]byte]int
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
 	rate func(context.Context, string) (bool, error)
@@ -25,7 +26,7 @@ type projectAdmission struct {
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
 	return &projectAdmission{
 		active: make(map[string]int), perProject: perProject, capacity: capacity,
-		auth: make(chan struct{}, 8), resolve: resolve,
+		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), resolve: resolve,
 	}
 }
 
@@ -69,16 +70,15 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		select {
-		case a.auth <- struct{}{}:
-		default:
+		authRelease := a.acquireAuth(digest)
+		if authRelease == nil {
 			admissionRejected(w, http.StatusServiceUnavailable)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 		project, err := a.resolve(ctx, digest)
 		cancel()
-		<-a.auth
+		authRelease()
 		if err != nil {
 			writeStoreError(w, err)
 			return
@@ -152,4 +152,30 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		}
 	}
 	return release
+}
+
+ // Limit unauthenticated lookup concurrency per credential as well as globally.
+ // Only live lookups occupy map entries; arbitrary invalid keys cannot grow
+ // state without bound. Project identity is still resolved by the database.
+func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.authActive[digest] >= 2 {
+		return nil
+	}
+	select {
+	case a.auth <- struct{}{}:
+	default:
+		return nil
+	}
+	a.authActive[digest]++
+	return sync.OnceFunc(func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.authActive[digest]--
+		if a.authActive[digest] == 0 {
+			delete(a.authActive,digest)
+		}
+		<-a.auth
+	})
 }
