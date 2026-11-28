@@ -10,13 +10,18 @@ on:
         default: false
         type: boolean
 
+      intake_diagnostics:
+        description: Profile disposable intake fixtures on two CI runners (diagnostics only)
+        default: false
+        type: boolean
+
 permissions:
   contents: read
 
 jobs:
   api:
     # Run staging checks on the separate CI-only account.
-    if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load
+    if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load && !inputs.intake_diagnostics
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
     concurrency:
@@ -160,7 +165,7 @@ jobs:
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.ref == 'refs/heads/backend-dev' &&
       github.event_name == 'workflow_dispatch' &&
-      inputs.isolated_go_load
+      inputs.isolated_go_load && !inputs.intake_diagnostics
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 25
     concurrency:
@@ -176,6 +181,28 @@ jobs:
           cache: false
       - name: Benchmark both Go intake paths on an isolated database
         run: bash scripts/ci/rootless-docker.sh go-load
+
+  intake-diagnostics:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.event_name == 'workflow_dispatch' && inputs.intake_diagnostics
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        replica: [1, 2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Profile disposable fixtures
+        run: bash scripts/ci/rootless-docker.sh go-diagnostics
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.

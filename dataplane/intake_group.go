@@ -15,14 +15,17 @@ import (
 // PostgreSQL commits may share the next commit. Single arrivals incur no timer.
 type groupedIntake struct {
 	postgresStore
-	mu      sync.Mutex
-	waiting map[[32]byte][]*intakeCall
+	batchLimit  int
+	observeWait func(time.Duration)
+	mu          sync.Mutex
+	waiting     map[[32]byte][]*intakeCall
 }
 
 type intakeCall struct {
-	ctx   context.Context
-	input acceptance
-	done  chan intakeResult
+	queued time.Time
+	ctx    context.Context
+	input  acceptance
+	done   chan intakeResult
 }
 
 type intakeResult struct {
@@ -32,7 +35,7 @@ type intakeResult struct {
 }
 
 func newGroupedIntake(store postgresStore) *groupedIntake {
-	return &groupedIntake{postgresStore: store, waiting: make(map[[32]byte][]*intakeCall)}
+	return &groupedIntake{postgresStore: store, batchLimit: 16, waiting: make(map[[32]byte][]*intakeCall)}
 }
 
 func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
@@ -40,6 +43,9 @@ func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptan
 		return g.postgresStore.accept(ctx, key, input)
 	}
 	call := &intakeCall{ctx: ctx, input: input, done: make(chan intakeResult, 1)}
+	if g.observeWait != nil {
+		call.queued = time.Now()
+	}
 	g.mu.Lock()
 	queue, active := g.waiting[key]
 	g.waiting[key] = append(queue, call)
@@ -62,13 +68,16 @@ func (g *groupedIntake) drain(key [32]byte) {
 			g.mu.Unlock()
 			return
 		}
-		n := min(len(queue), 16)
+		n := min(len(queue), g.batchLimit)
 		calls := queue[:n:n]
 		g.waiting[key] = queue[n:]
 		g.mu.Unlock()
 
 		active := calls[:0]
 		for _, c := range calls {
+			if g.observeWait != nil {
+				g.observeWait(time.Since(c.queued))
+			}
 			if err := c.ctx.Err(); err != nil {
 				c.done <- intakeResult{err: err}
 				continue
