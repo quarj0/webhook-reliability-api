@@ -17,6 +17,8 @@ type projectAdmission struct {
 	perProject, capacity int
 	auth chan struct{}
 	authActive map[[32]byte]int
+	authPerKey int
+	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
 	rate func(context.Context, string) (bool, error)
@@ -26,7 +28,7 @@ type projectAdmission struct {
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
 	return &projectAdmission{
 		active: make(map[string]int), perProject: perProject, capacity: capacity,
-		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), resolve: resolve,
+		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), authPerKey: 2, writerWait: 100*time.Millisecond, resolve: resolve,
 	}
 }
 
@@ -114,7 +116,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	}
 	var writer func()
 	if a.fair != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(r.Context(), a.writerWait)
 		writer = a.fair.acquire(ctx, project)
 		cancel()
 		if writer == nil {
@@ -160,7 +162,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.authActive[digest] >= 2 {
+	if a.authActive[digest] >= a.authPerKey {
 		return nil
 	}
 	select {
