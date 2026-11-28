@@ -15,6 +15,7 @@ type deliveryResult struct {
 	outcome               string
 	failureType           string
 	retryDelay            time.Duration
+	receiverRetryAfter    time.Duration
 	circuit               *circuitPermit
 	destinationPermit     bool
 }
