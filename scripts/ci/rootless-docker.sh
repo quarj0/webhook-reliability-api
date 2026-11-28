@@ -26,7 +26,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
-   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -248,7 +248,7 @@ case "$mode" in
     fi
     if [[ "$mode" == go-reliability-test ]]; then
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(DeadLetters|BulkReplay|DestinationCircuit)' -test.timeout=3m -test.v
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery)' -test.timeout=3m -test.v
       exit
     fi
     for test_name in "${tests[@]}"; do

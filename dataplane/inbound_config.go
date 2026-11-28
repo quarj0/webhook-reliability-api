@@ -15,6 +15,7 @@ type inboundRoute struct {
 	Pattern     string `json:"event_pattern"`
 	Reference   string `json:"reference,omitempty"`
 	Destination string `json:"destination"`
+	Conditions []routeCondition `json:"conditions,omitempty"`
 }
 type inboundSource struct {
 	ID       string         `json:"id"`
@@ -68,7 +69,7 @@ func inboundConfig(path, pilotProject string) (map[string]inboundSource, error) 
 			return nil, invalid
 		}
 		for _, route := range s.Routes {
-			if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) {
+			if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) || !validRouteConditions(route.Conditions) {
 				return nil, invalid
 			}
 		}
