@@ -1,0 +1,42 @@
+name: Go reliability checks
+on:
+  push:
+    branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker]
+    paths:
+      - 'dataplane/**'
+      - 'scripts/ci/rootless-docker.sh'
+      - '.github/workflows/go-reliability-ci.yml'
+permissions:
+  contents: read
+concurrency:
+  group: go-reliability-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  reliability:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
+    steps:
+      - name: Verify isolated runner
+        run: |
+          test "$(id -un)" = gha-hookstride-ci
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Build and race checks
+        working-directory: dataplane
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
+      - name: Disposable PostgreSQL reliability integration
+        run: |
+          bash -n scripts/ci/rootless-docker.sh
+          bash scripts/ci/rootless-docker.sh go-reliability-test
