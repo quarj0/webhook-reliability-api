@@ -162,7 +162,7 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       inputs.isolated_go_load
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
-    timeout-minutes: 20
+    timeout-minutes: 25
     concurrency:
       group: hookstride-isolated-go-load
       cancel-in-progress: false
@@ -173,7 +173,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: dataplane/go.mod
-          cache-dependency-path: dataplane/go.sum
+          cache: false
       - name: Benchmark both Go intake paths on an isolated database
         run: bash scripts/ci/rootless-docker.sh go-load
 
