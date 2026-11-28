@@ -35,7 +35,7 @@ ORIGINS = {
     "production": "https://api.hookstride.com",
 }
 app = typer.Typer(
-    help="Hookstride · manage projects and webhook destinations.",
+    help="Manage webhook delivery, projects and destinations with Hookstride.",
     add_completion=False,
     no_args_is_help=False,
     pretty_exceptions_show_locals=False,
@@ -43,12 +43,12 @@ app = typer.Typer(
 auth_app = typer.Typer(help="Check Control API authentication.")
 projects_app = typer.Typer(help="List, create, update and select workspace projects.")
 destinations_app = typer.Typer(help="List, create and update webhook destinations.")
-events_app = typer.Typer(help="Send test events and inspect delivery history.")
-billing_app = typer.Typer(help="Inspect project-isolated billing.")
-incoming_app = typer.Typer(help="Inspect incoming webhook sources.")
-keys_app = typer.Typer(help="Inspect masked project API keys.")
+events_app = typer.Typer(help="Send webhook events and inspect delivery history.")
+billing_app = typer.Typer(help="View project billing and payment history.")
+incoming_app = typer.Typer(help="View incoming webhook configuration where available.")
+keys_app = typer.Typer(help="View project API key metadata.")
 config_app = typer.Typer(help="Inspect local CLI configuration.")
-actions_app = typer.Typer(help="Review and confirm role-scoped project actions; no AI calls.")
+actions_app = typer.Typer(help="Preview and confirm actions available to your account.")
 app.add_typer(auth_app, name="auth")
 app.add_typer(projects_app, name="projects")
 app.add_typer(destinations_app, name="destinations")
@@ -398,7 +398,7 @@ def _print_or_table(
 
 @app.command("console")
 def console_entry(ctx: typer.Context) -> None:
-    """Start the interactive Hookstride operator console."""
+    """Open the interactive Hookstride console."""
     from .console import run_console
 
     run_console(_session(ctx))
@@ -445,7 +445,7 @@ def root(
 
 @app.command("status")
 def status(ctx: typer.Context, pipeline: bool = typer.Option(False, "--pipeline", help="Also check delivery-worker readiness.")) -> None:
-    """Check API connectivity and dependencies; not delivery-worker health or uptime."""
+    """Check API readiness; add --pipeline for delivery-worker readiness."""
     session = _session(ctx)
     try:
         paths = {"health": "/health/", "ready": "/ready/"}
@@ -969,7 +969,7 @@ def events_send(
         session.console.print("  Error:", Text(safe_error))
         for attempt in data.get("attempts", []):
             session.console.print(
-                f"  Attempt {attempt.get('attempt_number', '?')}: "
+                f"  Attempt {_escaped(attempt.get('attempt_number', '?'))}: "
                 f"HTTP {_escaped(attempt.get('status_code') or 'no response')}"
             )
     if data.get("status") == "failed":
@@ -1000,7 +1000,7 @@ def billing_status(ctx: typer.Context) -> None:
 
 @billing_app.command("history")
 def billing_history(ctx: typer.Context) -> None:
-    """Display per-project Paystack payment attempts and their statuses."""
+    """View project payment history and payment statuses."""
     project = _project(ctx)
     data = _request(_session(ctx), f"/control/v1/projects/{project}/billing/")
     records = data.get("records", [])
@@ -1025,7 +1025,7 @@ def billing_history(ctx: typer.Context) -> None:
 
 @incoming_app.command("sources")
 def incoming_sources(ctx: typer.Context) -> None:
-    """List configured incoming sources, when ingress is enabled."""
+    """List incoming sources where the feature is available."""
     project = _project(ctx)
     data = _request(_session(ctx), f"/control/v1/projects/{project}/incoming/sources/")
     items = data.get("sources", [])
@@ -1218,7 +1218,7 @@ def actions_list(ctx: typer.Context) -> None:
                     params={"project_id": _project(ctx)})
     actions = data.get("available_actions")
     if not isinstance(actions, list):
-        raise CLIError("This backend does not advertise confirmed actions yet.")
+        raise CLIError("Confirmed actions are not available for this project.")
     _print_or_table(ctx, {"actions": actions}, "Permitted actions", ["Action"], [[a] for a in actions])
 
 
@@ -1259,7 +1259,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
     reviewed = _request(session, "/control/v1/support/project-actions/preview/",
                         method="POST", json_body=body)
     if not isinstance(reviewed.get("approval_id"), str) or not isinstance(reviewed.get("preview"), dict):
-        raise CLIError("The backend did not return a valid action preview.")
+        raise CLIError("Could not retrieve a valid action preview. Try again.")
     # JSON scripts require explicit --confirm; never hide a prompt in stdout.
     if session.json_output and not confirm:
         raise CLIError("JSON action execution requires explicit --confirm. Use 'actions preview' first.")
@@ -1282,7 +1282,7 @@ def actions_apply(ctx: typer.Context, action: str = typer.Argument(...),
 
 @config_app.command("show")
 def config_show(ctx: typer.Context) -> None:
-    """Print the active API/profile settings, never the token value."""
+    """View your active environment, project and authentication settings."""
     session = _session(ctx)
     saved = _read_config().get("projects", {})
     selected = session.project or (
@@ -1321,7 +1321,7 @@ def listen(
     ttl: int = typer.Option(3600, "--ttl", min=60, max=3600, help="Session lifetime in seconds."),
     resume: str | None = typer.Option(None, "--resume", help="Resume an active session UUID."),
 ) -> None:
-    """Preview new verified events locally (unreleased; requires backend opt-in)."""
+    """Forward verified incoming events locally (restricted preview)."""
     from .listen import ListenStopped, local_url, run_listener
 
     session = _session(ctx)
@@ -1358,7 +1358,7 @@ def main() -> None:
         if is_json:
             typer.echo(json.dumps({"error": str(exc)}), err=True)
         else:
-            Console(stderr=True).print(f"[red]✗[/red] {exc}")
+            Console(stderr=True).print(f"[red]✗[/red] {_escaped(exc)}")
         raise SystemExit(1) from exc
 
 
