@@ -320,12 +320,18 @@ def _reconcile_verified_payment(reference):
             if record.status != local_status:
                 record.status = local_status
                 record.save(update_fields=["status"])
+            lock_workspace(record.subscription.project.account_id)
+            subscription = ProjectSubscription.objects.select_for_update().get(
+                pk=record.subscription_id,
+            )
             if reference.startswith(PREFIX):
-                lock_workspace(record.subscription.project.account_id)
-                subscription = ProjectSubscription.objects.select_for_update().get(
-                    pk=record.subscription_id,
-                )
                 clear_renewal(subscription)
+                subscription.save(update_fields=["metadata", "updated_at"])
+            elif (subscription.metadata or {}).get("renewal_reference") == reference:
+                metadata = dict(subscription.metadata)
+                metadata.pop("renewal_reference", None)
+                metadata.pop("renewal_consent", None)
+                subscription.metadata = metadata
                 subscription.save(update_fields=["metadata", "updated_at"])
             return provider_status
         if provider_status != "success":

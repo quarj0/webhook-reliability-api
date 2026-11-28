@@ -88,6 +88,9 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     "auto_renew_available": renewal_available(),
                     "auto_renew": bool((subscription.metadata or {}).get("renewal_token")),
                     "renewal_pending": pending_renewal(subscription),
+                    "renewal_consent_pending": bool(
+                        (subscription.metadata or {}).get("renewal_reference")
+                    ),
                     "flex_credits": int(
                         (subscription.metadata or {}).get("flex_credits", 0)
                     ),

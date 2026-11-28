@@ -3,6 +3,8 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -123,3 +125,28 @@ class TeamRenewalTests(TestCase):
         self.sub.refresh_from_db()
         self.assertEqual(self.sub.current_period_end, old_end + timedelta(days=30))
         self.assertEqual(usage_snapshot(self.project)["events_remaining"], 99997)
+
+    def test_sandbox_expiry_requires_test_credentials_and_confirmation(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.sub.refresh_from_db()
+        end = self.sub.current_period_end
+        with self.assertRaises(CommandError):
+            call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
+        with override_settings(HOOKSTRIDE_RENEWAL_SANDBOX=True, PAYSTACK_SECRET_KEY="sk_live_fake"):
+            with self.assertRaises(CommandError):
+                call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
+        with override_settings(HOOKSTRIDE_RENEWAL_SANDBOX=True, PAYSTACK_SECRET_KEY="sk_test_fake"):
+            call_command("simulate_team_renewal", project=self.project.pk)
+            self.sub.refresh_from_db()
+            self.assertEqual(self.sub.current_period_end, end)
+            call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
+            self.sub.refresh_from_db()
+            self.assertLessEqual(self.sub.current_period_end, timezone.now())
+            self.assertIsNotNone(reserve_renewal(self.sub.pk))
+
+    def test_failed_enrollment_clears_pending_consent(self):
+        record = self.checkout(True)
+        self.assertEqual(self.verify(record, status="failed"), "failed")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_reference", self.sub.metadata)
+        self.assertNotIn("renewal_consent", self.sub.metadata)
