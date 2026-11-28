@@ -17,6 +17,7 @@ type projectAdmission struct {
 	perProject, capacity int
 	auth chan struct{}
 	authActive map[[32]byte]int
+	resolving map[[32]byte]*projectResolution
 	authPerKey int
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
@@ -78,7 +79,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		project, err := a.resolve(ctx, digest)
+		project, err := a.resolveShared(ctx, digest)
 		cancel()
 		authRelease()
 		if err != nil {
@@ -180,4 +181,42 @@ func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 		}
 		<-a.auth
 	})
+}
+
+type projectResolution struct {
+	done chan struct{}
+	project string
+	err error
+}
+
+// Only coalesce overlapping lookups. Never cache authorization across
+// requests after the database lookup completes. All writes reauthorize in
+// their transaction. The existing bounded auth slots bound this map.
+func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (string,error) {
+	a.mu.Lock()
+	if pending := a.resolving[digest]; pending != nil {
+		a.mu.Unlock()
+		select {
+		case <-pending.done:
+			return pending.project,pending.err
+		case <-ctx.Done():
+			return "",ctx.Err()
+		}
+	}
+	if a.resolving == nil {
+		a.resolving = make(map[[32]byte]*projectResolution)
+	}
+	pending:=&projectResolution{done:make(chan struct{})}
+	a.resolving[digest]=pending
+	a.mu.Unlock()
+	// A caller disconnect must not cancel authorization for its peers.
+	lookup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),time.Second)
+	pending.project,pending.err=a.resolve(lookup,digest)
+	cancel()
+	a.mu.Lock()
+	delete(a.resolving,digest)
+	close(pending.done)
+	a.mu.Unlock()
+	if err:=ctx.Err();err!=nil {return "",err}
+	return pending.project,pending.err
 }
