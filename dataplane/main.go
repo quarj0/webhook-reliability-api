@@ -116,6 +116,12 @@ func main() {
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			publicProjectAPI:     os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			ready: func(ctx context.Context) error {
+				if err := writer.Ping(ctx); err != nil {
+					return err
+				}
+				return reader.Ping(ctx)
+			},
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       8 * time.Second,
