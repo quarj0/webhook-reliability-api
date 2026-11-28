@@ -23,6 +23,7 @@ type inboundSource struct {
 	Provider string         `json:"provider"`
 	Secret   string         `json:"secret"`
 	Routes   []inboundRoute `json:"routes"`
+	Transforms map[string][]payloadField `json:"transforms,omitempty"`
 	snapshot []byte
 }
 
@@ -72,6 +73,9 @@ func inboundConfig(path, pilotProject string) (map[string]inboundSource, error) 
 			if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) || !validRouteConditions(route.Conditions) {
 				return nil, invalid
 			}
+		}
+		if !validInboundTransforms(s) {
+			return nil, invalid
 		}
 		registry[s.ID] = s
 	}
