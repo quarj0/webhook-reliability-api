@@ -72,6 +72,9 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	admission.rate = func(ctx context.Context, project string) (bool,error) {
 		return (postgresStore{writer}).takeProjectToken(ctx,project,spacing,burst)
 	}
+	if capacityTest {
+		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
+	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
@@ -167,7 +170,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 			       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid),
 			       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid)`,tenants[i].project).Scan(&used,&events,&queued,&receipts)
 		if err!=nil || used!=s.accepted || events!=used || queued!=used || receipts!=used {t.Fatalf("project %d reconciliation accepted=%d usage=%d events=%d queued=%d receipts=%d err=%v",i,s.accepted,used,events,queued,receipts,err)}
-		if s.errors!=0 || s.missed!=0 || s.accepted==0 {t.Errorf("project %d invalid or saturated generator: %+v",i,s)}
+		if s.errors!=0 || s.missed!=0 || s.accepted==0 {t.Errorf("project %d invalid or saturated generator: accepted=%d throttled=%d busy=%d missed=%d errors=%d",i,s.accepted,s.throttled,s.busy,s.missed,s.errors)}
 		if capacityTest || i>=highCount {
 			if s.accepted!=want {t.Errorf("eligible project %d admitted %d/%d; require 100%%",i,s.accepted,want)}
 		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
