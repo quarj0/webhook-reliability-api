@@ -466,7 +466,7 @@ test("production docs visual framework remains accessible and theme survives nav
   await page.getByRole("button", { name: "Switch to light mode" }).click();
 });
 
-test("Django parity: contact page contains the complete support workflow", async ({
+test("Frontend: contact page contains the complete support workflow", async ({
   page,
 }) => {
   await page.goto("/support");
@@ -506,7 +506,7 @@ test("Django parity: contact page contains the complete support workflow", async
   );
 });
 
-test("Django parity: passwordless screen reproduces content and registration flow", async ({
+test("Frontend: passwordless screen reproduces content and registration flow", async ({
   page,
 }) => {
   await page.goto("/login");
@@ -544,7 +544,7 @@ test("Django parity: passwordless screen reproduces content and registration flo
   ).toBeVisible();
 });
 
-test("Django parity: full documentation and original quickstart appear on one page", async ({
+test("Frontend: full documentation and original quickstart appear on one page", async ({
   page,
 }) => {
   await page.goto("/docs");
@@ -570,7 +570,7 @@ test("Django parity: full documentation and original quickstart appear on one pa
   );
 });
 
-test("Django parity: Google OAuth is available on both registration and login", async ({
+test("Frontend: Google OAuth is available on both registration and login", async ({
   page,
 }) => {
   for (const [url, label, target] of [
@@ -589,7 +589,7 @@ test("Django parity: Google OAuth is available on both registration and login", 
   }
 });
 
-test("Django parity: integration snippets use the original dark code containers", async ({
+test("Frontend: integration snippets use the original dark code containers", async ({
   page,
 }) => {
   await page.goto("/docs#send-events");
@@ -603,7 +603,7 @@ test("Django parity: integration snippets use the original dark code containers"
   ).toBeVisible();
 });
 
-test("Django parity: sign-in and signup cards fit desktop and mobile without hidden Google controls", async ({
+test("Frontend: sign-in and signup cards fit desktop and mobile without hidden Google controls", async ({
   page,
 }) => {
   for (const viewport of [
@@ -640,35 +640,19 @@ test("Django parity: sign-in and signup cards fit desktop and mobile without hid
   }
 });
 
-test("Cloudflare/Vinext CSS fallback serves original Django styles as a real stylesheet", async ({
-  page,
-  request,
-}) => {
-  const result = await request.get("/styles/hookstride-django.css");
-  expect(result.status()).toBe(200);
-  expect(result.headers()["content-type"]).toContain("text/css");
-  const stylesheet = await result.text();
-  expect(stylesheet).toContain(".site-header");
-  expect(stylesheet).toContain(".auth-layout");
-  expect(stylesheet).toContain(".guide-code");
+test("frontend-owned styles render the homepage and pricing layout", async ({ page }) => {
   await page.goto("/");
-  await expect(
-    page.locator(
-      'link[rel="stylesheet"][href="/styles/hookstride-django.css"]',
-    ),
-  ).toHaveCount(1);
   await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
   const headerPosition =
     (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
-  await expect(page.locator(".site-header")).toHaveCSS(
-    "position",
-    headerPosition,
-  );
+  await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
   await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("display", "grid");
+  await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("list-style-type", "none");
 });
 
 for (const route of ["/docs", "/docs/reference"]) {
-  test(`Django parity: ${route} includes a bottom page footer`, async ({
+  test(`Frontend: ${route} includes a bottom page footer`, async ({
     page,
     isMobile,
   }) => {
@@ -769,7 +753,7 @@ test("theme preference persists across docs, public, auth and browser refresh", 
 });
 
 test(
-  "every page exposes the original Django mark favicon from the root layout",
+  "every page exposes the Hookstride mark favicon from the root layout",
   { tag: "@device-independent" },
   async ({ request }) => {
     const icon = await request.get("/mark.svg");
@@ -899,7 +883,7 @@ test("dark mode keeps marketing, pricing and how-it-works text readable", async 
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 
   // Read the rendered foreground and nearest nontransparent background, not
-  // a hard-coded CSS declaration. This guards against future Django CSS syncs
+  // a hard-coded CSS declaration. This guards against future stylesheet edits
   // reintroducing low-contrast text onto dark Next.js/Vinext cards.
   async function contrastFor(selector: string): Promise<number> {
     const element = page.locator(selector).first();

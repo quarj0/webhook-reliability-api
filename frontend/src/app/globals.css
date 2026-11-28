@@ -1,10 +1,10 @@
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
-@import "../styles/legacy-site.css";
-@import "../styles/legacy-contact.css";
-@import "../styles/legacy-console.css";
-@import "../styles/legacy-workspace-pages.css";
-@import "../styles/legacy-docs.css";
+@import "../styles/site.css";
+@import "../styles/contact.css";
+@import "../styles/console.css";
+@import "../styles/workspace-pages.css";
+@import "../styles/docs.css";
 
 .plan-feature-list {
   list-style: none;
@@ -38,7 +38,7 @@
   color: #f8fafc;
 }
 
-/* Bridge existing React controls to the production Django visual system. */
+/* Shared frontend controls and design tokens. */
 :root {
   color-scheme: light;
   --bg: #f6f8f7;
@@ -57,7 +57,7 @@ body {
   margin: 0 auto;
   padding: 0 28px;
 }
-/* Brand identity is rendered by the original scoped Django site, docs and console rules. */
+/* Brand identity uses the scoped site, docs and console styles. */
 .muted {
   color: #586973;
 }
@@ -287,7 +287,7 @@ body {
   }
 }
 
-/* Django-auth parity for Next.js passwordless login. */
+/* Passwordless login styling. */
 .hs-auth-page {
   min-height: 100vh;
   background:
@@ -492,7 +492,7 @@ body {
   }
 }
 
-/* Documentation layout carries over the Django docs' navy sidebar and airy content area. */
+/* Documentation layout uses a navy sidebar and airy content area. */
 .docs-app {
   --docs-sidebar: 264px;
   min-height: 100vh;
@@ -680,7 +680,7 @@ body {
 }
 
 /* Browser-default heading weights are stripped by Tailwind Preflight.
-   Django renders headings bold; restore that explicit original weight on every surface. */
+   Keep the explicit bold heading weight on every surface. */
 .public-site h1,
 .public-site h2,
 .public-site h3,
@@ -696,7 +696,7 @@ body {
   font-weight: 700;
 }
 
-/* Keep the original Django passwordless card's DOM/CSS contract.
+/* Keep the passwordless card's DOM/CSS contract.
    The generic .field control style above is for dashboard controls, not auth labels. */
 .auth-page .auth-card .field {
   display: flex;
@@ -774,7 +774,7 @@ body {
   cursor: wait;
 }
 
-/* The public contact form uses the exact Django page template's layout/classes. */
+/* The public contact form uses scoped frontend layout/classes. */
 .public-site .contact-main .contact-panel h2 {
   font-weight: 700;
 }
@@ -795,8 +795,8 @@ body {
   }
 }
 
-/* Global light/dark theme. Documentation remains governed by the exact Django
-   palette in legacy-docs.css. Other surfaces keep that palette's ink, coral,
+/* Global light/dark theme. Documentation remains governed by the dedicated
+   palette in docs.css. Other surfaces keep that palette's ink, coral,
    teal, background and panel hierarchy rather than getting redesigned. */
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -826,7 +826,7 @@ html[data-theme="dark"] select {
   color-scheme: dark;
 }
 
-/* Common, keyboard-accessible toggle; docs keep Django's existing icon-btn. */
+/* Common, keyboard-accessible toggle; docs keep the existing icon-btn. */
 :where(.public-site, .auth-page, .console-shell) .theme-toggle,
 .mfa-theme-control .theme-toggle {
   display: grid;
@@ -871,7 +871,7 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
   background: #2d4b59;
 }
 
-/* Django's login/register logo stays present, alongside an unobtrusive toggle. */
+/* The login/register logo stays present, alongside an unobtrusive toggle. */
 .auth-header {
   position: relative;
   z-index: 1;
@@ -1150,7 +1150,7 @@ html[data-theme="dark"]
   border-color: #536b7d;
 }
 
-/* Django main workspace-pages.css is the reference for all account subpages.
+/* Frontend workspace-pages.css defines the layout for all account subpages.
    Preserve the original card scale even where Next.js uses .panel wrappers. */
 .console-shell .workspace-main .panel {
   background: var(--surface);
@@ -1214,7 +1214,7 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
   }
 }
 
-/* Workspace parity additions; the canonical layout lives in legacy-workspace-pages.css. */
+/* Workspace parity additions; the canonical layout lives in workspace-pages.css. */
 .console-shell .workspace-panels {
   display: grid;
   gap: 0;
@@ -1328,7 +1328,7 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
     align-items: stretch;
   }
 }
-/* Keep original Django cards readable in global dark mode without changing their geometry. */
+/* Keep workspace cards readable in global dark mode without changing their geometry. */
 html[data-theme="dark"]
   .console-shell
   :is(
@@ -1418,8 +1418,8 @@ html[data-theme="dark"] .console-shell .workspace-contract-json {
 }
 
 /*
- * DARK MODE LEGIBILITY — keep Django's geometry, change colors only.
- * The original light-mode Django CSS uses many fixed navy/grey text values.
+ * DARK MODE LEGIBILITY — preserve layout geometry, change colors only.
+ * The light-mode CSS uses many fixed navy/grey text values.
  * Those values become unreadable once cards and page sections turn navy.
  * Scope corrections to dark mode; never change the production light theme.
  */
@@ -1531,7 +1531,7 @@ html[data-theme="dark"] .public-site .featured-price :is(h3, .pricing-price) {
   color: #f6fbfc;
 }
 
-/* App console: native Django console.css contains fixed light-only helper colors. */
+/* App console: frontend console.css contains fixed light-only helper colors. */
 html[data-theme="dark"]
   .console-shell
   :is(
