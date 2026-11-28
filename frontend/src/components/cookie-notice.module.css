@@ -11,7 +11,7 @@
   border: 1px solid #d5e1df;
   border-radius: 12px;
   background: #ffffff;
-  color: #172532;
+  color: #070d0f;
   box-shadow: 0 8px 28px rgba(23, 37, 50, 0.13);
 }
 
@@ -31,9 +31,9 @@
 .notice button {
   flex: 0 0 auto;
   cursor: pointer;
-  border: 1px solid #172532;
+  border: 1px solid #070d0f;
   border-radius: 8px;
-  background: #172532;
+  background: #070d0f;
   color: #ffffff;
   padding: 10px 12px;
   font-size: 12px;
@@ -61,7 +61,7 @@
 
 :global(html[data-theme="dark"]) .notice {
   border-color: #324e53;
-  background: #152a33;
+  background: #070d0f;
   color: #e8f4f3;
 }
 
@@ -72,5 +72,5 @@
 :global(html[data-theme="dark"]) .notice button {
   border-color: #7fd9c8;
   background: #7fd9c8;
-  color: #14252c;
+  color: #070d0f;
 }
