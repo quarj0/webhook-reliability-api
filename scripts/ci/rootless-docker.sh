@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
@@ -25,7 +25,8 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
-   [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]]; then
+   [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
+   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -206,7 +207,7 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics|go-delivery-load)
+  go-load|go-diagnostics|go-delivery-load|go-reliability-test)
     # Closed-loop benchmarks with fixture credentials and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
@@ -244,6 +245,11 @@ case "$mode" in
     tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
     if [[ "$mode" == go-delivery-load ]]; then
       tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
+    fi
+    if [[ "$mode" == go-reliability-test ]]; then
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(DeadLetters|BulkReplay|DestinationCircuit)' -test.timeout=3m -test.v
+      exit
     fi
     for test_name in "${tests[@]}"; do
       docker -H "$DOCKER_HOST" exec \
