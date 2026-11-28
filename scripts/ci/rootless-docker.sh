@@ -26,7 +26,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
-   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -248,7 +248,34 @@ case "$mode" in
     fi
     if [[ "$mode" == go-reliability-test ]]; then
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform)' -test.timeout=3m -test.v
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit)' -test.timeout=3m -test.v
+      # Hard-stop only the disposable, network-isolated fixture container.
+      docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=prepare "$go_load_db" \
+        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s
+      crash_ready=0
+      for _ in {1..100}; do
+        if docker -H "$DOCKER_HOST" exec "$go_load_db" test -f /tmp/hookstride-crash-ready; then
+          crash_ready=1
+          break
+        fi
+        sleep 0.1
+      done
+      [[ "$crash_ready" == 1 ]] || { echo "Crash fixture did not prepare an open transaction."; exit 1; }
+      docker -H "$DOCKER_HOST" kill --signal KILL "$go_load_db" >/dev/null
+      docker -H "$DOCKER_HOST" start "$go_load_db" >/dev/null
+      ready=0
+      for _ in {1..45}; do
+        if docker -H "$DOCKER_HOST" exec "$go_load_db" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
+          ready=1
+          break
+        fi
+        sleep 1
+      done
+      [[ "$ready" == 1 ]] || { echo "PostgreSQL did not recover."; exit 1; }
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=verify "$go_load_db" \
+        /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s -test.v
       exit
     fi
     for test_name in "${tests[@]}"; do
