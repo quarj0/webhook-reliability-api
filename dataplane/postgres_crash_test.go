@@ -57,7 +57,15 @@ func TestPostgresCrashRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(ctx)
-		if _, err := writeOutbox(ctx, tx, f.Project, crashAcceptance(f, "unacked").Deliveries, crashAcceptance(f, "unacked")); err != nil {
+		input := crashAcceptance(f, "unacked")
+		if _, err := reserveReceipt(ctx, tx, f.Project, input); err != nil {
+			t.Fatal(err)
+		}
+		uncommitted, err := writeOutbox(ctx, tx, f.Project, input.Deliveries, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := saveReceipt(ctx, tx, f.Project, input, uncommitted); err != nil {
 			t.Fatal(err)
 		}
 		limit := int64(5)
