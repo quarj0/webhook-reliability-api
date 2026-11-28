@@ -1,11 +1,11 @@
 """Validate public CLI distributions without installing or executing them."""
 
 import re
-from email import policy
-from email.parser import BytesParser
 import sys
 import tarfile
 import zipfile
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path, PurePosixPath
 
 INTERNAL = re.compile(
