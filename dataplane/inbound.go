@@ -67,9 +67,8 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if a.admission != nil {
-		release, status := a.admission.acquire(src.Project)
+		release := a.admission.enter(w, r, src.Project)
 		if release == nil {
-			admissionRejected(w, status)
 			return
 		}
 		defer release()
