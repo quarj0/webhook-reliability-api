@@ -203,24 +203,72 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await page.getByRole("button", { name: "Pause live updates" }).click();
   await expect(page.getByRole("button", { name: "Resume live updates" })).toBeVisible();
 
+  const probeRoute = `**/api/projects/${projectId}/destinations/reachability`;
+  const fixtureURL = "https://receiver.example.test/webhook";
+  const pendingURL = "https://pending.example.test/webhook";
+  const unreachableURL = "https://unreachable.example.test/webhook";
+  const probed: string[] = [];
+  let fixtureAttempts = 0;
+  const releasePending = Promise.withResolvers<void>();
+  const pendingFinished = Promise.withResolvers<void>();
+  await page.route(probeRoute, async (route) => {
+    const { url } = route.request().postDataJSON() as { url: string };
+    probed.push(url);
+    if (url === pendingURL) {
+      await releasePending.promise;
+      // Changing the input may already have aborted this request.
+      await route.fulfill({ json: { reachable: true } }).catch(() => {});
+      pendingFinished.resolve();
+    } else if (url === fixtureURL && ++fixtureAttempts === 1) {
+      await route.fulfill({ status: 503, json: { detail: "Destination check is unavailable." } });
+    } else {
+      await route.fulfill({ json: { reachable: url === fixtureURL } });
+    }
+  });
   await page.getByRole("button", { name: "Add destination", exact: true }).click();
   const destinationSetup = page.getByRole("region", { name: "Add a destination" });
   await destinationSetup.getByRole("radio", { name: /Local development/ }).check();
-  await destinationSetup.getByRole("textbox", { name: "Local port" }).fill("4173");
-  await expect(destinationSetup.getByText("cloudflared tunnel --url http://127.0.0.1:4173", {
+  const localPort = destinationSetup.getByRole("textbox", { name: "Local port" });
+  await expect(localPort).toHaveValue("");
+  await expect(localPort).toHaveAttribute("placeholder", "8080");
+  const tunnelExample = destinationSetup.getByText("Show optional Cloudflare Tunnel example");
+  await expect(tunnelExample).toHaveCount(0);
+  await localPort.fill("4173");
+  const tunnelCommand = destinationSetup.getByText("cloudflared tunnel --url http://127.0.0.1:4173", {
     exact: true,
-  })).toBeVisible();
+  });
+  await expect(tunnelCommand).toBeHidden();
+  await tunnelExample.click();
+  await expect(tunnelCommand).toBeVisible();
   await expect(destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" })).toHaveCount(0);
   await destinationSetup.getByRole("button", { name: "Enter the tunnel URL" }).click();
   const addDestination = destinationSetup.getByRole("button", { name: "Add destination" });
-  await expect(addDestination).toBeEnabled({ timeout: 20_000 });
   await page.getByRole("textbox", { name: "Destination name" }).fill("CI Receiver");
-  await page.getByRole("textbox", { name: "HTTPS webhook URL" }).fill(
-    "https://receiver.example.test/webhook",
-  );
-  await expect(page.getByRole("textbox", { name: "Destination name" })).toHaveValue("CI Receiver");
-  await expect(page.getByRole("textbox", { name: "HTTPS webhook URL" }))
-    .toHaveValue("https://receiver.example.test/webhook");
+  const destinationURL = destinationSetup.getByRole("textbox", { name: "HTTPS webhook URL" });
+  const reachability = destinationSetup.getByRole("status");
+  await expect(addDestination).toBeDisabled();
+  await expect(destinationSetup.getByRole("button", { name: "Check URL" })).toHaveCount(0);
+  await destinationURL.fill("https://");
+  await destinationURL.fill(pendingURL);
+  await expect(reachability).toHaveText("Checking URL…");
+  await expect(destinationSetup.locator(".destination-url-spinner")).toBeVisible();
+  await expect.poll(() => probed).toEqual([pendingURL]);
+  await destinationURL.fill(unreachableURL);
+  await expect(reachability).toHaveText("Hookstride could not reach this receiver.");
+  await expect(destinationSetup.locator('.destination-url-icon[data-reachable="false"]')).toBeVisible();
+  releasePending.resolve();
+  await pendingFinished.promise;
+  await expect(addDestination).toBeDisabled();
+  await destinationURL.fill(fixtureURL);
+  await expect(reachability).toHaveText("Destination check is unavailable.");
+  await expect(addDestination).toBeDisabled();
+  await destinationSetup.getByRole("button", { name: "Retry reachability check" }).click();
+  await expect(destinationURL).toHaveValue(fixtureURL);
+  await expect(reachability).toHaveText("Hookstride reached this URL.");
+  await expect(destinationSetup.locator('.destination-url-icon[data-reachable="true"]')).toBeVisible();
+  await expect(addDestination).toBeEnabled();
+  expect(probed).toEqual([pendingURL, unreachableURL, fixtureURL, fixtureURL]);
+  await page.unroute(probeRoute);
   const [destinationResponse] = await Promise.all([
     page.waitForResponse(response =>
       response.url().includes("/api/projects/") &&
