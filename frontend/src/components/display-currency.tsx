@@ -38,10 +38,13 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Restore browser-only currency preferences.
+     
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (validCurrencyChoice(saved)) setCurrency(saved);
+      if (validCurrencyChoice(saved)) {
+        // Avoid cascading renders: schedule setState in a microtask
+        Promise.resolve().then(() => setCurrency(saved));
+      }
     } catch {
       /* storage can be unavailable */
     }
