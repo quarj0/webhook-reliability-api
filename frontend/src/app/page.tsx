@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { publicMetadata } from "@/lib/public-metadata";
+import { publicMetadata, siteDescription } from "@/lib/public-metadata";
 import { PricingPlans } from "@/components/pricing-plans";
 import { PublicShell } from "@/components/public-shell";
 import { ProductStructuredData } from "@/components/product-structured-data";
 
 export const metadata: Metadata = publicMetadata(
-  "Webhook Delivery, Incoming Routing, Retries and Replay",
-  "Deliver signed application webhooks, verify supported incoming providers and route events to destinations. Automatic retries, logs, replay, API, CLI and prepaid plans.",
+  "Reliable Webhook Infrastructure",
+  siteDescription,
   "/",
 );
 
@@ -19,32 +19,32 @@ export default function HomePage() {
           <div className="container hero-grid">
             <div className="hero-copy">
               <span className="eyebrow">
-                <span className="signal" aria-hidden="true"></span> BUILT FOR
-                DEPENDABLE SYSTEMS
+                <span className="signal" aria-hidden="true"></span> INFRASTRUCTURE FOR
+                EVENT-DRIVEN SYSTEMS
               </span>
               <h1>
                 Your events.
                 <br />
-                <em>Delivered reliably.</em>
+                <em>Our infrastructure.</em>
               </h1>
               <p>
-                Hookstride delivers your application events as signed webhooks,
-                and can verify and route incoming events from supported
-                providers. Use automatic retries, searchable delivery logs,
-                replay and fan-out through an API, CLI and dashboard.
+                Connect your applications without building and maintaining your own
+                webhook infrastructure. Hookstride manages event delivery,
+                incoming verification and routing, while your services stay
+                focused on what they do best.
               </p>
               <div className="hero-buttons">
                 <a className="button button-dark" href="/login">
-                  Create a workspace <span aria-hidden="true">→</span>
+                  Get started for free <span aria-hidden="true">→</span>
                 </a>
-                <a className="button button-outline" href="/how-it-works">
-                  What is Hookstride? <span aria-hidden="true">↗</span>
+                <a className="button button-outline" href="/docs">
+                  Explore documentation <span aria-hidden="true">↗</span>
                 </a>
               </div>
               <div className="hero-points">
-                <span>✓ Signed delivery</span>
-                <span>✓ Idempotent ingestion</span>
-                <span>✓ Automatic retries</span>
+                <span>✓ Secure delivery</span>
+                <span>✓ Durable event intake</span>
+                <span>✓ Multi-destination routing</span>
               </div>
             </div>
             <div
@@ -98,22 +98,20 @@ export default function HomePage() {
           <div className="container">
             <div className="section-intro">
               <span className="eyebrow">FROM EVENT TO DELIVERY</span>
-              <h2>Send your events. Keep control of your application.</h2>
+              <h2>Connect your applications with confidence.</h2>
               <p>
-                Register a public HTTPS receiver, send an event or connect a
-                supported incoming sender, and inspect deliveries. Hookstride
-                handles the retry queue and incoming routing while your
-                application decides what each event means.
+                Send events from your backend or connect an incoming provider.
+                Manage how events reach your services from one delivery layer,
+                without coupling your application to downstream availability.
               </p>
             </div>
             <div className="intro-cards">
               <article>
                 <span className="eyebrow">DELIVER TO YOUR APPLICATIONS</span>
-                <h3>Choose a destination</h3>
+                <h3>Connect your destinations</h3>
                 <p>
-                  Add the receiving URL and save its signing secret in your
-                  receiver. Verify each request and handle duplicate event IDs
-                  before running your business logic.
+                  Bring your existing HTTPS receivers and manage where your
+                  events go. Each destination receives verifiable requests.
                 </p>
                 <a className="text-link" href="/docs#receive-webhooks">
                   Build your receiver →
@@ -123,8 +121,8 @@ export default function HomePage() {
                 <span className="eyebrow">FROM YOUR OWN BACKEND</span>
                 <h3>Send an event</h3>
                 <p>
-                  Register a destination and submit an event with the API.
-                  Hookstride signs each delivery and records attempts.
+                  Submit events through the API or CLI, then manage their
+                  delivery independently of your application workflow.
                 </p>
                 <a className="text-link" href="/docs#quickstart">
                   Send your first event →
@@ -132,7 +130,7 @@ export default function HomePage() {
               </article>
             </div>
             <p className="intro-more">
-              <strong>Receiving provider webhooks?</strong> Hookstride verifies
+              <strong>Incoming integrations.</strong> Hookstride verifies
               incoming webhooks from Stripe, Paystack, GitHub and custom HMAC
               senders, then routes matching events to one or more destinations.{" "}
               <a className="text-link" href="/integrations">
@@ -144,38 +142,36 @@ export default function HomePage() {
         <section className="section product-intro" id="about">
           <div className="container">
             <div className="section-intro">
-              <span className="eyebrow">WHAT · WHY · HOW</span>
-              <h2>New to Hookstride? Start here.</h2>
+              <span className="eyebrow">BUILT FOR DEVELOPERS</span>
+              <h2>Infrastructure that works behind the scenes.</h2>
               <p>
-                A webhook notifies another application when an event occurs.
-                Hookstride handles the delivery infrastructure for commerce,
-                SaaS, communication workflows, logistics, and more. Your
-                services keep control of their own business logic.
+                Keep event transport separate from your business logic, with
+                a managed layer for moving events between independent services.
               </p>
             </div>
             <div className="intro-cards">
               <article>
-                <span className="eyebrow">01 / WHAT</span>
-                <h3>A delivery bridge</h3>
+                <span className="eyebrow">01 / DECOUPLE</span>
+                <h3>Independent services</h3>
                 <p>
-                  Your backend sends an event to Hookstride. We deliver a signed
-                  HTTP POST to the receiving URL you configured.
+                  Submit an event without waiting for another service to finish
+                  processing it.
                 </p>
               </article>
               <article>
-                <span className="eyebrow">02 / WHY</span>
-                <h3>Because receivers fail</h3>
+                <span className="eyebrow">02 / RECOVER</span>
+                <h3>Built for real-world failures</h3>
                 <p>
-                  Networks time out and services go offline. We store events,
-                  retry transient failures, log attempts, and support replay.
+                  Handle eligible delivery failures without maintaining your
+                  own retry schedules or recovery tooling.
                 </p>
               </article>
               <article>
-                <span className="eyebrow">03 / HOW</span>
-                <h3>Connect, send, receive</h3>
+                <span className="eyebrow">03 / CONTROL</span>
+                <h3>Keep ownership of your logic</h3>
                 <p>
-                  Build or choose a webhook receiver, register its URL, generate
-                  an API key, and send events from your backend.
+                  Your services define and process business events. Hookstride
+                  manages transport between them.
                 </p>
               </article>
             </div>
@@ -193,11 +189,11 @@ export default function HomePage() {
           <div className="container">
             <div className="section-intro">
               <span className="eyebrow">BUILT FOR YOUR APPLICATIONS</span>
-              <h2>One delivery layer. Many kinds of events.</h2>
+              <h2>One delivery layer. Many applications.</h2>
               <p>
-                Hookstride is not tied to payments or a particular framework. If
-                your backend can send an HTTP event and another service can
-                receive a signed webhook, Hookstride can handle the delivery.
+                From customer activity to business operations, connect the
+                services that need to respond to your events, regardless of
+                your application framework.
               </p>
             </div>
             <div className="feature-grid">
@@ -251,31 +247,22 @@ export default function HomePage() {
                 </p>
               </article>
             </div>
-            <p className="intro-more">
-              <strong>When should you use Hookstride?</strong> When one
-              application needs to reliably notify another about an important
-              event—without building your own delivery queues, retry schedules,
-              signing, and delivery logs.{" "}
-              <a className="text-link" href="/how-it-works#why">
-                Understand when Hookstride helps →
-              </a>
-            </p>
           </div>
         </section>
         <section className="section" id="features">
           <div className="container">
             <div className="section-intro">
               <span className="eyebrow">THE INFRASTRUCTURE LAYER</span>
-              <h2>The webhook delivery lifecycle, managed.</h2>
+              <h2>Engineered for dependable delivery.</h2>
               <p>
-                Build the experience your users see. Keep delivery reliability
-                in one place.
+                A managed foundation for secure event intake, distribution
+                and recovery across your applications.
               </p>
             </div>
             <div className="feature-grid">
               <article className="feature">
                 <span className="feature-symbol">01 /</span>
-                <h3>Durable event intake</h3>
+                <h3>Durable event processing</h3>
                 <p>
                   Events are persisted before asynchronous delivery, with
                   idempotency keys to prevent duplicate submissions.
@@ -283,26 +270,42 @@ export default function HomePage() {
               </article>
               <article className="feature">
                 <span className="feature-symbol">02 /</span>
-                <h3>Automatic retries</h3>
+                <h3>Delivery resilience</h3>
                 <p>
-                  Transient failures get retry scheduling and recovery. Inspect
-                  every attempt and replay terminal events when needed.
+                  Recover from eligible network and destination failures,
+                  with independent delivery attempts and replay when needed.
                 </p>
               </article>
               <article className="feature">
                 <span className="feature-symbol">03 /</span>
-                <h3>Signed requests</h3>
+                <h3>Secure communication</h3>
                 <p>
-                  HMAC signatures help your receivers verify the authenticity of
-                  incoming deliveries.
+                  Verify supported incoming signatures and deliver authenticated
+                  webhook requests to your receivers.
                 </p>
               </article>
               <article className="feature">
                 <span className="feature-symbol">04 /</span>
-                <h3>Workspace visibility</h3>
+                <h3>Operational visibility</h3>
                 <p>
-                  Separate projects, manage API keys, monitor usage, and review
-                  delivery history from one dashboard.
+                  Manage projects, access, usage and delivery health from one
+                  workspace.
+                </p>
+              </article>
+              <article className="feature">
+                <span className="feature-symbol">05 /</span>
+                <h3>Event routing and distribution</h3>
+                <p>
+                  Route verified incoming events by configured rules or send
+                  application events to multiple destinations with fan-out.
+                </p>
+              </article>
+              <article className="feature">
+                <span className="feature-symbol">06 /</span>
+                <h3>Developer-first integration</h3>
+                <p>
+                  Work with the API, CLI and dashboard to connect and manage
+                  your services using the tools that fit your workflow.
                 </p>
               </article>
             </div>
@@ -312,10 +315,9 @@ export default function HomePage() {
           <div className="container">
             <div className="section-intro">
               <span className="eyebrow">GET STARTED</span>
-              <h2>From event to endpoint.</h2>
+              <h2>From event to endpoint, in three steps.</h2>
               <p>
-                Destination means a real HTTPS webhook receiver, not your
-                website homepage.{" "}
+                Connect your services with a simple API or CLI workflow.{" "}
                 <a className="text-link" href="/docs#receive-webhooks">
                   See receiver examples →
                 </a>
@@ -347,7 +349,7 @@ export default function HomePage() {
           <div className="container cta-inner">
             <div>
               <span className="eyebrow">READY WHEN YOU ARE</span>
-              <h2>Your webhooks deserve a better delivery path.</h2>
+              <h2>Build what matters. Leave delivery to us.</h2>
             </div>
             <a className="button button-light" href="/login">
               Start building <span aria-hidden="true">→</span>

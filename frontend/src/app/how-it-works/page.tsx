@@ -4,7 +4,7 @@ import { publicMetadata } from "@/lib/public-metadata";
 import { PublicShell } from "@/components/public-shell";
 export const metadata: Metadata = publicMetadata(
   "How Hookstride works",
-  "Learn how Hookstride accepts, signs, retries, and tracks webhook deliveries between your applications.",
+  "Explore how Hookstride connects your services, manages event delivery and routes incoming webhooks while your application stays in control.",
   "/how-it-works",
 );
 export default function HowPage() {
@@ -13,16 +13,14 @@ export default function HowPage() {
       <main id="main">
         <section className="page-hero explainer-hero">
           <div className="container narrow">
-            <span className="eyebrow">A PLAIN-ENGLISH INTRODUCTION</span>
+            <span className="eyebrow">EVENT DELIVERY INFRASTRUCTURE</span>
             <h1>
-              What is Hookstride?
-              <br />
-              Why use it? How does it work?
+              How Hookstride works
             </h1>
             <p>
-              Hookstride is the delivery layer between an event in your backend
-              and the service that needs to know about it. Learn the moving
-              parts before writing code.
+              Connect your services through a managed delivery layer. Explore
+              how events move from your application to their destinations,
+              and how incoming integrations fit into the same workflow.
             </p>
             <div className="hero-buttons">
               <a className="button button-dark" href="/docs#quickstart">
@@ -43,7 +41,7 @@ export default function HowPage() {
             <a href="#why">Why it matters</a>
             <a href="#use-cases">Use cases</a>
             <a href="#flow">The event journey</a>
-            <a href="#realtime">When to use Hookstride</a>
+            <a href="#realtime">Delivery resilience</a>
             <a href="#responsibilities">What you build</a>
             <a href="#credentials">Where keys go</a>
             <a href="#setup">Get started</a>
@@ -227,10 +225,9 @@ export default function HowPage() {
             </ol>
           </section>
           <section className="explainer-section" id="realtime">
-            <span className="eyebrow">05 / WHEN TO USE HOOKSTRIDE</span>
+            <span className="eyebrow">05 / DELIVERY RESILIENCE</span>
             <h2>
-              Choose Hookstride when your services need dependable event
-              delivery.
+              Keep connected services independent.
             </h2>
             <p>
               Use Hookstride after a business action has been confirmed and
@@ -592,7 +589,7 @@ export default function HowPage() {
           <div className="container cta-inner">
             <div>
               <span className="eyebrow">READY TO BUILD</span>
-              <h2>Understand the flow. Then ship your first event.</h2>
+              <h2>Connect your application. Ship your first event.</h2>
             </div>
             <a className="button button-light" href="/docs#quickstart">
               Read the integration guide →

@@ -7,7 +7,7 @@ import "./integrations.css";
 
 export const metadata: Metadata = publicMetadata(
   "Webhook routing and integrations",
-  "Send signed application events and route verified incoming webhooks with Hookstride. Explore outbound delivery, provider verification, fan-out, the API and CLI.",
+  "Connect your applications and supported webhook providers through one event routing and delivery layer, with flexible destination rules and fan-out.",
   "/integrations",
 );
 
@@ -46,9 +46,9 @@ export default function IntegrationsPage() {
           <span className="eyebrow">INTEGRATIONS &amp; ROUTING</span>
           <h1>Connect the systems you use.</h1>
           <p className="integration-lead">
-            Send events from your backend to public HTTPS receivers with the API
-            or CLI. Use one destination or the outbound fan-out API to notify
-            several destinations, with independent retries and delivery logs.
+            Connect your backend to one or more services through a single
+            delivery API. Each destination has its own delivery lifecycle,
+            so your application can keep its integrations independent.
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,

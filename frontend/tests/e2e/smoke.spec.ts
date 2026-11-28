@@ -51,6 +51,8 @@ test(
       ).toBe(false);
       descriptions.add(description!);
       if (path === "/") {
+        expect(description).toContain("Focus on building your product");
+        expect(html).toContain("Reliable Webhook Infrastructure");
         const json = html.match(
           /<script type="application\/ld\+json">([\s\S]*?)<\/script>/,
         )?.[1];
@@ -98,10 +100,10 @@ test(
 test("landing page and sign-in are accessible", async ({ page }) => {
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: /Your events/i, level: 1 }),
+    page.getByRole("heading", { name: /Your events\.\s*Our infrastructure\./i, level: 1 }),
   ).toBeVisible();
   await page
-    .getByRole("link", { name: /Create a workspace/i })
+    .getByRole("link", { name: /Get started for free/i })
     .first()
     .click();
   await expect(page).toHaveURL(/\/login$/);
@@ -259,7 +261,7 @@ test("native documentation pages are available without a session", async ({
   );
   await page.goto("/how-it-works");
   await expect(
-    page.getByRole("heading", { name: /What is Hookstride/i }),
+    page.getByRole("heading", { name: /How Hookstride works/i }),
   ).toBeVisible();
   await page.goto("/support");
   await expect(
@@ -509,7 +511,7 @@ test("Django parity: passwordless screen reproduces content and registration flo
 }) => {
   await page.goto("/login");
   await expect(page.locator(".auth-intro")).toContainText(
-    "Signed webhooks, retries and delivery intelligence — without passwords.",
+    "Reliable webhook infrastructure for event-driven applications. Sign in securely without a password.",
   );
   await expect(page.locator(".auth-points span")).toHaveCount(3);
   await expect(page.locator(".auth-card .small-kicker")).toHaveText(

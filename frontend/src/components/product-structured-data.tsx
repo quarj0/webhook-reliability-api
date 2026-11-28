@@ -1,3 +1,5 @@
+import { siteDescription } from "@/lib/public-metadata";
+
 const product = {
   "@context": "https://schema.org",
   "@graph": [
@@ -20,8 +22,7 @@ const product = {
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Web",
       url: "https://hookstride.com",
-      description:
-        "Signed webhook delivery, supported incoming provider verification and routing, automatic retries, logs and replay. API, CLI and dashboard.",
+      description: siteDescription,
       offers: {
         "@type": "Offer",
         name: "Free",

@@ -128,13 +128,13 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             <em>We&apos;ll deliver it.</em>
           </h1>
           <p>
-            Signed webhooks, retries and delivery intelligence — without
-            passwords.
+            Reliable webhook infrastructure for event-driven applications.
+            Sign in securely without a password.
           </p>
           <div className="auth-points">
             <span>✓ Verified sign-in</span>
             <span>✓ Role-based access</span>
-            <span>✓ Automatic retries</span>
+            <span>✓ Managed event delivery</span>
           </div>
         </section>
         <section className="auth-card">
