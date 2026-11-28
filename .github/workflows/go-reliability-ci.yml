@@ -1,7 +1,7 @@
 name: Go reliability checks
 on:
   push:
-    branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker, feature/go-conditional-routing, feature/go-payload-transformations, feature/go-durability-gates, feature/go-project-admission, feature/go-shared-fairness, feature/go-reliability-hardening, feature/go-open-loop-validation, feature/go-delivery-hardening-tests, feature/go-delivery-timing-hardening, feature/go-adaptive-destination]
+    branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker, feature/go-conditional-routing, feature/go-payload-transformations, feature/go-durability-gates, feature/go-project-admission, feature/go-shared-fairness, feature/go-reliability-hardening, feature/go-open-loop-validation, feature/go-delivery-hardening-tests, feature/go-delivery-timing-hardening, feature/go-adaptive-destination, feature/go-recovery-replay-hardening]
 permissions:
   contents: read
 concurrency:
