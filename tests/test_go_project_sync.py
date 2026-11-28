@@ -26,6 +26,7 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.controlplane.serializers import ControlProjectSerializer
 from apps.ingress import control_api
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
@@ -148,7 +149,8 @@ def go_intake(monkeypatch):
         addr = f"127.0.0.1:{listener.getsockname()[1]}"
     env["HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR"] = addr
     subprocess.run([binary, "init-schema"], env=env, check=True, timeout=15)
-    process = subprocess.Popen([binary, "serve"], env=env)
+    mode = "serve-public-ingress" if env.get("HOOKSTRIDE_TEST_PUBLIC_INGRESS") else "serve"
+    process = subprocess.Popen([binary, mode], env=env)
     try:
         with httpx.Client(base_url=f"http://{addr}", trust_env=False, timeout=2) as client:
             deadline = time.monotonic() + 5
@@ -396,6 +398,17 @@ def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_only_go_pilot_advertises_public_event_api(staging_project, settings):
+    go_project = staging_project()
+    django_project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(go_project.pk)
+    settings.GO_EVENT_API_ORIGIN = "https://api-dev.example.test/go"
+    origin = ControlProjectSerializer(go_project).data["event_api_origin"]
+    assert origin == settings.GO_EVENT_API_ORIGIN
+    assert ControlProjectSerializer(django_project).data["event_api_origin"] == ""
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
 def test_dashboard_managed_source_routes_only_through_go(
     staging_project, monkeypatch, settings, request, provider
@@ -410,7 +423,7 @@ def test_dashboard_managed_source_routes_only_through_go(
     monkeypatch.setenv(
         "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(b"d" * 32).decode()
     )
-    monkeypatch.setenv("HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED", "1")
+    monkeypatch.setenv("HOOKSTRIDE_TEST_PUBLIC_INGRESS", "1")
     project = staging_project()
     monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", str(project.id))
     go, dsn = request.getfixturevalue("go_intake")
@@ -491,9 +504,10 @@ def test_dashboard_managed_source_routes_only_through_go(
 
 @pytest.mark.django_db(transaction=True)
 def test_dashboard_reads_go_history_without_sharing_credentials(
-    staging_project, go_intake, monkeypatch, settings, tmp_path
+    staging_project, monkeypatch, settings, tmp_path, request
 ):
-    go, dsn = go_intake
+    monkeypatch.setenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED", "1")
+    go, dsn = request.getfixturevalue("go_intake")
     project = staging_project()
     endpoint = Endpoint.objects.create(
         project=project,
@@ -515,7 +529,7 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     payload = {"token": "private-payload", "room": 42, "probe_id": probe_id}
     api_auth = {"Authorization": f"Bearer {api_key}"}
     accepted = go.post(
-        "/api/v1/events/",
+        "/go/api/v1/events/",
         headers={**api_auth, "Idempotency-Key": "synthetic-" + probe_id},
         json={
             "endpoint": str(endpoint.id),
@@ -525,7 +539,18 @@ def test_dashboard_reads_go_history_without_sharing_credentials(
     )
     assert accepted.status_code == 201
     assert accepted.headers["X-Hookstride-Data-Plane"] == "go"
+    assert accepted.headers["Cache-Control"] == "no-store"
     event_id = accepted.json()["id"]
+    lookup = f"/api/v1/events/{event_id}/"
+    service_auth = {
+        "Authorization": f"Bearer {read_token}",
+        "X-Hookstride-Project": str(project.id),
+    }
+    assert go.get(lookup, headers=service_auth).status_code == 200
+    assert go.get("/go" + lookup, headers=service_auth).status_code == 401
+    assert go.get("/go" + lookup, headers=api_auth).status_code == 200
+    health = go.get("/go/health/")
+    assert health.json() == {"status": "ok", "runtime": "go"}
     with signed_receiver_proxy(tmp_path, endpoint.signing_secret) as (proxy, cert, receipts):
         with subprocess.Popen(
             [os.environ["HOOKSTRIDE_DATA_PLANE_TEST_BINARY"], "deliver-project"],

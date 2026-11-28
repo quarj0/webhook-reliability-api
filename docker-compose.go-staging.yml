@@ -40,14 +40,15 @@ services:
 
   go-api:
     <<: *go
-    command: ["serve"]
+    # Coolify's environment scanner does not support Compose's :+ operator.
+    # The command selects the mode using only the presence of the source key.
+    command: ["serve${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+-public-ingress}"]
     environment:
       <<: *go-db
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:-}
       HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
-      # Only config-sync receives the Django ingress encryption key.
-      HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED: "${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+1}"
+      HOOKSTRIDE_GO_PUBLIC_API_ENABLED: "1"
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
     labels:
       traefik.enable: "true"
@@ -64,6 +65,21 @@ services:
       traefik.http.middlewares.hookstride-go-staging-inflight.inflightreq.amount: "8"
       traefik.http.middlewares.hookstride-go-staging-body.buffering.maxRequestBodyBytes: "262144"
       traefik.http.middlewares.hookstride-go-staging-body.buffering.memRequestBodyBytes: "262144"
+      traefik.http.routers.hookstride-go-staging-api.rule: >-
+        Host(`api-dev.hookstride.com`) &&
+        ((Method(`GET`) && (Path(`/go/health/`) || Path(`/go/api/v1/events/`) || Path(`/go/api/v1/stats/`) ||
+        Path(`/go/api/v1/delivery-metrics/`) ||
+        PathRegexp(`^/go/api/v1/events/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/\z`))) ||
+        (Method(`POST`) && (Path(`/go/api/v1/events/`) || Path(`/go/api/v1/events/fanout/`) ||
+        PathRegexp(`^/go/api/v1/events/[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}/replay/\z`))))
+      traefik.http.routers.hookstride-go-staging-api.entrypoints: https
+      traefik.http.routers.hookstride-go-staging-api.tls: "true"
+      traefik.http.routers.hookstride-go-staging-api.priority: "1000"
+      traefik.http.routers.hookstride-go-staging-api.service: hookstride-go-staging-ingress
+      traefik.http.routers.hookstride-go-staging-api.middlewares: hookstride-go-staging-api-rate,hookstride-go-staging-api-inflight
+      traefik.http.middlewares.hookstride-go-staging-api-rate.ratelimit.average: "60"
+      traefik.http.middlewares.hookstride-go-staging-api-rate.ratelimit.burst: "120"
+      traefik.http.middlewares.hookstride-go-staging-api-inflight.inflightreq.amount: "32"
     networks:
       control-db: {}
       api-access:

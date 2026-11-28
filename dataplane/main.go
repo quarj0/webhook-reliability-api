@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	const usage = "usage: hookstride-data-plane {serve|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
+	const usage = "usage: hookstride-data-plane {serve|serve-public-ingress|serve-probes|init-schema|deliver-synthetic|deliver-project|check-health|check-worker-network}"
 	if len(os.Args) != 2 {
 		log.Fatal(usage)
 	}
@@ -32,7 +32,7 @@ func main() {
 			log.Fatal(err)
 		}
 		return
-	case "serve", "init-schema", "deliver-synthetic", "deliver-project":
+	case "serve", "serve-public-ingress", "init-schema", "deliver-synthetic", "deliver-project":
 	default:
 		log.Fatal(usage)
 	}
@@ -112,7 +112,8 @@ func main() {
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: postgresStore{writer},
-			publicManagedIngress: os.Getenv("HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED") == "1",
+			publicManagedIngress: os.Args[1] == "serve-public-ingress",
+			publicProjectAPI:     os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
