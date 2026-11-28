@@ -127,7 +127,7 @@ export default async function DashboardPage() {
                     <p>
                       {project.account_name} ·{" "}
                       {titleCase(project.role, "Member")} ·{" "}
-                      {titleCase(project.subscription?.plan_code, "Free")}
+                      Project plan: {titleCase(project.subscription?.plan_code, "Unconfigured")}
                     </p>
                     {index < 12 && (
                       <Suspense fallback={null}>

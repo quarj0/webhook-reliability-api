@@ -6,7 +6,7 @@ import { LegalSection, LegalShell } from "@/components/legal-shell";
 
 export const metadata: Metadata = publicMetadata(
   "Billing and Refund Policy",
-  "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and project isolation at Hookstride.",
+  "Prepaid Team and Flex pricing, usage measurement, payment verification, refunds, billing disputes and workspace allowances at Hookstride.",
   "/billing-policy",
 );
 

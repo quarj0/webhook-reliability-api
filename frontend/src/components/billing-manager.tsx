@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/display-currency";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { PlanFeatures } from "@/components/plan-features";
 
@@ -26,6 +27,7 @@ const money = (currency: string, minor: number) =>
 type BillingManagerProps = {
   projectId: string;
   initial: BillingResponse;
+  allowance?: Usage["allowance"];
   reference?: string;
   projectLabel?: string;
 };
@@ -41,6 +43,7 @@ export function BillingManager(props: BillingManagerProps) {
 function BillingManagerContent({
   projectId,
   initial,
+  allowance,
   reference,
   projectLabel,
 }: {
@@ -181,7 +184,7 @@ function BillingManagerContent({
         </div>
         {planCode === "flex" ? (
           <p className="workspace-note">
-            <strong>{credits.toLocaleString()} event credits remaining on this purchase.</strong>{" "}
+            <strong>{credits.toLocaleString()} event credits recorded for this project.</strong>{" "}
             Eligible credits can be used across workspace projects. Automatic
             retries do not consume additional credits.
           </p>
@@ -200,6 +203,24 @@ function BillingManagerContent({
             workspace allowance may include purchases on other projects.
           </p>
         )}
+      </section>
+      <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
+        <div className="workspace-card-head">
+          <div>
+            <h2 id="workspace-allowance-heading">Workspace allowance</h2>
+            {allowance ? (
+              <>
+                <p>Effective plan: {title(allowance.effective_plan)}</p>
+                {allowance.allowance_type === "monthly" && (
+                  <p>{allowance.events_remaining != null ? `${allowance.events_remaining.toLocaleString()} monthly event units remaining` : allowance.event_quota === null ? "No monthly cap" : "Monthly balance unavailable"}{allowance.event_quota != null && ` of ${allowance.event_quota.toLocaleString()}`}.</p>
+                )}
+                {allowance.flex_credits_remaining != null && (
+                  <p>{allowance.flex_credits_remaining.toLocaleString()} Flex credits remaining across the workspace.</p>
+                )}
+              </>
+            ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
+          </div>
+        </div>
       </section>
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
