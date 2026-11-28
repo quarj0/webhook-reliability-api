@@ -31,6 +31,15 @@ type offeredResult struct {
 // Fixed offered rate, independent of completion time. A full load-generator
 // queue is counted as a missed offer, not silently shifted to a later time.
 func TestOpenLoopProjectIsolation(t *testing.T) {
+	runOpenLoopProjects(t,false)
+}
+
+func TestOpenLoopSevenProjectCapacity(t *testing.T) {
+	runOpenLoopProjects(t,true)
+}
+
+func runOpenLoopProjects(t *testing.T, capacityTest bool) {
+	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
 	}
@@ -42,12 +51,26 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 	defer writer.Close()
 	reader := openPool(ctx, dsn, 4)
 	defer reader.Close()
-	tenants := []testTenant{seedTenant(t,ctx,pool,2000),seedTenant(t,ctx,pool,2000),seedTenant(t,ctx,pool,2000)}
+	projectCount, highCount := 3,1
+	if capacityTest {projectCount,highCount=7,5}
+	tenants:=make([]testTenant,projectCount)
+	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,2000)}
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
 	admission.rateRetryAfter = "1"
+	spacing,burst:=100*time.Millisecond,60
+	if capacityTest {
+		// Candidate in-memory admission profile, not deployed configuration.
+		admission=newProjectAdmission(32,224,(postgresStore{reader}).resolveAdmissionProject)
+		admission.auth=make(chan struct{},64)
+		admission.authPerKey=16
+		admission.writerWait=2*time.Second
+		admission.fair=&fairWriter{capacity:12,maxWaiting:212}
+		admission.rateRetryAfter="1"
+		spacing,burst=10*time.Millisecond,100
+	}
 	admission.rate = func(ctx context.Context, project string) (bool,error) {
-		return (postgresStore{writer}).takeProjectToken(ctx,project,100*time.Millisecond,60)
+		return (postgresStore{writer}).takeProjectToken(ctx,project,spacing,burst)
 	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
@@ -55,12 +78,13 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 	client.Timeout = 6*time.Second
 	client.Transport = &http.Transport{MaxIdleConns:64,MaxIdleConnsPerHost:64}
 	defer client.CloseIdleConnections()
-	const ticks = 80
-	const offered = ticks*12
-	queue := make(chan offeredRequest,64)
+	ticks,interval,offered:=80,100*time.Millisecond,960
+	generatorWorkers,queueSize:=32,64
+	if capacityTest {ticks,interval,offered=800,10*time.Millisecond,4160;generatorWorkers,queueSize=128,256}
+	queue := make(chan offeredRequest,queueSize)
 	results := make(chan offeredResult,offered)
 	var group sync.WaitGroup
-	for range 32 {
+	for range generatorWorkers {
 		group.Go(func(){
 			for item := range queue {
 				tenant := tenants[item.tenant]
@@ -99,11 +123,16 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 	// projects. A 100ms schedule is fixed regardless of server throughput.
 	start := time.Now().Add(100*time.Millisecond)
 	for tick:=0;tick<ticks;tick++ {
-		due:=start.Add(time.Duration(tick)*100*time.Millisecond)
+		due:=start.Add(time.Duration(tick)*interval)
 		if delay:=time.Until(due);delay>0 {time.Sleep(delay)}
-		for offset:=0;offset<12;offset++ {
-			tenant:=0
-			if offset>=10 {tenant=offset-9}
+		var scheduled []int
+		if capacityTest {
+			for project:=0;project<highCount;project++ {scheduled=append(scheduled,project)}
+			if tick%10==0 {scheduled=append(scheduled,5,6)}
+		} else {
+			scheduled=[]int{0,0,0,0,0,0,0,0,0,0,1,2}
+		}
+		for offset,tenant:=range scheduled {
 			item:=offeredRequest{tenant:tenant,number:tick*12+offset,due:due}
 			select {
 			case queue<-item:
@@ -128,8 +157,8 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 		}
 	}
 	for i,s:=range totals {
-		want:=ticks
-		if i==0 {want=ticks*10}
+		want:=80
+		if i<highCount {want=800}
 		if s.accepted+s.throttled+s.busy+s.missed+s.errors!=want {t.Fatalf("offered accounting mismatch: project %d",i)}
 		var used,events,queued,receipts int
 		err:=pool.QueryRow(ctx,`
@@ -139,8 +168,9 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 			       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid)`,tenants[i].project).Scan(&used,&events,&queued,&receipts)
 		if err!=nil || used!=s.accepted || events!=used || queued!=used || receipts!=used {t.Fatalf("project %d reconciliation accepted=%d usage=%d events=%d queued=%d receipts=%d err=%v",i,s.accepted,used,events,queued,receipts,err)}
 		if s.errors!=0 || s.missed!=0 || s.accepted==0 {t.Errorf("project %d invalid or saturated generator: %+v",i,s)}
-		if i>0 && s.accepted<ticks*9/10 {t.Errorf("quiet project %d admitted %d/%d",i,s.accepted,ticks)}
-		if i==0 && s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
+		if capacityTest || i>=highCount {
+			if s.accepted!=want {t.Errorf("eligible project %d admitted %d/%d; require 100%%",i,s.accepted,want)}
+		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
 		if len(s.latencies)>0 {
 			slices.Sort(s.latencies)
 			t.Logf("project=%d offered=%d accepted=%d throttled=%d busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))
