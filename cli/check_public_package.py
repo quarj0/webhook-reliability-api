@@ -10,7 +10,9 @@ INTERNAL = re.compile(
     r"\b(?:coolify|contabo|release gates?|staging verification)\b"
     r"|WEBHOOK_(?:INGRESS|LOCAL_FORWARDING)_ENABLED"
     r"|python\s+manage\.py|github\.com/quarj0/webhook-reliability-api"
-    r"|hookstride\.voteeasy\.net",
+    r"|hookstride\.voteeasy\.net"
+    r"|synthetic provider events|do not claim exactly.once behavior"
+    r"|production/customer|dedicated development sources and receivers",
     re.IGNORECASE,
 )
 
