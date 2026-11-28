@@ -33,7 +33,7 @@ const product = {
       },
       featureList: [
         "HMAC-signed webhook delivery",
-        "Incoming signature verification for Stripe, Paystack, GitHub and custom HMAC",
+        "Incoming signature verification for Stripe, Paystack, GitHub, Shopify (where enabled) and custom HMAC",
         "Event-type routing, exact field matching and trusted references",
         "Multi-destination fan-out",
         "Durable ingestion",

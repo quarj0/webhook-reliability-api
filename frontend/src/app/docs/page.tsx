@@ -736,7 +736,7 @@ export default async function DocsPage() {
               </p>
             </div>
             <h3 className="guide-subheading">
-              Route incoming Stripe or Paystack webhooks
+              Route incoming provider webhooks
             </h3>
             <p>
               To configure incoming routing, open{" "}
@@ -770,6 +770,24 @@ export default async function DocsPage() {
                   full-access API secret key; do not share it without assessing
                   the risk. You can also verify Paystack events in your own
                   backend and send outgoing Hookstride events.
+                </p>
+              </article>
+              <article className="info-card">
+                <span className="kicker">SHOPIFY</span>
+                <h3>Verify Shopify store events</h3>
+                <p>
+                  Where Shopify ingress is enabled, create a Shopify connection
+                  with an active default destination and your Shopify app
+                  signing secret. Register the source URL displayed in the
+                  dashboard with Shopify. Allow the connection to sync before
+                  sending a test webhook.
+                </p>
+                <p>
+                  Verification uses <code>X-Shopify-Hmac-Sha256</code>, a
+                  Base64-encoded HMAC-SHA256 of the raw request body. Configure
+                  event subscription routing using <code>shopify.event</code>{" "}
+                  or a wildcard. Do not use a store access token as the signing
+                  secret.
                 </p>
               </article>
             </div>
@@ -834,7 +852,8 @@ export default async function DocsPage() {
                 <h3>Choose destinations</h3>
                 <p>
                   Add any number of destinations. Route by event type, JSON
-                  field or a reference registered by your backend.
+                  field or a reference registered by your backend, depending on
+                  the source type. Shopify uses event subscriptions.
                 </p>
                 <Link href="/dashboard">
                   Manage destinations <span aria-hidden="true">→</span>
@@ -858,8 +877,9 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                The gateway accepts its documented signed incoming formats.
-                Other senders can connect through a trusted verifying adapter or
+                Use the exact URL displayed for your source; Shopify ingress may
+                have a different origin from the outgoing API. The gateway
+                accepts its documented signed incoming formats. Other senders can connect through a trusted verifying adapter or
                 your backend and the outgoing API.
               </p>
             </div>

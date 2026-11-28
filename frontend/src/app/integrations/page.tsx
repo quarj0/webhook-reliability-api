@@ -31,6 +31,12 @@ const providers = [
       "Prefer the endpoint's whsec_ signing secret for timestamped Paystack webhooks. Legacy X-Paystack-Signature endpoints use a full-access sk_ API key; assess the credential risk before using that compatibility mode.",
   },
   {
+    name: "Shopify",
+    verification: "App signing secret · HMAC-SHA256 (Base64)",
+    guidance:
+      "Create a Shopify connection with an active destination, use your Shopify app signing secret, and register the source URL shown in the dashboard. Available where Shopify ingress is enabled.",
+  },
+  {
     name: "Custom HMAC",
     verification: "Signed JSON",
     guidance:
@@ -52,10 +58,11 @@ export default function IntegrationsPage() {
           </p>
           <p className="integration-lead">
             Hookstride also supports incoming connections for Stripe, Paystack,
-            GitHub and custom HMAC senders. Configure a connection to route
+            GitHub, Shopify and custom HMAC senders. Configure a connection to route
             verified events by type, exact match or trusted reference to one or
             more destinations. The outgoing API works independently of incoming
-            connections.
+            connections. Shopify uses event subscription routing where its ingress
+            is enabled.
           </p>
           <div
             className="integration-choices"

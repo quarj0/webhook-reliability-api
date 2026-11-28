@@ -9,7 +9,8 @@ test("public integration guide accurately presents available providers and limit
   ).toBeVisible();
 
   const providerTable = page.getByRole("table");
-  for (const name of ["Stripe", "GitHub", "Paystack", "Custom HMAC"]) {
+  await expect(providerTable.getByRole("row", { name: /Shopify/ })).toContainText("HMAC-SHA256 (Base64)");
+  for (const name of ["Stripe", "GitHub", "Paystack", "Shopify", "Custom HMAC"]) {
     await expect(providerTable.getByRole("rowheader", { name })).toBeVisible();
   }
   await expect(
@@ -70,6 +71,8 @@ test("multi-destination API is documented with truthful event metering", async (
   page,
 }) => {
   await page.goto("/docs");
+  await expect(page.getByRole("heading", { name: "Verify Shopify store events" })).toBeVisible();
+  await expect(page.getByText("X-Shopify-Hmac-Sha256", { exact: true })).toBeVisible();
   await expect(
     page.getByText("Send to multiple destinations (optional)"),
   ).toBeVisible();

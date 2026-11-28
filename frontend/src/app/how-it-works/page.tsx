@@ -482,8 +482,9 @@ export default function HowPage() {
                   Hookstride sends and receives webhooks. It delivers your
                   application events with HMAC signatures, automatic retries,
                   searchable logs, replay and idempotency. Incoming connections
-                  verify Stripe, Paystack, GitHub and custom HMAC senders and
-                  route matching events to one or more configured destinations.
+                  verify Stripe, Paystack, GitHub, Shopify and custom HMAC senders
+                  and route matching events to configured destinations.
+                  Shopify requires enabled ingress and event subscription routing.
                   Manage destinations, routing and delivery activity through the
                   dashboard, API and CLI, with free and prepaid plans.
                 </p>
