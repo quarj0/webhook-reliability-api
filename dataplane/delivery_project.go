@@ -62,6 +62,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	deliveryWorker{
 		store: postgresStore{pool}, target: deliveryTarget{scope: destinationScope{project: project}},
 		client: client, resolveTarget: resolver, notify: deliveryNotificationsEnabled(),
+		circuit: circuitBreakerEnabled(),
 	}.run(ctx, parallelism)
 }
 

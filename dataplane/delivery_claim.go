@@ -31,6 +31,10 @@ type deliveryJob struct {
 // Once leased, available_at is the expiry and the job is invisible to other
 // claimants until then. There is no database connection held during HTTP.
 func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope, leaseDuration time.Duration) (*deliveryJob, error) {
+	return s.claimDeliveryWithCircuit(ctx, scope, leaseDuration, false)
+}
+
+func (s postgresStore) claimDeliveryWithCircuit(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit bool) (*deliveryJob, error) {
 	var job deliveryJob
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
@@ -39,6 +43,14 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 		      AND m.expires_at > statement_timestamp()`
 	} else {
 		destination = &scope.destination
+	}
+	circuitFilter := ""
+	if circuit {
+		circuitFilter = `AND NOT EXISTS (
+		    SELECT 1 FROM hookstride_data.destination_circuits c
+		    WHERE c.project_id=o.scope_project AND c.destination_id=o.scope_destination
+		      AND (c.open_until > statement_timestamp() OR c.probe_until > statement_timestamp())
+		)`
 	}
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (
@@ -52,7 +64,7 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 		    WHERE o.scope_project = $1::uuid
 		      AND o.available_at <= statement_timestamp() AND d.active AND p.active
 		      AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())
-		      `+scopeFilter+`
+		      `+scopeFilter+` `+circuitFilter+`
 		    ORDER BY o.available_at, o.event_id
 		    LIMIT 1 FOR UPDATE OF o SKIP LOCKED
 		), claimed AS (

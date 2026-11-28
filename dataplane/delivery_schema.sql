@@ -60,3 +60,19 @@ $$;
 CREATE OR REPLACE TRIGGER delivery_outbox_wakeup
 AFTER INSERT ON hookstride_data.delivery_outbox
 FOR EACH STATEMENT EXECUTE FUNCTION hookstride_data.notify_delivery_ready();
+
+-- Shared destination health state; no payloads or credentials are stored.
+CREATE TABLE IF NOT EXISTS hookstride_data.destination_circuits (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    generation bigint NOT NULL DEFAULT 0,
+    failures integer NOT NULL DEFAULT 0,
+    open_until timestamptz,
+    probe_token uuid,
+    probe_until timestamptz,
+    PRIMARY KEY (project_id, destination_id),
+    FOREIGN KEY (project_id, destination_id)
+        REFERENCES hookstride_data.destinations(project_id, id) ON DELETE CASCADE,
+    CHECK (failures >= 0),
+    CHECK ((probe_token IS NULL) = (probe_until IS NULL))
+);

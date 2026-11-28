@@ -2,10 +2,6 @@ name: Go reliability checks
 on:
   push:
     branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker]
-    paths:
-      - 'dataplane/**'
-      - 'scripts/ci/rootless-docker.sh'
-      - '.github/workflows/go-reliability-ci.yml'
 permissions:
   contents: read
 concurrency:
