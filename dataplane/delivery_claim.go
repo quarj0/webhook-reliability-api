@@ -40,6 +40,10 @@ func (s postgresStore) claimDeliveryWithCircuit(ctx context.Context, scope desti
 }
 
 func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited bool) (*deliveryJob, error) {
+	return s.claimDeliveryWithAdaptiveLimits(ctx, scope, leaseDuration, circuit, limited, false)
+}
+
+func (s postgresStore) claimDeliveryWithAdaptiveLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited, adaptive bool) (*deliveryJob, error) {
 	var job deliveryJob
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
@@ -57,7 +61,14 @@ func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destin
 		      AND (c.open_until > statement_timestamp() OR c.probe_until > statement_timestamp())
 		)`
 	}
-	if limited {
+	if adaptive {
+		circuitFilter += ` AND NOT EXISTS (SELECT 1 FROM hookstride_data.destination_dispatch_limits l
+			WHERE l.project_id=o.scope_project AND l.destination_id=o.scope_destination AND l.blocked_until>statement_timestamp())
+			AND (SELECT count(*) FROM hookstride_data.destination_permits dp
+			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination AND dp.expires_at>statement_timestamp())
+			< COALESCE((SELECT l.concurrency FROM hookstride_data.destination_dispatch_limits l
+			WHERE l.project_id=o.scope_project AND l.destination_id=o.scope_destination),2)`
+	} else if limited {
 		circuitFilter += ` AND (SELECT count(*) FROM hookstride_data.destination_permits dp
 			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination
 			AND dp.expires_at>statement_timestamp()) < ` + strconv.Itoa(destinationConcurrency)
