@@ -3402,3 +3402,24 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 }
 .destination-local details { margin-block-start: 1rem; }
 .destination-modes label:has(input:disabled) { cursor: default; }
+
+/* Explicit recurring-payment consent; keep the label readable on narrow screens. */
+.billing-renewal-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.billing-renewal-choice input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.billing-renewal-choice span { min-width: 0; }
+.billing-renewal-choice strong, .billing-renewal-choice small { display: block; }
+.billing-renewal-choice small { margin-top: 4px; line-height: 1.5; color: var(--muted); }
+.billing-periods { overflow-wrap: anywhere; }

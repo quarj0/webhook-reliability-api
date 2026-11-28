@@ -18,8 +18,8 @@ export function PlanFeatures({
       text: credits
         ? `${creditCount.toLocaleString("en-US")} prepaid event credits`
         : quota === null
-          ? "No monthly event cap"
-          : `${quota.toLocaleString("en-US")} event units / calendar month`,
+          ? "No event cap"
+          : `${quota.toLocaleString("en-US")} event units / ${code === "team" ? "30-day period" : "calendar month"}`,
       included: true,
     },
     { text: paid ? "Additional projects" : "One active project", included: true },
@@ -29,11 +29,11 @@ export function PlanFeatures({
       included: true,
     },
     {
-      text: credits ? "Unused active credits carry forward" : "Monthly allowance resets",
+      text: credits ? "Unused active credits carry forward" : code === "team" ? "Unused units expire at period end" : "Monthly allowance resets",
       included: true,
     },
     { text: "Shared workspace allowance", included: true },
-    { text: paid ? "No automatic payment renewal" : "No payment required", included: true },
+    { text: code === "team" ? "Optional automatic renewal (eligible cards)" : paid ? "No automatic payment renewal" : "No payment required", included: true },
   ];
 
   return (
