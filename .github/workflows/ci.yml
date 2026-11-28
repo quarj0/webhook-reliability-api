@@ -94,6 +94,26 @@ jobs:
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
         run: docker compose -f docker-compose.coolify.yml config --quiet
 
+      - name: Validate private PostgreSQL cutover candidates (no deployment)
+        if: steps.scope.outputs.backend_required == 'true'
+        env:
+          DATABASE_URL: "postgresql://hookstride:fixture@hookstride-production-postgres:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          DJANGO_ALLOWED_HOSTS: "api.example.com"
+          DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
+          POSTGRES_ADMIN_PASSWORD: fixture-admin
+          HOOKSTRIDE_DB_PASSWORD: fixture-app
+          HOOKSTRIDE_SOURCE_DATABASE_URL: "postgresql://fixture:fixture@hookstride-production-postgres:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
+          HOOKSTRIDE_BACKUP_AGE_RECIPIENT: fixture-recipient
+          HOOKSTRIDE_BACKUP_S3_ENDPOINT: "https://example.invalid"
+          HOOKSTRIDE_BACKUP_S3_ACCESS_KEY_ID: fixture-access
+          HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: fixture-secret
+        run: |
+          bash -n deploy/database/prepare_local_primary.sh
+          sh -n deploy/database/local-primary-init.sh
+          docker compose -f deploy/database/local-primary.compose.yml config --quiet
+          docker compose -f docker-compose.coolify.local-db.yml config --quiet
+          docker compose -f deploy/database/coolify-backup.local-primary.compose.yml config --quiet
+
       - name: Verify offline static asset collection
         if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
