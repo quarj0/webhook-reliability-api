@@ -794,14 +794,15 @@ export default async function DocsPage() {
             <div className="info-card">
               <h3>Connect events from other services</h3>
               <p>
-                Hookstride delivers events from any application that can send
-                authenticated requests to its outgoing API. For an upstream
-                webhook, verify that provider&apos;s signature in your backend,
-                then submit the verified event to Hookstride for delivery. If
-                you control the sender, you can instead use a Custom incoming
-                connection by signing its JSON requests with Hookstride&apos;s
-                documented timestamped HMAC format. Custom does not
-                automatically verify another provider&apos;s signature.
+                Use a Custom incoming connection for your own applications,
+                internal services or compatible external senders. Create the
+                connection, configure its signing secret in your sender and
+                sign raw JSON requests using Hookstride&apos;s documented
+                timestamped HMAC format. Hookstride verifies the signature
+                before applying the configured routing rules. For third-party
+                providers using an unsupported signature format, verify their
+                webhooks in your backend and submit the verified events through
+                the outgoing API.
               </p>
             </div>
           </section>

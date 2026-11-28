@@ -31,10 +31,13 @@ test("public integration guide accurately presents available providers and limit
     ),
   ).toBeVisible();
   await expect(
-    page.getByText(/verify its webhook in your backend/i),
+    providerTable.getByRole("row", { name: /Custom HMAC/ }),
+  ).toContainText("Timestamped HMAC-SHA256");
+  await expect(
+    page.getByText(/Connect your own applications and services using Custom HMAC/i),
   ).toBeVisible();
   await expect(
-    page.getByText(/Selecting Custom does not verify/i),
+    page.getByText(/unsupported signature format, verify their events in your application/i),
   ).toBeVisible();
   await expect(
     page.getByRole("heading", { name: /Incoming signature verification/ }),

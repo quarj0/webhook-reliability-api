@@ -38,9 +38,9 @@ const providers = [
   },
   {
     name: "Custom HMAC",
-    verification: "Signed JSON",
+    verification: "Timestamped HMAC-SHA256",
     guidance:
-      "Sign the raw JSON payload with the documented timestamp and HMAC-SHA256 scheme.",
+      "Connect your own application or a compatible sender using the Hookstride signing secret and documented HMAC protocol.",
   },
 ] as const;
 
@@ -123,11 +123,13 @@ export default function IntegrationsPage() {
               </table>
             </div>
             <p>
-              Using another service? Verify its webhook in your backend and
-              submit the trusted event through the outgoing API. If you control
-              the sender, it can also sign JSON using Hookstride&apos;s Custom
-              HMAC contract. Selecting Custom does not verify a different
-              provider&apos;s native signature.
+              Connect your own applications and services using Custom HMAC.
+              Securely receive, verify and route events from your backends,
+              internal systems, IoT devices and compatible external senders
+              using Hookstride&apos;s signing protocol. For third-party providers
+              that use a different, unsupported signature format, verify their
+              events in your application before forwarding them through the
+              outgoing API.
             </p>
           </section>
 
