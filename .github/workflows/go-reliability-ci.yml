@@ -1,7 +1,7 @@
 name: Go reliability checks
 on:
   push:
-    branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker, feature/go-conditional-routing]
+    branches: [backend-dev, feature/go-dead-letter-bulk-replay, feature/go-destination-circuit-breaker, feature/go-conditional-routing, feature/go-payload-transformations]
 permissions:
   contents: read
 concurrency:
