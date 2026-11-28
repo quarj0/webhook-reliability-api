@@ -70,7 +70,7 @@ export default async function DestinationsPage({
         initial={destinations.results}
         canManage={canManage}
         reachabilityRequired={project.destination_reachability}
-        apiOrigin={await apiOrigin}
+        apiOrigin={project.event_api_origin || await apiOrigin}
       />
       {destinations.next && (
         <p className="muted mt-4 text-sm">

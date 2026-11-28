@@ -17,6 +17,7 @@ export type Subscription = {
 
 export type Project = {
   destination_reachability?: boolean;
+  event_api_origin?: string;
   id: string;
   account_id: string;
   account_name: string;
