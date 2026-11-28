@@ -1,0 +1,5 @@
+# Render-only fixture: intentionally non-routable image and database.
+replicaCount: 1
+image: example.invalid/hookstride-go@sha256:0000000000000000000000000000000000000000000000000000000000000000
+existingSecret: fixture-secret
+databaseCIDR: 192.0.2.10/32
