@@ -3,6 +3,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
+from apps.billing.team_periods import charge_team_periods, period_balances
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
 
@@ -16,7 +17,7 @@ class EventQuotaExceeded(APIException):
     def __init__(self, quota: int):
         super().__init__(
             {
-                "detail": "The workspace has reached its monthly event quota.",
+                "detail": "The workspace has reached its event allowance.",
                 "code": self.default_code,
                 "quota": quota,
             }
@@ -62,14 +63,24 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     )
 
     monthly_charge = 0
-    if entitlement.plan != "flex":
-        if entitlement.monthly_limit is None:
-            monthly_charge = quantity
+    balances = period_balances(entitlement, timezone.now())
+    team_charge = charge_team_periods(balances, quantity)
+    remainder = quantity - team_charge
+    # Undated operator/test grants retain their existing monthly contract.
+    monthly_limits = [
+        row.project.monthly_event_quota for row in entitlement.team
+        if row.current_period_end is None
+    ]
+    if entitlement.plan == "free":
+        monthly_limits = [entitlement.monthly_limit]
+    if monthly_limits:
+        if any(limit is None for limit in monthly_limits):
+            monthly_charge = remainder
         else:
             used = workspace_monthly_used(project.account_id, period)
-            monthly_charge = min(quantity, max(entitlement.monthly_limit - used, 0))
+            monthly_charge = min(remainder, max(sum(monthly_limits) - used, 0))
 
-    debit = quantity - monthly_charge
+    debit = remainder - monthly_charge
     if debit and not entitlement.flex:
         raise EventQuotaExceeded(entitlement.monthly_limit)
     for subscription in entitlement.flex:

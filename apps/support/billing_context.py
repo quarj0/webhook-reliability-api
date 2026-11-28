@@ -46,11 +46,14 @@ def verified_read_reply(question, project, user):
         summary = (f"Your workspace has **{facts['flex_credits_remaining']:,} "
                    "Flex event credits remaining**.")
     elif facts["events_remaining"] is None:
-        summary = "Your workspace has no configured monthly event cap."
+        summary = "Your workspace has no configured event cap."
     else:
+        window = ("active prepaid Team period(s)"
+                  if facts.get("allowance_window") == "prepaid_period"
+                  else "current calendar month")
         summary = (
             f"Your workspace has **{facts['events_remaining']:,} event units remaining** "
-            f"out of **{facts['event_quota']:,}** for the current calendar month."
+            f"out of **{facts['event_quota']:,}** for the {window}."
         )
     summary += (
         f" **{facts['events_accepted']:,} events accepted** this month. "

@@ -18,6 +18,7 @@ class WorkspaceEntitlement:
     flex: tuple[ProjectSubscription, ...] = ()
     has_paid_plan: bool = False
     flex_suspended: bool = False
+    team: tuple[ProjectSubscription, ...] = ()
 
 
 def lock_workspace(account_id):
@@ -52,7 +53,7 @@ def workspace_entitlement(project, *, subscriptions=None):
     if team:
         allowances = [row.project.monthly_event_quota for row in team]
         quota = sum(allowances) if all(value is not None for value in allowances) else None
-        return WorkspaceEntitlement("team", quota, flex, has_paid_plan=True)
+        return WorkspaceEntitlement("team", quota, flex, has_paid_plan=True, team=team)
     if flex:
         return WorkspaceEntitlement("flex", None, flex, has_paid_plan=True)
 

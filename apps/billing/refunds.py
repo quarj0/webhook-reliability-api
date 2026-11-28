@@ -10,6 +10,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.db import transaction
 
+from apps.billing.renewal import clear_renewal
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     BillingRecord,
@@ -179,6 +180,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return status
         if refund.reconciled:
             return "already"
+        if record.plan_code == "team":
+            clear_renewal(subscription)
+            subscription.save(update_fields=["metadata", "updated_at"])
 
         full_refund = amount_minor == record.amount_minor and not (
             BillingRefund.objects.filter(

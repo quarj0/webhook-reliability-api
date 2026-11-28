@@ -61,3 +61,10 @@ def process_paystack_refund(
         amount_minor=amount_minor,
         currency=currency,
     )
+
+
+@shared_task(name="apps.billing.tasks.renew_team_periods")
+def renew_team_periods():
+    from apps.billing.renewal import run_renewals
+
+    return run_renewals()

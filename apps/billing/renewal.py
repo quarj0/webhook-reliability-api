@@ -1,0 +1,213 @@
+"""Opt-in Team renewal using a verified, encrypted Paystack authorization.
+
+One durable payment reference per expiry. Uncertain outcomes are verified,
+never charged again automatically. A disabled renewal cannot be re-enabled
+by a late checkout callback.
+"""
+import hashlib
+import json
+
+from cryptography.fernet import Fernet, InvalidToken
+from django.conf import settings
+from django.db import transaction
+from django.utils import timezone
+
+from apps.billing.workspace_entitlements import lock_workspace
+from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
+
+PREFIX = "whr_renew_"
+
+
+def cipher():
+    key = getattr(settings, "PAYSTACK_RENEWAL_ENCRYPTION_KEY", "")
+    if not key:
+        return None
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, UnicodeError):
+        return None
+
+
+def renewal_available():
+    return bool(settings.PAYSTACK_SECRET_KEY and cipher())
+
+
+def seal(value):
+    return cipher().encrypt(json.dumps(value).encode()).decode()
+
+
+def unseal(value):
+    try:
+        return json.loads(cipher().decrypt(value.encode()))
+    except (InvalidToken, ValueError, TypeError, AttributeError):
+        return None
+
+
+def clear_renewal(subscription):
+    metadata = dict(subscription.metadata or {})
+    for key in ("renewal_token", "renewal_consent", "renewal_reference"):
+        metadata.pop(key, None)
+    subscription.metadata = metadata
+
+
+def cancel_renewal(project):
+    with transaction.atomic():
+        lock_workspace(project.account_id)
+        sub = ProjectSubscription.objects.select_for_update().get(project=project)
+        clear_renewal(sub)
+        sub.save(update_fields=["metadata", "updated_at"])
+
+
+def pending_renewal(subscription):
+    return subscription.billing_records.filter(
+        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+    ).exists()
+
+
+def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=False):
+    """Serialize manual checkout reservation with the renewal scheduler."""
+    from rest_framework.exceptions import ValidationError
+
+    with transaction.atomic():
+        lock_workspace(project.account_id)
+        sub = ProjectSubscription.objects.select_for_update().get(project=project)
+        if pending_renewal(sub):
+            raise ValidationError("An automatic renewal payment is awaiting verification.")
+        if auto_renew and (plan_code != "team" or not renewal_available()):
+            raise ValidationError("Automatic renewal is unavailable for this checkout.")
+        record = BillingRecord.objects.create(
+            subscription=sub, provider=BillingRecord.Provider.DIRECT,
+            external_id=reference, plan_code=plan_code, amount_minor=plan["amount_minor"],
+            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            occurred_at=timezone.now(),
+        )
+        if auto_renew:
+            sub.metadata = {
+                **sub.metadata, "renewal_reference": reference,
+                "renewal_consent": seal({"owner_id": str(user.pk), "email": user.email}),
+            }
+            sub.save(update_fields=["metadata", "updated_at"])
+        return record
+
+
+def still_owner(subscription, owner_id, email):
+    return AccountMembership.objects.filter(
+        account_id=subscription.project.account_id, user_id=owner_id,
+        user__email__iexact=email, user__is_active=True, is_active=True,
+        role=AccountMembership.Role.OWNER,
+    ).exists()
+
+
+def apply_verified_consent(subscription, record, payment):
+    """Called only after verified success, inside settlement's workspace lock."""
+    if record.plan_code != "team":
+        clear_renewal(subscription)
+        return
+    metadata = dict(subscription.metadata or {})
+    if metadata.get("renewal_reference") != record.external_id:
+        return
+    consent = unseal(metadata.pop("renewal_consent", ""))
+    metadata.pop("renewal_reference", None)
+    metadata.pop("renewal_token", None)
+    auth = payment.get("authorization") or {}
+    customer = payment.get("customer") or {}
+    if (
+        renewal_available() and isinstance(consent, dict)
+        and isinstance(auth, dict) and isinstance(customer, dict)
+        and auth.get("channel") == "card" and auth.get("reusable") is True
+        and isinstance(auth.get("authorization_code"), str)
+        and auth["authorization_code"].startswith("AUTH_")
+        and customer.get("email") == consent.get("email")
+        and still_owner(subscription, consent["owner_id"], consent["email"])
+    ):
+        metadata["renewal_token"] = seal({
+            **consent, "authorization_code": auth["authorization_code"],
+            "amount_minor": record.amount_minor, "currency": record.currency,
+        })
+    subscription.metadata = metadata
+
+
+def reserve_renewal(subscription_id):
+    """Reserve one charge; return its payload only to the reserving worker."""
+    from apps.billing.views import _plan_catalog
+
+    initial = ProjectSubscription.objects.select_related("project").get(pk=subscription_id)
+    with transaction.atomic():
+        lock_workspace(initial.project.account_id)
+        sub = (ProjectSubscription.objects.select_for_update()
+               .select_related("project").get(pk=subscription_id))
+        end = sub.current_period_end
+        if (
+            sub.plan_code != "team" or sub.provider != ProjectSubscription.Provider.DIRECT
+            or sub.status not in (
+                ProjectSubscription.Status.ACTIVE, ProjectSubscription.Status.PAST_DUE,
+            )
+            or not sub.project.is_active or not sub.project.account.is_active
+            or not end or end > timezone.now() or not renewal_available()
+        ):
+            return None
+        consent = unseal((sub.metadata or {}).get("renewal_token", ""))
+        if not isinstance(consent, dict):
+            clear_renewal(sub)
+            sub.save(update_fields=["metadata", "updated_at"])
+            return None
+        plan = _plan_catalog().get("team")
+        if (
+            not plan or consent.get("amount_minor") != plan["amount_minor"]
+            or consent.get("currency") != plan["currency"]
+            or not still_owner(sub, consent["owner_id"], consent["email"])
+        ):
+            clear_renewal(sub)
+            sub.save(update_fields=["metadata", "updated_at"])
+            return None
+        # Do not race an existing manual checkout or uncertain prior charge.
+        if sub.billing_records.filter(status=BillingRecord.Status.PENDING).exists():
+            return None
+        reference = PREFIX + hashlib.sha256(f"{sub.pk}:{end.isoformat()}".encode()).hexdigest()[:40]
+        if sub.billing_records.filter(external_id=reference).exists():
+            return None
+        BillingRecord.objects.create(
+            subscription=sub, provider=BillingRecord.Provider.DIRECT,
+            external_id=reference, plan_code="team", amount_minor=plan["amount_minor"],
+            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            occurred_at=timezone.now(),
+        )
+        return {
+            "reference": reference, "email": consent["email"],
+            "authorization_code": consent["authorization_code"],
+            "amount": str(plan["amount_minor"]), "currency": plan["currency"],
+        }
+
+
+def run_renewals():
+    from apps.billing.views import _paystack, _reconcile_verified_payment
+
+    if not renewal_available():
+        return 0
+    pending = list(BillingRecord.objects.filter(
+        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+    ).order_by("created_at").values_list("external_id", flat=True)[:100])
+    for reference in pending:
+        try:
+            _reconcile_verified_payment(reference)
+        except ValueError:
+            continue
+    due = ProjectSubscription.objects.filter(
+        provider=ProjectSubscription.Provider.DIRECT, plan_code="team",
+        current_period_end__lte=timezone.now(), metadata__has_key="renewal_token",
+    ).exclude(status__in=[ProjectSubscription.Status.CANCELLED,
+                         ProjectSubscription.Status.INACTIVE]).order_by("current_period_end")
+    count = 0
+    for sub_id in list(due.values_list("pk", flat=True)[:100]):
+        payload = reserve_renewal(sub_id)
+        if not payload:
+            continue
+        try:
+            _paystack("/transaction/charge_authorization", payload=payload)
+            _reconcile_verified_payment(payload["reference"])
+        except ValueError:
+            # The request may have reached Paystack. Only verify it again;
+            # never send another charge request for the same renewal.
+            pass
+        count += 1
+    return count
