@@ -1,6 +1,8 @@
 """Validate public CLI distributions without installing or executing them."""
 
 import re
+from email import policy
+from email.parser import BytesParser
 import sys
 import tarfile
 import zipfile
@@ -71,7 +73,27 @@ def main() -> None:
         raise SystemExit("Expected exactly one wheel and one source distribution")
     check_wheel(wheels[0])
     check_sdist(sdists[0])
+    with zipfile.ZipFile(wheels[0]) as archive:
+        metadata_name = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+        metadata = BytesParser(policy=policy.default).parsebytes(archive.read(metadata_name))
+        description = metadata.get_payload()
+        print("Public wheel contents:", ", ".join(archive.namelist()))
+    with tarfile.open(sdists[0], "r:gz") as archive:
+        info = next(member for member in archive.getmembers() if member.name.endswith("/PKG-INFO"))
+        sdist_metadata = BytesParser(policy=policy.default).parsebytes(archive.extractfile(info).read())
+        print("Public source distribution contents:", ", ".join(archive.getnames()))
+    if description != sdist_metadata.get_payload():
+        raise SystemExit("Wheel and source distribution descriptions differ")
+    if description.strip() != Path(__file__).with_name("README.md").read_text(encoding="utf-8").strip():
+        raise SystemExit("Built package description differs from reviewed README")
     print("Public CLI package contents validated")
+    print("Public package:", metadata["Name"], metadata["Version"])
+    print("Summary:", metadata["Summary"])
+    print("Requires-Python:", metadata["Requires-Python"])
+    print("Project URLs:", metadata.get_all("Project-URL", []))
+    print("----- BEGIN PUBLIC PYPI DESCRIPTION -----")
+    print(description)
+    print("----- END PUBLIC PYPI DESCRIPTION -----")
 
 
 if __name__ == "__main__":
