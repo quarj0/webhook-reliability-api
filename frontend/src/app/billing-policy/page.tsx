@@ -34,8 +34,8 @@ export default function BillingPolicyPage() {
           </li>
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
-            calendar-month event allowance, currently 100,000 accepted events
-            per workspace during the prepaid period. Includes additional
+            fixed event allowance, currently 100,000 accepted event units
+            per workspace per paid period. Includes additional
             projects, team invitations, and 90 days of terminal delivery logs.
           </li>
           <li>
@@ -57,13 +57,21 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
         <p>
-          Paid plans are prepaid. Hookstride does not currently charge automatic
-          recurring subscription renewals. A Team payment provides a 30-day
-          access period beginning after verified activation; its monthly event
-          allowance resets at the start of a calendar month during that period.
-          Flex credits are deducted from the available balance as events are
-          accepted. Team access may revert to a Free entitlement after expiry,
-          subject to the active plan configuration.
+          Paid plans are prepaid. Team provides one allowance for each paid
+          30-day period beginning after verified activation. Unused units expire
+          at the end of that period; calendar months do not reset Team usage.
+          An early verified renewal queues the next period without refilling the
+          current one. Flex credits carry forward until used while eligible.
+          Team access may revert to Free or an eligible Flex entitlement at expiry.
+        </p>
+        <p>
+          Team automatic renewal is optional and off by default. With explicit
+          consent and a reusable card authorization, Paystack may charge the
+          agreed settlement amount at the end of prepaid access for another 30
+          days. Cancel future renewals in Billing at any time; a charge already
+          in progress may still complete. A confirmed failure disables future
+          automatic attempts, and a price change requires new consent. Mobile
+          money and non-reusable cards require manual renewal.
         </p>
         <p>
           A pending checkout is not a successful payment. Billing status is
@@ -89,7 +97,7 @@ export default function BillingPolicyPage() {
           no destinations match. The workspace allowance is shared across
           projects; project usage views report the remaining workspace balance.
           New intake stops when the applicable quota or credits are exhausted.
-          If both Team and eligible Flex entitlements are active, monthly units
+          If both Team and eligible Flex entitlements are active, Team units
           are used before Flex credits.
         </p>
       </LegalSection>
@@ -97,7 +105,7 @@ export default function BillingPolicyPage() {
         <p>
           Payment records, verification and refunds remain tied to the purchasing
           project. A payment for one project cannot be verified against another.
-          Active monthly allowances and eligible Flex credit balances are
+          Active plan allowances and eligible Flex credit balances are
           available across projects in the same workspace; credits are not
           transferable to another workspace. Owners should select the correct
           purchasing project before checkout.

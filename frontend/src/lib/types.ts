@@ -42,6 +42,8 @@ export type ApiKey = {
 export type Usage = {
   allowance?: {
     allowance_type: "credits" | "monthly";
+    allowance_window?: "prepaid_period" | "calendar_month" | "credits";
+    team_periods?: Array<{ start: string; end: string; limit: number | null; used: number; remaining: number | null }>;
     workspace_monthly_events?: number;
     event_quota: number | null;
     events_remaining: number | null;

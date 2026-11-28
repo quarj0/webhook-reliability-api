@@ -16,8 +16,8 @@ export function PricingPlans() {
             <span className="eyebrow">PRICING</span>
             <h2>Choose the plan that fits your workspace.</h2>
             <p>
-              Start with Free or purchase prepaid access or credits. No automatic
-              renewal or postpaid overage charges.
+              Start free or purchase prepaid access or credits. Team supports
+              optional automatic renewal. No postpaid overage charges.
             </p>
           </div>
           <CurrencyControls />
