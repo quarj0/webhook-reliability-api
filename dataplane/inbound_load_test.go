@@ -34,7 +34,7 @@ func TestManagedInboundStagingBenchmark(t *testing.T) {
 	tenant := seedTenant(t, ctx, pool, sampleCount)
 	managed := seedManagedLoadSources(t, ctx, pool, tenant)
 	providers := []string{"custom", "shopify"}
-	server := httptest.NewServer(api{managedSources: managed, publicManagedIngress: true, inbound: postgresStore{pool}}.routes())
+	server := httptest.NewServer(api{managedSources: managed, publicManagedIngress: true, inbound: newGroupedIntake(postgresStore{pool})}.routes())
 	t.Cleanup(server.Close)
 	client := server.Client()
 	client.Timeout = 5 * time.Second

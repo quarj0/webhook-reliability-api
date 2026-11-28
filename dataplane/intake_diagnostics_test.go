@@ -61,7 +61,7 @@ func TestIntakeDiagnostics(t *testing.T) {
 	servers := make([]*httptest.Server, cfg.Tenants)
 	outbound := newGroupedIntake(postgresStore{writer})
 	if cfg.Batch > 0 && cfg.Batch <= 32 {
-		outbound.batchLimit = cfg.Batch
+		outbound.outbound.limit = cfg.Batch
 	}
 	outbound.observeWait = func(wait time.Duration) { tracer.timing("outbound_queue", wait) }
 	var syncCommit, fsync, fullPage string
@@ -80,7 +80,7 @@ func TestIntakeDiagnostics(t *testing.T) {
 		case "mixed", "custom", "shopify":
 			source := seedManagedLoadSources(t, ctx, db, tenants[i])
 			source.db = reader
-			servers[i] = httptest.NewServer(api{managedSources: source, publicManagedIngress: true, inbound: postgresStore{writer}}.routes())
+			servers[i] = httptest.NewServer(api{managedSources: source, publicManagedIngress: true, inbound: outbound}.routes())
 		default:
 			t.Fatal("invalid diagnostic path")
 		}
