@@ -13,6 +13,7 @@ import {
   CURRENCY_NAMES,
   DEFAULT_DISPLAY_CURRENCY,
   DISPLAY_CURRENCIES,
+  SETTLEMENT_CURRENCY,
   displayPrice,
   formatMoney,
   validCurrencyChoice,
@@ -34,27 +35,34 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
   );
   const [rates, setRates] = useState<DisplayRates | null>(null);
   const [failed, setFailed] = useState(false);
+  const [preferenceLoaded, setPreferenceLoaded] = useState(false);
   const requested = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
      
+    let active = true;
+    let saved: string | null = null;
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (validCurrencyChoice(saved)) {
-        // Avoid cascading renders: schedule setState in a microtask
-        Promise.resolve().then(() => setCurrency(saved));
-      }
+      saved = localStorage.getItem(STORAGE_KEY);
     } catch {
       /* storage can be unavailable */
     }
+    // Restore the preference before deciding whether rates are needed.
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      if (validCurrencyChoice(saved)) setCurrency(saved);
+      setPreferenceLoaded(true);
+    });
     return () => {
+      active = false;
       mounted.current = false;
     };
   }, []);
   useEffect(() => {
-    // Exchange rates are only needed once a converted currency is selected.
-    if (currency === DEFAULT_DISPLAY_CURRENCY || requested.current) return;
+    // Only settlement prices can be displayed without exchange rates.
+    if (!preferenceLoaded || currency === SETTLEMENT_CURRENCY || requested.current)
+      return;
     requested.current = true;
     void fetch("/api/display-currency")
       .then(async (response) => {
@@ -74,7 +82,7 @@ export function DisplayCurrencyProvider({ children }: { children: ReactNode }) {
       .catch(() => {
         if (mounted.current) setFailed(true);
       });
-  }, [currency]);
+  }, [currency, preferenceLoaded]);
   function choose(value: DisplayCurrency) {
     setCurrency(value);
     try {
@@ -130,9 +138,13 @@ export function CurrencyControls() {
         ))}
       </div>
       <p className="sr-only" role="status">
-        {currency === DEFAULT_DISPLAY_CURRENCY
+        {currency === SETTLEMENT_CURRENCY
           ? "Showing exact prices in Ghanaian cedis."
-          : "Showing estimated prices in " + CURRENCY_NAMES[currency] + "."}
+          : rates
+            ? "Showing estimated prices in " + CURRENCY_NAMES[currency] + "."
+            : loaded
+              ? "Conversion is unavailable. Exact GHS prices are shown."
+              : "Loading estimated equivalents. Exact GHS prices remain available."}
       </p>
       <details className="currency-info">
         <summary>About currency conversion</summary>
@@ -141,7 +153,7 @@ export function CurrencyControls() {
           Ghanaian cedis. Your bank converts the charge into your card’s
           currency; its exchange rate and fees may differ.
         </p>
-        {currency === DEFAULT_DISPLAY_CURRENCY ? (
+        {currency === SETTLEMENT_CURRENCY ? (
           <p>
             Prices are shown in Ghanaian cedis, the currency you are charged in.
             Choose USD or EUR to see estimated equivalents.
@@ -171,7 +183,7 @@ export function CurrencyControls() {
 }
 export function DisplayPrice({
   amount,
-  settlementCurrency = "GHS",
+  settlementCurrency = SETTLEMENT_CURRENCY,
 }: {
   amount: number;
   settlementCurrency?: string;

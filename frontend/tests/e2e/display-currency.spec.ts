@@ -4,7 +4,7 @@ const feed = {
   rates: { USD: 0.08, EUR: 0.07, updatedAt: "2026-11-11T00:00:00Z" },
 };
 
-test("pricing shows exact cedi prices first and never looks up the visitor's location", async ({
+test("pricing defaults to USD estimates and loads rates without location lookup", async ({
   page,
 }) => {
   let lookups = 0;
@@ -14,14 +14,11 @@ test("pricing shows exact cedi prices first and never looks up the visitor's loc
   });
   await page.goto("/#pricing");
   await expect(
-    page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
+    page.locator("#pricing").getByText("≈ USD 7.92", { exact: true }),
   ).toBeVisible();
-  await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
-  await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
-  expect(
-    lookups,
-    "exchange rates are only fetched once a converted currency is chosen",
-  ).toBe(0);
+  await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
+  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
 test("actual pricing switches straight to the chosen currency and remembers it", async ({
@@ -65,20 +62,22 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
 });
 
-test("a retired automatic preference falls back to cedis", async ({ page }) => {
+test("a retired automatic preference falls back to USD", async ({ page }) => {
   await page.addInitScript(() =>
     localStorage.setItem("hookstride:display-currency:v1", "auto"),
   );
+  await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
   await page.goto("/#pricing");
-  await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
+  await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
+  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
 });
 
-test("failed conversion keeps exact GHS prices usable", async ({ page }) => {
+test("failed default USD conversion keeps exact GHS prices usable", async ({ page }) => {
   await page.route("**/api/display-currency", (route) =>
     route.fulfill({ status: 503, json: {} }),
   );
   await page.goto("/#pricing");
-  await page.locator(".currency-option", { hasText: "EUR" }).click();
+  await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
   await expect(
     page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
   ).toBeVisible();
@@ -86,4 +85,20 @@ test("failed conversion keeps exact GHS prices usable", async ({ page }) => {
   await expect(
     page.getByText("Conversion is unavailable. Exact GHS prices are shown."),
   ).toBeVisible();
+});
+
+test("saved GHS preference shows exact prices without a rates request", async ({ page }) => {
+  let lookups = 0;
+  await page.addInitScript(() => localStorage.setItem("hookstride:display-currency:v1", "GHS"));
+  await page.route("**/api/display-currency", (route) => {
+    lookups += 1;
+    return route.fulfill({ json: feed });
+  });
+  await page.goto("/#pricing");
+  await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
+  await expect(page.locator("#pricing").getByText("GHS 99.00", { exact: true })).toBeVisible();
+  expect(lookups).toBe(0);
+  await page.locator(".currency-option", { hasText: "USD" }).click();
+  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  expect(lookups).toBe(1);
 });
