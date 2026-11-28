@@ -4,14 +4,14 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
 # and can only run from the same trusted branch used for staging deploys.
 expected_event=push
-if [[ "$mode" == go-load ]]; then
+if [[ "$mode" == go-* ]]; then
   expected_event=workflow_dispatch
 fi
 if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
@@ -22,7 +22,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
-   [[ "$mode" == go-load && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ $mode == go-* && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -203,7 +203,7 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load)
+  go-load|go-diagnostics)
     # Closed-loop benchmarks with fixture credentials, no worker, and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
@@ -212,6 +212,10 @@ case "$mode" in
       cd dataplane
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
     )
+    if [[ "$mode" == go-diagnostics ]]; then
+      python3 scripts/ci/go-intake-diagnostics.py "$base/go-intake.test"
+      exit
+    fi
     POSTGRES_PASSWORD="$(openssl rand -hex 24)"
     HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/hookstride_data_plane_test?sslmode=disable"
     export POSTGRES_PASSWORD HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL
