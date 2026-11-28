@@ -12,6 +12,7 @@ import (
 type payloadField struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+	Path []string `json:"path,omitempty"`
 }
 
 func validPayloadFieldName(name string) bool {
@@ -32,10 +33,24 @@ func validInboundTransforms(source inboundSource) bool {
 		}
 		seenFrom, seenTo := map[string]bool{}, map[string]bool{}
 		for _, field := range fields {
-			if !validPayloadFieldName(field.From) || !validPayloadFieldName(field.To) || seenFrom[field.From] || seenTo[field.To] {
+			path := field.Path
+			if len(path) == 0 {
+				path = []string{field.From}
+			} else if field.From != "" {
 				return false
 			}
-			seenFrom[field.From], seenTo[field.To] = true, true
+			if len(path) > 8 || !validPayloadFieldName(field.To) {
+				return false
+			}
+			for _, key := range path {
+				if !validPayloadFieldName(key) { return false }
+			}
+			encoded, _ := json.Marshal(path)
+			identity := string(encoded)
+			if seenFrom[identity] || seenTo[field.To] {
+				return false
+			}
+			seenFrom[identity], seenTo[field.To] = true, true
 		}
 	}
 	return true
@@ -44,7 +59,9 @@ func validInboundTransforms(source inboundSource) bool {
 func projectInboundPayload(data map[string]json.RawMessage, fields []payloadField) ([]byte, error) {
 	out := make(map[string]json.RawMessage, len(fields))
 	for _, field := range fields {
-		if value, ok := data[field.From]; ok {
+		path := field.Path
+		if len(path) == 0 { path = []string{field.From} }
+		if value, ok := routeField(data, path); ok {
 			out[field.To] = value
 		}
 	}

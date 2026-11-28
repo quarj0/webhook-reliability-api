@@ -122,3 +122,9 @@ CREATE TABLE IF NOT EXISTS hookstride_data.project_request_windows (
     window_start timestamptz NOT NULL,
     requests integer NOT NULL CHECK (requests > 0)
 );
+
+-- Separate state allows an explicit, coordinated migration from fixed windows.
+CREATE TABLE IF NOT EXISTS hookstride_data.project_request_buckets (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    next_at timestamptz NOT NULL
+);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -59,7 +60,7 @@ func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destin
 	if limited {
 		circuitFilter += ` AND (SELECT count(*) FROM hookstride_data.destination_permits dp
 			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination
-			AND dp.expires_at>statement_timestamp()) < 2`
+			AND dp.expires_at>statement_timestamp()) < ` + strconv.Itoa(destinationConcurrency)
 	}
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (

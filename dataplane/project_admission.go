@@ -19,6 +19,7 @@ type projectAdmission struct {
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
 	rate func(context.Context, string) (bool, error)
+	rateRetryAfter string
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -139,7 +140,11 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		}
 		if !allowed {
 			release()
-			w.Header().Set("Retry-After", "60")
+			retry := a.rateRetryAfter
+			if retry == "" {
+				retry = "60"
+			}
+			w.Header().Set("Retry-After", retry)
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{
 				"code": "PROJECT_RATE_LIMIT", "detail": "project request rate exceeded",
 			})
