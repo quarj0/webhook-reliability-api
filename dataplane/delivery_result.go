@@ -15,6 +15,7 @@ type deliveryResult struct {
 	outcome               string
 	failureType           string
 	retryDelay            time.Duration
+	circuit               *circuitPermit
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -42,6 +43,9 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	if result.outcome == "deferred" {
 		completedAttempts--
 	} else if err := recordDeliveryAttempt(ctx, tx, job, result); err != nil {
+		return false, err
+	}
+	if err := recordCircuitResult(ctx, tx, result.circuit, result); err != nil {
 		return false, err
 	}
 	status := result.outcome
