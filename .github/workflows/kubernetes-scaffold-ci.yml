@@ -1,0 +1,49 @@
+name: Kubernetes scaffold checks
+on:
+  push:
+    branches: [ops/kubernetes-readiness]
+permissions:
+  contents: read
+concurrency:
+  group: kubernetes-scaffold-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 15
+    steps:
+      - name: Verify isolated runner
+        run: |
+          test "$(id -un)" = gha-hookstride-ci
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then exit 1; fi
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Go readiness and regression checks
+        working-directory: dataplane
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          go build ./...
+      - name: Render Helm templates without a cluster
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$(mktemp -d "$RUNNER_TEMP/helm-validate.XXXXXXXX")"
+          trap 'rm -rf -- "$tool_dir"' EXIT
+          curl --fail --silent --show-error --location --max-time 60 https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz -o "$tool_dir/helm.tar.gz"
+          printf '%s  %s\n' 0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b "$tool_dir/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$tool_dir/helm.tar.gz" -C "$tool_dir" linux-amd64/helm
+          helm="$tool_dir/linux-amd64/helm"
+          chart=deploy/kubernetes/helm/hookstride-go
+          "$helm" lint "$chart" -f "$chart/ci-values.yaml"
+          "$helm" template hookstride "$chart" -f "$chart/ci-values.yaml" > "$tool_dir/static.yaml"
+          "$helm" template hookstride "$chart" -f "$chart/ci-values.yaml" --set autoscaling.enabled=true > "$tool_dir/autoscaled.yaml"
+          grep -q '^kind: NetworkPolicy$' "$tool_dir/static.yaml"
+          grep -q '^kind: HorizontalPodAutoscaler$' "$tool_dir/autoscaled.yaml"
+          if grep -Eq '^kind: (Ingress|Secret|StatefulSet)$' "$tool_dir/static.yaml"; then exit 1; fi
