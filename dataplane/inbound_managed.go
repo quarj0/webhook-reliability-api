@@ -71,6 +71,9 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 			return inboundSource{}, false, invalid
 		}
 	}
+	if !validInboundTransforms(source) {
+		return inboundSource{}, false, invalid
+	}
 	source.snapshot = snapshot
 	return source, true, nil
 }

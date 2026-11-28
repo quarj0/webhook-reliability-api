@@ -69,7 +69,7 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 		}
 		items := make([]delivery, 0, len(ids))
 		for _, id := range ids {
-			items = append(items, delivery{Endpoint: id, Type: msg.Type, Payload: msg.Body})
+			items = append(items, delivery{Endpoint: id, Type: msg.Type, Payload: msg.payloadFor(id)})
 		}
 		_, err = writeOutbox(ctx, tx, source.Project, items, acceptance{Key: "inbound:" + result.ID, SourceID: source.ID})
 		if err != nil {

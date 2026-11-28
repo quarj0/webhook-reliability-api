@@ -45,7 +45,7 @@ func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) 
 		active = append(active, c)
 		keys = append(keys, c.message.Key)
 		types = append(types, c.message.Type)
-		bodies = append(bodies, string(c.message.Body))
+		bodies = append(bodies, string(c.message.payloadFor(route.destination)))
 		fingerprints = append(fingerprints, c.message.Fingerprint[:])
 	}
 	if len(active) == 0 {
