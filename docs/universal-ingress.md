@@ -7,7 +7,7 @@ system. The platform is **not** specific to payments.
 
 ## The easiest setup (dashboard)
 
-1. Create your workspace at `/app/register/`.
+1. Sign in or register at `https://hookstride.com/login` (use the development dashboard for staging tests).
 2. In **Destinations**, add the HTTPS endpoint on your application that receives
    webhook POST requests, e.g. `https://myapp.example/webhooks/`.
 3. In **Connections**, select the sender and your destination.
@@ -25,6 +25,11 @@ system. The platform is **not** specific to payments.
      only be shared after a deliberate security review.
    - **Custom/GitHub:** configure the documented signing secret and register
      the generated URL with the sender.
+   - **Shopify:** where Go-managed ingress is enabled, choose an active default
+     destination and enter the Shopify app signing secret. Register the exact
+     generated source URL; allow configuration sync before testing. Verification
+     uses Base64 HMAC-SHA256 of the raw body in `X-Shopify-Hmac-Sha256`.
+     Use `shopify.event` or a wildcard in event rules; do not use a store access token.
 4. Once the source is configured and **active**, send a signed test webhook and
    confirm delivery to your destination. Stripe sources without a signing
    secret remain inactive and reject incoming events. The built-in event route forwards all verified
@@ -50,7 +55,7 @@ then submit its own `order.paid` or `verification.completed` event using
 `POST /api/v1/events/`. That outgoing workflow requires no provider secrets
 inside Hookstride.
 
-Each source gets its own public ingress URL:
+Each source gets its own public ingress URL. Copy the exact URL from Connections; Go-managed sources may use a different origin or `/go` prefix. A typical legacy URL is:
 
 ```text
 https://YOUR_GATEWAY_DOMAIN/ingest/v1/SOURCE_UUID/

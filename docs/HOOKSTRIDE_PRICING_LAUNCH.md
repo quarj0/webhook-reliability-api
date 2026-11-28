@@ -5,16 +5,12 @@
 | Plan |  Price | Entitlement                                                             | Purchase                        |
 | ---- | -----: | ----------------------------------------------------------------------- | ------------------------------- |
 | Free |  GHS 0 | 1,000 new events/calendar month                                         | Automatic on workspace creation |
-| Team | GHS 99 | 100,000 new events/calendar month while a 30-day prepaid pass is active | Paystack checkout               |
+| Team | GHS 99 | 100,000 event units per paid 30-day period | Paystack checkout               |
 | Flex | GHS 30 | 10,000 **prepaid** event credits; carry forward until consumed          | Paystack top-up                 |
 
-The Team window is **30 days**, while usage counters reset by **calendar month**.
-No automatic recurring charges are performed by these direct plans. Flex is
-**prepaid usage-based**; no credit means no new billable event intake.
+Team allowance resets only when a new paid **30-day period** begins; unused units expire. Free remains calendar-month based. Team automatic renewal is optional, disabled by default, and requires explicit consent plus a verified reusable Paystack card authorization. Flex is **prepaid usage-based**, with no automatic renewal. Eligible Flex credits can cover additional usage after Team units. See [the renewal runbook](TEAM_PREPAID_RENEWAL.md) for sandbox and deployment gates.
 
-**Metering:** each new event consumes 1 unit; idempotent duplicate attempts
-consume 0 additional units; automatic delivery retries consume 0; manual
-replays create new events and consume 1. Paystack charges are verified via
+**Metering:** a new outbound event or manual replay consumes one unit; fan-out consumes one per destination. A distinct accepted incoming notification consumes one even if several or no destinations match. Idempotent duplicates and automatic retries consume zero additional units. Allowances are shared across a workspace, while payment records are project-specific. Paystack charges are verified via
 the signed callback AND a server-side Paystack transaction lookup before a
 plan is activated or credits granted. Payments are idempotent.
 
@@ -51,8 +47,7 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
 ## Credit implementation
 
 Flex credits are stored in `ProjectSubscription.metadata.flex_credits`.
-Webhook settlement locks the subscription; event ingestion locks the same
-subscription before decrementing a credit. Paid credits cannot be created
+Payment settlement and event consumption serialize through the workspace lock; subscription credit changes are transactional. Paid credits cannot be created
 by an unverified Paystack webhook. Existing subscriptions and API keys
 are unchanged until customers buy new plans.
 

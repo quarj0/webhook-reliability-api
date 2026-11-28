@@ -90,7 +90,7 @@ other sensitive account operations are not CLI commands.
 - Project API keys stored only as SHA-256 digests
 - API key revocation, expiry support, and last-used tracking
 - Project-scoped endpoints, events, statistics, usage, and replay
-- Monthly event metering and optional per-project quotas
+- Workspace-wide event allowances: Free calendar-month units, Team prepaid 30-day periods, and Flex credits
 - HMAC SHA-256 webhook signatures
 - Durable event persistence before delivery
 - Celery + Redis asynchronous delivery
@@ -380,7 +380,7 @@ curl -X POST http://127.0.0.1:8006/api/v1/events/ \
   }'
 ```
 
-The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional monthly quota.
+The first successful ingest returns `201 Created`. Repeating the same endpoint, body, and `Idempotency-Key` returns the original event with `200 OK` and does not enqueue another delivery or consume additional event allowance.
 
 Event types must be 1–160 printable ASCII characters, since they also appear
 in HTTP headers. Payload text supports Unicode. Invalid Unicode, null
@@ -414,7 +414,7 @@ Example response:
 }
 ```
 
-`Project.monthly_event_quota` is optional. When configured and exhausted, new events return `429` with code `EVENT_QUOTA_EXCEEDED`. Existing idempotent requests can still retrieve their original event without being charged again.
+The project usage API reports calendar-month delivery activity and legacy quota fields. For the current workspace allowance, use `GET /control/v1/projects/{project_id}/usage/` and its `allowance` object. Free resets each calendar month; Team provides 100,000 units per verified 30-day period; eligible Flex credits carry forward. Team units are used before eligible Flex credits. Exhausted quota returns `429 EVENT_QUOTA_EXCEEDED`; exhausted Flex credits return `402 EVENT_CREDITS_EXHAUSTED`. Idempotent duplicates and automatic retries do not consume another unit. See [Team prepaid periods and optional renewal](docs/TEAM_PREPAID_RENEWAL.md).
 
 ## Replay an event
 

@@ -1,7 +1,6 @@
 # Passwordless authentication, workspaces, MFA and billing
 
-**Status: feature branch only. Not production-ready until the release gates below
-pass.** Keep the current production database and application unchanged while
+**Historical rollout runbook.** For the current Team billing implementation see [Team prepaid periods and optional renewal](TEAM_PREPAID_RENEWAL.md). Staging behavior and production readiness must still be verified independently. Keep the current production database and application unchanged while
 testing on a separate staging database. Do not overwrite/flush the database
 that previously contained accounts; compare Neon project/branch/DB identity
 first (the current environment reported 0 users, 0 accounts and 0 projects).
@@ -59,9 +58,7 @@ rotation; old encrypted MFA seeds otherwise cannot be decrypted.
 - Direct payment channel: Paystack hosted checkout; server-calculated amount,
   local pending record, raw-body HMAC-SHA512 webhook verification, independent
   Paystack transaction verification, idempotent local settlement and quota
-  update. **This first version grants prepaid 30-day periods; it is not
-  automatic subscription renewal.** A daily Celery job downgrades expired
-  direct periods to default quota.
+  update. The current Team contract grants 30-day periods with a separate allowance per period. Optional card-based renewal is managed by the renewal worker after explicit consent. Expired access is no longer eligible even before the periodic expiry job runs.
 Each project subscription records its plan, status and quotas locally.
 
 ## Release gates (do not merge automatically)
@@ -82,6 +79,4 @@ Each project subscription records its plan, status and quotas locally.
 9. Switch traffic only once trusted HTTPS is working; preserve database backup
    and prepare rollback (avoid reverting applied migrations without a plan).
 
-TOTP and recovery codes are the available MFA methods. Paystack automatic renewal,
-refund/chargeback disputes, invoice issuance and ledger reconciliation beyond
-prepaid direct settlement require an additional verified billing workflow.
+TOTP and recovery codes are the available MFA methods. The optional dashboard enrollment policy is environment-dependent. Verify automatic renewal, refunds and settlement in the sandbox before production promotion; invoice issuance and chargeback disputes are separate workflows.

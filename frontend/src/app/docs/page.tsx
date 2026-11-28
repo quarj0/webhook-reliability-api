@@ -347,8 +347,8 @@ export default async function DocsPage() {
               </CodeBlock>
               <p className="muted-caption">
                 Use a <strong>Control API token</strong> from your dashboard, not
-                a webhook API key. The CLI defaults to development;{" "}
-                <code>--env production</code> selects production. The console
+                a webhook API key. The CLI defaults to production;{" "}
+                <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
                 <code>[production:project-id]</code>. Install from PyPI using the command above.
               </p>
@@ -513,6 +513,25 @@ export default async function DocsPage() {
                 <strong>not</strong> your project API key.
               </p>
             </div>
+            <h3 className="guide-subheading">FastAPI / Python receiver example</h3>
+              <p>
+                This verification example intentionally returns HTTP 503 until you
+                implement a durable, unique-ID receipt store and background processor.
+                Acknowledge with 2xx only after the event is safely persisted.
+              </p>
+              <button
+                type="button"
+                className="mini-copy"
+                data-copy-target="guide-receive-fastapi"
+                aria-label="Copy FastAPI receiver"
+              >
+                Copy
+              </button>
+              <CodeBlock id="guide-receive-fastapi">
+                {productionExample("guide-receive-fastapi", baseUrl)}
+              </CodeBlock>
+            <details className="guide-framework" id="django-receiver-example">
+              <summary>Django / Python receiver example</summary>
             <h3 className="guide-subheading">
               1. Django model: durable, duplicate-safe receipt{" "}
               <button
@@ -563,23 +582,6 @@ export default async function DocsPage() {
               unprocessed receipts, and return HTTP 5xx when you cannot safely
               persist the event.
             </p>
-            <details className="guide-framework">
-              <summary>FastAPI / Python receiver example</summary>
-              <p>
-                This verifies a delivery but still needs a durable, unique-ID
-                receipt store and background processor before production use.
-              </p>
-              <button
-                type="button"
-                className="mini-copy"
-                data-copy-target="guide-receive-fastapi"
-                aria-label="Copy FastAPI receiver"
-              >
-                Copy
-              </button>
-              <CodeBlock id="guide-receive-fastapi">
-                {productionExample("guide-receive-fastapi", baseUrl)}
-              </CodeBlock>
             </details>
             <details className="guide-framework">
               <summary>Express / Node.js receiver example</summary>
