@@ -20,6 +20,7 @@ type inboundMessage struct {
 	Fingerprint  [32]byte
 	Body         []byte
 	Destinations []string
+	Transformed map[string][]byte
 }
 type inboundResult struct {
 	ID        string `json:"id"`
@@ -130,6 +131,21 @@ func parseInbound(src inboundSource, body []byte) (inboundMessage, error) {
 		msg.Destinations = append(msg.Destinations, id)
 	}
 	sort.Strings(msg.Destinations)
+	if len(src.Transforms) != 0 {
+		if !validInboundTransforms(src) {
+			return msg, errors.New("invalid payload transformation configuration")
+		}
+		msg.Transformed = make(map[string][]byte)
+		for _, id := range msg.Destinations {
+			if fields, ok := src.Transforms[id]; ok {
+				projected, err := projectInboundPayload(data, fields)
+				if err != nil {
+					return msg, err
+				}
+				msg.Transformed[id] = projected
+			}
+		}
+	}
 	return msg, nil
 }
 
