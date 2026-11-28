@@ -67,7 +67,7 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
-	job, err := w.store.claimDelivery(claimCtx, w.target.scope, deliveryLease)
+	job, err := w.store.claimDeliveryWithCircuit(claimCtx, w.target.scope, deliveryLease, w.circuit)
 	cancelClaim()
 	claimElapsed := time.Since(started)
 	if err != nil {
