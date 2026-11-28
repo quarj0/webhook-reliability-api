@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance, perf/delivery-latency]
   workflow_dispatch:
     inputs:
       isolated_go_load:
@@ -181,6 +181,21 @@ jobs:
           cache: false
       - name: Benchmark both Go intake paths on an isolated database
         run: bash scripts/ci/rootless-docker.sh go-load
+
+  delivery-load:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/perf/delivery-latency' && github.event_name == 'push'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache: false
+      - name: Measure delivery latency and retry recovery in an isolated database
+        run: bash scripts/ci/rootless-docker.sh go-delivery-load
 
   intake-diagnostics:
     if: >-

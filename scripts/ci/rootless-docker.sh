@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
@@ -203,7 +203,7 @@ case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
-  go-load|go-diagnostics)
+  go-load|go-diagnostics|go-delivery-load)
     # Closed-loop benchmarks with fixture credentials, no worker, and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
@@ -238,9 +238,13 @@ case "$mode" in
     unset POSTGRES_PASSWORD
     docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
     load_status=0
-    for test_name in TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark; do
+    tests=(TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark)
+    if [[ "$mode" == go-delivery-load ]]; then
+      tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
+    fi
+    for test_name in "${tests[@]}"; do
       docker -H "$DOCKER_HOST" exec \
-        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 \
+        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 -e HOOKSTRIDE_DELIVERY_LOAD=1 \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
         -test.timeout=8m -test.v || load_status=1
     done

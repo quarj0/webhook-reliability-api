@@ -23,13 +23,24 @@ type deliveryWorker struct {
 	target        deliveryTarget
 	client        *http.Client
 	resolveTarget func(deliveryJob) (deliveryTarget, error)
+	notify        bool
+	observe       func(deliveryObservation)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 	var slots sync.WaitGroup
+	wake := newDeliveryWakeups()
+	if w.notify {
+		listenerCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		var listener sync.WaitGroup
+		listener.Go(func() { listenDeliveryWakeups(listenerCtx, w.store.db, wake) })
+		defer func() { cancel(); listener.Wait() }()
+	}
 	for range concurrency {
 		slots.Go(func() {
 			for ctx.Err() == nil {
+				signal := wake.next() // Capture before claiming to avoid a missed wake-up.
 				worked, err := w.runOne(ctx)
 				if worked && err == nil {
 					continue
@@ -37,11 +48,13 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 				delay := deliveryPollInterval
 				if err != nil {
 					delay = time.Second
+					signal = nil // Notifications must not bypass error backoff.
 				}
 				timer := time.NewTimer(delay)
 				select {
 				case <-ctx.Done():
 				case <-timer.C:
+				case <-signal:
 				}
 				timer.Stop()
 			}
@@ -55,6 +68,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
 	job, err := w.store.claimDelivery(claimCtx, w.target.scope, deliveryLease)
 	cancelClaim()
+	claimElapsed := time.Since(started)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Error("delivery claim failed", "project_id", w.target.scope.project)
@@ -79,7 +93,15 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	}
 	resultCtx, cancelResult := context.WithTimeout(context.WithoutCancel(ctx), deliveryDBTimeout)
 	defer cancelResult()
+	commitStarted := time.Now()
 	wrote, err := w.store.finishDelivery(resultCtx, *job, result)
+	commitElapsed := time.Since(commitStarted)
+	if w.observe != nil && wrote && err == nil {
+		w.observe(deliveryObservation{job.attempt, claimElapsed, commitElapsed})
+	}
+	if claimElapsed > 50*time.Millisecond || commitElapsed > 50*time.Millisecond {
+		slog.Info("delivery database timing", "event_id", job.id, "claim_ms", claimElapsed.Milliseconds(), "result_commit_ms", commitElapsed.Milliseconds())
+	}
 	if err != nil {
 		slog.Error("delivery result commit failed", "event_id", job.id, "attempt", job.attempt)
 	} else if !wrote {

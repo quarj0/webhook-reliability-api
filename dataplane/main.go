@@ -146,6 +146,9 @@ func openPool(ctx context.Context, dsn string, max int32) *pgxpool.Pool {
 	cfg.MaxConns = max
 	// A successful commit must wait for local PostgreSQL WAL flush.
 	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "on"
+	if deliveryNotificationsEnabled() {
+		cfg.ConnConfig.RuntimeParams["hookstride.delivery_wakeup"] = "on"
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		log.Fatal("could not create the data-plane database pool")

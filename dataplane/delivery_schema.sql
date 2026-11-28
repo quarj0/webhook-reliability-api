@@ -44,3 +44,19 @@ CREATE TABLE IF NOT EXISTS hookstride_data.delivery_attempts (
 ALTER TABLE hookstride_data.delivery_attempts
     ADD COLUMN IF NOT EXISTS due_wait_ms bigint CHECK (due_wait_ms >= 0),
     ADD COLUMN IF NOT EXISTS failure_type text;
+
+-- Optional transactional wake-up hint. The outbox remains the durable source
+-- of truth. One statement-level notification (not one per event) also covers
+-- bulk intake, replay and inbound acceptance. No event data leaves the table.
+CREATE OR REPLACE FUNCTION hookstride_data.notify_delivery_ready()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('hookstride.delivery_wakeup', true) = 'on' THEN
+        PERFORM pg_notify('hookstride_delivery_ready', '');
+    END IF;
+    RETURN NULL;
+END;
+$$;
+CREATE OR REPLACE TRIGGER delivery_outbox_wakeup
+AFTER INSERT ON hookstride_data.delivery_outbox
+FOR EACH STATEMENT EXECUTE FUNCTION hookstride_data.notify_delivery_ready();
