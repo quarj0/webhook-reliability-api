@@ -110,12 +110,17 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
+	var admission *projectAdmission
+	if os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" {
+		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
+	}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,
 			publicManagedIngress: os.Args[1] == "serve-public-ingress",
 			publicProjectAPI:     os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			admission:            admission,
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err

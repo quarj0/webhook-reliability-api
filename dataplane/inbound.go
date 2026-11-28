@@ -66,6 +66,14 @@ func (a api) receiveInbound(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "webhook signature rejected")
 		return
 	}
+	if a.admission != nil {
+		release, status := a.admission.acquire(src.Project)
+		if release == nil {
+			admissionRejected(w, status)
+			return
+		}
+		defer release()
+	}
 	msg, err := parseInbound(src, body)
 	if err != nil {
 		writeError(w, 400, err.Error())

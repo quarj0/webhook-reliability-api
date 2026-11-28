@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type projectAdmission struct {
+	mu sync.Mutex
+	active map[string]int
+	total int
+	perProject, capacity int
+	auth chan struct{}
+	resolve func(context.Context, [32]byte) (string, error)
+}
+
+func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
+	return &projectAdmission{
+		active: make(map[string]int), perProject: perProject, capacity: capacity,
+		auth: make(chan struct{}, 8), resolve: resolve,
+	}
+}
+
+// Keep only active projects in memory. No wait queue and no quota changes
+// occur when admission fails. The database still authorizes every write.
+func (a *projectAdmission) acquire(project string) (func(), int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active[project] >= a.perProject {
+		return nil, http.StatusTooManyRequests
+	}
+	if a.total >= a.capacity {
+		return nil, http.StatusServiceUnavailable
+	}
+	a.active[project]++
+	a.total++
+	return sync.OnceFunc(func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.active[project]--
+		a.total--
+		if a.active[project] == 0 {
+			delete(a.active, project)
+		}
+	}), 0
+}
+
+func admissionRejected(w http.ResponseWriter, status int) {
+	w.Header().Set("Retry-After", "1")
+	code, detail := "SERVICE_BUSY", "intake is temporarily busy"
+	if status == http.StatusTooManyRequests {
+		code, detail = "PROJECT_CONCURRENCY_LIMIT", "too many concurrent project requests"
+	}
+	writeJSON(w, status, map[string]string{"code": code, "detail": detail})
+}
+
+func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		digest, ok := keyDigest(r)
+		if !ok {
+			writeStoreError(w, errAuthorization)
+			return
+		}
+		select {
+		case a.auth <- struct{}{}:
+		default:
+			admissionRejected(w, http.StatusServiceUnavailable)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		project, err := a.resolve(ctx, digest)
+		cancel()
+		<-a.auth
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		release, status := a.acquire(project)
+		if release == nil {
+			admissionRejected(w, status)
+			return
+		}
+		defer release()
+		next(w, r)
+	}
+}
+
+func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]byte) (string, error) {
+	var project string
+	err := s.db.QueryRow(ctx, `
+		SELECT p.id::text FROM hookstride_data.api_keys k
+		JOIN hookstride_data.projects p ON p.id=k.project_id
+		WHERE k.digest=$1 AND p.active AND k.revoked_at IS NULL
+		  AND (k.expires_at IS NULL OR k.expires_at > statement_timestamp())
+		  AND (p.config_expires_at IS NULL OR p.config_expires_at > statement_timestamp())`, digest[:]).Scan(&project)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errAuthorization
+	}
+	return project, err
+}

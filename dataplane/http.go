@@ -29,6 +29,7 @@ type api struct {
 	writes               ingressStore
 	reads                ingressStore
 	metrics              deliveryMetricsStore
+	admission            *projectAdmission
 	ready                func(context.Context) error
 }
 
@@ -63,6 +64,9 @@ func (a api) routes() http.Handler {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 	projectRoute := func(method, path string, handler http.HandlerFunc) {
+		if method == http.MethodPost && a.admission != nil {
+			handler = a.admission.wrap(handler)
+		}
 		mux.HandleFunc(method+" "+path, handler)
 		if a.publicProjectAPI {
 			mux.HandleFunc(method+" /go"+path, func(w http.ResponseWriter, r *http.Request) {
