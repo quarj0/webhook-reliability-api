@@ -181,6 +181,9 @@ jobs:
           cache: false
       - name: Benchmark both Go intake paths on an isolated database
         run: bash scripts/ci/rootless-docker.sh go-load
+      - name: Benchmark delivery latency and retry recovery
+        if: success() || failure()
+        run: bash scripts/ci/rootless-docker.sh go-delivery-load
 
   delivery-load:
     if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/perf/delivery-latency' && github.event_name == 'push'

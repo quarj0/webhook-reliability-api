@@ -9,9 +9,11 @@ case "$mode" in
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
-# and can only run from the same trusted branch used for staging deploys.
+# except for the explicitly allowed delivery benchmark branch.
 expected_event=push
-if [[ "$mode" == go-* ]]; then
+if [[ "$mode" == go-load || "$mode" == go-diagnostics ]]; then
+  expected_event=workflow_dispatch
+elif [[ "$mode" == go-delivery-load && "$GITHUB_REF" == refs/heads/backend-dev ]]; then
   expected_event=workflow_dispatch
 fi
 if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
@@ -22,7 +24,8 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
-   [[ $mode == go-* && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
+   [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -204,7 +207,7 @@ case "$mode" in
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
     ;;
   go-load|go-diagnostics|go-delivery-load)
-    # Closed-loop benchmarks with fixture credentials, no worker, and a
+    # Closed-loop benchmarks with fixture credentials and a
     # throwaway database. Nothing is routed to staging or external receivers.
     # Put the test binary in the PostgreSQL network namespace so the
     # fixture does not measure RootlessKit's port forwarding overhead.
