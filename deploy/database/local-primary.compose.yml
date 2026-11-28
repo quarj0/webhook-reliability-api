@@ -1,0 +1,67 @@
+# Separate persistent database resource. Never add a public port or domain.
+services:
+  postgres:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?}
+      HOOKSTRIDE_DB_PASSWORD: ${HOOKSTRIDE_DB_PASSWORD:?}
+      POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=peer"
+    command:
+      - postgres
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/run/postgres-tls/server.crt
+      - -c
+      - ssl_key_file=/run/postgres-tls/server.key
+      - -c
+      - hba_file=/etc/postgresql/hookstride-pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - shared_buffers=768MB
+      - -c
+      - effective_cache_size=2GB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=150
+      - -c
+      - superuser_reserved_connections=5
+      - -c
+      - synchronous_commit=on
+      - -c
+      - fsync=on
+      - -c
+      - full_page_writes=on
+    mem_limit: 3g
+    cpus: 2
+    shm_size: 1g
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - /etc/hookstride/postgres/tls:/run/postgres-tls:ro
+      - ./local-primary-pg_hba.conf:/etc/postgresql/hookstride-pg_hba.conf:ro
+      - ./local-primary-init.sh:/docker-entrypoint-initdb.d/10-hookstride.sh:ro
+    networks:
+      database:
+        aliases:
+          - hookstride-production-postgres
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+networks:
+  database:
+    name: hookstride-production-db
+    external: true
+volumes:
+  postgres_data:
+    name: hookstride-production-postgres-data
+    external: true
