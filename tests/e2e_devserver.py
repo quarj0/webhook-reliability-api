@@ -56,6 +56,7 @@ def project_with_fixture_probe(self, project):
     # Chromium mocks the probe for this disposable project; never contact a receiver.
     if project.slug == "support-first":
         data["destination_reachability"] = True
+        data["event_api_origin"] = "https://api-dev.example.test/go"
     return data
 
 

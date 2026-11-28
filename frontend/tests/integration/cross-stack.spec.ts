@@ -305,6 +305,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Verify durable backend persistence after a full page reload.
   await page.getByRole("link", { name: "Destinations", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Webhook destinations" })).toBeVisible();
+  await expect(page.locator("#integration-code")).toContainText(
+    "https://api-dev.example.test/go/api/v1/events/",
+  );
   await page.reload();
   await expect(page.getByText("CI Receiver", { exact: true })).toBeVisible();
   const destinationsList = page.getByRole("region", { name: "Your destinations" });
