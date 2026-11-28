@@ -29,6 +29,7 @@ type api struct {
 	writes               ingressStore
 	reads                ingressStore
 	metrics              deliveryMetricsStore
+	ready                func(context.Context) error
 }
 
 func (a api) routes() http.Handler {
@@ -52,6 +53,15 @@ func (a api) routes() http.Handler {
 		writeJSON(w, http.StatusOK, health)
 	})
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
+	mux.HandleFunc("GET /ready/{$}", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if a.ready == nil || a.ready(ctx) != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not_ready"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
 	projectRoute := func(method, path string, handler http.HandlerFunc) {
 		mux.HandleFunc(method+" "+path, handler)
 		if a.publicProjectAPI {
