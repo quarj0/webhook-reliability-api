@@ -5,7 +5,7 @@ export type DisplayRates = { USD: number; EUR: number; updatedAt: string };
 
 /** Plans are charged in cedis, so exact prices are the default. Visitors switch
  *  currency themselves; nothing is inferred from their location. */
-export const DEFAULT_DISPLAY_CURRENCY: DisplayCurrency = "GHS";
+export const DEFAULT_DISPLAY_CURRENCY: DisplayCurrency = "USD";
 export const CURRENCY_NAMES: Record<DisplayCurrency, string> = {
   GHS: "Ghanaian cedi",
   USD: "US dollar",

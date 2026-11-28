@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 
 export const siteDescription =
-  "Signed webhook delivery with automatic retries, searchable delivery logs and replay. Start free, then choose prepaid event usage with no automatic renewal.";
-
+  "Connect applications, route events and deliver webhooks reliably with Hookstride. Focus on building your product, not managing delivery infrastructure.";
 export const socialImage = {
   url: "/images/hookstride-social.png",
   width: 1200,
   height: 630,
-  alt: "Hookstride — Signed webhook delivery with retries, logs and replay",
+  alt: "Hookstride — Reliable webhook infrastructure for event-driven applications",
 };
 
 // Each public page shares branding while keeping its own preview and URL.
