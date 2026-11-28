@@ -64,3 +64,32 @@ Synchronous commits and full-page writes remain enabled in the gate. The disposa
 | open-5000 | 4,974 | 60.32 / 215.01 / 226.16 / 232.14 | 25,000 | 0 |
 | custom | 1,434 | 4.42 / 14.14 / 22.76 / 32.60 | 7,176 | 0 |
 | shopify | 1,332 | 4.69 / 15.26 / 23.23 / 35.44 | 6,663 | 0 |
+
+## Hosted profiling and batching decision
+
+The two CI runners completed all five-second diagnostics on the same staging commit. Contabo had six logical CPUs with an inherited limit of three CPU equivalents and 4 GiB. Hive had four logical CPUs with a limit of 1.5 and 3 GiB. Both used PostgreSQL 17, 128 MiB shared buffers and fdatasync. Contabo's one-minute load average moved from 4.60 to 11.80 during its matrix. Hive moved from 1.35 to 0.91. These host-wide measurements include competing workloads. Trial order and host scheduling can influence individual tail observations. [Both diagnostic logs](https://github.com/quarj0/webhook-reliability-api/actions/runs/46159016831)
+
+| Disk-backed baseline | Contabo | Hive |
+| --- | ---: | ---: |
+| Outbound acceptance, events/s | 885 | 871 |
+| Outbound HTTP p99, ms | 340.77 | 151.33 |
+| Outbound queue / grouped transaction p99, ms | 96.85 / 131.40 | 81.38 / 91.99 |
+| Managed inbound acceptance, events/s | 185 | 175 |
+| Inbound HTTP / transaction / commit p99, ms | 181.32 / 177.48 / 37.15 | 186.67 / 162.55 / 48.78 |
+| Inbound pool acquisition p99, ms | 1.25 | 1.34 |
+| Inbound transaction-ID / WAL sync wait samples | 963 / 152 | 656 / 105 |
+| Mean WAL sync time during inbound, ms | 2.91 | 2.46 |
+| Inbound HTTP p99 on tmpfs, synchronous commit on, ms | 152.11 | 145.71 |
+| Outbound HTTP p99 on tmpfs, synchronous commit on, ms | 304.47 | 206.54 |
+| History query EXPLAIN ANALYZE execution, ms | 10.75 | 9.56 |
+
+At 175–185 events/s, 100,000 inbound acknowledgements would take roughly nine minutes. This accounts for the historical eight-minute failure at those rates. Removing disk latency left a substantial queueing and scheduling cost. The test produced zero errors in both runners' baseline scenarios. CPU profiles on the local fixture placed kernel syscalls first in both directions. The block profile included idle background goroutines as well as client waits.
+
+The candidate keeps the outbound batch limit at 16 and the inbound admission limit at eight. Requests already waiting for one validated route can share set-based inserts and one guarded quota debit. Ambiguous commits return an error. A definitively aborted group uses the existing individual path to resolve duplicates, configuration changes and partial quota. Every response follows the commit.
+
+| Five-second local comparison | Baseline accepted/s | Candidate accepted/s | Baseline HTTP p99, ms | Candidate HTTP p99, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Outbound, two tenants and concurrent history | 5,359 | 7,427 | 24.64 | 17.17 |
+| Managed inbound, one tenant | 1,259 | 2,294 | 24.79 | 9.15 |
+
+Inbound transaction p99 fell from 23.28 to 5.18 ms and the quota-related transaction-ID wait count fell from 682 to 87. Both comparisons used the same durable fixture, payloads and client counts. These short trials support testing the candidate against the full hosted engineering gate.
