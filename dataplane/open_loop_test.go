@@ -65,7 +65,9 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 		admission.auth=make(chan struct{},64)
 		admission.authPerKey=16
 		admission.writerWait=2*time.Second
-		admission.fair=&fairWriter{capacity:12,maxWaiting:212}
+		// These are request slots, not database connections. Permit enough
+		// concurrent requests to form batches while the writer pool stays at 12.
+		admission.fair=&fairWriter{capacity:64,maxWaiting:160}
 		admission.rateRetryAfter="1"
 		spacing,burst=10*time.Millisecond,100
 	}
@@ -83,7 +85,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	defer client.CloseIdleConnections()
 	ticks,interval,offered:=80,100*time.Millisecond,960
 	generatorWorkers,queueSize:=32,64
-	if capacityTest {ticks,interval,offered=800,10*time.Millisecond,4160;generatorWorkers,queueSize=128,256}
+	if capacityTest {ticks,interval,offered=800,10*time.Millisecond,4160;generatorWorkers,queueSize=128,1024}
 	queue := make(chan offeredRequest,queueSize)
 	results := make(chan offeredResult,offered)
 	var group sync.WaitGroup
@@ -145,6 +147,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	}
 	close(queue)
 	group.Wait()
+	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)
 	type stats struct { accepted, throttled, busy, missed, errors int; latencies []float64 }
 	totals:=make([]stats,len(tenants))
