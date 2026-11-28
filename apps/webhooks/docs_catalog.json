@@ -168,7 +168,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/usage/",
       "title": "Project usage history",
-      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable.",
+      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain activity counters; historical allowance fields are null because past prepaid balances cannot be reconstructed.",
       "auth": "control",
       "body": null,
       "response": {
@@ -180,6 +180,19 @@
         "subscription": {
           "plan_code": "free",
           "status": "active"
+        },
+        "allowance": {
+          "period_start": "2026-10-01",
+          "events_accepted": 125,
+          "workspace_monthly_events": 125,
+          "allowance_type": "monthly",
+          "event_quota": 1000,
+          "events_remaining": 875,
+          "allowance_window": "calendar_month",
+          "team_periods": [],
+          "flex_credits_remaining": null,
+          "effective_plan": "free",
+          "plan_status": "active"
         }
       },
       "status": 200
@@ -350,7 +363,7 @@
       "method": "GET",
       "path": "/api/v1/usage/",
       "title": "Usage",
-      "description": "Return calendar-month delivery counters and legacy quota fields. Use the control-plane usage allowance for the current workspace entitlement and paid-period balance.",
+      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits. For separate Team period and Flex balances use the control-plane usage allowance.",
       "auth": "project",
       "body": null,
       "response": {
@@ -360,7 +373,11 @@
         "events_delivered": 120,
         "events_failed": 3,
         "event_quota": 1000,
-        "events_remaining": 875
+        "events_remaining": 875,
+        "workspace_plan": "free",
+        "workspace_monthly_events": 125,
+        "allowance_window": "calendar_month",
+        "flex_credits_remaining": null
       },
       "status": 200
     },
