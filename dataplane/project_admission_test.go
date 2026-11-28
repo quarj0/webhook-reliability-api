@@ -151,6 +151,8 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 	a:=newProjectAdmission(1,2,nil)
 	a.enableBoundedLocalWait()
 	q:=a.localQueue
+	q.maxWaiting=1 // A full queue must not consume unused active capacity.
+	q.maxWaitingPerProject=1
 	first:=q.acquire(ctx,"noisy")
 	if first==nil {t.Fatal("initial slot unavailable")}
 	defer first()
@@ -163,6 +165,7 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 		if time.Now().After(deadline){t.Fatal("request did not queue")}
 		time.Sleep(time.Millisecond)
 	}
+	if extra:=q.acquire(ctx,"noisy");extra!=nil { extra();t.Fatal("per-project waiting bound not enforced") }
 	quiet:=q.acquire(ctx,"quiet")
 	if quiet==nil {t.Fatal("capped noisy project blocked quiet project")}
 	quiet()

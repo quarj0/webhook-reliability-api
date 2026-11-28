@@ -72,6 +72,21 @@ func (f *fairWriter) acquire(ctx context.Context, project string) func() {
 	}
 	w := &writerWaiter{project: project, ready: make(chan struct{})}
 	f.mu.Lock()
+	// A full queue of capped projects must not reject an unrelated
+	// project when a global slot is free. dispatch maintains the
+	// invariant that no existing eligible waiter can use a free slot.
+	state := f.projects[project]
+	if f.active < f.capacity && (f.perProject == 0 || state == nil || state.active < f.perProject) {
+		if f.projects == nil { f.projects = make(map[string]*writerProject) }
+		if state == nil { state = &writerProject{}; f.projects[project] = state }
+		f.active++
+		f.sequence++
+		state.active++
+		state.lastServed = f.sequence
+		f.mu.Unlock()
+		if ctx.Err() != nil { f.release(project); return nil }
+		return sync.OnceFunc(func(){ f.release(project) })
+	}
 	if len(f.waiting) >= f.maxWaiting {
 		f.mu.Unlock()
 		return nil
