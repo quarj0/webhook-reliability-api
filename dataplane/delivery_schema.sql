@@ -90,3 +90,18 @@ CREATE INDEX IF NOT EXISTS destination_permits_scope_idx
 
 ALTER TABLE hookstride_data.destination_circuits
     ADD COLUMN IF NOT EXISTS recovery_failures integer NOT NULL DEFAULT 0 CHECK (recovery_failures BETWEEN 0 AND 5);
+
+-- Separate coordination rows from intake's destination configuration locks.
+CREATE TABLE IF NOT EXISTS hookstride_data.destination_dispatch_limits (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    concurrency integer NOT NULL DEFAULT 2 CHECK (concurrency BETWEEN 1 AND 8),
+    successes integer NOT NULL DEFAULT 0 CHECK (successes BETWEEN 0 AND 15),
+    generation bigint NOT NULL DEFAULT 0,
+    blocked_until timestamptz,
+    PRIMARY KEY (project_id,destination_id),
+    FOREIGN KEY (project_id,destination_id)
+        REFERENCES hookstride_data.destinations(project_id,id) ON DELETE CASCADE
+);
+ALTER TABLE hookstride_data.destination_permits
+    ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 0;

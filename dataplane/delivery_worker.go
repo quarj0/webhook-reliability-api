@@ -26,6 +26,7 @@ type deliveryWorker struct {
 	notify        bool
 	circuit       bool
 	limitDestination bool
+	adaptiveDestination bool
 	observe       func(deliveryObservation)
 	observeHTTP   func(deliveryHTTPObservation)
 }
@@ -69,7 +70,7 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
-	job, err := w.store.claimDeliveryWithLimits(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination)
+	job, err := w.store.claimDeliveryWithAdaptiveLimits(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination, w.adaptiveDestination)
 	cancelClaim()
 	claimElapsed := time.Since(started)
 	if err != nil {
@@ -91,9 +92,13 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	var result deliveryResult
 	var permit *circuitPermit
 	allowed := true
-	if w.limitDestination {
+	if w.limitDestination || w.adaptiveDestination {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
-		allowed, err = w.store.acquireDestinationPermit(gateCtx, w.target.scope.project, *job)
+		if w.adaptiveDestination {
+			allowed, err = w.store.acquireAdaptivePermit(gateCtx, w.target.scope.project, *job)
+		} else {
+			allowed, err = w.store.acquireDestinationPermit(gateCtx, w.target.scope.project, *job)
+		}
 		cancelGate()
 	}
 	if err == nil && allowed && w.circuit {
@@ -112,6 +117,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 		}
 	}
 	result.destinationPermit = w.limitDestination && allowed
+	result.adaptivePermit = w.adaptiveDestination && allowed
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
