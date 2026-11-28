@@ -177,6 +177,7 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 			result.failureType = "network_policy"
 		}
 	}
+	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
 	result.classify(job.attempt, retryAfter, headersAt)
 	return result, nil
 }
