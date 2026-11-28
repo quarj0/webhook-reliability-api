@@ -37,7 +37,7 @@ def validate_target(api_origin, receiver_origin, total, concurrency, rate, *, re
         tag in hostname for tag in ("-dev.", "-staging.", ".staging.")
     ):
         raise ValueError("Load tests require an explicitly named staging/dev API origin.")
-    if api == receiver:
+    if api.removesuffix("/go") == receiver:
         raise ValueError("The owned test receiver must be independent of the API origin.")
     if not 1 <= total <= 100 or not 1 <= concurrency <= 8 or not 0.1 <= rate <= 2:
         raise ValueError("Safety limits: total 1-100, concurrency 1-8, rate 0.1-2 per second.")

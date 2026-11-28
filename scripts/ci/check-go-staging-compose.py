@@ -79,6 +79,20 @@ assert labels[
     "traefik.http.services.hookstride-go-staging-ingress.loadbalancer.server.port"
 ] == "8088"
 assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
+assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
+               ["services"]["go-api"]["environment"].values())
+assert api["command"] == [
+    "serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "serve"
+]
+public_api_router = "traefik.http.routers.hookstride-go-staging-api"
+assert labels[f"{public_api_router}.tls"] == "true"
+assert labels[f"{public_api_router}.service"] == labels[f"{router}.service"]
+public_api_rule = labels[f"{public_api_router}.rule"]
+assert public_api_rule.startswith("Host(`api-dev.hookstride.com`) &&")
+assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rule
+assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
+assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
+assert api["environment"]["HOOKSTRIDE_GO_PUBLIC_API_ENABLED"] == "1"
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})

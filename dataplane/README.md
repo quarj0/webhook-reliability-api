@@ -16,6 +16,28 @@ and new Custom sources can be provisioned by the dashboard once the staging
 Go ingress origin is configured. Native tunnels and production entitlements
 remain separate work.
 
+## Public Go staging URLs
+
+Use `https://api-dev.hookstride.com/go` as the Go staging base URL with a
+project API key synced to Go.
+
+| Method | Path relative to the Go staging base |
+| --- | --- |
+| GET | `/health/` |
+| POST | `/api/v1/events/` |
+| POST | `/api/v1/events/fanout/` |
+| GET | `/api/v1/events/` |
+| GET | `/api/v1/events/{event_id}/` |
+| POST | `/api/v1/events/{event_id}/replay/` |
+| GET | `/api/v1/stats/` |
+| GET | `/api/v1/delivery-metrics/` |
+| POST | `/ingest/v1/{source_id}/` with a provider signature |
+
+Health is anonymous. Event APIs accept project API keys; the dashboard's
+read token, history export and destination probes use private Go endpoints.
+For a signed staging test, pass the Go staging base URL as `--api-origin`
+with `--require-go` to the synthetic or bounded load probe.
+
 A new acceptance commits the event, delivery outbox row and monthly usage
 in one PostgreSQL transaction before returning HTTP 201. A matching
 idempotency key returns the original IDs without metering again. Single-event
@@ -537,9 +559,9 @@ Shopify and new Custom sources can receive a Go HTTPS ingest URL when the stagin
 publishes only the signed ingress path. Coolify staging uses
 `https://api-dev.hookstride.com/go/ingest/v1/{source_id}/` through Traefik.
 The router matches only POST and a full source UUID, with body, rate and
-concurrency limits. Existing Django ingress URLs keep their own path, and Go
-event and history endpoints remain private. The managed route is unavailable
-when Go is running with a file-based pilot.
+concurrency limits. Existing Django ingress URLs keep their own path.
+Project API-key calls use the separate public Go router. The service-token
+endpoints and file-based pilot stay private.
 
 Configure the Go staging resource with a dedicated 32-byte base64
 `HOOKSTRIDE_GO_INBOUND_CONFIG_KEY` and set

@@ -28,6 +28,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def probe_api_origin(value, require_go):
     parsed = urlsplit(value)
+    if require_go and parsed.scheme == "https" and parsed.path in ("/go", "/go/"):
+        return secure_origin(parsed._replace(path="").geturl()) + "/go"
     if (
         require_go
         and parsed.scheme == "http"

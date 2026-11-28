@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "reliability"))
+import load_test  # noqa: E402
 import synthetic  # noqa: E402
 from pooled_transport import PooledOpener  # noqa: E402
 
@@ -218,3 +219,13 @@ class CapacityTransportTests(unittest.TestCase):
         for invalid in ("http://api-dev.example.com:8089", "http://127.0.0.1:8089/a"):
             with self.assertRaises(ValueError):
                 synthetic.probe_api_origin(invalid, True)
+
+    def test_public_go_base_is_allowed_only_for_go_probes(self):
+        base = "https://api-dev.example.com/go"
+        self.assertEqual(synthetic.probe_api_origin(base + "/", True), base)
+        with self.assertRaises(ValueError):
+            synthetic.probe_api_origin(base, False)
+        with self.assertRaises(ValueError):
+            synthetic.probe_api_origin(base + "?extra=1", True)
+        with self.assertRaises(ValueError):
+            load_test.validate_target(base, "https://api-dev.example.com", 1, 1, 1, require_go=True)
