@@ -75,8 +75,8 @@ class WorkspaceEntitlementTests(TestCase):
             current_period_end=end + timedelta(days=30),
             metadata={"team_period_start": start.isoformat(), "team_period_used": 0},
         )
-        sibling = project_for(self.workspace, "period-child")
         with patch("django.utils.timezone.now", return_value=start + timedelta(days=1)):
+            sibling = project_for(self.workspace, "period-child")
             consume_event_quota(sibling, quantity=2)
         with patch("django.utils.timezone.now", return_value=start + timedelta(days=15)):
             self.assertEqual(usage_snapshot(sibling)["events_remaining"], 1)

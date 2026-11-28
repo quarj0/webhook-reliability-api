@@ -34,7 +34,9 @@ def usage_snapshot(project, *, current=None):
         "allowance_type": "credits" if credits_only else "monthly",
         "event_quota": None if credits_only else limit,
         "events_remaining": remaining,
-        "allowance_window": "prepaid_period" if balances else "calendar_month" if not credits_only else "credits",
+        "allowance_window": (
+            "prepaid_period" if balances else "credits" if credits_only else "calendar_month"
+        ),
         "team_periods": [
             {"start": start.isoformat(), "end": end.isoformat(), "limit": cap,
              "used": used, "remaining": None if cap is None else max(0, cap - used)}

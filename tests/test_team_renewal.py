@@ -1,0 +1,125 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from cryptography.fernet import Fernet
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+
+from apps.billing.renewal import cancel_renewal, reserve_checkout, reserve_renewal, run_renewals
+from apps.billing.views import _plan_catalog, _reconcile_verified_payment
+from apps.controlplane.models import AccountMembership, BillingRecord
+from apps.projects.creation import create_project
+from apps.webhooks.allowances import usage_snapshot
+from apps.webhooks.models import Account
+from apps.webhooks.usage import consume_event_quota
+
+
+@override_settings(
+    PAYSTACK_SECRET_KEY="test-secret",
+    PAYSTACK_RENEWAL_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+)
+class TeamRenewalTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="renewal-owner", email="renewal@example.test",
+        )
+        account = Account.objects.create(name="Renewal", slug="renewal")
+        AccountMembership.objects.create(account=account, user=self.user, role="owner")
+        self.project = create_project(account_id=account.pk, name="Primary", slug="primary")
+        self.sub = self.project.subscription
+        self.plan = _plan_catalog()["team"]
+
+    def checkout(self, auto_renew=False, reference="whr_test_renewal"):
+        return reserve_checkout(
+            self.project, self.user, reference=reference, plan_code="team",
+            plan=self.plan, auto_renew=auto_renew,
+        )
+
+    def verify(self, record, reusable=True, channel="card", status="success"):
+        payment = {
+            "reference": record.external_id, "amount": record.amount_minor,
+            "currency": record.currency, "status": status,
+            "customer": {"email": self.user.email},
+            "authorization": {
+                "channel": channel, "reusable": reusable, "authorization_code": "AUTH_test",
+            },
+        }
+        with patch("apps.billing.views._paystack", return_value=payment):
+            return _reconcile_verified_payment(record.external_id)
+
+    def expire(self):
+        self.sub.refresh_from_db()
+        self.sub.current_period_end = timezone.now() - timedelta(seconds=1)
+        self.sub.save(update_fields=["current_period_end"])
+
+    def test_manual_checkout_does_not_enroll(self):
+        self.assertEqual(self.verify(self.checkout()), "succeeded")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_token", self.sub.metadata)
+        self.expire()
+        self.assertIsNone(reserve_renewal(self.sub.pk))
+
+    def test_opt_in_requires_reusable_card(self):
+        self.assertEqual(self.verify(self.checkout(True), False, "mobile_money"), "succeeded")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_token", self.sub.metadata)
+
+    def test_cancellation_prevents_late_checkout_enrollment(self):
+        record = self.checkout(True)
+        cancel_renewal(self.project)
+        self.assertEqual(self.verify(record), "succeeded")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_token", self.sub.metadata)
+
+    def test_reserved_once_and_cancel_does_not_create_another_charge(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.sub.refresh_from_db()
+        self.assertIn("renewal_token", self.sub.metadata)
+        self.assertNotIn("AUTH_test", str(self.sub.metadata))
+        self.expire()
+        payload = reserve_renewal(self.sub.pk)
+        self.assertEqual(payload["authorization_code"], "AUTH_test")
+        self.assertIsNone(reserve_renewal(self.sub.pk))
+        with self.assertRaises(ValidationError):
+            self.checkout(reference="whr_second_checkout")
+        cancel_renewal(self.project)
+        record = BillingRecord.objects.get(external_id=payload["reference"])
+        self.assertEqual(self.verify(record), "succeeded")
+        self.assertEqual(self.verify(record), "already")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_token", self.sub.metadata)
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 100000)
+
+    def test_ambiguous_charge_is_only_verified_not_charged_again(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        with patch("apps.billing.views._paystack", side_effect=ValueError) as provider:
+            self.assertEqual(run_renewals(), 1)
+            self.assertEqual(run_renewals(), 0)
+        self.assertEqual(
+            sum(call.args[0] == "/transaction/charge_authorization"
+                for call in provider.call_args_list), 1,
+        )
+
+    def test_failed_renewal_disables_future_automatic_attempts(self):
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.expire()
+        payload = reserve_renewal(self.sub.pk)
+        record = BillingRecord.objects.get(external_id=payload["reference"])
+        self.assertEqual(self.verify(record, status="failed"), "failed")
+        self.sub.refresh_from_db()
+        self.assertNotIn("renewal_token", self.sub.metadata)
+        self.assertIsNone(reserve_renewal(self.sub.pk))
+
+    def test_early_verified_renewal_does_not_refill_current_period(self):
+        self.assertEqual(self.verify(self.checkout()), "succeeded")
+        consume_event_quota(self.project, quantity=3)
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 99997)
+        self.sub.refresh_from_db()
+        old_end = self.sub.current_period_end
+        self.assertEqual(self.verify(self.checkout(reference="whr_second")), "succeeded")
+        self.sub.refresh_from_db()
+        self.assertEqual(self.sub.current_period_end, old_end + timedelta(days=30))
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 99997)

@@ -25,8 +25,8 @@ from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.billing.renewal import PREFIX, apply_verified_consent, clear_renewal, reserve_checkout
-from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.signatures import verify_paystack_signature
+from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     AccountMembership,

@@ -11,7 +11,12 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from apps.billing.renewal import cancel_renewal, pending_renewal, renewal_available, reserve_checkout
+from apps.billing.renewal import (
+    cancel_renewal,
+    pending_renewal,
+    renewal_available,
+    reserve_checkout,
+)
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -194,7 +199,9 @@ class BillingRenewalView(ControlPlaneAuthenticatedView):
     def delete(self, request, project_id):
         project = _owner(request.user, project_id)
         cancel_renewal(project)
-        return Response({"auto_renew": False, "renewal_pending": pending_renewal(project.subscription)})
+        return Response({
+            "auto_renew": False, "renewal_pending": pending_renewal(project.subscription),
+        })
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):

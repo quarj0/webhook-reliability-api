@@ -134,17 +134,22 @@ def reserve_renewal(subscription_id):
     initial = ProjectSubscription.objects.select_related("project").get(pk=subscription_id)
     with transaction.atomic():
         lock_workspace(initial.project.account_id)
-        sub = ProjectSubscription.objects.select_for_update().select_related("project").get(pk=subscription_id)
+        sub = (ProjectSubscription.objects.select_for_update()
+               .select_related("project").get(pk=subscription_id))
         end = sub.current_period_end
         if (
             sub.plan_code != "team" or sub.provider != ProjectSubscription.Provider.DIRECT
-            or sub.status not in (ProjectSubscription.Status.ACTIVE, ProjectSubscription.Status.PAST_DUE)
+            or sub.status not in (
+                ProjectSubscription.Status.ACTIVE, ProjectSubscription.Status.PAST_DUE,
+            )
             or not sub.project.is_active or not sub.project.account.is_active
             or not end or end > timezone.now() or not renewal_available()
         ):
             return None
         consent = unseal((sub.metadata or {}).get("renewal_token", ""))
         if not isinstance(consent, dict):
+            clear_renewal(sub)
+            sub.save(update_fields=["metadata", "updated_at"])
             return None
         plan = _plan_catalog().get("team")
         if (
