@@ -17,6 +17,9 @@ type projectAdmission struct {
 	perProject, capacity int
 	auth chan struct{}
 	authActive map[[32]byte]int
+	resolving map[[32]byte]*projectResolution
+	authPerKey int
+	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
 	rate func(context.Context, string) (bool, error)
@@ -26,7 +29,7 @@ type projectAdmission struct {
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
 	return &projectAdmission{
 		active: make(map[string]int), perProject: perProject, capacity: capacity,
-		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), resolve: resolve,
+		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), authPerKey: 2, writerWait: 100*time.Millisecond, resolve: resolve,
 	}
 }
 
@@ -76,7 +79,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		project, err := a.resolve(ctx, digest)
+		project, err := a.resolveShared(ctx, digest)
 		cancel()
 		authRelease()
 		if err != nil {
@@ -114,7 +117,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	}
 	var writer func()
 	if a.fair != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
+		ctx, cancel := context.WithTimeout(r.Context(), a.writerWait)
 		writer = a.fair.acquire(ctx, project)
 		cancel()
 		if writer == nil {
@@ -160,7 +163,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.authActive[digest] >= 2 {
+	if a.authActive[digest] >= a.authPerKey {
 		return nil
 	}
 	select {
@@ -178,4 +181,42 @@ func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 		}
 		<-a.auth
 	})
+}
+
+type projectResolution struct {
+	done chan struct{}
+	project string
+	err error
+}
+
+// Only coalesce overlapping lookups. Never cache authorization across
+// requests after the database lookup completes. All writes reauthorize in
+// their transaction. The existing bounded auth slots bound this map.
+func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (string,error) {
+	a.mu.Lock()
+	if pending := a.resolving[digest]; pending != nil {
+		a.mu.Unlock()
+		select {
+		case <-pending.done:
+			return pending.project,pending.err
+		case <-ctx.Done():
+			return "",ctx.Err()
+		}
+	}
+	if a.resolving == nil {
+		a.resolving = make(map[[32]byte]*projectResolution)
+	}
+	pending:=&projectResolution{done:make(chan struct{})}
+	a.resolving[digest]=pending
+	a.mu.Unlock()
+	// A caller disconnect must not cancel authorization for its peers.
+	lookup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),time.Second)
+	pending.project,pending.err=a.resolve(lookup,digest)
+	cancel()
+	a.mu.Lock()
+	delete(a.resolving,digest)
+	close(pending.done)
+	a.mu.Unlock()
+	if err:=ctx.Err();err!=nil {return "",err}
+	return pending.project,pending.err
 }

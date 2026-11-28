@@ -128,3 +128,37 @@ CREATE TABLE IF NOT EXISTS hookstride_data.project_request_buckets (
     project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
     next_at timestamptz NOT NULL
 );
+
+-- Reserve a bounded batch using the same authoritative GCRA state as the
+-- single-request limiter. Compute time after acquiring the row lock.
+CREATE OR REPLACE FUNCTION hookstride_data.take_project_tokens(
+    target uuid, spacing interval, burst integer, requested integer
+) RETURNS integer LANGUAGE plpgsql AS $$
+DECLARE
+    next_value timestamptz;
+    now_value timestamptz;
+    base_value timestamptz;
+    available integer;
+    granted integer;
+BEGIN
+    IF spacing < interval '1 microsecond' OR spacing > interval '1 minute'
+       OR burst < 1 OR burst > 10000 OR requested < 1 OR requested > 32 THEN
+        RAISE EXCEPTION 'invalid rate configuration';
+    END IF;
+    INSERT INTO hookstride_data.project_request_buckets(project_id,next_at)
+    VALUES(target,clock_timestamp()) ON CONFLICT DO NOTHING;
+    SELECT next_at INTO STRICT next_value
+    FROM hookstride_data.project_request_buckets WHERE project_id=target FOR UPDATE;
+    now_value := clock_timestamp();
+    base_value := GREATEST(next_value,now_value);
+    available := GREATEST(0,LEAST(burst,
+        floor(extract(epoch FROM (now_value+spacing*burst-base_value)) /
+              extract(epoch FROM spacing))::integer));
+    granted := LEAST(requested,available);
+    IF granted > 0 THEN
+        UPDATE hookstride_data.project_request_buckets
+        SET next_at=base_value+spacing*granted WHERE project_id=target;
+    END IF;
+    RETURN granted;
+END;
+$$;
