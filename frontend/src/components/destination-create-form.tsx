@@ -13,6 +13,18 @@ type SecretResponse = {
   detail?: string;
 };
 type Feedback = { detail?: string; [key: string]: unknown };
+type ProbeResult = { endpoint: string; url: string; reachable: boolean; message: string };
+
+function isHTTPSReceiverURL(value: string) {
+  if (value.length > 500 || !/^https:\/\//i.test(value)) return false;
+  try {
+    const receiver = new URL(value);
+    return Boolean(receiver.hostname && !receiver.username && !receiver.password && !value.includes("#"));
+  } catch {
+    return false;
+  }
+}
+
 function errorMessage(body: Feedback, fallback: string) {
   const detail = body.detail;
   if (typeof detail === "string") return detail;
@@ -32,55 +44,67 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
-  const [checking, setChecking] = useState(false);
-  const [probe, setProbe] = useState<{ url: string; reachable: boolean; message: string }>();
-  const [port, setPort] = useState("3000");
+  const [probe, setProbe] = useState<ProbeResult>();
+  const [port, setPort] = useState("");
   const [hydrated, setHydrated] = useState(false);
   const titleId = useId();
+  const urlFieldId = titleId + "-url";
+  const probeStatusId = titleId + "-reachability";
   const base = "/api/projects/" + projectId + "/destinations";
+  const probeEndpoint = base + "/reachability";
   const receiverURL = url.trim();
-  const feedback = probe?.url === receiverURL ? probe : null;
+  const probeURL = reachabilityRequired && mode === "https" && isHTTPSReceiverURL(receiverURL)
+    ? receiverURL : "";
+  const feedback = probe?.url === probeURL && probe.endpoint === probeEndpoint ? probe : null;
+  const checking = Boolean(probeURL && !feedback);
   const validPort = /^\d{1,5}$/.test(port) && Number(port) > 0 && Number(port) <= 65535;
   // The submit button activates only after its client handler is mounted.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setHydrated(true), []);
 
-  async function checkReceiver() {
-    if (checking || busy) return;
-    setChecking(true);
-    setProbe(undefined);
-    try {
-      const response = await fetch(base + "/reachability", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: receiverURL }),
-      });
-      const data = (await response.json()) as Feedback & { reachable?: boolean };
-      const reachable = response.ok && data.reachable === true;
-      setProbe({ url: receiverURL, reachable, message: reachable ? "Hookstride reached this URL."
-        : errorMessage(data, response.ok ? "Hookstride could not reach this receiver."
-          : "Destination check is unavailable.") });
-    } catch {
-      setProbe({ url: receiverURL, reachable: false, message: "Destination check is unavailable." });
-    } finally {
-      setChecking(false);
-    }
-  }
+  useEffect(() => {
+    if (!probeURL) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      let reachable = false;
+      let message = "Destination check is unavailable.";
+      try {
+        const response = await fetch(probeEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: probeURL }),
+          signal: controller.signal,
+        });
+        const data = (await response.json()) as Feedback & { reachable?: boolean };
+        reachable = response.ok && data.reachable === true;
+        message = reachable ? "Hookstride reached this URL."
+          : errorMessage(data, response.ok ? "Hookstride could not reach this receiver." : message);
+      } catch {
+        // Use the service-unavailable message if the request or response fails.
+      }
+      if (!controller.signal.aborted) {
+        setProbe({ endpoint: probeEndpoint, url: probeURL, reachable, message });
+      }
+    }, 650);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [probeEndpoint, probeURL]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (mode !== "https" || busy || (reachabilityRequired && !feedback?.reachable)) return;
+    if (!isHTTPSReceiverURL(receiverURL)) {
+      toast.error("Enter a public HTTPS URL without credentials or a fragment.");
+      return;
+    }
     setBusy(true);
     try {
-      const receiver = new URL(url.trim());
-      if (receiver.protocol !== "https:" || receiver.username || receiver.password || receiver.hash) {
-        toast.error("Enter a public HTTPS URL without credentials or a fragment.");
-        return;
-      }
       const response = await fetch(base, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), url: url.trim() }),
+        body: JSON.stringify({ name: name.trim(), url: receiverURL }),
       });
       const data = (await response.json()) as SecretResponse;
       if (!response.ok || !data.destination) {
@@ -120,7 +144,7 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
         </label>
         <label>
           <input type="radio" name={titleId + "-mode"} checked={mode === "local"}
-            onChange={() => setMode("local")}/>
+            onChange={() => { setMode("local"); setProbe(undefined); }}/>
           <Terminal size={18} aria-hidden/>
           <span><strong>Local development</strong><small>Receive signed webhooks on your local receiver.</small></span>
         </label>
@@ -130,15 +154,20 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
           <h3>Connect a local receiver</h3>
           <label className="workspace-field">
             <span>Local port</span>
-            <input inputMode="numeric" pattern="[0-9]{1,5}" value={port}
+            <input inputMode="numeric" pattern="[0-9]{1,5}" value={port} placeholder="8080"
               onChange={(event) => setPort(event.target.value)} maxLength={5} />
           </label>
           <ol>
             <li>Start the receiver on the selected port.</li>
-            <li>Run an HTTPS tunnel on that port and copy its public URL with the receiver path.</li>
+            <li>Run an HTTPS tunnel of your choice on that port. Copy its public URL with the receiver path.</li>
             <li>Save that URL as a destination, then send a signed test.</li>
           </ol>
-          {validPort && <pre className="event-json"><code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code></pre>}
+          {validPort && (
+            <div>
+              <p className="workspace-muted">Example using Cloudflare Tunnel</p>
+              <pre className="event-json"><code>{`cloudflared tunnel --url http://127.0.0.1:${Number(port)}`}</code></pre>
+            </div>
+          )}
           <button type="button" className="workspace-button" onClick={() => setMode("https")}>
             Enter the tunnel URL
           </button>
@@ -162,28 +191,36 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
             placeholder="Task update receiver"
           />
         </label>
-        <label className="workspace-field">
-          <span>HTTPS webhook URL</span>
-          <input
-            type="url"
-            required
-            value={url}
-            onChange={(e) => { setUrl(e.target.value); setProbe(undefined); }}
-            placeholder="https://api.example.com/webhooks/hookstride/"
-          />
-        </label>
-        {reachabilityRequired && (
-          <div className="workspace-actions workspace-full">
-            <button type="button" className="workspace-button workspace-button-alt"
-              disabled={!hydrated || !receiverURL || busy || checking} onClick={() => void checkReceiver()}>
-              {checking ? "Checking URL…" : "Check URL"}
-            </button>
-            <span role="status" className={feedback?.reachable ? "workspace-note" : "workspace-muted"}>
-              {feedback?.reachable ? <CircleCheck size={16} aria-hidden="true" /> :
-                feedback ? <CircleX size={16} aria-hidden="true" /> : null} {feedback?.message}
+        <div className="workspace-field">
+          <label htmlFor={urlFieldId}>HTTPS webhook URL</label>
+          <span className="destination-url-control">
+            <input
+              id={urlFieldId}
+              type="url"
+              required
+              maxLength={500}
+              value={url}
+              aria-describedby={reachabilityRequired ? probeStatusId : undefined}
+              onChange={(event) => {
+                const nextURL = event.target.value;
+                if (nextURL.trim() !== receiverURL) setProbe(undefined);
+                setUrl(nextURL);
+              }}
+              placeholder="https://api.example.com/webhooks/hookstride/"
+            />
+            {(checking || feedback) && (
+              <span className="destination-url-icon" data-reachable={feedback?.reachable} aria-hidden="true">
+                {checking ? <span className="destination-url-spinner" /> :
+                  feedback?.reachable ? <CircleCheck size={18} /> : <CircleX size={18} />}
+              </span>
+            )}
+          </span>
+          {reachabilityRequired && (
+            <span id={probeStatusId} role="status" className="destination-url-status workspace-muted">
+              {checking ? "Checking URL…" : feedback?.message}
             </span>
-          </div>
-        )}
+          )}
+        </div>
         <p className="workspace-muted workspace-full">
           Save the signing secret after creation. Configure your receiver to verify the signature,
           then send a test event and check Delivery logs. Hookstride retries temporary delivery failures.
