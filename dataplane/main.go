@@ -111,8 +111,14 @@ func main() {
 	}
 	intake := newGroupedIntake(postgresStore{writer})
 	var admission *projectAdmission
-	if os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" {
+	if os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" || os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
+		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
+			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			admission.rate = func(ctx context.Context, project string) (bool, error) {
+				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
+			}
+		}
 	}
 	srv := http.Server{
 		Addr: listen,
