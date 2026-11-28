@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from apps.billing.workspace_entitlements import lock_workspace
 
 from .acceptance_receipts import active_receipts, compact_receipt, payload_digest
+from .allowances import usage_snapshot
 from .log_redaction import safe_text
 from .metrics import ALLOWED_METRIC_WINDOWS, delivery_window_snapshot
 from .models import Endpoint, Event, generate_signing_secret
@@ -50,8 +51,10 @@ class UsageView(APIView):
 
     @extend_schema(responses=UsageMonthlySerializer)
     def get(self, request):
-        usage = get_current_usage(request.auth.project)
-        return Response(UsageMonthlySerializer(usage).data)
+        project = request.auth.project
+        usage = get_current_usage(project)
+        allowance = usage_snapshot(project, current=usage)
+        return Response(UsageMonthlySerializer(usage, context={"allowance": allowance}).data)
 
 
 class EndpointListCreateView(ListCreateAPIView):

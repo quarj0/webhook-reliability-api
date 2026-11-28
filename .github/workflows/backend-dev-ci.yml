@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance]
   workflow_dispatch:
 
 permissions:

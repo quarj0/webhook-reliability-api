@@ -144,11 +144,13 @@ class ProjectUsageView(ControlPlaneAuthenticatedView):
             "-period_start"
         )[:12]
         subscription = getattr(project, "subscription", None)
+        allowance = usage_snapshot(project, current=current)
+        context = {"allowance": allowance}
         return Response(
             {
-                "current": UsageMonthlySerializer(current).data,
-                "allowance": usage_snapshot(project, current=current),
-                "history": UsageMonthlySerializer(history, many=True).data,
+                "current": UsageMonthlySerializer(current, context=context).data,
+                "allowance": allowance,
+                "history": UsageMonthlySerializer(history, many=True, context=context).data,
                 "subscription": (
                     ProjectSubscriptionSerializer(subscription).data
                     if subscription
