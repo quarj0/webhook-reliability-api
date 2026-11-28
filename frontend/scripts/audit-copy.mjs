@@ -55,8 +55,9 @@ for (const target of targets) {
   }
 }
 function expectIncludes(path, value) {
-  const text = readFileSync(join(root, path), "utf8");
-  if (!text.includes(value)) {
+  // JSX prose may wrap across lines without changing the rendered wording.
+  const text = readFileSync(join(root, path), "utf8").replace(/\s+/g, " ");
+  if (!text.includes(value.replace(/\s+/g, " "))) {
     failures.push(path + ": required customer-facing statement missing: " + value);
   }
 }
