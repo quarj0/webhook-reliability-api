@@ -124,6 +124,9 @@ func main() {
 				}
 				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
 			}
+			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" && os.Getenv("HOOKSTRIDE_GO_GROUPED_RATE") == "1" {
+				admission.rate = newGroupedProjectRate(postgresStore{writer}, 100*time.Millisecond, 60).take
+			}
 		}
 	}
 	srv := http.Server{

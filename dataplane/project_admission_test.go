@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+	"sync/atomic"
 	"context"
 	"crypto/sha256"
 	"net/http"
@@ -108,4 +110,37 @@ func TestProjectAdmissionAuthLookupIsolation(t *testing.T) {
 	first()
 	second()
 	if len(gate.authActive)!=0 || len(gate.auth)!=0 {t.Fatal("lookup slot leaked")}
+}
+
+func TestProjectAdmissionCoalescesLiveAuthorizationOnly(t *testing.T) {
+	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	defer cancel()
+	var calls atomic.Int32
+	entered,release:=make(chan struct{}),make(chan struct{})
+	a:=newProjectAdmission(4,32,func(ctx context.Context,key [32]byte)(string,error){
+		if calls.Add(1)==1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done(): return "",ctx.Err()
+			}
+		}
+		return "fixture",nil
+	})
+	key:=[32]byte{1}
+	done:=make(chan error,1)
+	go func(){_,err:=a.resolveShared(ctx,key);done<-err}()
+	select {case <-entered:case <-ctx.Done():t.Fatal("lookup never entered")}
+	// A cancelled peer must not trigger a second database lookup or
+	// cancel the active resolver.
+	peer,stop:=context.WithCancel(ctx)
+	stop()
+	if _,err:=a.resolveShared(peer,key);err==nil {t.Fatal("cancelled peer admitted")}
+	if calls.Load()!=1 {t.Fatal("overlapping lookup was not coalesced")}
+	close(release)
+	if err:=<-done;err!=nil {t.Fatal(err)}
+	if project,err:=a.resolveShared(ctx,key);err!=nil || project!="fixture" || calls.Load()!=2 {t.Fatalf("completed authorization was cached: %s %v calls=%d",project,err,calls.Load())}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.resolving)!=0 {t.Fatal("lookup state leaked")}
 }
