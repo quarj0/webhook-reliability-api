@@ -15,6 +15,8 @@ func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
 	a.writerWait=2*time.Second
 	a.fair=&fairWriter{capacity:64,maxWaiting:160}
 	a.rateRetryAfter="1"
+	a.rateBeforeWriter=true
+	a.rateWait=250*time.Millisecond
 	a.rate=newGroupedProjectRate(writer,10*time.Millisecond,100).take
 	return a
 }
@@ -38,6 +40,7 @@ func configuredProjectAdmission(reader,writer postgresStore, getenv func(string)
 	a:=newProjectAdmission(4,32,reader.resolveAdmissionProject)
 	if !shared {return a,nil}
 	a.fair=&fairWriter{capacity:12,maxWaiting:32}
+	a.enableBoundedLocalWait()
 	if token {
 		a.rateRetryAfter="1"
 		if grouped {a.rate=newGroupedProjectRate(writer,100*time.Millisecond,60).take} else {

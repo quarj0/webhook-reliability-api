@@ -144,3 +144,33 @@ func TestProjectAdmissionCoalescesLiveAuthorizationOnly(t *testing.T) {
 	defer a.mu.Unlock()
 	if len(a.resolving)!=0 {t.Fatal("lookup state leaked")}
 }
+
+func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
+	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	defer cancel()
+	a:=newProjectAdmission(1,2,nil)
+	a.enableBoundedLocalWait()
+	q:=a.localQueue
+	q.maxWaiting=1 // A full queue must not consume unused active capacity.
+	q.maxWaitingPerProject=1
+	first:=q.acquire(ctx,"noisy")
+	if first==nil {t.Fatal("initial slot unavailable")}
+	defer first()
+	waiting:=make(chan func(),1)
+	go func(){waiting<-q.acquire(ctx,"noisy")}()
+	deadline:=time.Now().Add(time.Second)
+	for {
+		q.mu.Lock(); n:=len(q.waiting); q.mu.Unlock()
+		if n==1 {break}
+		if time.Now().After(deadline){t.Fatal("request did not queue")}
+		time.Sleep(time.Millisecond)
+	}
+	if extra:=q.acquire(ctx,"noisy");extra!=nil { extra();t.Fatal("per-project waiting bound not enforced") }
+	quiet:=q.acquire(ctx,"quiet")
+	if quiet==nil {t.Fatal("capped noisy project blocked quiet project")}
+	quiet()
+	first()
+	select {case release:=<-waiting:if release==nil {t.Fatal("queued request lost")};release();case <-ctx.Done():t.Fatal("queued request did not progress")}
+	q.mu.Lock();defer q.mu.Unlock()
+	if q.active!=0 || len(q.waiting)!=0 || len(q.projects)!=0 {t.Fatal("admission queue leaked state")}
+}
