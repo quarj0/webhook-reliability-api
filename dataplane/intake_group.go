@@ -71,7 +71,11 @@ type intakeResult struct {
 }
 
 func newGroupedIntake(store postgresStore) *groupedIntake {
-	return &groupedIntake{postgresStore: store, outbound: intakeQueue[outboundRoute, *intakeCall]{limit: 16}, incoming: intakeQueue[managedRoute, *inboundCall]{limit: 8}}
+	return &groupedIntake{
+		postgresStore: store,
+		outbound:      intakeQueue[outboundRoute, *intakeCall]{limit: 16},
+		incoming:      intakeQueue[managedRoute, *inboundCall]{limit: 8},
+	}
 }
 
 func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
@@ -120,7 +124,7 @@ func (g *groupedIntake) commitOutbound(route outboundRoute, calls []*intakeCall)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	records, err := g.bulkIntake(ctx, outboundBulkSQL+bulkTailSQL, len(active), route.key[:], route.endpoint, keys, fingerprints, types, payloads)
+	records, err := g.bulkIntake(ctx, outboundBulkStatement, len(active), route.key[:], route.endpoint, keys, fingerprints, types, payloads)
 	for i, c := range active {
 		if errors.Is(err, errRetrySeparately) {
 			g.single(route.key, c)

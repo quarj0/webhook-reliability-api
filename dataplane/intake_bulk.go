@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -23,6 +24,9 @@ var inboundBulkSQL string
 
 //go:embed intake_bulk_tail.sql
 var bulkTailSQL string
+
+var outboundBulkStatement = outboundBulkSQL + bulkTailSQL
+var inboundBulkStatement = inboundBulkSQL + bulkTailSQL
 
 var errRetrySeparately = errors.New("intake group needs individual adjudication")
 
@@ -48,7 +52,7 @@ func (s postgresStore) bulkIntake(ctx context.Context, statement string, count i
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && len(pgErr.Code) >= 2 && pgErr.Code[:2] == "22" {
+		if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
 			return nil, errRetrySeparately
 		}
 		return nil, err

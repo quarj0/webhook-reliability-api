@@ -53,7 +53,7 @@ func (g *groupedIntake) commitInbound(route managedRoute, calls []*inboundCall) 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	records, err := g.bulkIntake(ctx, inboundBulkSQL+bulkTailSQL, len(active),
+	records, err := g.bulkIntake(ctx, inboundBulkStatement, len(active),
 		route.project, route.source, []byte(route.snapshot), route.destination, keys, fingerprints, types, bodies)
 	for i, c := range active {
 		if errors.Is(err, errRetrySeparately) {
