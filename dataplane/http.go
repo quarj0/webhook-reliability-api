@@ -29,6 +29,7 @@ type api struct {
 	writes               ingressStore
 	reads                ingressStore
 	metrics              deliveryMetricsStore
+	admission            *projectAdmission
 }
 
 func (a api) routes() http.Handler {
@@ -53,6 +54,9 @@ func (a api) routes() http.Handler {
 	})
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
 	projectRoute := func(method, path string, handler http.HandlerFunc) {
+		if method == http.MethodPost && a.admission != nil {
+			handler = a.admission.wrap(handler)
+		}
 		mux.HandleFunc(method+" "+path, handler)
 		if a.publicProjectAPI {
 			mux.HandleFunc(method+" /go"+path, func(w http.ResponseWriter, r *http.Request) {

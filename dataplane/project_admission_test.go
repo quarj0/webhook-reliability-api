@@ -1,0 +1,94 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestProjectAdmissionSharesCapacityAcrossKeys(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	owner := seedTenant(t, ctx, pool, 10)
+	quiet := seedTenant(t, ctx, pool, 10)
+	otherKey := "whrk_other_" + owner.project
+	digest := sha256.Sum256([]byte(otherKey))
+	if _, err := pool.Exec(ctx, "INSERT INTO hookstride_data.api_keys(digest,project_id) VALUES($1,$2::uuid)", digest[:], owner.project); err != nil {
+		t.Fatal(err)
+	}
+	gate := newProjectAdmission(2, 3, (postgresStore{pool}).resolveAdmissionProject)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan int, 2)
+	handler := gate.wrap(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Fixture-Hold") == "1" {
+			entered <- struct{}{}
+			<-release
+		}
+		w.WriteHeader(201)
+	})
+	send := func(key string, hold bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		if hold {
+			req.Header.Set("X-Fixture-Hold", "1")
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		return w
+	}
+	defer close(release)
+	for _, key := range []string{owner.key, otherKey} {
+		go func() { done <- send(key, true).Code }()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("held request never entered")
+		}
+	}
+	if w := send(owner.key, false); w.Code != 429 || w.Header().Get("Retry-After") != "1" {
+		t.Fatalf("noisy project was not throttled: %d", w.Code)
+	}
+	if w := send(quiet.key, false); w.Code != 201 {
+		t.Fatalf("quiet project was blocked: %d", w.Code)
+	}
+	if w := send("whrk_invalid", false); w.Code != 401 {
+		t.Fatalf("invalid credential reached handler: %d", w.Code)
+	}
+	for range 2 {
+		release <- struct{}{}
+		if code := <-done; code != 201 {
+			t.Fatal(code)
+		}
+	}
+	if w := send(otherKey, false); w.Code != 201 {
+		t.Fatal("capacity was not released")
+	}
+	if len(gate.active) != 0 || gate.total != 0 {
+		t.Fatal("admission state leaked")
+	}
+}
+
+func TestProjectAdmissionGlobalOverload(t *testing.T) {
+	gate := newProjectAdmission(1, 2, func(context.Context, [32]byte) (string, error) { return "", nil })
+	a, _ := gate.acquire("a")
+	b, _ := gate.acquire("b")
+	if a == nil || b == nil {
+		t.Fatal("initial admission failed")
+	}
+	defer b()
+	if release, code := gate.acquire("a"); release != nil || code != 429 {
+		t.Fatalf("project cap: %d", code)
+	}
+	if release, code := gate.acquire("c"); release != nil || code != 503 {
+		t.Fatalf("global cap: %d", code)
+	}
+	a()
+	a()
+	c, _ := gate.acquire("c")
+	if c == nil {
+		t.Fatal("released slot not available")
+	}
+	c()
+}
