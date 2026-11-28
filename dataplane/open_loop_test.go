@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,7 +81,12 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 					result.ms=float64(time.Since(item.due).Microseconds())/1000
 					if readErr != nil { result.code="transport_error" } else if resp.StatusCode==429 || resp.StatusCode==503 {
 						if resp.Header.Get("Retry-After")=="" {t.Error("overload response missing Retry-After")}
-						_ = raw
+						var problem struct { Code string `json:"code"` }
+						if json.Unmarshal(raw,&problem)!=nil {
+							result.code="invalid_error_response"
+						} else if resp.StatusCode==429 && problem.Code!="PROJECT_CONCURRENCY_LIMIT" && problem.Code!="PROJECT_RATE_LIMIT" {
+							result.code="unexpected_throttle"
+						}
 					}
 				}
 				results <- result
