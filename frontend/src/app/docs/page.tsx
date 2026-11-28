@@ -347,8 +347,8 @@ export default async function DocsPage() {
               </CodeBlock>
               <p className="muted-caption">
                 Use a <strong>Control API token</strong> from your dashboard,
-                not a webhook API key. The CLI defaults to development;{" "}
-                <code>--env production</code> selects production. The console
+                not a webhook API key. The CLI defaults to production;{" "}
+                <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
                 <code>[production:project-id]</code>. Install from PyPI using
                 the command above.
@@ -463,12 +463,12 @@ export default async function DocsPage() {
             </h3>
             <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
             <h3 className="guide-subheading">
-              Python / Django backend{" "}
+              Python backend (FastAPI, Django or other services){" "}
               <button
                 type="button"
                 className="mini-copy"
                 data-copy-target="guide-send-python"
-                aria-label="Copy Python / Django backend example"
+                aria-label="Copy Python backend example"
               >
                 Copy
               </button>
@@ -522,6 +522,26 @@ export default async function DocsPage() {
                 <strong>not</strong> your project API key.
               </p>
             </div>
+            <h3 className="guide-subheading">FastAPI / Python receiver example</h3>
+              <p>
+                Install FastAPI and an ASGI server, then add this route to your app.
+                This verification example intentionally returns HTTP 503 until you
+                implement a durable, unique-ID receipt store and background processor.
+                Acknowledge with 2xx only after the event is safely persisted.
+              </p>
+              <button
+                type="button"
+                className="mini-copy"
+                data-copy-target="guide-receive-fastapi"
+                aria-label="Copy FastAPI receiver"
+              >
+                Copy
+              </button>
+              <CodeBlock id="guide-receive-fastapi">
+                {productionExample("guide-receive-fastapi", baseUrl)}
+              </CodeBlock>
+            <details className="guide-framework" id="django-receiver-example">
+              <summary>Django / Python receiver example</summary>
             <h3 className="guide-subheading">
               1. Django model: durable, duplicate-safe receipt{" "}
               <button
@@ -572,23 +592,6 @@ export default async function DocsPage() {
               unprocessed receipts, and return HTTP 5xx when you cannot safely
               persist the event.
             </p>
-            <details className="guide-framework">
-              <summary>FastAPI / Python receiver example</summary>
-              <p>
-                This verifies a delivery but still needs a durable, unique-ID
-                receipt store and background processor before production use.
-              </p>
-              <button
-                type="button"
-                className="mini-copy"
-                data-copy-target="guide-receive-fastapi"
-                aria-label="Copy FastAPI receiver"
-              >
-                Copy
-              </button>
-              <CodeBlock id="guide-receive-fastapi">
-                {productionExample("guide-receive-fastapi", baseUrl)}
-              </CodeBlock>
             </details>
             <details className="guide-framework">
               <summary>Express / Node.js receiver example</summary>
