@@ -21,19 +21,28 @@ type ingressStore interface {
 }
 
 type api struct {
-	sources        map[string]inboundSource
-	managedSources *managedInboundSources
-	inbound        inboundAcceptor
-	writes         ingressStore
-	reads          ingressStore
-	metrics        deliveryMetricsStore
+	sources              map[string]inboundSource
+	managedSources       *managedInboundSources
+	publicManagedIngress bool
+	inbound              inboundAcceptor
+	writes               ingressStore
+	reads                ingressStore
+	metrics              deliveryMetricsStore
 }
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
-		mux.HandleFunc("POST /ingest/v1/{source}/{$}", bounded(make(chan struct{}, 8), a.receiveInbound))
+		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
+		mux.HandleFunc("POST /ingest/v1/{source}/{$}", receive)
+		if a.publicManagedIngress && a.managedSources != nil && len(a.sources) == 0 {
+			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				receive(w, r)
+			})
+		}
 	}
 	singles := make(chan struct{}, 128)
 	fanouts := make(chan struct{}, 8)

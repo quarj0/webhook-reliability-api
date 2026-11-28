@@ -50,6 +50,27 @@ func TestInboundSignatures(t *testing.T) {
 	}
 }
 
+func TestFilePilotIsPrivate(t *testing.T) {
+	const source = "11111111-1111-1111-1111-111111111111"
+	handler := api{
+		sources:              map[string]inboundSource{source: {ID: source}},
+		publicManagedIngress: true,
+	}.routes()
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/ingest/v1/" + source + "/", http.StatusUnsupportedMediaType},
+		{"/go/ingest/v1/" + source + "/", http.StatusNotFound},
+	} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, tc.path, http.NoBody))
+		if w.Code != tc.code || w.Header().Get("X-Hookstride-Managed-Ingress") != "" {
+			t.Fatalf("%s: unexpected response %d", tc.path, w.Code)
+		}
+	}
+}
+
 func TestInboundConcurrentDelivery(t *testing.T) {
 	ctx, pool := deliveryTestDatabase(t)
 	store := postgresStore{pool}

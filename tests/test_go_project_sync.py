@@ -10,6 +10,7 @@ import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import SimpleQueue
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -25,6 +26,7 @@ from rest_framework.test import APIClient
 
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
+from apps.ingress import control_api
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Endpoint, Project, UsageMonthly
 from apps.webhooks.serializers import EventSerializer
@@ -365,6 +367,34 @@ def test_delivery_projection_encrypts_configuration_and_applies_opt_out(
         call_command("sync_go_project", project=project.id, enable_delivery=True)
 
 
+def test_prefixed_shopify_origin_requires_managed_edge(settings, monkeypatch):
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+    project = SimpleNamespace(id=uuid4())
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    probe_id = uuid4()
+    headers = {"X-Hookstride-Data-Plane": "go"}
+    seen = []
+
+    def edge(request):
+        seen.append(request)
+        return httpx.Response(404, headers=headers)
+
+    with httpx.Client(transport=httpx.MockTransport(edge)) as client:
+        monkeypatch.setattr(control_api, "_ingress_edge", client)
+        unavailable = f"https://unavailable-{probe_id}.example.test/go"
+        settings.GO_INBOUND_ORIGIN = unavailable
+        assert control_api.shopify_ingest_origin(project) == ""
+        assert str(seen[-1].url) == unavailable + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+        assert seen[-1].method == "POST" and not seen[-1].content
+        headers["X-Hookstride-Managed-Ingress"] = "1"
+        available = f"https://available-{probe_id}.example.test/go"
+        settings.GO_INBOUND_ORIGIN = available + "/"
+        assert control_api.shopify_ingest_origin(project) == available
+        assert control_api.shopify_ingest_origin(project) == available
+        assert control_api.shopify_ingest_origin(SimpleNamespace(id=uuid4())) == ""
+        assert len(seen) == 2
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
 def test_dashboard_managed_source_routes_only_through_go(
@@ -380,6 +410,7 @@ def test_dashboard_managed_source_routes_only_through_go(
     monkeypatch.setenv(
         "HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY", base64.b64encode(b"d" * 32).decode()
     )
+    monkeypatch.setenv("HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED", "1")
     project = staging_project()
     monkeypatch.setenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", str(project.id))
     go, dsn = request.getfixturevalue("go_intake")
@@ -419,7 +450,10 @@ def test_dashboard_managed_source_routes_only_through_go(
     assert secret not in control.get(sources).content.decode()
     path = "/ingest/v1/" + source.json()["id"] + "/"
     assert control.post(path, {}, format="json").status_code == 404
-    assert go.post(path, json={}).status_code == 404
+    path = "/go" + path
+    probe = go.post(path, json={})
+    assert probe.status_code == 404
+    assert probe.headers["X-Hookstride-Managed-Ingress"] == "1"
 
     call_command("sync_go_project", project=project.id, enable_delivery=True)
     raw = b'{"id":"fixture","type":"hookstride.synthetic.delivery","test":true}'

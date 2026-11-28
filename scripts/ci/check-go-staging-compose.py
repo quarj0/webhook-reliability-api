@@ -66,6 +66,19 @@ assert {
 } == {"go-api"}
 assert networks["api-access"]["name"] == f'{compose["name"]}_api-access'
 assert not networks["api-access"].get("external", False)
+labels = api["labels"]
+router = "traefik.http.routers.hookstride-go-staging-ingress"
+assert labels[f"{router}.entrypoints"] == "https"
+assert labels[f"{router}.tls"] == "true"
+assert labels[f"{router}.rule"] == (
+    "Host(`api-dev.hookstride.com`) && Method(`POST`) && "
+    "PathRegexp(`^/go/ingest/v1/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\z`)"
+)
+assert labels[
+    "traefik.http.services.hookstride-go-staging-ingress.loadbalancer.server.port"
+] == "8088"
+assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})

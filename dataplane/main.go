@@ -112,7 +112,8 @@ func main() {
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: postgresStore{writer},
-			writes: newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
+			publicManagedIngress: os.Getenv("HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED") == "1",
+			writes:               newGroupedIntake(postgresStore{writer}), reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 		}.routes(),
 		ReadHeaderTimeout: 3 * time.Second,
 		ReadTimeout:       8 * time.Second,

@@ -1,10 +1,13 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
 from datetime import timedelta
+from hashlib import sha256
 from secrets import compare_digest
 from urllib.parse import urlsplit
 
+import httpx
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,6 +29,8 @@ from apps.ingress.models import (
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
+
+_ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
 
 
 class SourceInput(serializers.Serializer):
@@ -113,6 +118,26 @@ def _project(request, project_id, *, write=False):
     return project
 
 
+def _managed_ingress_reachable(origin):
+    key = "go-ingress-edge:" + sha256(origin.encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    # Probe an unassigned source without a signature. It cannot accept an event.
+    check = origin + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+    try:
+        with _ingress_edge.stream("POST", check) as response:
+            ready = (
+                response.status_code == 404
+                and response.headers.get("X-Hookstride-Data-Plane") == "go"
+                and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
+            )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        ready = False
+    cache.set(key, ready, timeout=45 if ready else 15)
+    return ready
+
+
 def shopify_ingest_origin(project):
     if not uses_go_history(project):
         return ""
@@ -124,11 +149,13 @@ def shopify_ingest_origin(project):
             and origin.port in (None, 443)
             and origin.username is None
             and origin.password is None
-            and origin.path in ("", "/")
+            and origin.path in ("", "/", "/go", "/go/")
             and not origin.query
             and not origin.fragment
         ):
-            return settings.GO_INBOUND_ORIGIN.rstrip("/")
+            base = settings.GO_INBOUND_ORIGIN.rstrip("/")
+            if origin.path.rstrip("/") != "/go" or _managed_ingress_reachable(base):
+                return base
     except ValueError:
         pass
     return ""
