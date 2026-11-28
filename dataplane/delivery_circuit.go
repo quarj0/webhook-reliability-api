@@ -113,11 +113,13 @@ func recordCircuitResult(ctx context.Context, tx pgx.Tx, permit *circuitPermit, 
 			UPDATE hookstride_data.destination_circuits
 			SET generation=generation+1,
 			    failures=CASE WHEN $5::int=1 THEN 0 ELSE failures END,
-			    open_until=CASE WHEN $5::int=1 THEN NULL ELSE clock_timestamp()+$6::interval END,
+			    recovery_failures=CASE WHEN $5::int=1 THEN 0 WHEN $5::int=-1 THEN LEAST(recovery_failures+1,5) ELSE recovery_failures END,
+			    open_until=CASE WHEN $5::int=1 THEN NULL ELSE clock_timestamp()+
+			        GREATEST($6::interval * (1 << LEAST(recovery_failures+CASE WHEN $5::int=-1 THEN 1 ELSE 0 END,4)), $7::interval) END,
 			    probe_token=NULL, probe_until=NULL
 			WHERE project_id=$1::uuid AND destination_id=$2::uuid AND generation=$3
 			  AND probe_token=$4::uuid`, permit.project, permit.destination, permit.generation,
-			permit.probe, signal, circuitCooldown)
+			permit.probe, signal, circuitCooldown, result.receiverRetryAfter)
 		return err
 	}
 	if signal == 0 {
@@ -128,9 +130,9 @@ func recordCircuitResult(ctx context.Context, tx pgx.Tx, permit *circuitPermit, 
 		SET failures=CASE WHEN $4::int=1 THEN 0 ELSE failures+1 END,
 		    generation=generation+CASE WHEN $4::int=-1 AND failures+1 >= $5 THEN 1 ELSE 0 END,
 		    open_until=CASE WHEN $4::int=-1 AND failures+1 >= $5
-		                   THEN clock_timestamp()+$6::interval ELSE NULL END
+		                   THEN clock_timestamp()+GREATEST($6::interval,$7::interval) ELSE NULL END
 		WHERE project_id=$1::uuid AND destination_id=$2::uuid AND generation=$3
 		  AND open_until IS NULL`, permit.project, permit.destination, permit.generation,
-		signal, circuitFailureThreshold, circuitCooldown)
+		signal, circuitFailureThreshold, circuitCooldown, result.receiverRetryAfter)
 	return err
 }
