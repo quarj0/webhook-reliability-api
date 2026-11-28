@@ -66,6 +66,11 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 		(source.Provider != "custom" && (source.Provider != "shopify" || len(source.Routes) == 0)) {
 		return inboundSource{}, false, invalid
 	}
+	for _, route := range source.Routes {
+		if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) || !validRouteConditions(route.Conditions) {
+			return inboundSource{}, false, invalid
+		}
+	}
 	source.snapshot = snapshot
 	return source, true, nil
 }
