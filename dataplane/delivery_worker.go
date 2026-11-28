@@ -24,6 +24,7 @@ type deliveryWorker struct {
 	client        *http.Client
 	resolveTarget func(deliveryJob) (deliveryTarget, error)
 	notify        bool
+	circuit       bool
 	observe       func(deliveryObservation)
 }
 
@@ -85,7 +86,21 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 
 	// Finish an in-flight attempt during graceful shutdown within fixed limits.
 	requestCtx, cancelRequest := context.WithTimeout(context.WithoutCancel(ctx), deliveryHTTPTimeout)
-	result, err := w.dispatch(requestCtx, *job, started)
+	var result deliveryResult
+	var permit *circuitPermit
+	if w.circuit {
+		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
+		permit, err = w.store.acquireCircuit(gateCtx, w.target.scope.project, *job)
+		cancelGate()
+	}
+	if err == nil {
+		if w.circuit && permit == nil {
+			result = deliveryResult{outcome: "deferred", failureType: "circuit_open", retryDelay: circuitCooldown}
+		} else {
+			result, err = w.dispatch(requestCtx, *job, started)
+			result.circuit = permit
+		}
+	}
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)
