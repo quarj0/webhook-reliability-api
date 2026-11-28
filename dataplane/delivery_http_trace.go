@@ -4,6 +4,9 @@ import (
 	"crypto/tls"
 	"net/http"
 	"net/http/httptrace"
+	"log/slog"
+	"os"
+	"sync/atomic"
 	"sync"
 	"time"
 )
@@ -85,4 +88,27 @@ func (t *deliveryHTTPTrace) snapshot(headers time.Time, success bool) deliveryHT
 		out.HeadersUS=&us
 	}
 	return out
+}
+
+func configuredDeliveryHTTPObserver() func(deliveryHTTPObservation) {
+	if os.Getenv("HOOKSTRIDE_GO_HTTP_TIMING") != "1" {
+		return nil
+	}
+	var seen atomic.Uint64
+	return func(o deliveryHTTPObservation) {
+		if seen.Add(1)%100 != 1 {
+			return
+		}
+		attrs := []any{"has_connection",o.HasConnection,"connection_reused",o.Reused}
+		for _, field := range []struct{ name string; value *int64 }{
+			{"connection_ready_us",o.ConnectionUS},{"request_written_us",o.RequestWrittenUS},
+			{"first_byte_us",o.FirstByteUS},{"headers_us",o.HeadersUS},
+			{"dns_us",o.DNSUS},{"connect_us",o.ConnectUS},{"tls_us",o.TLSUS},
+		} {
+			if field.value != nil {
+				attrs=append(attrs,field.name,*field.value)
+			}
+		}
+		slog.Info("delivery HTTP timing sample",attrs...)
+	}
 }
