@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import secrets
-from datetime import timedelta
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -23,8 +22,11 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
+from rest_framework.exceptions import ValidationError
 
+from apps.billing.renewal import PREFIX, apply_verified_consent, clear_renewal, reserve_checkout
 from apps.billing.signatures import verify_paystack_signature
+from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
     AccountMembership,
@@ -223,16 +225,12 @@ def paystack_checkout(request, project_id):
         return redirect("console-billing", project_id=project.pk)
 
     reference = "whr_" + secrets.token_hex(16)
-    record = BillingRecord.objects.create(
-        subscription=project.subscription,
-        provider=BillingRecord.Provider.DIRECT,
-        external_id=reference,
-        plan_code=plan_code,
-        amount_minor=plan["amount_minor"],
-        currency=plan["currency"],
-        status=BillingRecord.Status.PENDING,
-        occurred_at=timezone.now(),
-    )
+    try:
+        record = reserve_checkout(
+            project, request.user, reference=reference, plan_code=plan_code, plan=plan,
+        )
+    except ValidationError:
+        return HttpResponseForbidden("A renewal payment is awaiting verification.")
     try:
         data = _paystack(
             "/transaction/initialize",
@@ -322,6 +320,19 @@ def _reconcile_verified_payment(reference):
             if record.status != local_status:
                 record.status = local_status
                 record.save(update_fields=["status"])
+            lock_workspace(record.subscription.project.account_id)
+            subscription = ProjectSubscription.objects.select_for_update().get(
+                pk=record.subscription_id,
+            )
+            if reference.startswith(PREFIX):
+                clear_renewal(subscription)
+                subscription.save(update_fields=["metadata", "updated_at"])
+            elif (subscription.metadata or {}).get("renewal_reference") == reference:
+                metadata = dict(subscription.metadata)
+                metadata.pop("renewal_reference", None)
+                metadata.pop("renewal_consent", None)
+                subscription.metadata = metadata
+                subscription.save(update_fields=["metadata", "updated_at"])
             return provider_status
         if provider_status != "success":
             # pending, ongoing and processing are not final payment outcomes.
@@ -377,11 +388,24 @@ def _reconcile_verified_payment(reference):
             )
         else:
             now = timezone.now()
+            bounds = period_bounds(subscription, now)
+            metadata = dict(subscription.metadata or {})
+            if bounds:
+                start, _ = bounds
+                metadata["team_period_used"] = period_used(subscription, start)
+                metadata["team_period_start"] = start.isoformat()
+            else:
+                metadata["team_period_used"] = 0
+                metadata["team_period_start"] = now.isoformat()
             start = max(now, subscription.current_period_end or now)
-            subscription.current_period_end = start + timedelta(days=30)
+            subscription.current_period_end = start + TEAM_DURATION
+            subscription.metadata = metadata
             subscription.save(
-                update_fields=["provider", "plan_code", "status", "current_period_end"]
+                update_fields=["provider", "plan_code", "status", "current_period_end", "metadata"]
             )
+
+        apply_verified_consent(subscription, record, payment)
+        subscription.save(update_fields=["metadata", "updated_at"])
 
         project = subscription.project
         project.monthly_event_quota = plan["monthly_event_quota"]

@@ -384,7 +384,7 @@ HOOKSTRIDE_DIRECT_PLANS = {
         "currency": "GHS",
         "monthly_event_quota": 100000,
         "billing_kind": "period",
-        "description": "100,000 events per calendar month during the 30-day pass.",
+        "description": "100,000 event units per 30-day prepaid period.",
     },
     "flex": {
         "amount_minor": 3000,
@@ -425,6 +425,9 @@ GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
+# Empty disables automatic renewal; use a separate Fernet key in staging.
+PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "")
+HOOKSTRIDE_RENEWAL_SANDBOX = os.getenv("HOOKSTRIDE_RENEWAL_SANDBOX", "0") == "1"
 
 
 if WEBHOOK_MAX_ATTEMPTS < 1:
@@ -519,6 +522,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
     },
+    "renew-team-periods": {
+        "task": "apps.billing.tasks.renew_team_periods",
+        "schedule": 300.0,
+    },
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",
         "schedule": 24 * 60 * 60,
@@ -572,8 +579,11 @@ HOOKSTRIDE_FRONTEND_ORIGIN = os.getenv("HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip(
 GO_DELIVERY_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID", "")
 GO_DASHBOARD_PROJECT_ID = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID", "")
 GO_DASHBOARD_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_ORIGIN", "")
+GO_DESTINATION_PROBE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DESTINATION_PROBE_ORIGIN", "")
+GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 
 # Unreleased opt-in local preview; independent of destination delivery.
 WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", False)

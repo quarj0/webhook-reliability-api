@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
+from apps.destinations.reachability import require_reachable_destination
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.webhooks.models import Endpoint, generate_signing_secret
@@ -49,6 +50,7 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         require_role(membership, AccountMembership.Role.DEVELOPER)
         serializer = EndpointCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        require_reachable_destination(project, serializer.validated_data["url"])
         endpoint = serializer.save(project=project)
         # Signing secrets are never returned by list or detail GET.
         return Response(
@@ -74,6 +76,9 @@ class DestinationDetailView(ControlPlaneAuthenticatedView):
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         serializer = EndpointSerializer(endpoint, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        new_url = serializer.validated_data.get("url")
+        if new_url is not None and new_url != endpoint.url:
+            require_reachable_destination(project, new_url)
         serializer.save()
         return Response(serializer.data)
 

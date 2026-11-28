@@ -133,8 +133,8 @@ class RouteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Source and endpoint must belong to the same project."
             )
-        if source and source.provider == IncomingSource.Provider.SHOPIFY:
-            raise serializers.ValidationError("Use the dashboard to configure Shopify routing.")
+        if source and source.uses_go:
+            raise serializers.ValidationError("Use the dashboard to configure Go source routing.")
         if source and source.routing != IncomingSource.Routing.RULES:
             raise serializers.ValidationError(
                 "Source uses reference routing, not rules."

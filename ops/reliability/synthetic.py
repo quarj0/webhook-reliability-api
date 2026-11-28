@@ -6,6 +6,7 @@ test-only receiver. Never run against customer data or production destinations.
 """
 
 import argparse
+import hmac
 import json
 import os
 import sys
@@ -27,6 +28,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def probe_api_origin(value, require_go):
     parsed = urlsplit(value)
+    if require_go and parsed.scheme == "https" and parsed.path in ("/go", "/go/"):
+        return secure_origin(parsed._replace(path="").geturl()) + "/go"
     if (
         require_go
         and parsed.scheme == "http"
@@ -53,15 +56,17 @@ def go_is_running(opener, origin):
     return False
 
 
-def reconcile_go_event(opener, origin, headers, event_id, destination):
+def reconcile_go_event(opener, origin, headers, event_id, destination, probe_id=None):
     request = Request(origin + f"/api/v1/events/{event_id}/", headers=headers)
     try:
         with opener.open(request, timeout=5) as response:
             item = json.loads(response.read(4096))
+            record_payload = item.get("payload") or {}
             if (
                 response.status != 200 or not go_response(response)
                 or item.get("id") != event_id or item.get("endpoint") != destination
                 or item.get("event_type") != EVENT_TYPE
+                or (probe_id is not None and record_payload.get("probe_id") != probe_id)
             ):
                 return "mismatch"
             if item.get("status") == "delivered":
@@ -89,6 +94,9 @@ def send_and_verify(
     opener=None,
     sleep=time.sleep,
     require_go=False,
+    inbound_source=None,
+    inbound_secret=None,
+    before_submit=None,
 ):
     """Never include tokens or provider HTTP responses in errors/return values."""
     api_opener = opener
@@ -98,26 +106,28 @@ def send_and_verify(
     api_opener = api_opener or opener
     probe_id = uuid.uuid4().hex
     destination_id = str(uuid.UUID(destination_id))
-    body = json.dumps(
-        {
+    payload = {"probe_id": probe_id, "synthetic": True}
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "Hookstride-Synthetic-Probe/1",
+    }
+    if inbound_source is None:
+        endpoint = "/api/v1/events/"
+        event = {
             "endpoint": destination_id,
             "event_type": EVENT_TYPE,
-            "payload": {"probe_id": probe_id, "synthetic": True},
-        },
-        separators=(",", ":"),
-    ).encode()
-    req = Request(
-        api_origin + "/api/v1/events/",
-        data=body,
-        headers={
-            "Authorization": "Bearer " + api_key,
-            "Content-Type": "application/json",
-            "Idempotency-Key": "synthetic-" + probe_id,
-            "User-Agent": "Hookstride-Synthetic-Probe/1",
-        },
-        method="POST",
-    )
+            "payload": payload,
+        }
+        headers["Authorization"] = "Bearer " + api_key
+        headers["Idempotency-Key"] = "synthetic-" + probe_id
+    else:
+        if not require_go or not inbound_secret:
+            raise ValueError("Inbound probes require Go and an isolated source secret.")
+        endpoint = f"/ingest/v1/{uuid.UUID(inbound_source)}/"
+        event = {"id": probe_id, "type": EVENT_TYPE, **payload}
+    body = json.dumps(event, separators=(",", ":")).encode()
     acceptance_confirmed = False
+    acceptance_ms = None
     event_id = None
     awaiting_go_record = False
 
@@ -126,6 +136,7 @@ def send_and_verify(
             "result": result,
             "stage": stage,
             "acceptance_confirmed": acceptance_confirmed,
+            "acceptance_ms": acceptance_ms,
             "probe_id": probe_id,
             "event_id": event_id,
             **extra,
@@ -133,6 +144,15 @@ def send_and_verify(
 
     if require_go and not go_is_running(api_opener, api_origin):
         return outcome("failed", "go_runtime")
+    if before_submit is not None:
+        before_submit()
+    if inbound_source is not None:
+        stamp = str(int(time.time()))
+        signature = hmac.digest(inbound_secret.encode(), stamp.encode() + b"." + body, "sha256")
+        headers["X-Webhook-Timestamp"] = stamp
+        headers["X-Webhook-Signature"] = "sha256=" + signature.hex()
+    req = Request(api_origin + endpoint, data=body, headers=headers, method="POST")
+    submitted = time.monotonic()
     try:
         with api_opener.open(req, timeout=10) as response:
             if require_go and not go_response(response):
@@ -140,8 +160,17 @@ def send_and_verify(
             if response.status not in (200, 201):
                 return outcome("failed", "acceptance")
             item = json.loads(response.read(4096))
-            event_id = str(uuid.UUID(item["id"]))
+            accepted_id = str(uuid.UUID(item["id"]))
+            if inbound_source is None:
+                event_id = accepted_id
+            elif (
+                item.get("routed") != 1
+                or item.get("event_type") != EVENT_TYPE
+                or item.get("duplicate") is not False
+            ):
+                return outcome("failed", "inbound_routing")
             acceptance_confirmed = True
+            acceptance_ms = round((time.monotonic() - submitted) * 1000, 2)
     except HTTPError as exc:
         error_body = exc.read(2048).decode("utf-8", errors="replace").lower()
         reason = next(
@@ -180,7 +209,10 @@ def send_and_verify(
                     received_id = str(uuid.UUID(payload.get("event_id", "")))
                     if payload.get("received") is True and (
                         received_id == event_id
-                        or (not acceptance_confirmed and payload.get("verified") is True)
+                        or (
+                            (inbound_source is not None or not acceptance_confirmed)
+                            and payload.get("verified") is True
+                        )
                     ):
                         if not require_go:
                             return outcome("delivered", "receiver", event_id=received_id)
@@ -190,6 +222,7 @@ def send_and_verify(
                         record = reconcile_go_event(
                             api_opener, api_origin, {"Authorization": "Bearer " + api_key},
                             received_id, destination_id,
+                            probe_id=probe_id if inbound_source is not None else None,
                         )
                         if record == "delivered":
                             return outcome("delivered", "go_reconciled")

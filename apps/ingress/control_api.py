@@ -1,10 +1,13 @@
 """Scoped incoming-provider configuration for authenticated Hookstride workspaces."""
 
 from datetime import timedelta
+from hashlib import sha256
 from secrets import compare_digest
 from urllib.parse import urlsplit
 
+import httpx
 from django.conf import settings
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,6 +29,8 @@ from apps.ingress.models import (
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
+
+_ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
 
 
 class SourceInput(serializers.Serializer):
@@ -113,6 +118,26 @@ def _project(request, project_id, *, write=False):
     return project
 
 
+def _managed_ingress_reachable(origin):
+    key = "go-ingress-edge:" + sha256(origin.encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is not None:
+        return cached
+    # Probe an unassigned source without a signature. It cannot accept an event.
+    check = origin + "/ingest/v1/00000000-0000-0000-0000-000000000000/"
+    try:
+        with _ingress_edge.stream("POST", check) as response:
+            ready = (
+                response.status_code == 404
+                and response.headers.get("X-Hookstride-Data-Plane") == "go"
+                and response.headers.get("X-Hookstride-Managed-Ingress") == "1"
+            )
+    except (httpx.HTTPError, httpx.InvalidURL):
+        ready = False
+    cache.set(key, ready, timeout=45 if ready else 15)
+    return ready
+
+
 def shopify_ingest_origin(project):
     if not uses_go_history(project):
         return ""
@@ -124,11 +149,13 @@ def shopify_ingest_origin(project):
             and origin.port in (None, 443)
             and origin.username is None
             and origin.password is None
-            and origin.path in ("", "/")
+            and origin.path in ("", "/", "/go", "/go/")
             and not origin.query
             and not origin.fragment
         ):
-            return settings.GO_INBOUND_ORIGIN.rstrip("/")
+            base = settings.GO_INBOUND_ORIGIN.rstrip("/")
+            if origin.path.rstrip("/") != "/go" or _managed_ingress_reachable(base):
+                return base
     except ValueError:
         pass
     return ""
@@ -149,7 +176,7 @@ def _lock_shopify_credentials(project, secret, *, exclude=None):
         raise ValidationError({"signing_secret": "This Shopify signing secret is already in use."})
 
 
-def _source_dict(source, shopify_origin=""):
+def _source_dict(source, go_origin=""):
     return {
         "id": str(source.pk),
         "name": source.name,
@@ -158,7 +185,7 @@ def _source_dict(source, shopify_origin=""):
         "reference_path": source.reference_path,
         "is_active": source.is_active,
         "created_at": source.created_at,
-        **({"ingest_origin": shopify_origin} if source.provider == "shopify" else {}),
+        **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
     }
 
 
@@ -170,6 +197,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         return Response(
             {
                 "shopify_ingest_origin": shopify_origin,
+                "go_custom_enabled": bool(shopify_origin),
                 "sources": [
                     _source_dict(src, shopify_origin)
                     for src in IncomingSource.objects.filter(project=project)
@@ -185,6 +213,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data.copy()
         default_destination = data.pop("default_destination", None)
+        go_custom = data["provider"] == "custom" and bool(shopify_ingest_origin(project))
+        if go_custom and (
+            data["routing"] != IncomingSource.Routing.RULES or data.get("reference_path")
+        ):
+            raise ValidationError({"routing": "Go Custom sources use event-rule routing."})
         if data["provider"] == "shopify" and (
             data["routing"] != IncomingSource.Routing.RULES
             or not default_destination
@@ -216,6 +249,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                 project=project,
                 signing_secret=secret,
                 is_active=active,
+                go_managed=go_custom,
                 **data,
             )
             route = (
@@ -298,6 +332,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
         ):
             raise ValidationError({"event_pattern": "Use * or shopify.event for Shopify routing."})
+        if source.go_managed and data.get("match_path"):
+            raise ValidationError({"match_path": "Go Custom sources currently match event types."})
         endpoint = get_object_or_404(
             Endpoint,
             pk=data["endpoint"],

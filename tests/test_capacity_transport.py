@@ -1,5 +1,6 @@
 """Lost HTTP acceptance acknowledgements must not be reported as lost deliveries."""
 
+import hmac
 import json
 import sys
 import unittest
@@ -8,6 +9,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "reliability"))
+import load_test  # noqa: E402
 import synthetic  # noqa: E402
 from pooled_transport import PooledOpener  # noqa: E402
 
@@ -163,6 +165,53 @@ class CapacityTransportTests(unittest.TestCase):
             )
         self.assertEqual(result["stage"], "go_runtime")
 
+    def test_go_inbound_reconciles_the_dispatched_event_and_signed_probe(self):
+        go = {"X-Hookstride-Data-Plane": "go"}
+        source_id = "00000000-0000-0000-0000-000000000003"
+        inbound_receipt_id = "00000000-0000-0000-0000-000000000004"
+        secret = "test-inbound-secret"
+        probe = ""
+
+        def server(request):
+            nonlocal probe
+            if request.url.path == "/health/":
+                return httpx.Response(200, headers=go, json={"runtime": "go"})
+            if request.method == "POST":
+                self.assertEqual(request.url.path, f"/ingest/v1/{source_id}/")
+                self.assertNotIn("Authorization", request.headers)
+                stamp = request.headers["X-Webhook-Timestamp"].encode()
+                digest = hmac.digest(secret.encode(), stamp + b"." + request.content, "sha256")
+                self.assertEqual(request.headers["X-Webhook-Signature"], "sha256=" + digest.hex())
+                body = json.loads(request.content)
+                self.assertEqual(body["id"], body["probe_id"])
+                self.assertEqual(body["type"], synthetic.EVENT_TYPE)
+                probe = body["probe_id"]
+                return httpx.Response(200, headers=go, json={
+                    "id": inbound_receipt_id, "event_type": synthetic.EVENT_TYPE,
+                    "routed": 1, "duplicate": False,
+                })
+            if request.url.host == "receiver.example.com":
+                self.assertEqual(request.url.path, f"/receipts/{probe}")
+                return httpx.Response(200, json={
+                    "received": True, "event_id": EVENT_ID, "verified": True,
+                })
+            self.assertEqual(request.url.path, f"/api/v1/events/{EVENT_ID}/")
+            return httpx.Response(200, headers=go, json={
+                "id": EVENT_ID, "endpoint": DESTINATION, "event_type": synthetic.EVENT_TYPE,
+                "status": "delivered", "payload": {"probe_id": probe},
+            })
+
+        with PooledOpener(transport=httpx.MockTransport(server)) as opener:
+            result = synthetic.send_and_verify(
+                "https://go-staging.example.com", "https://receiver.example.com",
+                DESTINATION, "test-only", "test-only", opener=opener, require_go=True,
+                inbound_source=source_id, inbound_secret=secret,
+            )
+        self.assertEqual(result["stage"], "go_reconciled")
+        self.assertTrue(result["acceptance_confirmed"])
+        self.assertEqual(result["event_id"], EVENT_ID)
+        self.assertNotIn(secret, json.dumps(result))
+
     def test_go_probe_http_origin_is_limited_to_explicit_loopback(self):
         self.assertEqual(
             synthetic.probe_api_origin("http://127.0.0.1:8089", True), "http://127.0.0.1:8089"
@@ -170,3 +219,13 @@ class CapacityTransportTests(unittest.TestCase):
         for invalid in ("http://api-dev.example.com:8089", "http://127.0.0.1:8089/a"):
             with self.assertRaises(ValueError):
                 synthetic.probe_api_origin(invalid, True)
+
+    def test_public_go_base_is_allowed_only_for_go_probes(self):
+        base = "https://api-dev.example.com/go"
+        self.assertEqual(synthetic.probe_api_origin(base + "/", True), base)
+        with self.assertRaises(ValueError):
+            synthetic.probe_api_origin(base, False)
+        with self.assertRaises(ValueError):
+            synthetic.probe_api_origin(base + "?extra=1", True)
+        with self.assertRaises(ValueError):
+            load_test.validate_target(base, "https://api-dev.example.com", 1, 1, 1, require_go=True)

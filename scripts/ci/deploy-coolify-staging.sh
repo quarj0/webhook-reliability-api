@@ -15,6 +15,10 @@ if [[ -z "${COOLIFY_STAGING_TOKEN:-}" ]]; then
 fi
 
 headers=(--header "Authorization: Bearer $COOLIFY_STAGING_TOKEN" --header "Accept: application/json")
+read_headers=("${headers[@]}")
+if [[ "$target" == go && -n "${COOLIFY_GO_STAGING_READ_TOKEN:-}" ]]; then
+  read_headers=(--header "Authorization: Bearer $COOLIFY_GO_STAGING_READ_TOKEN" --header "Accept: application/json")
+fi
 latest="$(curl --fail --silent --show-error --retry 2 --header "Authorization: Bearer $GH_TOKEN" \
   --header "Accept: application/vnd.github+json" \
   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
@@ -45,7 +49,7 @@ if [[ ! "$uuid" =~ ^[A-Za-z0-9_-]+$ ]]; then
   exit 1
 fi
 
-app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/applications/$uuid")"
+app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${read_headers[@]}" "$api/applications/$uuid")"
 if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" '
   .uuid == $uuid and .git_branch == "backend-dev" and
   ((.docker_compose_location // "") | ltrimstr("/")) == $file
@@ -58,6 +62,10 @@ body="$(jq -nc --arg sha "$GITHUB_SHA" '{git_commit_sha:$sha,is_auto_deploy_enab
 if [[ "$target" == go ]]; then
   # Coolify injects the resource network even for services with explicit bridges.
   go_start="docker compose --project-name $uuid up -d && sh deploy/egress/enforce_worker_isolation.sh $uuid --repair go"
+  if ! jq -e 'has("docker_compose_custom_start_command")' <<< "$app" >/dev/null; then
+    echo "::error::Coolify hides the Go custom start command. Set COOLIFY_GO_STAGING_READ_TOKEN with read:sensitive access to the Go staging app."
+    exit 1
+  fi
   current_start="$(jq -r '.docker_compose_custom_start_command // ""' <<< "$app")"
   if [[ -n "$current_start" && "$current_start" != "$go_start" ]]; then
     echo "::error::The Go staging app has a different custom start command. Reconcile it with the worker isolation hook."
@@ -71,7 +79,7 @@ patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 
 jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
 if [[ "$target" == go ]]; then
   app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
-    "${headers[@]}" "$api/applications/$uuid")"
+    "${read_headers[@]}" "$api/applications/$uuid")"
   jq -e --arg start "$go_start" '.docker_compose_custom_start_command == $start' <<< "$app" >/dev/null || {
     echo "::error::Coolify did not save the Go worker isolation hook."
     exit 1

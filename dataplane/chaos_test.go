@@ -89,7 +89,7 @@ func TestMultiTenantReconciliationAfterProcessKill(t *testing.T) {
 	}
 
 	single := func(tenant testTenant, seq int) []byte {
-		return []byte(fmt.Sprintf(`{"endpoint":%q,"event_type":"booking.confirmed","payload":{"sequence":%d}}`, tenant.endpoints[0], seq))
+		return fmt.Appendf(nil, `{"endpoint":%q,"event_type":"booking.confirmed","payload":{"sequence":%d}}`, tenant.endpoints[0], seq)
 	}
 	base, cut := start()
 
@@ -214,7 +214,7 @@ func TestMultiTenantReconciliationAfterProcessKill(t *testing.T) {
 		assertUsage(tc.tenant, tc.want)
 	}
 	fanout := func(first, second string) []byte {
-		return []byte(fmt.Sprintf(`{"endpoints":[%q,%q],"event_type":"booking.confirmed","payload":null}`, first, second))
+		return fmt.Appendf(nil, `{"endpoints":[%q,%q],"event_type":"booking.confirmed","payload":null}`, first, second)
 	}
 	assertPost := func(path, key, idem string, body []byte, expected int) []byte {
 		t.Helper()

@@ -41,6 +41,7 @@ class IncomingSource(models.Model):
     )
     signing_secret = models.CharField(max_length=1024)
     reference_path = models.CharField(max_length=160, blank=True, default="")
+    go_managed = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -77,6 +78,10 @@ class IncomingSource(models.Model):
 
     def get_signing_secret(self):
         return decrypt_secret(self.signing_secret, self.pk)
+
+    @property
+    def uses_go(self):
+        return self.go_managed or self.provider == self.Provider.SHOPIFY
 
     def __str__(self):
         return f"{self.project_id} / {self.name} ({self.provider})"

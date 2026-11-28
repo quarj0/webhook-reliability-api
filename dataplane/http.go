@@ -21,19 +21,29 @@ type ingressStore interface {
 }
 
 type api struct {
-	sources        map[string]inboundSource
-	managedSources *managedInboundSources
-	inbound        inboundAcceptor
-	writes         ingressStore
-	reads          ingressStore
-	metrics        deliveryMetricsStore
+	sources              map[string]inboundSource
+	managedSources       *managedInboundSources
+	publicManagedIngress bool
+	publicProjectAPI     bool
+	inbound              inboundAcceptor
+	writes               ingressStore
+	reads                ingressStore
+	metrics              deliveryMetricsStore
 }
 
 func (a api) routes() http.Handler {
 	mux := http.NewServeMux()
 	health := runtimeHealth()
 	if len(a.sources) > 0 || a.managedSources != nil {
-		mux.HandleFunc("POST /ingest/v1/{source}/{$}", bounded(make(chan struct{}, 8), a.receiveInbound))
+		receive := bounded(make(chan struct{}, 8), a.receiveInbound)
+		mux.HandleFunc("POST /ingest/v1/{source}/{$}", receive)
+		if a.publicManagedIngress && a.managedSources != nil && len(a.sources) == 0 {
+			mux.HandleFunc("POST /go/ingest/v1/{source}/{$}", func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("X-Hookstride-Managed-Ingress", "1")
+				receive(w, r)
+			})
+		}
 	}
 	singles := make(chan struct{}, 128)
 	fanouts := make(chan struct{}, 8)
@@ -41,14 +51,33 @@ func (a api) routes() http.Handler {
 	mux.HandleFunc("GET /health/{$}", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, health)
 	})
-	mux.HandleFunc("POST /api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
-	mux.HandleFunc("POST /api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
-	mux.HandleFunc("POST /api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
-	mux.HandleFunc("GET /api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
 	mux.HandleFunc("GET /api/v1/events/export/{$}", bounded(make(chan struct{}, 1), a.exportHistory))
-	mux.HandleFunc("GET /api/v1/events/{id}/{$}", bounded(reads, a.lookup))
-	mux.HandleFunc("GET /api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
-	mux.HandleFunc("GET /api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	projectRoute := func(method, path string, handler http.HandlerFunc) {
+		mux.HandleFunc(method+" "+path, handler)
+		if a.publicProjectAPI {
+			mux.HandleFunc(method+" /go"+path, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "no-store")
+				if _, ok := keyDigest(r); !ok {
+					writeStoreError(w, errAuthorization)
+					return
+				}
+				handler(w, r)
+			})
+		}
+	}
+	projectRoute("POST", "/api/v1/events/{$}", intakeTiming(bounded(singles, a.acceptSingle)))
+	projectRoute("POST", "/api/v1/events/fanout/{$}", intakeTiming(bounded(fanouts, a.acceptFanout)))
+	projectRoute("POST", "/api/v1/events/{id}/replay/{$}", intakeTiming(bounded(make(chan struct{}, 8), a.replay)))
+	projectRoute("GET", "/api/v1/events/{$}", bounded(make(chan struct{}, 2), a.listEvents))
+	projectRoute("GET", "/api/v1/events/{id}/{$}", bounded(reads, a.lookup))
+	projectRoute("GET", "/api/v1/stats/{$}", bounded(make(chan struct{}, 1), a.eventStats))
+	projectRoute("GET", "/api/v1/delivery-metrics/{$}", bounded(make(chan struct{}, 2), a.deliveryMetrics))
+	if a.publicProjectAPI {
+		mux.HandleFunc("GET /go/health/{$}", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "runtime": "go"})
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Hookstride-Data-Plane", "go")
 		mux.ServeHTTP(w, r)

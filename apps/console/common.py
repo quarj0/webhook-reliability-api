@@ -145,9 +145,9 @@ def _render_console(request, project, membership, projects, *, secret=None, erro
         if settings.WEBHOOK_INGRESS_ENABLED
         else []
     )
-    shopify_origin = shopify_ingest_origin(project) if sources else ""
+    go_origin = shopify_ingest_origin(project) if sources else ""
     for source in sources:
-        origin = shopify_origin if source.provider == IncomingSource.Provider.SHOPIFY else base_url
+        origin = go_origin if source.uses_go else base_url
         source.ingest_url = f"{origin}/ingest/v1/{source.id}/" if origin else ""
     rules = (
         list(

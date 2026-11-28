@@ -2,7 +2,7 @@ name: Backend dev API + Docker Compose checks
 
 on:
   push:
-    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr]
+    branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal]
   workflow_dispatch:
 
 permissions:
@@ -123,7 +123,7 @@ jobs:
               assert expected == actual, f"Registry Compose differs beyond image references: {candidate}"
           django = {name: "DJANGO" for name in ("api", "worker", "beat", "migrate")}
           django["egress-proxy"] = "DJANGO_EGRESS"
-          go = {name: "GO" for name in ("go-api", "go-worker", "init-schema")}
+          go = {name: "GO" for name in ("go-api", "go-worker", "init-schema", "go-destination-probe")}
           go.update({"config-sync":"GO_SYNC", "egress-proxy":"GO_EGRESS"})
           check("docker-compose.coolify.staging.yml", "docker-compose.coolify.staging.registry.yml", django)
           check("docker-compose.go-staging.yml", "docker-compose.go-staging.registry.yml", go)
@@ -252,5 +252,6 @@ jobs:
         if: steps.verify.outputs.deploy == 'true'
         env:
           COOLIFY_STAGING_TOKEN: ${{ secrets.COOLIFY_STAGING_TOKEN }}
+          COOLIFY_GO_STAGING_READ_TOKEN: ${{ secrets.COOLIFY_GO_STAGING_READ_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/deploy-coolify-staging.sh go

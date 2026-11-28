@@ -36,6 +36,7 @@ if args.django:
 worker = services["go-worker"]
 proxy = services["egress-proxy"]
 api = services["go-api"]
+probe = services["go-destination-probe"]
 sync = services["config-sync"]
 postgres = services["postgres"]
 
@@ -50,7 +51,13 @@ assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"
 assert networks["dashboard"]["external"]
-assert dashboard_members == {"go-api"}
+assert dashboard_members == {"go-api", "go-destination-probe"}
+assert set(probe["networks"]) == {"dashboard", "delivery-egress"}
+assert probe["networks"]["dashboard"]["aliases"] == ["hookstride-go-destination-probe"]
+assert "HOOKSTRIDE_DATA_PLANE_DATABASE_URL" not in probe["environment"]
+assert probe["environment"]["HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"] == (
+    "http://hookstride-go-delivery-egress:3128"
+)
 assert api["networks"]["dashboard"]["aliases"] == ["hookstride-go-dashboard"]
 assert set(api["networks"]) == {"control-db", "api-access", "dashboard"}
 assert api["networks"]["api-access"]["aliases"] == ["hookstride-go-dashboard"]
@@ -59,10 +66,37 @@ assert {
 } == {"go-api"}
 assert networks["api-access"]["name"] == f'{compose["name"]}_api-access'
 assert not networks["api-access"].get("external", False)
+labels = api["labels"]
+router = "traefik.http.routers.hookstride-go-staging-ingress"
+assert labels[f"{router}.entrypoints"] == "https"
+assert labels[f"{router}.tls"] == "true"
+assert labels[f"{router}.rule"] == (
+    "Host(`api-dev.hookstride.com`) && Method(`POST`) && "
+    "PathRegexp(`^/go/ingest/v1/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\z`)"
+)
+assert labels[
+    "traefik.http.services.hookstride-go-staging-ingress.loadbalancer.server.port"
+] == "8088"
+assert "HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY" not in api["environment"]
+assert not any(":+" in str(value) for value in yaml.safe_load(source.read_text())
+               ["services"]["go-api"]["environment"].values())
+assert api["command"] == [
+    "serve-public-ingress" if sync["environment"]["WEBHOOK_INGRESS_ENCRYPTION_KEY"] else "serve"
+]
+public_api_router = "traefik.http.routers.hookstride-go-staging-api"
+assert labels[f"{public_api_router}.tls"] == "true"
+assert labels[f"{public_api_router}.service"] == labels[f"{router}.service"]
+public_api_rule = labels[f"{public_api_router}.rule"]
+assert public_api_rule.startswith("Host(`api-dev.hookstride.com`) &&")
+assert "Method(`GET`)" in public_api_rule and "Method(`POST`)" in public_api_rule
+assert "/go/health/" in public_api_rule and "/go/api/v1/events/" in public_api_rule
+assert "PathPrefix" not in public_api_rule and "export" not in public_api_rule
+assert api["environment"]["HOOKSTRIDE_GO_PUBLIC_API_ENABLED"] == "1"
 assert networks["delivery-egress"]["ipam"]["config"][0]["subnet"] == "10.240.245.0/29"
 assert {
     name for name, service in services.items() if "delivery-egress" in service.get("networks", {})
-} == {"go-worker", "egress-proxy"}
+} == {"go-worker", "egress-proxy", "go-destination-probe"}
 assert all(
     "ipv4_address" not in (service["networks"]["delivery-egress"] or {})
     for service in (worker, proxy)

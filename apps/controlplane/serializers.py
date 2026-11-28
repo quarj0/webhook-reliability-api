@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -142,6 +143,8 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     role = serializers.SerializerMethodField()
     subscription = ProjectSubscriptionSerializer(read_only=True)
+    destination_reachability = serializers.SerializerMethodField()
+    event_api_origin = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -155,12 +158,24 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "account_name",
             "role",
             "subscription",
+            "destination_reachability",
+            "event_api_origin",
             "created_at",
         ]
 
     def get_role(self, obj: Project) -> str | None:
         role_map = self.context.get("role_map", {})
         return role_map.get(str(obj.account_id))
+
+    def get_destination_reachability(self, obj: Project) -> bool:
+        from apps.destinations.reachability import probe_enabled
+
+        return probe_enabled(obj)
+
+    def get_event_api_origin(self, obj: Project) -> str:
+        from apps.events.go_history import uses_go_history
+
+        return settings.GO_EVENT_API_ORIGIN if uses_go_history(obj) else ""
 
 
 class ProjectCreateSerializer(serializers.Serializer):

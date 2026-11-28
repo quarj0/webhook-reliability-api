@@ -188,7 +188,9 @@ def create_incoming_route(request):
 
     def action(project, membership, projects):
         source = get_object_or_404(
-            IncomingSource.objects.exclude(provider=IncomingSource.Provider.SHOPIFY),
+            IncomingSource.objects.filter(go_managed=False).exclude(
+                provider=IncomingSource.Provider.SHOPIFY,
+            ),
             project=project,
             pk=_incoming_uuid(request.POST.get("source_id")),
             routing=IncomingSource.Routing.RULES,

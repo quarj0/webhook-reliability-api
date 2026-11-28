@@ -64,6 +64,31 @@ class WorkspaceEntitlementTests(TestCase):
         with self.assertRaises(EventCreditsExhausted):
             consume_event_quota(last)
 
+    def test_team_period_crosses_month_and_resets_only_at_prepaid_boundary(self):
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 11, 20, 12, tzinfo=UTC)
+        end = start + timedelta(days=30)
+        grant_test_team(self.workspace, self.project)
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.filter(project=self.project).update(
+            current_period_end=end + timedelta(days=30),
+            metadata={"team_period_start": start.isoformat(), "team_period_used": 0},
+        )
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=1)):
+            sibling = project_for(self.workspace, "period-child")
+            consume_event_quota(sibling, quantity=2)
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=15)):
+            self.assertEqual(usage_snapshot(sibling)["events_remaining"], 1)
+            with self.assertRaises(EventQuotaExceeded):
+                consume_event_quota(sibling, quantity=2)
+            consume_event_quota(sibling)
+            self.assertEqual(usage_snapshot(sibling)["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=end):
+            self.assertEqual(usage_snapshot(sibling)["events_remaining"], 3)
+            consume_event_quota(sibling)
+            self.assertEqual(usage_snapshot(sibling)["events_remaining"], 2)
+
     @patch("apps.security.passwordless._mail")
     def test_invitations_blocked_on_free_and_existing_invite_blocked_after_downgrade(self, mail):
         users = get_user_model()

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -43,7 +44,7 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := api{reads: store}.routes()
+	handler := api{reads: store, publicProjectAPI: true}.routes()
 	request := func(key, path string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+key)
@@ -97,6 +98,11 @@ func TestEventListScopesFiltersAndPaginatesDeliveryHistory(t *testing.T) {
 	}
 	if first := readPage(owner.key, *page2.Previous); string(first.Results) != string(page1.Results) {
 		t.Fatal("previous link lost the original pagination filters")
+	}
+	public := readPage(owner.key, "/go"+eventsPath+"?limit=1&event_type=booking.confirmed")
+	if public.Next == nil || !strings.HasPrefix(*public.Next, "/go"+eventsPath+"?") ||
+		string(public.Results) != string(page1.Results) {
+		t.Fatalf("public list lost scope or its Go base URL: %+v", public)
 	}
 
 	failed := readPage(owner.key, eventsPath+"?status=failed&http_status=404&from_date=2022-02-03&to_date=2022-02-03")
