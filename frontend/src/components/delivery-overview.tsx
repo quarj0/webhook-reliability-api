@@ -104,6 +104,7 @@ export function DeliveryOverview({
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
   const allowance = snapshot.usage.allowance;
+  const prepaid = allowance?.allowance_window === "prepaid_period";
   const isFlex = allowance
     ? allowance.allowance_type === "credits"
     : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
@@ -157,7 +158,7 @@ export function DeliveryOverview({
               ? remaining.toLocaleString()
               : isFlex
                 ? "See billing"
-                : allowance && quota === null ? "No monthly cap" : "Unavailable"}
+                : allowance && quota === null ? "No event cap" : "Unavailable"}
           </strong>
           <small
             className="workspace-muted"
@@ -166,7 +167,7 @@ export function DeliveryOverview({
             {isFlex
               ? "Prepaid workspace credits"
               : quota != null
-                ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} event units per calendar month`
+                ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} event units per ${prepaid ? "paid 30-day period" : "calendar month"}`
                 : "Accepted-event allowance"}
           </small>
         </div>
@@ -175,11 +176,14 @@ export function DeliveryOverview({
         Project activity is shown separately from the shared workspace allowance.
         Automatic retries do not consume additional units. Delivery outcomes may
         include events accepted in an earlier month.
-        {allowance?.workspace_monthly_events != null && (
+        {prepaid && (allowance?.team_periods ?? []).map((period, index) => (
+          <span key={period.start + ":" + index}> Team period ends {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC; {period.used.toLocaleString()} units used.</span>
+        ))}
+        {!prepaid && allowance?.workspace_monthly_events != null && (
           <> Monthly workspace units used: {allowance.workspace_monthly_events.toLocaleString()}.</>
         )}
         {!isFlex && allowance?.flex_credits_remaining != null && (
-          <> Flex credits available after monthly units: {allowance.flex_credits_remaining.toLocaleString()}.</>
+          <> Flex credits available after plan units: {allowance.flex_credits_remaining.toLocaleString()}.</>
         )}
       </p>
       <DeliveryHealth

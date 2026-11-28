@@ -35,8 +35,10 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
   await expect(free).toContainText("No team invitations");
   await expect(free).toContainText("7 days of terminal delivery history");
-  await expect(team).toContainText("100,000 event units / calendar month");
+  await expect(team).toContainText("100,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
+  await expect(team).toContainText("Unused units expire at period end");
+  await expect(team).toContainText("Optional automatic renewal (eligible cards)");
   await expect(flex).toContainText("10,000 prepaid event credits");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");

@@ -667,6 +667,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toBeVisible();
   await page.reload();
   await expect(currency.getByRole("radio", { name: /^USD/ })).toBeChecked();
+  const renewalOptIn = page.getByRole("checkbox", { name: /Automatically renew every 30 days/ });
+  if (await renewalOptIn.count()) await expect(renewalOptIn).not.toBeChecked();
   let checkoutBody: unknown;
   await page.route("**/billing/checkout", async (route) => {
     checkoutBody = route.request().postDataJSON();

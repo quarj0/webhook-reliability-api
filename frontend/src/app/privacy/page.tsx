@@ -76,6 +76,9 @@ export default function PrivacyPage() {
             amount, currency, credit balance, verification result, and
             transaction status. The payment processor handles checkout
             credentials and applicable payment instruments on its own systems.
+            If you opt into Team renewal, Hookstride retains the encrypted
+            reusable authorization, checkout email and consent details needed
+            to process future renewals; we do not store full card numbers.
           </li>
           <li>
             <strong>Technical information:</strong> device/browser information,

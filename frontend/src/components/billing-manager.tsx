@@ -48,6 +48,7 @@ function BillingManagerContent({
   projectLabel,
 }: BillingManagerProps) {
   const [busy, setBusy] = useState(false);
+  const [optIn, setOptIn] = useState(false);
 
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
@@ -66,7 +67,12 @@ function BillingManagerContent({
   const planCode = initial.subscription.plan_code;
   const credits = initial.subscription.flex_credits;
   const subscription = initial.subscription;
-  async function act(endpoint: string, data: Record<string, string>) {
+  const renewalPending = subscription.renewal_pending === true;
+  const renewalEnabled = subscription.auto_renew === true;
+  const consentPending = subscription.renewal_consent_pending === true;
+  const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
+  const prepaid = allowance?.allowance_window === "prepaid_period";
+  async function act(endpoint: string, data: Record<string, string | boolean>) {
     const response = await fetch(base + endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -82,22 +88,20 @@ function BillingManagerContent({
     return parsed;
   }
   async function checkout(plan: string) {
-    if (
-      busy ||
-      !window.confirm(
-        "Continue to Paystack? The charge is " +
-          formatMoney(
-            initial.plans[plan].currency,
-            initial.plans[plan].amount_major,
-          ) +
-          ". Your bank may apply its own exchange rate and fees.",
-      )
-    )
-      return;
+    if (busy || renewalPending) return;
+    const renew = plan === "team" && canOptIn && optIn;
+    const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
+    if (!window.confirm(
+      "Continue to Paystack? The charge is " + exact +
+      (renew
+        ? ". By opting in, you authorize " + exact + " every 30 days on an eligible reusable card until cancelled. You can cancel future renewals in Billing."
+        : ". This purchase does not enroll a new automatic renewal.") +
+      " Your bank may apply its own exchange rate and fees.",
+    )) return;
     setBusy(true);
 
     try {
-      const reply = await act("/checkout", { plan_code: plan });
+      const reply = await act("/checkout", renew ? { plan_code: plan, auto_renew: true } : { plan_code: plan });
       if (!reply.authorization_url)
         throw new Error("Checkout URL unavailable.");
       const url = new URL(reply.authorization_url);
@@ -114,6 +118,22 @@ function BillingManagerContent({
       window.location.assign(url.toString());
     } catch (e) {
       toast.error((e as Error).message);
+      setBusy(false);
+    }
+  }
+  async function cancelRenewal() {
+    if (busy || !window.confirm("Turn off future automatic renewals? Your paid access remains valid. A payment already in progress may still complete.")) return;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/renewal", { method: "DELETE" });
+      const result = await response.json() as { detail?: string };
+      if (!response.ok) throw new Error(result.detail || "Unable to cancel renewal.");
+      setOptIn(false);
+      toast.success("Automatic renewal turned off.");
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
       setBusy(false);
     }
   }
@@ -190,7 +210,7 @@ function BillingManagerContent({
               "en-GB",
               { day: "numeric", month: "short", year: "numeric" },
             )}
-            . Monthly quotas reset at the start of each calendar month.
+            . {planCode === "team" && (prepaid ? "Team allowance resets only when the next paid 30-day period begins." : "Check the workspace allowance for the active metering window.")}
           </p>
         ) : (
           <p>
@@ -199,6 +219,26 @@ function BillingManagerContent({
           </p>
         )}
       </section>
+      {(planCode === "team" || renewalEnabled || consentPending || renewalPending) && (
+        <section className="workspace-card" aria-labelledby="renewal-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="renewal-heading">Automatic renewal</h2>
+              <p role="status">{renewalEnabled ? "On" : consentPending ? "Awaiting checkout verification" : "Off"}</p>
+              {renewalPending && <p role="status">A renewal payment is awaiting verification. New checkout is temporarily unavailable.</p>}
+              {renewalEnabled && subscription.current_period_end && (
+                <p>Next renewal is due at the end of prepaid access: {new Date(subscription.current_period_end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC.</p>
+              )}
+              {!renewalEnabled && !consentPending && !renewalPending && <p>Renew manually or opt in with an eligible card at your next Team checkout.</p>}
+            </div>
+            {(renewalEnabled || consentPending) && (
+              <button type="button" className="workspace-button secondary" disabled={busy} onClick={() => void cancelRenewal()}>
+                Turn off automatic renewal
+              </button>
+            )}
+          </div>
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
         <div className="workspace-card-head">
           <div>
@@ -207,7 +247,17 @@ function BillingManagerContent({
               <>
                 <p>Effective plan: {title(allowance.effective_plan)}</p>
                 {allowance.allowance_type === "monthly" && (
-                  <p>{allowance.events_remaining != null ? `${allowance.events_remaining.toLocaleString()} monthly event units remaining` : allowance.event_quota === null ? "No monthly cap" : "Monthly balance unavailable"}{allowance.event_quota != null && ` of ${allowance.event_quota.toLocaleString()}`}.</p>
+                  <p>{allowance.events_remaining != null ? `${allowance.events_remaining.toLocaleString()} event units remaining` : allowance.event_quota === null ? "No event cap" : "Balance unavailable"}{allowance.event_quota != null && ` of ${allowance.event_quota.toLocaleString()}`}.</p>
+                )}
+                {prepaid && (
+                  <div className="billing-periods">
+                    <p>Team allowance is measured per paid 30-day period.</p>
+                    {(allowance.team_periods ?? []).map((period, index) => (
+                      <p key={period.start + ":" + index}>
+                        {new Date(period.start).toLocaleString("en-GB", { timeZone: "UTC" })} – {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC: {period.used.toLocaleString()} used, {period.remaining == null ? "no cap" : period.remaining.toLocaleString() + " remaining"}.
+                      </p>
+                    ))}
+                  </div>
                 )}
                 {allowance.flex_credits_remaining != null && (
                   <p>{allowance.flex_credits_remaining.toLocaleString()} Flex credits remaining across the workspace.</p>
@@ -223,7 +273,7 @@ function BillingManagerContent({
             <h2 id="plan-heading">Choose your plan</h2>
             <p>
               Checkout is charged in the plan’s settlement currency shown below.
-              Payments are prepaid and processed by Paystack. By purchasing you
+              Payments are prepaid and processed by Paystack. Team can renew automatically only with explicit opt-in and an eligible card. By purchasing you
               agree to the{" "}
               <Link href="/billing-policy" className="underline">
                 Billing and Refund Policy
@@ -271,6 +321,18 @@ function BillingManagerContent({
                 ) : (
                   <p>{plan.description}</p>
                 )}
+                {code === "team" && canOptIn && !renewalEnabled && (
+                  <label className="billing-renewal-choice">
+                    <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
+                    <span>
+                      <strong>Automatically renew every 30 days</strong>
+                      <small>{formatMoney(plan.currency, plan.amount_major)} per renewal with a reusable card. Off by default; cancel anytime in Billing.</small>
+                    </span>
+                  </label>
+                )}
+                {code === "team" && !subscription.auto_renew_available && !renewalEnabled && (
+                  <p className="workspace-muted">Automatic renewal is not available in this environment. Manual checkout remains available.</p>
+                )}
               </div>
               <div className="billing-plan-controls">
                 <strong>
@@ -288,7 +350,7 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy}
+                    disabled={busy || renewalPending}
                     onClick={() => void checkout(code)}
                   >
                     {busy
