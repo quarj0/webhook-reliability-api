@@ -99,6 +99,18 @@ func TestDeadLettersAndBulkReplayIsolationAndAccounting(t *testing.T) {
 			t.Fatalf("idempotency failed for item %d: %+v", i, again[i])
 		}
 	}
+	// Single and bulk replay must use the same receipt and billing identity.
+	for _, i := range []int{0, 3} {
+		source := failed[0]
+		if i == 3 {
+			source = failed[1]
+		}
+		response := request(http.MethodPost, "/go/api/v1/events/"+source+"/replay/", owner.key, "batch", "")
+		var replayed event
+		if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &replayed) != nil || replayed.ID != first[i].EventID {
+			t.Fatalf("single replay did not recover bulk receipt: %d %s", response.Code, response.Body)
+		}
+	}
 	exhausted := bulk(owner.key, "another-batch")
 	if exhausted[0].Status != 429 || exhausted[3].Status != 429 {
 		t.Fatalf("new replay failed to enforce quota: %+v", exhausted)
