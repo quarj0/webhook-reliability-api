@@ -1055,3 +1055,14 @@ test("FastAPI is the primary receiving example and Django remains expandable", a
   await expect(django.locator("#guide-receive-django-url")).toBeVisible();
   await expect(receiver.locator("details > summary").first()).toHaveText("Django / Python receiver example");
 });
+
+test("API reference explains request throttling, allowance and recovery", async ({ page }) => {
+  await page.goto("/docs/reference");
+  const errors = page.locator("#errors");
+  await expect(errors.getByRole("heading", { name: "Request rate limits" })).toBeVisible();
+  await expect(errors.getByText(/600 requests per minute per project/)).toBeVisible();
+  await expect(errors.getByText(/honor the Retry-After header/)).toBeVisible();
+  await expect(errors.getByText(/EVENT_QUOTA_EXCEEDED/)).toBeVisible();
+  await expect(errors.getByText(/reuse its original idempotency key/)).toBeVisible();
+  await expect(errors.getByRole("link", { name: "Privacy Policy" })).toHaveAttribute("href", "/privacy");
+});
