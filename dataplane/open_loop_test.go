@@ -25,6 +25,7 @@ type offeredResult struct {
 	tenant int
 	status int
 	code string
+	rejection string
 	ms float64
 }
 
@@ -61,7 +62,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	spacing,burst:=100*time.Millisecond,60
 	if capacityTest {
 		// Candidate in-memory admission profile, not deployed configuration.
-		admission=newProjectAdmission(32,224,(postgresStore{reader}).resolveAdmissionProject)
+		admission=newProjectAdmission(64,224,(postgresStore{reader}).resolveAdmissionProject)
 		admission.auth=make(chan struct{},64)
 		admission.authPerKey=16
 		admission.writerWait=2*time.Second
@@ -117,6 +118,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 							result.code="unexpected_throttle"
 						} else if resp.StatusCode==503 && problem.Code!="SERVICE_BUSY" {
 							result.code="unexpected_service_failure"
+						} else {
+							result.rejection=problem.Code
 						}
 					}
 				}
@@ -149,7 +152,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	group.Wait()
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)
-	type stats struct { accepted, throttled, busy, missed, errors int; latencies []float64 }
+	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
 	totals:=make([]stats,len(tenants))
 	for r:=range results {
 		s:=&totals[r.tenant]
@@ -157,7 +160,9 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 		case r.code=="generator_saturated":s.missed++
 		case r.code!="":s.errors++
 		case r.status==201:s.accepted++;s.latencies=append(s.latencies,r.ms)
-		case r.status==429:s.throttled++
+		case r.status==429:
+			s.throttled++
+			if r.rejection=="PROJECT_RATE_LIMIT" {s.rateLimited++} else if r.rejection=="PROJECT_CONCURRENCY_LIMIT" {s.concurrencyLimited++}
 		case r.status==503:s.busy++
 		default:s.errors++
 		}
@@ -179,7 +184,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
 		if len(s.latencies)>0 {
 			slices.Sort(s.latencies)
-			t.Logf("project=%d offered=%d accepted=%d throttled=%d busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))
+			t.Logf("project=%d offered=%d accepted=%d throttled=%d (rate=%d concurrency=%d) busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.rateLimited,s.concurrencyLimited,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))
 		}
 	}
 }
