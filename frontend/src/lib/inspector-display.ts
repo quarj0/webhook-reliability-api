@@ -14,3 +14,7 @@ export function attemptDuration(attempt?: DeliveryAttempt) {
   const duration = attempt?.receiver_response_ms ?? attempt?.duration_ms;
   return duration == null ? "—" : duration + " ms";
 }
+
+export function attemptTimingLabel(attempt?: DeliveryAttempt) {
+  return attempt?.receiver_response_ms != null ? "Receiver response" : "Attempt duration";
+}
