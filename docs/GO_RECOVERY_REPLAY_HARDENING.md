@@ -1,0 +1,9 @@
+# Mid-intake crash and maximum replay validation
+
+The extended process-kill fixture acquires usage-row locks in the disposable PostgreSQL database, launches sixteen concurrent submissions across two tenants, observes a database backend blocked by the fixture transaction, and kills the child API before releasing the locks. Following restart, each key is resubmitted; acknowledged identities must remain unchanged, retries must return the same event identity, and each tenant's usage, events, outbox and receipts must agree exactly. Two prior baseline acknowledgements also survive. A process may commit after client disconnect, so either a new acceptance or the original receipt is valid on recovery; duplicate metering is never valid.
+
+The maximum bulk replay regression runs two concurrent 25-event requests using the same idempotency key. It requires exactly one creation per source, the same replay identity in both responses, preserved item order, no cross-tenant access, and no extra replays after the quota is exhausted. It logs elapsed time, but does not claim a production throughput target. The existing independent per-item transaction semantics, replay limit and partial results remain unchanged. Production replay optimization must be based on measured contention and preserve quota semantics.
+
+These are isolated correctness regressions, not a sustained-load database failover, a hosted test, or a guarantee of exactly-once receiver execution. No production settings or frontend changes are included.
+
+Shared admission now allows a bounded 500ms wait before rejecting temporary local saturation, with a maximum 32 queued requests and 8 per project. Local-only admission retains its immediate rejection behavior. Capped projects cannot occupy unused active slots; the scheduler must admit another eligible project even when the waiting queue is full. No queued work is acknowledged before a durable commit. The strict 100% quiet-project test remains unchanged.

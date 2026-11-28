@@ -74,6 +74,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,seconds*100+1200)}
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
+	admission.enableBoundedLocalWait()
 	admission.rateRetryAfter = "1"
 	spacing,burst:=100*time.Millisecond,60
 	if capacityTest {

@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"time"
 	"testing"
 )
 
@@ -127,4 +129,62 @@ func TestDeadLettersAndBulkReplayIsolationAndAccounting(t *testing.T) {
 	if err != nil || accepted != 5 || queued != 3 {
 		t.Fatalf("quota or queue mismatch: accepted=%d queued=%d err=%v", accepted, queued, err)
 	}
+}
+
+func TestBulkReplayMaximumBatchConcurrentRetry(t *testing.T) {
+	ctx,pool:=deliveryTestDatabase(t)
+	store:=postgresStore{pool}
+	owner:=seedTenant(t,ctx,pool,2*maxBulkReplay)
+	other:=seedTenant(t,ctx,pool,5)
+	ids:=make([]string,maxBulkReplay)
+	for i:=range ids {ids[i]=seedDelivery(t,ctx,store,owner)}
+	scope:=destinationScope{owner.project,owner.endpoints[0]}
+	for range ids {
+		job,err:=store.claimDelivery(ctx,scope,deliveryLease)
+		if err!=nil || job==nil {t.Fatalf("claim: %v",err)}
+		status:=404
+		if ok,err:=store.finishDelivery(ctx,*job,deliveryResult{status:&status,outcome:"failed"});err!=nil || !ok {t.Fatalf("finish: %v",err)}
+	}
+	body,err:=json.Marshal(bulkReplayRequest{EventIDs:ids})
+	if err!=nil {t.Fatal(err)}
+	handler:=api{writes:store,reads:store}.routes()
+	request:=func(key,idem string)(int,[]bulkReplayItem){
+		req:=httptest.NewRequest(http.MethodPost,"/api/v1/events/bulk-replay/",strings.NewReader(string(body)))
+		req.Header.Set("Authorization","Bearer "+key)
+		req.Header.Set("Idempotency-Key",idem)
+		w:=httptest.NewRecorder()
+		handler.ServeHTTP(w,req)
+		var result struct{ Results []bulkReplayItem `json:"results"` }
+		if err:=json.Unmarshal(w.Body.Bytes(),&result);err!=nil {t.Errorf("decode replay: %v",err)}
+		return w.Code,result.Results
+	}
+	var status [2]int
+	var results [2][]bulkReplayItem
+	var group sync.WaitGroup
+	started:=time.Now()
+	for i:=range results {
+		group.Go(func(){status[i],results[i]=request(owner.key,"max-batch")})
+	}
+	group.Wait()
+	if status!=[2]int{200,200} || len(results[0])!=maxBulkReplay || len(results[1])!=maxBulkReplay {t.Fatalf("bulk result status=%v lengths=%d,%d",status,len(results[0]),len(results[1]))}
+	unique:=map[string]bool{}
+	for i,source:=range ids {
+		a,b:=results[0][i],results[1][i]
+		if a.SourceID!=source || b.SourceID!=source || a.EventID=="" || a.EventID!=b.EventID || unique[a.EventID] || !(a.Status==201 && b.Status==200 || a.Status==200 && b.Status==201) {t.Fatalf("replay item %d did not reconcile: %+v %+v",i,a,b)}
+		unique[a.EventID]=true
+	}
+	if code,items:=request(other.key,"max-batch");code!=200 || len(items)!=maxBulkReplay {t.Fatalf("foreign request: %d",code)} else {
+		for _,item:=range items {if item.Status!=404 || item.EventID!="" {t.Fatal("foreign replay returned owner data")}}
+	}
+	if code,items:=request(owner.key,"new-batch");code!=200 || len(items)!=maxBulkReplay {t.Fatalf("quota request: %d",code)} else {
+		for _,item:=range items {if item.Status!=429 || item.Code!="EVENT_QUOTA_EXCEEDED" {t.Fatalf("quota escaped: %+v",item)}}
+	}
+	var usage,events,outbox,replays int
+	err=pool.QueryRow(ctx,`
+		SELECT COALESCE((SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1::uuid),0),
+		       (SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid),
+		       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid),
+		       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid AND scope LIKE 'replay:%')`,owner.project).Scan(&usage,&events,&outbox,&replays)
+	if err!=nil || usage!=2*maxBulkReplay || events!=usage || outbox!=maxBulkReplay || replays!=maxBulkReplay {t.Fatalf("replay reconciliation usage=%d events=%d outbox=%d receipts=%d err=%v",usage,events,outbox,replays,err)}
+	t.Logf("reconciled %d overlapping replay operations, %d unique replays, elapsed=%s",2*maxBulkReplay,maxBulkReplay,time.Since(started))
 }

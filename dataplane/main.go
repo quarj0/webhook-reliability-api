@@ -115,6 +115,7 @@ func main() {
 		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			admission.enableBoundedLocalWait()
 			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
 				admission.rateRetryAfter = "1"
 			}
