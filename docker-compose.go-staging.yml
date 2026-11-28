@@ -46,7 +46,24 @@ services:
       HOOKSTRIDE_GO_DELIVERY_PROJECT_ID: ${HOOKSTRIDE_GO_DELIVERY_PROJECT_ID:?}
       HOOKSTRIDE_GO_INBOUND_CONFIG_KEY: ${HOOKSTRIDE_GO_INBOUND_CONFIG_KEY:-}
       HOOKSTRIDE_GO_INBOUND_CONFIG_FILE: ${HOOKSTRIDE_GO_INBOUND_CONFIG_FILE:-}
+      # Only config-sync receives the Django ingress encryption key.
+      HOOKSTRIDE_GO_PUBLIC_INGRESS_ENABLED: "${HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY:+1}"
       HOOKSTRIDE_DATA_PLANE_LISTEN_ADDR: 0.0.0.0:8088
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${COOLIFY_RESOURCE_UUID:-hookstride-go-staging}"
+      traefik.http.routers.hookstride-go-staging-ingress.rule: 'Host(`api-dev.hookstride.com`) && Method(`POST`) && PathRegexp(`^/go/ingest/v1/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/\z`)'
+      traefik.http.routers.hookstride-go-staging-ingress.entrypoints: https
+      traefik.http.routers.hookstride-go-staging-ingress.tls: "true"
+      traefik.http.routers.hookstride-go-staging-ingress.priority: "1000"
+      traefik.http.routers.hookstride-go-staging-ingress.service: hookstride-go-staging-ingress
+      traefik.http.routers.hookstride-go-staging-ingress.middlewares: hookstride-go-staging-rate,hookstride-go-staging-inflight,hookstride-go-staging-body
+      traefik.http.services.hookstride-go-staging-ingress.loadbalancer.server.port: "8088"
+      traefik.http.middlewares.hookstride-go-staging-rate.ratelimit.average: "20"
+      traefik.http.middlewares.hookstride-go-staging-rate.ratelimit.burst: "40"
+      traefik.http.middlewares.hookstride-go-staging-inflight.inflightreq.amount: "8"
+      traefik.http.middlewares.hookstride-go-staging-body.buffering.maxRequestBodyBytes: "262144"
+      traefik.http.middlewares.hookstride-go-staging-body.buffering.memRequestBodyBytes: "262144"
     networks:
       control-db: {}
       api-access:

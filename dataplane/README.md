@@ -534,18 +534,23 @@ that ID if a worker loses confirmation after the receiver processes a request.
 #### Dashboard-managed Shopify and Custom sources
 
 Shopify and new Custom sources can receive a Go HTTPS ingest URL when the staging edge
-publishes only the signed ingress path. Leave the feature disabled until the
-edge route, request size/rate limits, and exposure of this staging project have
-been verified. Do not route any Go event, dashboard, or database endpoints
-through this public ingress host.
+publishes only the signed ingress path. Coolify staging uses
+`https://api-dev.hookstride.com/go/ingest/v1/{source_id}/` through Traefik.
+The router matches only POST and a full source UUID, with body, rate and
+concurrency limits. Existing Django ingress URLs keep their own path, and Go
+event and history endpoints remain private. The managed route is unavailable
+when Go is running with a file-based pilot.
 
 Configure the Go staging resource with a dedicated 32-byte base64
 `HOOKSTRIDE_GO_INBOUND_CONFIG_KEY` and set
 `HOOKSTRIDE_GO_STAGING_SOURCE_INGRESS_KEY` to the staging Django ingress
 encryption key. The Go API and config-sync share the dedicated inbound key.
 Clear `HOOKSTRIDE_GO_INBOUND_CONFIG_FILE` before enabling managed sources.
-Configure the dedicated public HTTPS origin as `HOOKSTRIDE_GO_INBOUND_ORIGIN`
-on Django staging after verifying the edge. Only the configured Go pilot
+The Django staging default for `HOOKSTRIDE_GO_INBOUND_ORIGIN` is
+`https://api-dev.hookstride.com/go`. For this prefixed URL, Django checks the
+public edge before advertising Shopify or Go-managed Custom source creation.
+If using a dedicated ingress hostname instead, configure its HTTPS origin
+after verifying the edge publishes only the signed ingress route. Only the configured Go pilot
 project can set up these managed connections. Existing Custom sources keep
 their current URL and delivery runtime. New Go-managed Custom sources route by
 event type and can use the copyable signed test URL in Connections. Do not reuse Shopify app signing
