@@ -24,6 +24,7 @@ type projectAdmission struct {
 	fair *fairWriter
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
+	observe func(string,time.Duration)
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -79,7 +80,9 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		began:=time.Now()
 		project, err := a.resolveShared(ctx, digest)
+		if a.observe!=nil {a.observe("authorization",time.Since(began))}
 		cancel()
 		authRelease()
 		if err != nil {
@@ -118,7 +121,9 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	var writer func()
 	if a.fair != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), a.writerWait)
+		began:=time.Now()
 		writer = a.fair.acquire(ctx, project)
+		if a.observe!=nil {a.observe("writer admission",time.Since(began))}
 		cancel()
 		if writer == nil {
 			local()
@@ -134,7 +139,9 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	})
 	if a.rate != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		began:=time.Now()
 		allowed, err := a.rate(ctx, project)
+		if a.observe!=nil {a.observe("shared rate reservation",time.Since(began))}
 		cancel()
 		if err != nil {
 			release()
