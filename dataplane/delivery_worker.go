@@ -27,6 +27,7 @@ type deliveryWorker struct {
 	circuit       bool
 	limitDestination bool
 	observe       func(deliveryObservation)
+	observeHTTP   func(deliveryHTTPObservation)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
@@ -156,8 +157,15 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 
 	sentAt := time.Now()
 	result.internalPreDispatchUS = sentAt.Sub(started).Microseconds()
+	var trace *deliveryHTTPTrace
+	if w.observeHTTP != nil {
+		req, trace = startDeliveryHTTPTrace(req, sentAt)
+	}
 	response, err := w.client.Do(req)
 	headersAt := time.Now()
+	if trace != nil {
+		w.observeHTTP(trace.snapshot(headersAt, err == nil))
+	}
 	var retryAfter string
 	if err == nil {
 		elapsed := headersAt.Sub(sentAt).Microseconds()

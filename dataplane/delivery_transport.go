@@ -45,6 +45,7 @@ func deliveryReceiverClient(proxy *url.URL, parallelism int) *http.Client {
 			ForceAttemptHTTP2:      true,
 			TLSHandshakeTimeout:    3 * time.Second,
 			MaxResponseHeaderBytes: 16 * 1024,
+			MaxIdleConns:           max(16, min(128, parallelism*4)),
 			MaxIdleConnsPerHost:    parallelism,
 			MaxConnsPerHost:        parallelism,
 			IdleConnTimeout:        30 * time.Second,
