@@ -21,6 +21,7 @@ type writerProject struct {
 type fairWriter struct {
 	mu sync.Mutex
 	capacity, maxWaiting, active int
+	perProject, maxWaitingPerProject int
 	sequence uint64
 	projects map[string]*writerProject
 	waiting []*writerWaiter
@@ -46,12 +47,13 @@ func (f *fairWriter) clean(project string) {
 
 func (f *fairWriter) dispatch() {
 	for f.active < f.capacity && len(f.waiting) > 0 {
-		index := 0
+		index := -1
 		for i, w := range f.waiting {
-			if f.projects[w.project].lastServed < f.projects[f.waiting[index].project].lastServed {
-				index = i
-			}
+			state := f.projects[w.project]
+			if f.perProject > 0 && state.active >= f.perProject { continue }
+			if index < 0 || state.lastServed < f.projects[f.waiting[index].project].lastServed { index = i }
 		}
+		if index < 0 { return }
 		w := f.waiting[index]
 		f.remove(index)
 		f.active++
@@ -73,6 +75,11 @@ func (f *fairWriter) acquire(ctx context.Context, project string) func() {
 	if len(f.waiting) >= f.maxWaiting {
 		f.mu.Unlock()
 		return nil
+	}
+	if f.maxWaitingPerProject > 0 {
+		waiting := 0
+		for _, pending := range f.waiting { if pending.project == project { waiting++ } }
+		if waiting >= f.maxWaitingPerProject { f.mu.Unlock(); return nil }
 	}
 	if f.projects == nil {
 		f.projects = make(map[string]*writerProject)

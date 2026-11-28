@@ -22,6 +22,8 @@ type projectAdmission struct {
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
+	localQueue *fairWriter
+	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
 }
@@ -110,7 +112,13 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 }
 
 func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project string) func() {
-	local, status := a.acquire(project)
+	var local func()
+	status := http.StatusServiceUnavailable
+	if a.localQueue != nil {
+		ctx,cancel:=context.WithTimeout(r.Context(),a.localWait)
+		local=a.localQueue.acquire(ctx,project)
+		cancel()
+	} else { local,status=a.acquire(project) }
 	if local == nil {
 		admissionRejected(w, status)
 		return nil
@@ -219,4 +227,12 @@ func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (
 	a.mu.Unlock()
 	if err:=ctx.Err();err!=nil {return "",err}
 	return pending.project,pending.err
+}
+
+// Shared admission can absorb short scheduling stalls without permitting a
+// single project to occupy the entire pending queue. Local-only mode retains
+// its existing immediate rejection behavior. Never acknowledge queued work.
+func (a *projectAdmission) enableBoundedLocalWait() {
+	a.localQueue=&fairWriter{capacity:a.capacity,perProject:a.perProject,maxWaiting:32,maxWaitingPerProject:8}
+	a.localWait=500*time.Millisecond
 }
