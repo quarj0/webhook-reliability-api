@@ -15,7 +15,7 @@ func (s postgresStore) acceptInbound(ctx context.Context, source inboundSource, 
 	}
 	defer tx.Rollback(ctx)
 	var limit *int64
-	err = tx.QueryRow(ctx, `SELECT monthly_limit FROM hookstride_data.projects WHERE id=$1 AND active AND (config_expires_at IS NULL OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project).Scan(&limit)
+	err = tx.QueryRow(ctx, `SELECT monthly_limit FROM hookstride_data.projects WHERE id=$1 AND active AND ((NOT $2 AND config_expires_at IS NULL) OR config_expires_at>transaction_timestamp()) FOR SHARE`, source.Project, source.snapshot != nil).Scan(&limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, errDestination
 	}

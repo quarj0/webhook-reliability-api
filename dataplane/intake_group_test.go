@@ -21,13 +21,13 @@ func TestSharedCommitPreservesReceiptsAndPartialQuota(t *testing.T) {
 		}
 	}
 	first, duplicate := newCall("one"), newCall("one")
-	writer.commitGroup(key, []*intakeCall{first, duplicate})
+	writer.commitOutbound(outboundRoute{key, tenant.endpoints[0]}, []*intakeCall{first, duplicate})
 	a, b := <-first.done, <-duplicate.done
 	if a.err != nil || b.err != nil || a.duplicate || !b.duplicate || a.events[0].ID != b.events[0].ID {
 		t.Fatalf("shared receipt results: %+v, %+v", a, b)
 	}
 	second, over := newCall("two"), newCall("three")
-	writer.commitGroup(key, []*intakeCall{second, over})
+	writer.commitOutbound(outboundRoute{key, tenant.endpoints[0]}, []*intakeCall{second, over})
 	if result := <-second.done; result.err != nil || result.duplicate {
 		t.Fatalf("last available credit: %+v", result)
 	}
@@ -57,7 +57,7 @@ func TestSharedCommitIsolatesInvalidPostgresJSON(t *testing.T) {
 			}},
 		})
 	}
-	writer.commitGroup(sha256.Sum256([]byte(tenant.key)), calls)
+	writer.commitOutbound(outboundRoute{sha256.Sum256([]byte(tenant.key)), tenant.endpoints[0]}, calls)
 	if invalid := <-calls[0].done; invalid.err == nil {
 		t.Fatal("invalid PostgreSQL JSON was accepted")
 	}

@@ -3,22 +3,58 @@ package main
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Each active credential has a short-lived writer. Requests already waiting while
-// PostgreSQL commits may share the next commit. Single arrivals incur no timer.
+// Only requests already waiting for the same route share a commit. There is
+// no timer on an idle route. The caller holds its HTTP slot until completion.
+type intakeQueue[K comparable, V any] struct {
+	mu      sync.Mutex
+	limit   int
+	waiting map[K][]V
+}
+
+func (q *intakeQueue[K, V]) add(key K, value V, commit func(K, []V)) {
+	q.mu.Lock()
+	if q.waiting == nil {
+		q.waiting = make(map[K][]V)
+	}
+	calls, active := q.waiting[key]
+	q.waiting[key] = append(calls, value)
+	q.mu.Unlock()
+	if !active {
+		go q.drain(key, commit)
+	}
+}
+
+func (q *intakeQueue[K, V]) drain(key K, commit func(K, []V)) {
+	for {
+		q.mu.Lock()
+		queue := q.waiting[key]
+		if len(queue) == 0 {
+			delete(q.waiting, key)
+			q.mu.Unlock()
+			return
+		}
+		n := min(len(queue), q.limit)
+		calls := queue[:n:n]
+		q.waiting[key] = queue[n:]
+		q.mu.Unlock()
+		commit(key, calls)
+	}
+}
+
+type outboundRoute struct {
+	key      [32]byte
+	endpoint string
+}
+
 type groupedIntake struct {
 	postgresStore
-	batchLimit  int
 	observeWait func(time.Duration)
-	mu          sync.Mutex
-	waiting     map[[32]byte][]*intakeCall
+	outbound    intakeQueue[outboundRoute, *intakeCall]
+	incoming    intakeQueue[managedRoute, *inboundCall]
 }
 
 type intakeCall struct {
@@ -35,7 +71,11 @@ type intakeResult struct {
 }
 
 func newGroupedIntake(store postgresStore) *groupedIntake {
-	return &groupedIntake{postgresStore: store, batchLimit: 16, waiting: make(map[[32]byte][]*intakeCall)}
+	return &groupedIntake{
+		postgresStore: store,
+		outbound:      intakeQueue[outboundRoute, *intakeCall]{limit: 16},
+		incoming:      intakeQueue[managedRoute, *inboundCall]{limit: 8},
+	}
 }
 
 func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptance) ([]event, bool, error) {
@@ -46,52 +86,9 @@ func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptan
 	if g.observeWait != nil {
 		call.queued = time.Now()
 	}
-	g.mu.Lock()
-	queue, active := g.waiting[key]
-	g.waiting[key] = append(queue, call)
-	g.mu.Unlock()
-	if !active {
-		go g.drain(key)
-	}
-	// Keep the HTTP admission slot until the writer has released the request,
-	// even if the client disconnects while PostgreSQL is busy.
+	g.outbound.add(outboundRoute{key, input.Deliveries[0].Endpoint}, call, g.commitOutbound)
 	result := <-call.done
 	return result.events, result.duplicate, result.err
-}
-
-func (g *groupedIntake) drain(key [32]byte) {
-	for {
-		g.mu.Lock()
-		queue := g.waiting[key]
-		if len(queue) == 0 {
-			delete(g.waiting, key)
-			g.mu.Unlock()
-			return
-		}
-		n := min(len(queue), g.batchLimit)
-		calls := queue[:n:n]
-		g.waiting[key] = queue[n:]
-		g.mu.Unlock()
-
-		active := calls[:0]
-		for _, c := range calls {
-			if g.observeWait != nil {
-				g.observeWait(time.Since(c.queued))
-			}
-			if err := c.ctx.Err(); err != nil {
-				c.done <- intakeResult{err: err}
-				continue
-			}
-			active = append(active, c)
-		}
-		switch len(active) {
-		case 0:
-		case 1:
-			g.single(key, active[0])
-		default:
-			g.commitGroup(key, active)
-		}
-	}
 }
 
 func (g *groupedIntake) single(key [32]byte, c *intakeCall) {
@@ -99,42 +96,44 @@ func (g *groupedIntake) single(key [32]byte, c *intakeCall) {
 	c.done <- intakeResult{events, dup, err}
 }
 
-func (g *groupedIntake) commitGroup(key [32]byte, calls []*intakeCall) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	var batch pgx.Batch
+func (g *groupedIntake) commitOutbound(route outboundRoute, calls []*intakeCall) {
+	active := calls[:0]
+	var keys, types, payloads []string
+	var fingerprints [][]byte
 	for _, c := range calls {
-		batch.Queue(singleStatement, singleArgs(key, c.input)...)
-	}
-	rows := make([]intakeRow, len(calls))
-	results := g.db.SendBatch(ctx, &batch)
-	var err error
-	for i := range rows {
-		if err = rows[i].scan(results.QueryRow()); err != nil {
-			break
+		if g.observeWait != nil {
+			g.observeWait(time.Since(c.queued))
 		}
-	}
-	// The batch uses a single implicit PostgreSQL transaction. Close waits
-	// for ReadyForQuery, including the commit outcome, before any HTTP 201.
-	closeErr := results.Close()
-	if err == nil {
-		err = closeErr
-	}
-	var pgErr *pgconn.PgError
-	if quotaFailure(err) || (errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")) {
-		// PostgreSQL explicitly aborted this entire transaction. Adjudicate
-		// each request separately for quota exhaustion or unrepresentable JSON.
-		for _, c := range calls {
-			g.single(key, c)
-		}
-		return
-	}
-	for i, c := range calls {
-		if err != nil {
+		if err := c.ctx.Err(); err != nil {
 			c.done <- intakeResult{err: err}
 			continue
 		}
-		events, dup, resultErr := g.singleResult(c.ctx, key, c.input, rows[i])
-		c.done <- intakeResult{events, dup, resultErr}
+		active = append(active, c)
+		item := c.input.Deliveries[0]
+		keys = append(keys, c.input.Key)
+		types = append(types, item.Type)
+		payloads = append(payloads, string(item.Payload))
+		fingerprints = append(fingerprints, c.input.Fingerprint[:])
+	}
+	if len(active) == 0 {
+		return
+	}
+	if len(active) == 1 {
+		g.single(route.key, active[0])
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	records, err := g.bulkIntake(ctx, outboundBulkStatement, len(active), route.key[:], route.endpoint, keys, fingerprints, types, payloads)
+	for i, c := range active {
+		if errors.Is(err, errRetrySeparately) {
+			g.single(route.key, c)
+		} else if err != nil {
+			c.done <- intakeResult{err: err}
+		} else {
+			item := c.input.Deliveries[0]
+			ev := event{ID: records[i].id, createdAt: records[i].createdAt, Endpoint: item.Endpoint, Type: item.Type, payload: item.Payload, Status: "pending"}
+			c.done <- intakeResult{events: []event{ev}}
+		}
 	}
 }

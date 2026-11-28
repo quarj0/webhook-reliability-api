@@ -35,6 +35,13 @@ func (d *diagnosticTracer) TraceAcquireEnd(ctx context.Context, _ *pgxpool.Pool,
 	d.timing("acquire", time.Since(ctx.Value(diagnosticTraceKey{}).(time.Time)))
 }
 func (d *diagnosticTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(data.SQL, "WITH route AS MATERIALIZED") {
+		if payloads, ok := data.Args[len(data.Args)-1].([]string); ok {
+			d.mu.Lock()
+			d.ms["batch_size"] = append(d.ms["batch_size"], float64(len(payloads)))
+			d.mu.Unlock()
+		}
+	}
 	return context.WithValue(ctx, diagnosticTraceKey{}, diagnosticSpan{data.SQL, time.Now()})
 }
 func (d *diagnosticTracer) TraceQueryEnd(ctx context.Context, conn *pgx.Conn, _ pgx.TraceQueryEndData) {
