@@ -279,5 +279,80 @@ func TestMultiTenantReconciliationAfterProcessKill(t *testing.T) {
 	}
 	assertPost("/api/v1/events/", c.key, "outbox-outage", single(c, 42), 201)
 	assertUsage(c, 1)
+
 	t.Logf("reconciled all %d acknowledgements and verified tenant isolation and atomic metering", len(all))
+
+	// A separate cohort tests a process death DURING active intake. Hold
+	// the usage rows so the acceptance transactions cannot commit. Observe
+	// an actual blocked backend before killing the API, not a guessed sleep.
+	crashTenants := []testTenant{seedTenant(t, ctx, pool, 30), seedTenant(t, ctx, pool, 30)}
+	baseline := make([]event, len(crashTenants))
+	for i, tenant := range crashTenants {
+		raw := assertPost("/api/v1/events/", tenant.key, "before-crash", single(tenant, -1), 201)
+		if err := json.Unmarshal(raw, &baseline[i]); err != nil || baseline[i].ID == "" {
+			t.Fatal("missing baseline acknowledgement")
+		}
+	}
+	lockTx, err := pool.Begin(ctx)
+	if err != nil { t.Fatal(err) }
+	defer lockTx.Rollback(ctx)
+	var blocker int
+	if err := lockTx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&blocker); err != nil { t.Fatal(err) }
+	for _, tenant := range crashTenants {
+		if _,err := lockTx.Exec(ctx,"SELECT accepted FROM hookstride_data.monthly_usage WHERE project_id=$1::uuid FOR UPDATE",tenant.project);err!=nil {t.Fatal(err)}
+	}
+	const during = 8
+	type crashAck struct { tenant, seq int; id string }
+	acks := make(chan crashAck,len(crashTenants)*during)
+	for i,tenant := range crashTenants {
+		for seq:=range during {
+			group.Go(func(){
+				status,raw,err:=call(client,base,"POST","/api/v1/events/",tenant.key,fmt.Sprintf("during-%d",seq),single(tenant,seq))
+				if err==nil && (status==201 || status==200) {
+					var ev event
+					if json.Unmarshal(raw,&ev)!=nil || ev.ID=="" {t.Error("invalid acknowledgement during kill");return}
+					acks<-crashAck{i,seq,ev.ID}
+				}
+			})
+		}
+	}
+	blocked:=0
+	for range 100 {
+		if err:=pool.QueryRow(ctx,"SELECT count(*) FROM pg_stat_activity WHERE $1::int=ANY(pg_blocking_pids(pid))",blocker).Scan(&blocked);err!=nil {t.Fatal(err)}
+		if blocked>0 {break}
+		time.Sleep(20*time.Millisecond)
+	}
+	if blocked==0 {t.Fatal("no in-flight database transaction observed")}
+	stop()
+	if err:=lockTx.Rollback(ctx);err!=nil {t.Fatal(err)}
+	group.Wait()
+	close(acks)
+	known:=map[[2]int]string{}
+	for ack:=range acks {known[[2]int{ack.tenant,ack.seq}]=ack.id}
+	var restarted func()
+	base,restarted=start()
+	defer restarted()
+	for i,tenant:=range crashTenants {
+		raw:=assertPost("/api/v1/events/",tenant.key,"before-crash",single(tenant,-1),200)
+		var original event
+		if json.Unmarshal(raw,&original)!=nil || original.ID!=baseline[i].ID {t.Fatal("baseline acknowledgement lost")}
+		unique:=map[string]bool{original.ID:true}
+		for seq:=range during {
+			key:=fmt.Sprintf("during-%d",seq)
+			status,raw,err:=call(client,base,"POST","/api/v1/events/",tenant.key,key,single(tenant,seq))
+			var ev event
+			if err!=nil || (status!=200 && status!=201) || json.Unmarshal(raw,&ev)!=nil || ev.ID=="" || unique[ev.ID] {
+				t.Fatalf("recovery tenant=%d seq=%d status=%d err=%v",i,seq,status,err)
+			}
+			if id,ok:=known[[2]int{i,seq}];ok && id!=ev.ID {t.Fatal("acknowledged ID changed after crash")}
+			unique[ev.ID]=true
+			retry:=assertPost("/api/v1/events/",tenant.key,key,single(tenant,seq),200)
+			var duplicate event
+			if json.Unmarshal(retry,&duplicate)!=nil || duplicate.ID!=ev.ID {t.Fatal("retry changed identity")}
+		}
+		assertUsage(tenant,during+1)
+		var receipts int
+		if err:=pool.QueryRow(ctx,"SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid",tenant.project).Scan(&receipts);err!=nil || receipts!=during+1 {t.Fatalf("receipt mismatch: %d %v",receipts,err)}
+	}
+	t.Logf("killed API with %d blocked database backend(s); reconciled %d unique events and receipts after restart",blocked,len(crashTenants)*(during+1))
 }
