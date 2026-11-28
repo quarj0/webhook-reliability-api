@@ -1,0 +1,20 @@
+# No live image, credentials, or external routes are supplied by default.
+replicaCount: 0
+image: ""
+imagePullSecrets: []
+existingSecret: ""
+databaseCIDR: ""
+databasePort: 5432
+gatewayPodLabel: hookstride-gateway
+resources:
+  requests:
+    cpu: 250m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 70
