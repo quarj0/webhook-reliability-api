@@ -6,15 +6,26 @@
 @import "../styles/legacy-workspace-pages.css";
 @import "../styles/legacy-docs.css";
 
-.plan-features {
-  margin: 24px 0;
-  padding: 20px 0;
-  border-block: 1px solid var(--edge);
-  overflow-wrap: anywhere;
+.plan-feature-list {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.plan-features h3 { margin: 0 0 10px; }
-.plan-features p { margin: 8px 0; line-height: 1.7; }
-.plan-features p:last-child { color: var(--muted); font-size: 13px; }
+.plan-feature-list li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+}
+.plan-feature-mark { color: var(--teal); font-weight: 700; }
+.plan-feature-excluded { color: var(--muted); }
+.plan-feature-excluded .plan-feature-mark { color: inherit; }
+.pricing-grid .plan-feature-list { margin-top: 20px; margin-bottom: 20px; }
+.billing-plan-copy .plan-feature-list { margin-bottom: 0; }
 .dashboard-usage-note { margin: 0 0 24px; font-size: 12px; line-height: 1.6; }
 
 /* MFA recovery codes must contrast with their dark surface in either theme.

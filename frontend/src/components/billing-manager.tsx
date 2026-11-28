@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
-import { PlanFeatures } from "@/components/plan-features";
+import { PlanFeatures, UsageMeteringNote } from "@/components/plan-features";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -46,12 +46,7 @@ function BillingManagerContent({
   allowance,
   reference,
   projectLabel,
-}: {
-  projectId: string;
-  initial: BillingResponse;
-  reference?: string;
-  projectLabel?: string;
-}) {
+}: BillingManagerProps) {
   const [busy, setBusy] = useState(false);
 
   const router = useRouter();
@@ -243,7 +238,6 @@ function BillingManagerContent({
           </div>
         </div>
         <CurrencyControls />
-        <PlanFeatures />
         <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Available plans"
@@ -252,10 +246,7 @@ function BillingManagerContent({
             <div className="billing-plan-copy">
               <span className="kicker">STARTER</span>
               <h3>Free</h3>
-              <p>
-                1,000 workspace event units each calendar month, one active
-                project, no team invitations and 7 days of terminal history.
-              </p>
+              <PlanFeatures code="free" />
             </div>
             <div className="billing-plan-controls">
               <strong>
@@ -275,15 +266,10 @@ function BillingManagerContent({
                   {code === "team" ? "PREPAID" : "USAGE-BASED"}
                 </span>
                 <h3>{title(code)}</h3>
-                <p>
-                  {plan.billing_kind === "credits"
-                    ? plan.credits_per_purchase.toLocaleString() +
-                      " prepaid workspace event credits per bundle."
-                    : plan.monthly_event_quota?.toLocaleString() +
-                      " workspace event units per calendar month. Access lasts 30 days."}
-                </p>
-                {plan.description && (
-                  <p className="workspace-muted">{plan.description}</p>
+                {code === "team" || code === "flex" ? (
+                  <PlanFeatures code={code} plan={plan} />
+                ) : (
+                  <p>{plan.description}</p>
                 )}
               </div>
               <div className="billing-plan-controls">
@@ -292,6 +278,7 @@ function BillingManagerContent({
                     amount={plan.amount_major}
                     settlementCurrency={plan.currency}
                   />
+                  {code === "team" ? <small> / 30 days</small> : code === "flex" ? <small> / bundle</small> : null}
                 </strong>
                 {planCode === "flex" && code !== "flex" && credits > 0 ? (
                   <span className="workspace-muted">
@@ -316,13 +303,9 @@ function BillingManagerContent({
           ))}
         </div>
         <p className="workspace-note workspace-metering-note">
-          New outbound events and manual replays consume one unit each; outbound
-          fan-out counts each destination. Distinct accepted incoming events
-          count once regardless of routing matches. Automatic retries and
-          idempotent duplicates do not use extra units. Free/Team allowances
-          reset each calendar month; eligible Flex credits carry forward and
-          may cover usage after Team units are exhausted. Payment records are
-          project-specific; allowances are workspace-wide, subject to the{" "}
+          <UsageMeteringNote />{" "}
+          Payment records are project-specific; allowances are workspace-wide.
+          See the{" "}
           <Link href="/billing-policy">Billing and Refund Policy</Link> and{" "}
           <Link href="/terms">Terms</Link>.
         </p>

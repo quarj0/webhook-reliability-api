@@ -28,11 +28,21 @@ test("actual pricing switches straight to the chosen currency and remembers it",
     route.fulfill({ json: feed }),
   );
   await page.goto("/#pricing");
-  await expect(
-    page.getByRole("heading", {
-      name: "Choose the allowance and access your workspace needs.",
-    }),
-  ).toBeVisible();
+  const pricing = page.locator("#pricing");
+  const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
+  const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
+  const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
+  await expect(free).toContainText("No team invitations");
+  await expect(free).toContainText("7 days of terminal delivery history");
+  await expect(team).toContainText("100,000 event units / calendar month");
+  await expect(team).toContainText("90 days of terminal delivery history");
+  await expect(flex).toContainText("10,000 prepaid event credits");
+  await expect(flex).toContainText("30 days of terminal delivery history");
+  await expect(flex).toContainText("Unused active credits carry forward");
+  for (const card of [free, team, flex]) {
+    await expect(card.getByRole("list", { name: "Included features" }).getByRole("listitem")).toHaveCount(7);
+  }
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
   await option("EUR").click();
