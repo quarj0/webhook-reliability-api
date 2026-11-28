@@ -107,7 +107,7 @@ func bounded(slots chan struct{}, next http.HandlerFunc) http.HandlerFunc {
 			defer func() { <-slots }()
 		default:
 			w.Header().Set("Retry-After", "1")
-			writeError(w, http.StatusServiceUnavailable, "service is busy")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"SERVICE_BUSY","detail":"service is busy"})
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -151,7 +151,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "payload cannot be stored as JSON")
 	default:
 		w.Header().Set("Retry-After", "1")
-		writeError(w, http.StatusServiceUnavailable, "request could not be confirmed")
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"code":"REQUEST_UNCONFIRMED","detail":"request could not be confirmed"})
 	}
 }
 
