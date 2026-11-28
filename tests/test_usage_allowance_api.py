@@ -1,0 +1,116 @@
+"""Both usage APIs must report the same live workspace allowance."""
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.projects.creation import create_project
+from apps.webhooks.models import Account, APIKey, Project
+from apps.webhooks.usage import consume_event_quota
+from tests.project_fixtures import grant_test_team
+
+
+class UsageAllowanceAPITests(TestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Usage", slug="usage")
+        self.user = get_user_model().objects.create_user(
+            username="usage-owner", email="usage@example.test",
+        )
+        AccountMembership.objects.create(account=self.account, user=self.user, role="owner")
+        self.project = create_project(account_id=self.account.pk, name="Primary", slug="primary")
+        self.control = APIClient()
+        self.control.force_authenticate(user=self.user)
+
+    def reports(self, project):
+        _, key = APIKey.issue(project=project, name="Usage test")
+        legacy = APIClient()
+        legacy.credentials(HTTP_AUTHORIZATION="Bearer " + key)
+        response = legacy.get("/api/v1/usage/")
+        self.assertEqual(response.status_code, 200, response.data)
+        control = self.control.get(f"/control/v1/projects/{project.pk}/usage/")
+        self.assertEqual(control.status_code, 200, control.data)
+        direct = response.json()
+        dashboard = control.json()
+        allowance = dashboard["allowance"]
+        self.assertEqual(direct, dashboard["current"])
+        self.assertEqual(direct["allowance_window"], allowance["allowance_window"])
+        self.assertEqual(direct["plan_events_remaining"], allowance["events_remaining"])
+        self.assertEqual(direct["flex_credits_remaining"], allowance["flex_credits_remaining"])
+        return direct, dashboard
+
+    def test_team_usage_does_not_reset_on_calendar_boundary(self):
+        start = datetime(2026, 11, 20, 12, tzinfo=UTC)
+        end = start + timedelta(days=30)
+        grant_test_team(self.account, self.project)
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.filter(project=self.project).update(
+            current_period_end=end + timedelta(days=30),
+            metadata={"team_period_start": start.isoformat(), "team_period_used": 0},
+        )
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=1)):
+            sibling = create_project(account_id=self.account.pk, name="Second", slug="second")
+            consume_event_quota(sibling, quantity=2)
+            data, _ = self.reports(sibling)
+            self.assertEqual(data["events_remaining"], 1)
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=15)):
+            data, dashboard = self.reports(sibling)
+            self.assertEqual(data["events_ingested"], 0)
+            self.assertEqual(data["events_remaining"], 1)
+            self.assertEqual(data["allowance_window"], "prepaid_period")
+            self.assertEqual(dashboard["history"][-1]["events_ingested"], 2)
+            self.assertEqual(dashboard["history"][-1]["events_remaining"], 1)
+            consume_event_quota(sibling)
+            data, _ = self.reports(sibling)
+            self.assertEqual(data["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=end):
+            data, _ = self.reports(sibling)
+            self.assertEqual(data["events_remaining"], 3)
+            self.assertEqual(data["events_ingested"], 1)
+
+    def test_free_monthly_quota_unchanged(self):
+        consume_event_quota(self.project, quantity=4)
+        data, _ = self.reports(self.project)
+        self.assertEqual(data["event_quota"], 1000)
+        self.assertEqual(data["events_remaining"], 996)
+        self.assertEqual(data["allowance_window"], "calendar_month")
+        self.assertIsNone(data["flex_credits_remaining"])
+
+    def test_flex_only_reports_available_credits(self):
+        ProjectSubscription.objects.filter(project=self.project).update(
+            provider="direct", plan_code="flex", status="active",
+            metadata={"flex_credits": 10},
+        )
+        consume_event_quota(self.project, quantity=4)
+        data, _ = self.reports(self.project)
+        self.assertEqual(data["allowance_window"], "credits")
+        self.assertIsNone(data["event_quota"])
+        self.assertIsNone(data["plan_events_remaining"])
+        self.assertEqual(data["events_remaining"], 6)
+
+    def test_combined_team_and_flex_preserves_legacy_total(self):
+        now = datetime(2026, 11, 20, 12, tzinfo=UTC)
+        grant_test_team(self.account, self.project)
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.filter(project=self.project).update(
+            current_period_end=now + timedelta(days=30),
+            metadata={"team_period_start": now.isoformat(), "team_period_used": 0},
+        )
+        with patch("django.utils.timezone.now", return_value=now):
+            flex = create_project(account_id=self.account.pk, name="Flex", slug="flex")
+            ProjectSubscription.objects.filter(project=flex).update(
+                provider="direct", plan_code="flex", status="active",
+                metadata={"flex_credits": 5},
+            )
+            consume_event_quota(flex, quantity=2)
+            data, _ = self.reports(flex)
+            self.assertEqual(data["plan_events_remaining"], 1)
+            self.assertEqual(data["flex_credits_remaining"], 5)
+            self.assertEqual(data["events_remaining"], 6)
+            consume_event_quota(flex, quantity=3)
+            data, _ = self.reports(flex)
+            self.assertEqual(data["plan_events_remaining"], 0)
+            self.assertEqual(data["flex_credits_remaining"], 3)
+            self.assertEqual(data["events_remaining"], 3)

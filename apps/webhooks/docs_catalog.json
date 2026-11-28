@@ -168,7 +168,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/usage/",
       "title": "Project usage history",
-      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain activity counters; historical allowance fields are null because past prepaid balances cannot be reconstructed.",
+      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
       "auth": "control",
       "body": null,
       "response": {
@@ -363,7 +363,7 @@
       "method": "GET",
       "path": "/api/v1/usage/",
       "title": "Usage",
-      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits. For separate Team period and Flex balances use the control-plane usage allowance.",
+      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits; plan_events_remaining and flex_credits_remaining expose the separate balances.",
       "auth": "project",
       "body": null,
       "response": {
@@ -377,7 +377,8 @@
         "workspace_plan": "free",
         "workspace_monthly_events": 125,
         "allowance_window": "calendar_month",
-        "flex_credits_remaining": null
+        "flex_credits_remaining": null,
+        "plan_events_remaining": 875
       },
       "status": 200
     },

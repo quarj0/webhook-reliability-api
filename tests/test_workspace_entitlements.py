@@ -16,13 +16,7 @@ from apps.projects.creation import create_project
 from apps.security.passwordless import accept_invitation, send_invitation
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, APIKey, DeliveryAttempt, Endpoint, Event, Project
-from apps.webhooks.serializers import UsageMonthlySerializer
-from apps.webhooks.usage import (
-    EventCreditsExhausted,
-    EventQuotaExceeded,
-    consume_event_quota,
-    get_current_usage,
-)
+from apps.webhooks.usage import EventCreditsExhausted, EventQuotaExceeded, consume_event_quota
 from tests.project_fixtures import grant_test_team
 
 
@@ -94,53 +88,6 @@ class WorkspaceEntitlementTests(TestCase):
             self.assertEqual(usage_snapshot(sibling)["events_remaining"], 3)
             consume_event_quota(sibling)
             self.assertEqual(usage_snapshot(sibling)["events_remaining"], 2)
-
-    def test_legacy_usage_matches_paid_period_and_flex_across_months(self):
-        from datetime import UTC, datetime
-
-        start = datetime(2026, 11, 20, 12, tzinfo=UTC)
-        end = start + timedelta(days=30)
-        with patch("django.utils.timezone.now", return_value=start):
-            grant_test_team(self.workspace, self.project)
-            Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
-            ProjectSubscription.objects.filter(project=self.project).update(
-                current_period_end=end + timedelta(days=30),
-                metadata={"team_period_start": start.isoformat(), "team_period_used": 0},
-            )
-            flex = project_for(self.workspace, "flex-balance")
-            ProjectSubscription.objects.filter(project=flex).update(
-                plan_code="flex", metadata={"flex_credits": 2},
-            )
-            _, key = APIKey.issue(project=flex, name="Usage test")
-            consume_event_quota(flex, quantity=2)
-            november = get_current_usage(flex)
-        client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION="Bearer " + key)
-        with patch("django.utils.timezone.now", return_value=start + timedelta(days=15)):
-            response = client.get("/api/v1/usage/")
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["event_quota"], 3)
-            self.assertEqual(response.data["events_remaining"], 3)
-            self.assertEqual(response.data["flex_credits_remaining"], 2)
-            self.assertEqual(response.data["allowance_window"], "prepaid_period")
-            self.assertEqual(response.data["events_ingested"], 0)
-            self.assertEqual(usage_snapshot(flex)["events_remaining"], 1)
-            historical = UsageMonthlySerializer(november).data
-            self.assertEqual(historical["events_ingested"], 2)
-            self.assertIsNone(historical["events_remaining"])
-            self.assertIsNone(historical["allowance_window"])
-            consume_event_quota(flex, quantity=2)
-            self.assertEqual(client.get("/api/v1/usage/").data["events_remaining"], 1)
-        with patch("django.utils.timezone.now", return_value=end):
-            data = client.get("/api/v1/usage/").data
-            self.assertEqual(data["events_remaining"], 4)
-            self.assertEqual(data["flex_credits_remaining"], 1)
-        with patch("django.utils.timezone.now", return_value=end + timedelta(days=30)):
-            data = client.get("/api/v1/usage/").data
-            self.assertEqual(data["workspace_plan"], "flex")
-            self.assertEqual(data["events_remaining"], 1)
-            self.assertEqual(data["allowance_window"], "credits")
-            self.assertIsNone(data["event_quota"])
 
     @patch("apps.security.passwordless._mail")
     def test_invitations_blocked_on_free_and_existing_invite_blocked_after_downgrade(self, mail):
