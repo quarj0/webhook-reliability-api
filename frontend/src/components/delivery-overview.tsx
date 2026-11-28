@@ -49,18 +49,25 @@ export function DeliveryOverview({
       pending = controller;
       const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch("/api/projects/" + projectId + "/overview", {
-          cache: "no-store",
-          credentials: "same-origin",
-          signal: controller.signal,
-        });
+        const response = await fetch(
+          "/api/projects/" + projectId + "/overview",
+          {
+            cache: "no-store",
+            credentials: "same-origin",
+            signal: controller.signal,
+          },
+        );
         if (!response.ok) throw new Error("Delivery overview unavailable");
         const result = (await response.json()) as OverviewSnapshot;
         if (!result?.usage?.current || !Array.isArray(result.events)) {
           throw new Error("Invalid delivery overview response");
         }
         if (active && !controller.signal.aborted) {
-          setSnapshot({ usage: result.usage, events: result.events.slice(0, 6), metrics: result.metrics ?? null });
+          setSnapshot({
+            usage: result.usage,
+            events: result.events.slice(0, 6),
+            metrics: result.metrics ?? null,
+          });
           setRefreshFailed(false);
         }
       } catch {
@@ -72,10 +79,11 @@ export function DeliveryOverview({
       }
     };
 
-    // Refresh any restored RSC snapshot immediately, then poll only while
-    // visible. Browser focus also catches deliveries made in another tab.
-    void refresh();
-    const interval = window.setInterval(() => { void refresh(); }, POLL_INTERVAL_MS);
+    // A successful server snapshot already fetched these reads for this view.
+    if (initialRefreshFailed) void refresh();
+    const interval = window.setInterval(() => {
+      void refresh();
+    }, POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (document.visibilityState === "visible") void refresh();
     };
@@ -89,21 +97,27 @@ export function DeliveryOverview({
       document.removeEventListener("visibilitychange", onVisibility);
       pending?.abort();
     };
-  }, [projectId]);
+  }, [projectId, initialRefreshFailed]);
 
   const current = snapshot.usage.current;
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
   const allowance = snapshot.usage.allowance;
+  const prepaid = allowance?.allowance_window === "prepaid_period";
   const isFlex = allowance
     ? allowance.allowance_type === "credits"
     : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
-  const quota = allowance ? allowance.event_quota
-    : typeof current.event_quota === "number" ? current.event_quota : monthlyEventQuota;
+  const quota = allowance
+    ? allowance.event_quota
+    : typeof current.event_quota === "number"
+      ? current.event_quota
+      : monthlyEventQuota;
   const remaining = allowance
-    ? (isFlex ? allowance.flex_credits_remaining : allowance.events_remaining)
-    : isFlex || quota == null ? null : Math.max(0, quota - total);
+    ? isFlex
+      ? allowance.flex_credits_remaining
+      : allowance.events_remaining
+    : current.events_remaining ?? null;
   const base = "/dashboard/projects/" + projectId;
   const compactMetric = {
     background: "transparent",
@@ -113,7 +127,10 @@ export function DeliveryOverview({
     padding: "5px 0",
     minWidth: 0,
   } as const;
-  const compactValue = { fontSize: "clamp(22px, 2.8vw, 27px)", marginTop: 5 } as const;
+  const compactValue = {
+    fontSize: "clamp(22px, 2.8vw, 27px)",
+    marginTop: 5,
+  } as const;
 
   return (
     <>
@@ -123,7 +140,7 @@ export function DeliveryOverview({
         style={{ margin: "12px 0 18px", gap: "12px 20px" }}
       >
         <div style={compactMetric}>
-          <span>EVENTS THIS MONTH</span>
+          <span>PROJECT EVENTS THIS MONTH</span>
           <strong style={compactValue}>{total.toLocaleString()}</strong>
         </div>
         <div style={compactMetric}>
@@ -137,23 +154,43 @@ export function DeliveryOverview({
         <div style={compactMetric}>
           <span>{isFlex ? "CREDITS REMAINING" : "EVENTS REMAINING"}</span>
           <strong style={compactValue}>
-            {remaining != null ? remaining.toLocaleString() : isFlex ? "See billing" : "No monthly cap"}
+            {remaining != null
+              ? remaining.toLocaleString()
+              : isFlex
+                ? "See billing"
+                : allowance && quota === null ? "No event cap" : "Unavailable"}
           </strong>
           <small
             className="workspace-muted"
             style={{ display: "block", fontSize: 11, marginTop: 3 }}
           >
-            {isFlex ? "Prepaid Flex credits" : quota != null
-              ? `${quota.toLocaleString()} accepted events per calendar month`
-              : "Accepted-event allowance"}
+            {isFlex
+              ? "Prepaid workspace credits"
+              : quota != null
+                ? `${quota.toLocaleString()} ${allowance?.workspace_monthly_events != null ? "workspace" : "configured"} event units per ${prepaid ? "paid 30-day period" : "calendar month"}`
+                : "Accepted-event allowance"}
           </small>
         </div>
       </section>
       <p className="workspace-muted dashboard-usage-note">
-        Accepted events use your allowance. Automatic retries do not. Delivery
-        outcomes may include events accepted in an earlier month.
+        Project activity is shown separately from the shared workspace allowance.
+        Automatic retries do not consume additional units. Delivery outcomes may
+        include events accepted in an earlier month.
+        {prepaid && (allowance?.team_periods ?? []).map((period, index) => (
+          <span key={period.start + ":" + index}> Team period ends {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC; {period.used.toLocaleString()} units used.</span>
+        ))}
+        {!prepaid && allowance?.workspace_monthly_events != null && (
+          <> Monthly workspace units used: {allowance.workspace_monthly_events.toLocaleString()}.</>
+        )}
+        {!isFlex && allowance?.flex_credits_remaining != null && (
+          <> Flex credits available after plan units: {allowance.flex_credits_remaining.toLocaleString()}.</>
+        )}
       </p>
-      <DeliveryHealth metrics={snapshot.metrics ?? null} projectId={projectId} stale={refreshFailed} />
+      <DeliveryHealth
+        metrics={snapshot.metrics ?? null}
+        projectId={projectId}
+        stale={refreshFailed}
+      />
       <section id="activity" className="content-card activity-card">
         <div className="card-head">
           <div>
@@ -190,15 +227,20 @@ export function DeliveryOverview({
                   hour: "2-digit",
                   minute: "2-digit",
                   timeZone: "UTC",
-                })}{" "}UTC
+                })}{" "}
+                UTC
               </span>
-              <span className="activity-arrow" aria-hidden="true">↗</span>
+              <span className="activity-arrow" aria-hidden="true">
+                ↗
+              </span>
             </Link>
           ))}
           {snapshot.events.length === 0 && (
-            <div className="empty-state">{refreshFailed
-              ? "Recent activity is unavailable. Open delivery logs or try again shortly."
-              : "Your first event will appear here."}</div>
+            <div className="empty-state">
+              {refreshFailed
+                ? "Recent activity is unavailable. Open delivery logs or try again shortly."
+                : "Your first event will appear here."}
+            </div>
           )}
         </div>
       </section>

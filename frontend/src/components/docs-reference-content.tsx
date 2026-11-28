@@ -353,9 +353,9 @@ export async function ReferenceContent({
           <table className="error-table">
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Meaning</th>
-                <th>Action</th>
+                <th scope="col">Status</th>
+                <th scope="col">Meaning</th>
+                <th scope="col">Action</th>
               </tr>
             </thead>
             <tbody>
@@ -386,9 +386,14 @@ export async function ReferenceContent({
                   "Use new idempotency data or replay a terminal event.",
                 ],
                 [
+                  "402",
+                  "Prepaid Flex credits exhausted",
+                  "Review billing and purchase eligible credits.",
+                ],
+                [
                   "429",
                   "Quota or rate limit exceeded",
-                  "Wait for reset or review plan usage.",
+                  "Check the active allowance or retry after the rate limit.",
                 ],
               ].map(([status, meaning, action]) => (
                 <tr key={status}>

@@ -31,8 +31,7 @@ export function DeliveryContractForm({
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    
-    
+
     setBusy(true);
     let field_map: unknown = {};
     try {
@@ -99,8 +98,7 @@ export function DeliveryContractForm({
         </div>
         <span className="workspace-badge">Signed delivery</span>
       </div>
-      
-      
+
       <form onSubmit={save}>
         <div className="workspace-form-grid">
           <label className="workspace-field">

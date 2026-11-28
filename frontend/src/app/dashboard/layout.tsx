@@ -6,9 +6,8 @@ import { LogoutButton } from "@/components/logout-button";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { djangoFetch } from "@/lib/backend";
+import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
-import type { Project } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -23,12 +22,12 @@ export default async function DashboardLayout({
 }) {
   const token = await sessionToken();
   if (!token) redirect("/login");
-  let response: Response;
-  let projectResponse: Response | null = null;
+  let response: Awaited<ReturnType<typeof dashboardProfile>>;
+  let projectResponse: Awaited<ReturnType<typeof dashboardProjects>> | null;
   try {
     [response, projectResponse] = await Promise.all([
-      djangoFetch("/control/v1/me/", {}, token),
-      djangoFetch("/control/v1/projects/", {}, token).catch(() => null),
+      dashboardProfile(token),
+      dashboardProjects(token).catch(() => null),
     ]);
   } catch {
     return (
@@ -38,20 +37,14 @@ export default async function DashboardLayout({
     );
   }
   if (response.status === 401 || response.status === 403) redirect("/login");
-  if (!response.ok)
+  if (!response.data)
     return (
       <main className="wrap py-24">
         <p className="error">Could not load the developer console.</p>
       </main>
     );
-  const me = (await response.json()) as {
-    email?: string;
-    support_staff?: boolean;
-    memberships?: { account_name?: string }[];
-  };
-  const projects: Project[] = projectResponse?.ok
-    ? ((await projectResponse.json()) as Project[])
-    : [];
+  const me = response.data;
+  const projects = projectResponse?.data ?? [];
   return (
     <div className="console-shell">
       <a className="skip" href="#main">
@@ -75,7 +68,7 @@ export default async function DashboardLayout({
             <LogoutButton />
           </div>
         </header>
-        <main id="main" className="console-main">
+        <main id="main" tabIndex={-1} className="console-main">
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>

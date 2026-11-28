@@ -12,7 +12,9 @@ export async function GET(request: NextRequest) {
   const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
   const secret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
   const redirect = new URL("/login", request.url);
-  const next = supportTicketDestination(request.nextUrl.searchParams.get("next"));
+  const next = supportTicketDestination(
+    request.nextUrl.searchParams.get("next"),
+  );
   if (next) redirect.searchParams.set("next", next);
   if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
     redirect.searchParams.set(

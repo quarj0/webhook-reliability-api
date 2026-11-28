@@ -2,8 +2,9 @@
 
 Use **Uptime monitoring** and **On-call & Incident management**. No cloud,
 log-shipping or infrastructure integration is required for public HTTPS checks.
-Keep the existing Cloudflare monitor and Hookstride status page: Better Stack
-provides the independent alert path and its own availability history.
+Keep Cloudflare monitoring for internal reliability evidence. Better Stack at
+https://status.hookstride.com/ is the sole public status page, including uptime,
+incidents and maintenance. The legacy frontend /status redirects there.
 
 ## Staging first
 

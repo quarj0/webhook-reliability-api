@@ -1,3 +1,5 @@
+import { siteDescription } from "@/lib/public-metadata";
+
 const product = {
   "@context": "https://schema.org",
   "@graph": [
@@ -20,22 +22,38 @@ const product = {
       applicationCategory: "DeveloperApplication",
       operatingSystem: "Web",
       url: "https://hookstride.com",
-      description: "Signed webhook delivery, supported incoming provider verification and routing, automatic retries, logs and replay. API, CLI and dashboard.",
+      description: siteDescription,
       offers: {
         "@type": "Offer",
         name: "Free",
         price: "0",
         priceCurrency: "GHS",
-        description: "1,000 accepted events each calendar month.",
+        description: "1,000 workspace event units per calendar month; one active project, no team invitations and 7 days of terminal delivery history.",
         url: "https://hookstride.com/#pricing",
       },
-      featureList: ["HMAC-signed webhook delivery", "Incoming signature verification for Stripe, Paystack, GitHub and custom HMAC", "Event-type routing, exact field matching and trusted references", "Multi-destination fan-out", "Durable ingestion", "Automatic retries", "Idempotent ingestion", "Delivery logs", "Manual replay", "API, CLI and dashboard"],
+      featureList: [
+        "HMAC-signed webhook delivery",
+        "Incoming signature verification for Stripe, Paystack, GitHub, Shopify (where enabled) and custom HMAC",
+        "Event-type routing, exact field matching and trusted references",
+        "Multi-destination fan-out",
+        "Durable ingestion",
+        "Automatic retries",
+        "Idempotent ingestion",
+        "Delivery logs",
+        "Manual replay",
+        "API, CLI and dashboard",
+      ],
     },
   ],
 };
 
 export function ProductStructuredData() {
-  return <script type="application/ld+json" dangerouslySetInnerHTML={{
-    __html: JSON.stringify(product).replace(/</g, "\\u003c"),
-  }} />;
+  return (
+    <script
+      type="application/ld+json"
+      dangerouslySetInnerHTML={{
+        __html: JSON.stringify(product).replace(/</g, "\\u003c"),
+      }}
+    />
+  );
 }

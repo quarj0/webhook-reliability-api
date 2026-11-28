@@ -16,6 +16,8 @@ export type Subscription = {
 };
 
 export type Project = {
+  destination_reachability?: boolean;
+  event_api_origin?: string;
   id: string;
   account_id: string;
   account_name: string;
@@ -40,6 +42,9 @@ export type ApiKey = {
 export type Usage = {
   allowance?: {
     allowance_type: "credits" | "monthly";
+    allowance_window?: "prepaid_period" | "calendar_month" | "credits";
+    team_periods?: Array<{ start: string; end: string; limit: number | null; used: number; remaining: number | null }>;
+    workspace_monthly_events?: number;
     event_quota: number | null;
     events_remaining: number | null;
     flex_credits_remaining: number | null;
@@ -99,6 +104,9 @@ export type DeliveryAttempt = {
   attempt_number: number;
   status_code: number | null;
   duration_ms: number | null;
+  internal_pre_dispatch_ms?: number | null;
+  due_wait_ms?: number | null;
+  receiver_response_ms?: number | null;
   request_method: string;
   request_url: string;
   request_headers: Record<string, string>;

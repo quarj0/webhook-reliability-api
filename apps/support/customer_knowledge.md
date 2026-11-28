@@ -307,21 +307,15 @@ The project's Billing page lists payment attempts with their references, plans, 
 Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For project creation and updates, destinations, connections, routes, reference bindings, payload formatting, delivery tests/replay, failure alerts and permitted workspace invitations or member changes, Support can open a review form and require explicit approval. It can read current plan/usage/remaining units or credits and masked key metadata. It cannot issue, reveal, rotate, revoke or delete keys/tokens; manage MFA/recovery codes or ownership transfer; purchase, change billing or credits, verify payments or process refunds. Existing stored signing credentials are used by the normal delivery worker after an approved delivery action, never shown to the assistant. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
 
 ## Current service status and incident reporting
-The public Status page at https://hookstride.com/status shows a point-in-time
-check of the API and delivery pipeline. Hookstride is offered as a live service,
-but the current health of any component or specific customer delivery must
-be verified from current status and project activity, not assumed. Avoid
-unmeasured "production-grade", instant-delivery, zero-downtime or SLA claims. It distinguishes operational, degraded and
-unavailable checks. Where independent monitoring history is available, it also
-shows recorded incidents and observation coverage. Missing samples are unknown;
-availability percentages stay hidden until sufficient coverage exists. These
-observations are not audited uptime or an SLA and cannot prove that a customer's
-own receiver is online. A failed
-delivery may occur when the customer's destination is unavailable even while
-Hookstride's own service is operational. For a specific incident, inspect the
-project's Activity > event details, which now includes HTTP-status-based
-troubleshooting guidance. Use the public support form to report suspected
-service incidents, without including tokens or raw payloads.
+The official public status page at https://status.hookstride.com/ provides
+production service observations, incident updates and scheduled maintenance.
+It remains separate from the Hookstride application. Monitoring observations
+are not a guarantee of individual webhook delivery or an SLA. A failed delivery
+may occur when a customer's destination is unavailable even while Hookstride
+is operational. For specific delivery issues, inspect the project's Activity >
+event details, including HTTP-status-based troubleshooting guidance. Use the
+public support form to report suspected service incidents without including
+tokens or raw payloads. Do not claim current health without current evidence.
 
 ## Supported native providers and delivery formatting
 The Integrations page at https://hookstride.com/integrations explains the two

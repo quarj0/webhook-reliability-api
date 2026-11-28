@@ -3,8 +3,11 @@ import { notFound, redirect } from "next/navigation";
 
 import { DestinationManager } from "@/components/destination-manager";
 import { djangoFetch } from "@/lib/backend";
+import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
+
+export const metadata = { title: "Destinations" };
 
 export default async function DestinationsPage({
   params,
@@ -15,6 +18,7 @@ export default async function DestinationsPage({
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
+  const apiOrigin = docsApiBaseUrl().catch(() => null);
   let project: Project;
   let destinations: PageResult<Destination>;
   try {
@@ -60,14 +64,13 @@ export default async function DestinationsPage({
           <p className="kicker">PROJECT DESTINATIONS</p>
           <h1>Webhook destinations</h1>
         </div>
-        <span className="workspace-badge">
-          {destinations.results.length} {destinations.results.length === 1 ? "destination" : "destinations"}
-        </span>
       </header>
       <DestinationManager
         projectId={projectId}
         initial={destinations.results}
         canManage={canManage}
+        reachabilityRequired={project.destination_reachability}
+        apiOrigin={project.event_api_origin || (await apiOrigin)}
       />
       {destinations.next && (
         <p className="muted mt-4 text-sm">

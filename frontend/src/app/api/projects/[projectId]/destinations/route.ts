@@ -45,6 +45,7 @@ export async function POST(
     );
     return NextResponse.json(await readResponse(response), {
       status: response.status,
+      headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
     return NextResponse.json(

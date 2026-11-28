@@ -34,6 +34,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
 
   const [busy, setBusy] = useState(false);
   const transferSubmitting = useRef(false);
+  const canInvite = initial.can_invite !== false;
   const root = "/api/control/workspaces/" + initial.account.id;
   const choices = roles.filter(
     ([value]) => value !== "admin" || initial.role === "owner",
@@ -59,8 +60,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     event.preventDefault();
     if (!email.trim() || busy) return;
     setBusy(true);
-    
-    
+
     try {
       await act(root + "/team", { email: email.trim(), role });
       // The server, not the browser, determines the invitation expiry date.
@@ -81,8 +81,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     const nextRole = selectedRoles[member.id] || member.role;
     if (action === "role" && nextRole === member.role) return;
     setBusy(true);
-    
-    
+
     try {
       await act(root + "/members/" + member.id, {
         action,
@@ -105,8 +104,7 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
   async function revoke(inviteId: string) {
     if (busy || !window.confirm("Revoke this invitation?")) return;
     setBusy(true);
-    
-    
+
     try {
       await act(root + "/invitations/" + inviteId + "/revoke", {});
       setInvitations((old) => old.filter((item) => item.id !== inviteId));
@@ -122,7 +120,10 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     if (busy) return;
     setBusy(true);
     try {
-      const reply = await act(root + "/invitations/" + invite.id + "/resend", {});
+      const reply = await act(
+        root + "/invitations/" + invite.id + "/resend",
+        {},
+      );
       if (!reply.id || !reply.expires_at) {
         throw new Error("Invitation response was incomplete.");
       }
@@ -141,19 +142,34 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
     }
   }
 
-  async function transferOwnership(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+  async function transferOwnership(
+    event: FormEvent<HTMLFormElement> | null,
+    pastedCode?: string,
+  ) {
     event?.preventDefault();
     const target = members.find((item) => item.id === transferTo);
-    if (busy || transferSubmitting.current || !target || target.role === "owner") return;
+    if (
+      busy ||
+      transferSubmitting.current ||
+      !target ||
+      target.role === "owner"
+    )
+      return;
     if (target.email.toLowerCase() !== confirmEmail.trim().toLowerCase()) {
       toast.error("Enter the new owner's exact email address.");
       return;
     }
     transferSubmitting.current = true;
-    if (!window.confirm(
-      "Transfer ownership to " + target.email +
-      "? Your session will end and you will become an administrator.",
-    )) { transferSubmitting.current = false; return; }
+    if (
+      !window.confirm(
+        "Transfer ownership to " +
+          target.email +
+          "? Your session will end and you will become an administrator.",
+      )
+    ) {
+      transferSubmitting.current = false;
+      return;
+    }
     setBusy(true);
     try {
       await act(root + "/owner/transfer", {
@@ -171,57 +187,66 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
 
   return (
     <div className="workspace-panels">
-      
-      
-      <section className="workspace-card" aria-labelledby="invite-heading">
-        <div className="workspace-card-head">
-          <div>
-            <h2 id="invite-heading">Invite a teammate</h2>
-            <p>Each person receives an invitation to their email address.</p>
+      {canInvite ? (
+        <section className="workspace-card" aria-labelledby="invite-heading">
+          <div className="workspace-card-head">
+            <div>
+              <h2 id="invite-heading">Invite a teammate</h2>
+              <p>Each person receives an invitation to their email address.</p>
+            </div>
+            <span className="workspace-badge">Secure invitation</span>
           </div>
-          <span className="workspace-badge">Secure invitation</span>
-        </div>
-        <form onSubmit={invite}>
-          <div className="workspace-form-grid">
-            <label className="workspace-field">
-              <span>Email address</span>
-              <input
-                name="email"
-                type="email"
-                maxLength={150}
-                autoComplete="email"
-                placeholder="teammate@company.com"
-                required
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-              />
-            </label>
-            <label className="workspace-field">
-              <span>Workspace role</span>
-              <select
-                name="role"
-                required
-                value={role}
-                onChange={(event) => setRole(event.target.value)}
+          <form onSubmit={invite}>
+            <div className="workspace-form-grid">
+              <label className="workspace-field">
+                <span>Email address</span>
+                <input
+                  name="email"
+                  type="email"
+                  maxLength={150}
+                  autoComplete="email"
+                  placeholder="teammate@company.com"
+                  required
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </label>
+              <label className="workspace-field">
+                <span>Workspace role</span>
+                <select
+                  name="role"
+                  required
+                  value={role}
+                  onChange={(event) => setRole(event.target.value)}
+                >
+                  {choices.map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <div className="workspace-actions">
+              <button
+                className="workspace-button"
+                disabled={busy}
+                type="submit"
               >
-                {choices.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <div className="workspace-actions">
-            <button className="workspace-button" disabled={busy} type="submit">
-              {busy ? "Sending…" : "Send invitation →"}
-            </button>
-            <span className="workspace-muted">
-              Invitations expire automatically.
-            </span>
-          </div>
-        </form>
-      </section>
+                {busy ? "Sending…" : "Send invitation →"}
+              </button>
+              <span className="workspace-muted">
+                Invitations expire automatically.
+              </span>
+            </div>
+          </form>
+        </section>
+      ) : (
+        <section className="workspace-card">
+          <h2>Team invitations</h2>
+          <p>Team and Flex workspaces can invite new members.</p>
+        </section>
+      )}
       <section className="workspace-card" aria-labelledby="member-heading">
         <div className="workspace-card-head">
           <div>
@@ -233,9 +258,9 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           <table className="workspace-table">
             <thead>
               <tr>
-                <th>Member</th>
-                <th>Current role</th>
-                <th>Manage access</th>
+                <th scope="col">Member</th>
+                <th scope="col">Current role</th>
+                <th scope="col">Manage access</th>
               </tr>
             </thead>
             <tbody>
@@ -315,74 +340,85 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
           </table>
         </div>
       </section>
-      {initial.role === "owner" && members.some((member) => member.role !== "owner") && (
-        <section className="workspace-card" aria-labelledby="ownership-heading">
-          <div className="workspace-card-head">
-            <div>
-              <h2 id="ownership-heading">Transfer workspace ownership</h2>
-              <p>
-                Choose an existing member who has an authenticator. You will
-                become an administrator, and both parties must sign in again.
-              </p>
+      {initial.role === "owner" &&
+        members.some((member) => member.role !== "owner") && (
+          <section
+            className="workspace-card"
+            aria-labelledby="ownership-heading"
+          >
+            <div className="workspace-card-head">
+              <div>
+                <h2 id="ownership-heading">Transfer workspace ownership</h2>
+                <p>
+                  Choose an existing member who has an authenticator. You will
+                  become an administrator, and both parties must sign in again.
+                </p>
+              </div>
             </div>
-          </div>
-          <form onSubmit={(event) => void transferOwnership(event)}>
-            <div className="workspace-form-grid">
-              <label className="workspace-field">
-                <span>New owner</span>
-                <select
-                  required
-                  disabled={busy}
-                  value={transferTo}
-                  onChange={(event) => setTransferTo(event.target.value)}
+            <form onSubmit={(event) => void transferOwnership(event)}>
+              <div className="workspace-form-grid">
+                <label className="workspace-field">
+                  <span>New owner</span>
+                  <select
+                    required
+                    disabled={busy}
+                    value={transferTo}
+                    onChange={(event) => setTransferTo(event.target.value)}
+                  >
+                    <option value="">Choose a member</option>
+                    {members
+                      .filter((member) => member.role !== "owner")
+                      .map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.email}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="workspace-field">
+                  <span>Confirm their email</span>
+                  <input
+                    type="email"
+                    required
+                    autoComplete="off"
+                    value={confirmEmail}
+                    onChange={(event) => setConfirmEmail(event.target.value)}
+                    placeholder="newowner@example.com"
+                  />
+                </label>
+                <label className="workspace-field">
+                  <span>Fresh authenticator or recovery code</span>
+                  <input
+                    type="password"
+                    required
+                    maxLength={32}
+                    autoComplete="one-time-code"
+                    disabled={busy}
+                    value={mfaCode}
+                    onPaste={(event) =>
+                      pastedVerification(event, "mfa", (value) => {
+                        setMfaCode(value);
+                        if (transferTo && confirmEmail)
+                          void transferOwnership(null, value);
+                      })
+                    }
+                    onChange={(event) => setMfaCode(event.target.value)}
+                    placeholder="Enter a fresh code"
+                  />
+                </label>
+              </div>
+              <div className="workspace-actions">
+                <button
+                  type="submit"
+                  className="workspace-button workspace-button-danger"
+                  disabled={busy || !transferTo || !confirmEmail || !mfaCode}
                 >
-                  <option value="">Choose a member</option>
-                  {members.filter((member) => member.role !== "owner").map((member) => (
-                    <option key={member.id} value={member.id}>{member.email}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="workspace-field">
-                <span>Confirm their email</span>
-                <input
-                  type="email"
-                  required
-                  autoComplete="off"
-                  value={confirmEmail}
-                  onChange={(event) => setConfirmEmail(event.target.value)}
-                  placeholder="newowner@example.com"
-                />
-              </label>
-              <label className="workspace-field">
-                <span>Fresh authenticator or recovery code</span>
-                <input
-                  type="password"
-                  required
-                  maxLength={32}
-                  autoComplete="one-time-code"
-                  disabled={busy}
-                  value={mfaCode}
-                  onPaste={event => pastedVerification(event, "mfa", value => {
-                    setMfaCode(value);
-                    if (transferTo && confirmEmail) void transferOwnership(null, value);
-                  })}
-                  onChange={(event) => setMfaCode(event.target.value)}
-                  placeholder="Enter a fresh code"
-                />
-              </label>
-            </div>
-            <div className="workspace-actions">
-              <button
-                type="submit"
-                className="workspace-button workspace-button-danger"
-                disabled={busy || !transferTo || !confirmEmail || !mfaCode}
-              >
-                Transfer ownership
-              </button>
-            </div>
-          </form>
-        </section>
-      )}
+                  Transfer ownership
+                </button>
+              </div>
+            </form>
+          </section>
+        )}
       <section className="workspace-card" aria-labelledby="invitations-heading">
         <div className="workspace-card-head">
           <div>
@@ -395,10 +431,10 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
             <table className="workspace-table">
               <thead>
                 <tr>
-                  <th>Invitee</th>
-                  <th>Role</th>
-                  <th>Expires</th>
-                  <th>Action</th>
+                  <th scope="col">Invitee</th>
+                  <th scope="col">Role</th>
+                  <th scope="col">Expires</th>
+                  <th scope="col">Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -422,14 +458,16 @@ export function TeamManager({ initial }: { initial: TeamResponse }) {
                       >
                         Revoke invite
                       </button>
-                      <button
-                        className="workspace-button workspace-button-alt"
-                        disabled={busy}
-                        type="button"
-                        onClick={() => void resend(invite)}
-                      >
-                        Resend
-                      </button>
+                      {canInvite && (
+                        <button
+                          className="workspace-button workspace-button-alt"
+                          disabled={busy}
+                          type="button"
+                          onClick={() => void resend(invite)}
+                        >
+                          Resend
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}

@@ -130,10 +130,7 @@ export default async function DocsPage() {
             </div>
           </section>
           <section className="doc-section" id="concepts">
-            <SectionHead
-              kicker="BEFORE YOU BUILD"
-              title="What is Hookstride?"
-            >
+            <SectionHead kicker="BEFORE YOU BUILD" title="What is Hookstride?">
               One transport and retry layer for application events—not a product
               tied to payments, framework, or industry.
             </SectionHead>
@@ -284,7 +281,10 @@ export default async function DocsPage() {
             </div>
           </section>
           <section className="doc-section" id="cli-console">
-            <SectionHead kicker="DEVELOPER TOOLS" title="CLI & interactive console">
+            <SectionHead
+              kicker="DEVELOPER TOOLS"
+              title="CLI & interactive console"
+            >
               Inspect projects and deliveries from your terminal.
             </SectionHead>
             <div className="info-card">
@@ -346,11 +346,12 @@ export default async function DocsPage() {
                 ].join("\n")}
               </CodeBlock>
               <p className="muted-caption">
-                Use a <strong>Control API token</strong> from your dashboard, not
-                a webhook API key. The CLI defaults to development;{" "}
-                <code>--env production</code> selects production. The console
+                Use a <strong>Control API token</strong> from your dashboard,
+                not a webhook API key. The CLI defaults to production;{" "}
+                <code>--env dev</code> selects development. The console
                 prompt shows <code>[production]</code> or{" "}
-                <code>[production:project-id]</code>. Install from PyPI using the command above.
+                <code>[production:project-id]</code>. Install from PyPI using
+                the command above.
               </p>
             </div>
           </section>
@@ -416,17 +417,25 @@ export default async function DocsPage() {
               <p>
                 Use <code>POST /api/v1/events/fanout/</code> to notify two or
                 more destinations. Each destination can have its own event type
-                and payload, even when both destinations use the same URL.
-                You can also send the same event to every destination with
+                and payload, even when both destinations use the same URL. You
+                can also send the same event to every destination with
                 <code> endpoints</code>, <code>event_type</code> and
                 <code> payload</code>. Supply an <code>Idempotency-Key</code>.
-                Each recipient gets an independently retried event and
-                consumes one existing event allowance unit. Invalid
-                destinations or insufficient quota reject the whole request.
+                Each recipient gets an independently retried event and consumes
+                one existing event allowance unit. Invalid destinations or
+                insufficient quota reject the whole request.
               </p>
-              <p><strong>Example 1: Same event and payload for all destinations</strong></p>
+              <p>
+                <strong>
+                  Example 1: Same event and payload for all destinations
+                </strong>
+              </p>
               <CodeBlock id="guide-send-fanout-shared">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-notify-all' -d '{"endpoints":["DESTINATION_UUID_1","DESTINATION_UUID_2"],"event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}}'`}</CodeBlock>
-              <p><strong>Example 2: Different event and payload for each destination</strong></p>
+              <p>
+                <strong>
+                  Example 2: Different event and payload for each destination
+                </strong>
+              </p>
               <CodeBlock id="guide-send-fanout">{`curl -X POST '${baseUrl}/api/v1/events/fanout/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: booking-BK-1042-and-alert-AL-100' -d '{"deliveries":[{"endpoint":"DESTINATION_UUID_1","event_type":"booking.confirmed","payload":{"booking_id":"BK-1042"}},{"endpoint":"DESTINATION_UUID_2","event_type":"device.alert","payload":{"device_id":"AL-100"}}]}'`}</CodeBlock>
             </div>
             <h3 className="guide-subheading">
@@ -454,12 +463,12 @@ export default async function DocsPage() {
             </h3>
             <CodeBlock id="guide-send-sensor">{`curl -X POST '${baseUrl}/api/v1/events/' -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" -H 'Content-Type: application/json' -H 'Idempotency-Key: alert-SENSOR-7-20261103' -d '{"endpoint":"DESTINATION_UUID","event_type":"sensor.temperature.high","payload":{"device_id":"SENSOR-7","temperature_c":42.8}}'`}</CodeBlock>
             <h3 className="guide-subheading">
-              Python / Django backend{" "}
+              Python backend (FastAPI, Django or other services){" "}
               <button
                 type="button"
                 className="mini-copy"
                 data-copy-target="guide-send-python"
-                aria-label="Copy Python / Django backend example"
+                aria-label="Copy Python backend example"
               >
                 Copy
               </button>
@@ -513,6 +522,26 @@ export default async function DocsPage() {
                 <strong>not</strong> your project API key.
               </p>
             </div>
+            <h3 className="guide-subheading">FastAPI / Python receiver example</h3>
+              <p>
+                Install FastAPI and an ASGI server, then add this route to your app.
+                This verification example intentionally returns HTTP 503 until you
+                implement a durable, unique-ID receipt store and background processor.
+                Acknowledge with 2xx only after the event is safely persisted.
+              </p>
+              <button
+                type="button"
+                className="mini-copy"
+                data-copy-target="guide-receive-fastapi"
+                aria-label="Copy FastAPI receiver"
+              >
+                Copy
+              </button>
+              <CodeBlock id="guide-receive-fastapi">
+                {productionExample("guide-receive-fastapi", baseUrl)}
+              </CodeBlock>
+            <details className="guide-framework" id="django-receiver-example">
+              <summary>Django / Python receiver example</summary>
             <h3 className="guide-subheading">
               1. Django model: durable, duplicate-safe receipt{" "}
               <button
@@ -563,23 +592,6 @@ export default async function DocsPage() {
               unprocessed receipts, and return HTTP 5xx when you cannot safely
               persist the event.
             </p>
-            <details className="guide-framework">
-              <summary>FastAPI / Python receiver example</summary>
-              <p>
-                This verifies a delivery but still needs a durable, unique-ID
-                receipt store and background processor before production use.
-              </p>
-              <button
-                type="button"
-                className="mini-copy"
-                data-copy-target="guide-receive-fastapi"
-                aria-label="Copy FastAPI receiver"
-              >
-                Copy
-              </button>
-              <CodeBlock id="guide-receive-fastapi">
-                {productionExample("guide-receive-fastapi", baseUrl)}
-              </CodeBlock>
             </details>
             <details className="guide-framework">
               <summary>Express / Node.js receiver example</summary>
@@ -631,8 +643,8 @@ export default async function DocsPage() {
               <table className="error-table">
                 <thead>
                   <tr>
-                    <th>Value</th>
-                    <th>Use and storage location</th>
+                    <th scope="col">Value</th>
+                    <th scope="col">Use and storage location</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -687,8 +699,8 @@ export default async function DocsPage() {
                   <tr>
                     <td>Paystack public and secret keys</td>
                     <td>
-                      Public key in the checkout frontend; API secret key
-                      in your backend. For incoming verification, prefer the
+                      Public key in the checkout frontend; API secret key in
+                      your backend. For incoming verification, prefer the
                       Paystack endpoint&apos;s dedicated <code>whsec_...</code>
                       webhook secret. Legacy signature mode may instead require
                       a full-access <code>sk_...</code> API key; evaluate that
@@ -711,9 +723,9 @@ export default async function DocsPage() {
               </p>
               <p>
                 <strong>
-                  Your upstream provider keys stay in your own backend for
-                  this outgoing workflow. Hookstride needs only your project
-                  API key to accept the event.
+                  Your upstream provider keys stay in your own backend for this
+                  outgoing workflow. Hookstride needs only your project API key
+                  to accept the event.
                 </strong>{" "}
                 See{" "}
                 <a className="guide-link" href="#send-events">
@@ -727,7 +739,7 @@ export default async function DocsPage() {
               </p>
             </div>
             <h3 className="guide-subheading">
-              Route incoming Stripe or Paystack webhooks
+              Route incoming provider webhooks
             </h3>
             <p>
               To configure incoming routing, open{" "}
@@ -758,23 +770,42 @@ export default async function DocsPage() {
                   Prefer Paystack&apos;s dedicated <code>whsec_...</code>
                   endpoint signing secret for timestamped webhooks. Older
                   <code> X-Paystack-Signature</code> endpoints may require the
-                  full-access API secret key; do not share it without
-                  assessing the risk. You can also verify Paystack events in
-                  your own backend and send outgoing Hookstride events.
+                  full-access API secret key; do not share it without assessing
+                  the risk. You can also verify Paystack events in your own
+                  backend and send outgoing Hookstride events.
+                </p>
+              </article>
+              <article className="info-card">
+                <span className="kicker">SHOPIFY</span>
+                <h3>Verify Shopify store events</h3>
+                <p>
+                  Where Shopify ingress is enabled, create a Shopify connection
+                  with an active default destination and your Shopify app
+                  signing secret. Register the source URL displayed in the
+                  dashboard with Shopify. Allow the connection to sync before
+                  sending a test webhook.
+                </p>
+                <p>
+                  Verification uses <code>X-Shopify-Hmac-Sha256</code>, a
+                  Base64-encoded HMAC-SHA256 of the raw request body. Configure
+                  event subscription routing using <code>shopify.event</code>{" "}
+                  or a wildcard. Do not use a store access token as the signing
+                  secret.
                 </p>
               </article>
             </div>
             <div className="info-card">
               <h3>Connect events from other services</h3>
               <p>
-                Hookstride delivers events from any application that can send
-                authenticated requests to its outgoing API. For an upstream
-                webhook, verify that provider&apos;s signature in your backend,
-                then submit the verified event to Hookstride for delivery.
-                If you control the sender, you can instead use a Custom
-                incoming connection by signing its JSON requests with
-                Hookstride&apos;s documented timestamped HMAC format. Custom
-                does not automatically verify another provider&apos;s signature.
+                Use a Custom incoming connection for your own applications,
+                internal services or compatible external senders. Create the
+                connection, configure its signing secret in your sender and
+                sign raw JSON requests using Hookstride&apos;s documented
+                timestamped HMAC format. Hookstride verifies the signature
+                before applying the configured routing rules. For third-party
+                providers using an unsupported signature format, verify their
+                webhooks in your backend and submit the verified events through
+                the outgoing API.
               </p>
             </div>
           </section>
@@ -825,7 +856,8 @@ export default async function DocsPage() {
                 <h3>Choose destinations</h3>
                 <p>
                   Add any number of destinations. Route by event type, JSON
-                  field or a reference registered by your backend.
+                  field or a reference registered by your backend, depending on
+                  the source type. Shopify uses event subscriptions.
                 </p>
                 <Link href="/dashboard">
                   Manage destinations <span aria-hidden="true">→</span>
@@ -849,9 +881,10 @@ export default async function DocsPage() {
                 {baseUrl}/ingest/v1/SOURCE_UUID/
               </div>
               <p className="muted-caption">
-                The gateway accepts its documented signed incoming formats.
-                Other senders can connect through a trusted verifying adapter
-                or your backend and the outgoing API.
+                Use the exact URL displayed for your source; Shopify ingress may
+                have a different origin from the outgoing API. The gateway
+                accepts its documented signed incoming formats. Other senders can connect through a trusted verifying adapter or
+                your backend and the outgoing API.
               </p>
             </div>
             <div className="info-card">

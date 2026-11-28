@@ -27,7 +27,9 @@ test("delivery diagnostics map common receiver errors without exposing secrets",
 
 test("delivery diagnostics distinguish queued and scheduled retries", () => {
   expect(guidanceForDelivery("pending", null, false).title).toBe("Queued");
-  expect(guidanceForDelivery("delivering", null, false).title).toBe("Delivery in progress");
+  expect(guidanceForDelivery("delivering", null, false).title).toBe(
+    "Delivery in progress",
+  );
   expect(guidanceForDelivery("delivered", 200, false).title).toBe("Delivered");
   const scheduled = guidanceForDelivery("failed", 503, true);
   expect(scheduled.detail).toContain("further attempt is scheduled");

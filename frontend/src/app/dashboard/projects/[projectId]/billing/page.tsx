@@ -4,8 +4,10 @@ import { notFound, redirect } from "next/navigation";
 import { BillingManager } from "@/components/billing-manager";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
-import type { Project } from "@/lib/types";
+import type { Project, Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
+
+export const metadata = { title: "Billing" };
 
 export default async function BillingPage({
   params,
@@ -19,9 +21,12 @@ export default async function BillingPage({
   if (!/^[a-f0-9-]{36}$/i.test(projectId)) notFound();
   const token = await sessionToken();
   if (!token) redirect("/login");
-  const [projectResponse, billingResponse] = await Promise.all([
+  const [projectResponse, billingResponse, usage] = await Promise.all([
     djangoFetch("/control/v1/projects/" + projectId + "/", {}, token),
     djangoFetch("/control/v1/projects/" + projectId + "/billing/", {}, token),
+    djangoFetch("/control/v1/projects/" + projectId + "/usage/", { signal: AbortSignal.timeout(3000) }, token)
+      .then(async (response) => response.ok ? (await response.json() as Usage).allowance : undefined)
+      .catch(() => undefined),
   ]);
   if (projectResponse.status === 401 || billingResponse.status === 401)
     redirect("/login");
@@ -62,6 +67,7 @@ export default async function BillingPage({
       <BillingManager
         projectId={projectId}
         initial={billing}
+        allowance={usage}
         reference={reference}
         projectLabel={project.account_name + " / " + project.name}
       />

@@ -15,27 +15,44 @@ export async function GET(
 ) {
   const { projectId } = await context.params;
   if (!/^[a-f0-9-]{36}$/i.test(projectId))
-    return NextResponse.json({ detail: "Invalid project ID." }, { status: 400, headers });
+    return NextResponse.json(
+      { detail: "Invalid project ID." },
+      { status: 400, headers },
+    );
 
   const token = await sessionToken();
   if (!token)
-    return NextResponse.json({ detail: "Not authenticated." }, { status: 401, headers });
+    return NextResponse.json(
+      { detail: "Not authenticated." },
+      { status: 401, headers },
+    );
 
   const root = "/control/v1/projects/" + projectId + "/";
   try {
     const [usageResponse, eventsResponse, metricsResponse] = await Promise.all([
       djangoFetch(root + "usage/", {}, token),
-      djangoFetch(root + "events/?page=1", {}, token),
-      djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(() => null),
+      djangoFetch(root + "events/?page_size=6", {}, token),
+      djangoFetch(root + "delivery-metrics/?days=1", {}, token).catch(
+        () => null,
+      ),
     ]);
 
     if (usageResponse.status === 401 || eventsResponse.status === 401)
-      return NextResponse.json({ detail: "Not authenticated." }, { status: 401, headers });
+      return NextResponse.json(
+        { detail: "Not authenticated." },
+        { status: 401, headers },
+      );
 
     if (!usageResponse.ok || !eventsResponse.ok)
       return NextResponse.json(
         { detail: "Delivery overview temporarily unavailable." },
-        { status: usageResponse.status === 403 || eventsResponse.status === 403 ? 403 : 503, headers },
+        {
+          status:
+            usageResponse.status === 403 || eventsResponse.status === 403
+              ? 403
+              : 503,
+          headers,
+        },
       );
 
     const [usage, events] = await Promise.all([
@@ -49,7 +66,11 @@ export async function GET(
       );
 
     return NextResponse.json(
-      { usage, events: events.results.slice(0, 6), metrics: await readDeliveryMetrics(metricsResponse) },
+      {
+        usage,
+        events: events.results.slice(0, 6),
+        metrics: await readDeliveryMetrics(metricsResponse),
+      },
       { headers },
     );
   } catch {

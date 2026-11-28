@@ -13,6 +13,7 @@ export type TeamInvitation = {
 export type TeamResponse = {
   account: { id: string; name: string };
   role: string;
+  can_invite?: boolean;
   members: TeamMember[];
   invitations: TeamInvitation[];
 };
@@ -51,6 +52,10 @@ export type BillingResponse = {
     status: string;
     current_period_end: string | null;
     flex_credits: number;
+    auto_renew_available?: boolean;
+    auto_renew?: boolean;
+    renewal_pending?: boolean;
+    renewal_consent_pending?: boolean;
   };
   plans: Record<string, Plan>;
   records: BillingRecord[];
@@ -58,6 +63,8 @@ export type BillingResponse = {
 };
 
 export type IncomingSource = {
+  runtime?: "go";
+  ingest_origin?: string;
   id: string;
   name: string;
   provider: string;

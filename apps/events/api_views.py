@@ -32,6 +32,8 @@ from apps.webhooks.usage import consume_event_quota
 
 class EventPagination(PageNumberPagination):
     page_size = 25
+    page_size_query_param = "page_size"
+    max_page_size = 100
 
 
 def _filtered_events(request, project):
@@ -122,6 +124,7 @@ class ProjectEventsView(ControlPlaneAuthenticatedView):
                 "from_date",
                 "to_date",
                 "page",
+                "page_size",
             )
         ],
         responses=SafeEventListSerializer(many=True),

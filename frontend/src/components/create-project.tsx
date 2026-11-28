@@ -17,7 +17,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
-    
+
     try {
       const response = await fetch("/api/control/projects", {
         method: "POST",
@@ -51,14 +51,11 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
       <div className="workspace-card-head">
         <div>
           <h2 id="create-project-heading">Create project</h2>
-          <p>
-            Create another independent project inside a workspace you
-            administer.
-          </p>
+          <p>Create a project in a workspace you administer.</p>
         </div>
         <span className="workspace-badge">Project isolation</span>
       </div>
-      
+
       <form onSubmit={submit}>
         <div className="workspace-form-grid">
           <label className="workspace-field">

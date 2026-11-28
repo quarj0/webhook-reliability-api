@@ -3,10 +3,17 @@
 import { useEffect, useState } from "react";
 import { SupportNewProject } from "@/components/support-new-project";
 
-type Project = { id: string; name: string; account_name: string; is_active: boolean };
+type Project = {
+  id: string;
+  name: string;
+  account_name: string;
+  is_active: boolean;
+};
 
 export function SupportProjectPicker({
-  onSelect, onBack, onGuardChange,
+  onSelect,
+  onBack,
+  onGuardChange,
 }: {
   onSelect: (projectId: string) => void;
   onBack: () => void;
@@ -20,9 +27,12 @@ export function SupportProjectPicker({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/support/projects", { cache: "no-store", signal: controller.signal })
-      .then(async response => {
-        const payload = await response.json() as {
+    fetch("/api/support/projects", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        const payload = (await response.json()) as {
           projects?: Project[];
           detail?: string;
         };
@@ -34,7 +44,11 @@ export function SupportProjectPicker({
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) {
-          setError(reason instanceof Error ? reason.message : "Could not load projects.");
+          setError(
+            reason instanceof Error
+              ? reason.message
+              : "Could not load projects.",
+          );
         }
       })
       .finally(() => {
@@ -43,7 +57,17 @@ export function SupportProjectPicker({
     return () => controller.abort();
   }, []);
 
-  if (creating) return <SupportNewProject onGuardChange={onGuardChange} onCreated={id => { onSelect(id); window.location.assign("/dashboard/projects/" + id); }} onBack={() => setCreating(false)} />;
+  if (creating)
+    return (
+      <SupportNewProject
+        onGuardChange={onGuardChange}
+        onCreated={(id) => {
+          onSelect(id);
+          window.location.assign("/dashboard/projects/" + id);
+        }}
+        onBack={() => setCreating(false)}
+      />
+    );
 
   return (
     <div className="hs-support-project-view">
@@ -51,22 +75,46 @@ export function SupportProjectPicker({
         ← Back to chat
       </button>
       <h3>Choose a project</h3>
-      <p>Support can only check the projects you're authorized to access.
-        Selecting one starts a separate, project-scoped conversation.</p>
+      <p>
+        Support can only check the projects you're authorized to access.
+        Selecting one starts a separate, project-scoped conversation.
+      </p>
       {loading && <p role="status">Loading your projects…</p>}
       {error && <p role="alert">{error}</p>}
-      {signInRequired && <a className="hs-support-primary" href="/login">Sign in →</a>}
-      {!loading && !error && projects.length === 0 && (
-        <p>No accessible projects yet. <a href="/dashboard">Go to dashboard →</a></p>
+      {signInRequired && (
+        <a className="hs-support-primary" href="/login">
+          Sign in →
+        </a>
       )}
-      {!loading && !error && <button type="button" className="hs-support-primary" onClick={() => setCreating(true)}>Create a project</button>}
-      {!loading && !error && projects.map(project => (
-        <button type="button" key={project.id} className="hs-support-project-choice"
-          onClick={() => onSelect(project.id)}>
-          <strong>{project.name}</strong>
-          <span>{project.account_name} · {project.is_active ? "Active" : "Paused"}</span>
+      {!loading && !error && projects.length === 0 && (
+        <p>
+          No accessible projects yet. <a href="/dashboard">Go to dashboard →</a>
+        </p>
+      )}
+      {!loading && !error && (
+        <button
+          type="button"
+          className="hs-support-primary"
+          onClick={() => setCreating(true)}
+        >
+          Create a project
         </button>
-      ))}
+      )}
+      {!loading &&
+        !error &&
+        projects.map((project) => (
+          <button
+            type="button"
+            key={project.id}
+            className="hs-support-project-choice"
+            onClick={() => onSelect(project.id)}
+          >
+            <strong>{project.name}</strong>
+            <span>
+              {project.account_name} · {project.is_active ? "Active" : "Paused"}
+            </span>
+          </button>
+        ))}
     </div>
   );
 }
