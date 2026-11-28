@@ -206,11 +206,18 @@ case "$mode" in
   go-load)
     # Closed-loop benchmarks with fixture credentials, no worker, and a
     # throwaway database. Nothing is routed to staging or external receivers.
+    # Put the test binary in the PostgreSQL network namespace so the
+    # fixture does not measure RootlessKit's port forwarding overhead.
+    (
+      cd dataplane
+      CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
+    )
     POSTGRES_PASSWORD="$(openssl rand -hex 24)"
-    export POSTGRES_PASSWORD
+    HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/hookstride_data_plane_test?sslmode=disable"
+    export POSTGRES_PASSWORD HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL
     go_load_db="$(docker -H "$DOCKER_HOST" run -d \
-      -e POSTGRES_DB=hookstride_data_plane_test -e POSTGRES_PASSWORD \
-      -p 127.0.0.1::5432 --health-cmd 'pg_isready -h 127.0.0.1 -U postgres' \
+      --network none -e POSTGRES_DB=hookstride_data_plane_test -e POSTGRES_PASSWORD \
+      --health-cmd 'pg_isready -h 127.0.0.1 -U postgres' \
       --health-interval 1s postgres:17-alpine)"
     ready=0
     for _ in {1..45}; do
@@ -224,18 +231,16 @@ case "$mode" in
       echo "The disposable PostgreSQL fixture did not become healthy." >&2
       exit 1
     fi
-    address="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
-    if [[ ! "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
-      echo "Expected an ephemeral loopback database address." >&2
-      exit 1
-    fi
-    export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@$address/hookstride_data_plane_test?sslmode=disable"
     unset POSTGRES_PASSWORD
-    export HOOKSTRIDE_INTAKE_LOAD=1
-    (
-      cd dataplane
-      go test -count=1 -run '^Test(IntakeLatencyUnderTenantLoad|ManagedInboundStagingBenchmark)$' -v .
-    )
+    docker -H "$DOCKER_HOST" cp "$base/go-intake.test" "$go_load_db:/tmp/go-intake.test"
+    load_status=0
+    for test_name in TestIntakeLatencyUnderTenantLoad TestManagedInboundStagingBenchmark; do
+      docker -H "$DOCKER_HOST" exec \
+        -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL -e HOOKSTRIDE_INTAKE_LOAD=1 \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run "^$test_name$" \
+        -test.timeout=8m -test.v || load_status=1
+    done
+    exit "$load_status"
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
