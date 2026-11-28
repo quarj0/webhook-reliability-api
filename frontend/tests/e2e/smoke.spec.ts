@@ -1039,3 +1039,19 @@ test(
     expect(unauthenticated.headers()["cache-control"]).toContain("no-store");
   },
 );
+
+
+test("FastAPI is the primary receiving example and Django remains expandable", async ({ page }) => {
+  await page.goto("/docs#receive-webhooks");
+  const receiver = page.locator("#receive-webhooks");
+  await expect(receiver.locator("#guide-receive-fastapi")).toBeVisible();
+  await expect(receiver.locator("#guide-receive-fastapi")).toContainText("Durable receipt not configured");
+  const django = receiver.locator("#django-receiver-example");
+  await expect(django).not.toHaveAttribute("open", "");
+  await expect(django.locator("#guide-receive-django-view")).toBeHidden();
+  await django.locator("summary").click();
+  await expect(django.locator("#guide-receive-django-view")).toBeVisible();
+  await expect(django.locator("#guide-receive-django-model")).toBeVisible();
+  await expect(django.locator("#guide-receive-django-url")).toBeVisible();
+  await expect(receiver.locator("details > summary").first()).toHaveText("Django / Python receiver example");
+});
