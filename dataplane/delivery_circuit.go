@@ -37,21 +37,6 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 		VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, project, job.destination); err != nil {
 		return nil, err
 	}
-	// Validate current ownership and use the existing lease deadline, not
-	// a new independent probe timer that could outlive the job.
-	var expires time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT available_at FROM hookstride_data.delivery_outbox
-		WHERE event_id=$1::uuid AND lease_token=$2::uuid
-		  AND scope_project=$3::uuid AND scope_destination=$4::uuid
-		  AND available_at > clock_timestamp()+$5::interval`,
-		job.id, job.lease, project, job.destination, deliveryHTTPTimeout+deliveryDBTimeout+time.Second).Scan(&expires)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	permit := &circuitPermit{project: project, destination: job.destination}
 	var open, cooling, probing bool
 	if err := tx.QueryRow(ctx, `
@@ -65,6 +50,21 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 	}
 	if cooling || probing {
 		return nil, tx.Commit(ctx)
+	}
+	// Validate current ownership after locking the circuit row. The probe
+	// uses the job's lease deadline, not an independent timer.
+	var expires time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT available_at FROM hookstride_data.delivery_outbox
+		WHERE event_id=$1::uuid AND lease_token=$2::uuid
+		  AND scope_project=$3::uuid AND scope_destination=$4::uuid
+		  AND available_at > clock_timestamp()+$5::interval`,
+		job.id, job.lease, project, job.destination, deliveryHTTPTimeout+deliveryDBTimeout+time.Second).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	if open {
 		permit.probe = job.lease
