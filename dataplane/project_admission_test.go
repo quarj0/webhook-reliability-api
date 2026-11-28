@@ -92,3 +92,20 @@ func TestProjectAdmissionGlobalOverload(t *testing.T) {
 	}
 	c()
 }
+
+func TestProjectAdmissionAuthLookupIsolation(t *testing.T) {
+	gate := newProjectAdmission(4,32,nil)
+	noisy := sha256.Sum256([]byte("noisy"))
+	quiet := sha256.Sum256([]byte("quiet"))
+	first,second := gate.acquireAuth(noisy),gate.acquireAuth(noisy)
+	if first==nil || second==nil {t.Fatal("initial lookup slots unavailable")}
+	defer first()
+	defer second()
+	if gate.acquireAuth(noisy)!=nil {t.Fatal("credential monopolized authorization capacity")}
+	other:=gate.acquireAuth(quiet)
+	if other==nil {t.Fatal("quiet credential blocked")}
+	other()
+	first()
+	second()
+	if len(gate.authActive)!=0 || len(gate.auth)!=0 {t.Fatal("lookup slot leaked")}
+}
