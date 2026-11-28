@@ -414,7 +414,7 @@ Example response:
 }
 ```
 
-The project usage API reports calendar-month delivery activity and legacy quota fields. For the current workspace allowance, use `GET /control/v1/projects/{project_id}/usage/` and its `allowance` object. Free resets each calendar month; Team provides 100,000 units per verified 30-day period; eligible Flex credits carry forward. Team units are used before eligible Flex credits. Exhausted quota returns `429 EVENT_QUOTA_EXCEEDED`; exhausted Flex credits return `402 EVENT_CREDITS_EXHAUSTED`. Idempotent duplicates and automatic retries do not consume another unit. See [Team prepaid periods and optional renewal](docs/TEAM_PREPAID_RENEWAL.md).
+The project usage API reports calendar-month delivery activity and the current combined spendable workspace balance, including eligible Flex credits. Historical rows contain activity counts, not reconstructed allowance balances. For the separate plan allowance and Flex balance, use `GET /control/v1/projects/{project_id}/usage/` and its `allowance` object. Free resets each calendar month; Team provides 100,000 units per verified 30-day period; eligible Flex credits carry forward. Team units are used before eligible Flex credits. Exhausted quota returns `429 EVENT_QUOTA_EXCEEDED`; exhausted Flex credits return `402 EVENT_CREDITS_EXHAUSTED`. Idempotent duplicates and automatic retries do not consume another unit. See [Team prepaid periods and optional renewal](docs/TEAM_PREPAID_RENEWAL.md).
 
 ## Replay an event
 
