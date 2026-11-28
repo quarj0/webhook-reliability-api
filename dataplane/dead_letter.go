@@ -18,6 +18,7 @@ type bulkReplayItem struct {
 	EventID  string `json:"event_id,omitempty"`
 	Status   int    `json:"status"`
 	Code     string `json:"code,omitempty"`
+	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
 }
 
 func (a api) deadLetters(w http.ResponseWriter, r *http.Request) {
@@ -61,7 +62,8 @@ func (a api) bulkReplay(w http.ResponseWriter, r *http.Request) {
 		// original event, so repeating or overlapping a batch is safe.
 		scope := "replay:" + source
 		if r.Context().Err() != nil {
-			item.Status, item.Code = http.StatusServiceUnavailable, "REPLAY_UNCONFIRMED"
+			item.Status, item.Code = http.StatusServiceUnavailable, "REPLAY_NOT_ATTEMPTED"
+			item.RetryAfterSeconds = 1
 		} else {
 			accepted, duplicate, err := a.writes.accept(r.Context(), digest, acceptance{
 				Scope: scope, Key: key, Fingerprint: sha256.Sum256([]byte(scope)), ReplayedFrom: source,
@@ -91,6 +93,7 @@ func (a api) bulkReplay(w http.ResponseWriter, r *http.Request) {
 				item.Status, item.Code = http.StatusTooManyRequests, "EVENT_QUOTA_EXCEEDED"
 			default:
 				item.Status, item.Code = http.StatusServiceUnavailable, "REPLAY_UNCONFIRMED"
+				item.RetryAfterSeconds = 1
 			}
 		}
 		items = append(items, item)
