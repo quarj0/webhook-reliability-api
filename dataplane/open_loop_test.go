@@ -23,6 +23,8 @@ type offeredRequest struct {
 
 type offeredResult struct {
 	tenant int
+	number int
+	eventID string
 	status int
 	code string
 	rejection string
@@ -32,20 +34,34 @@ type offeredResult struct {
 // Fixed offered rate, independent of completion time. A full load-generator
 // queue is counted as a missed offer, not silently shifted to a later time.
 func TestOpenLoopProjectIsolation(t *testing.T) {
-	runOpenLoopProjects(t,false)
+	runOpenLoopProjects(t,false,8)
 }
 
 func TestOpenLoopSevenProjectCapacity(t *testing.T) {
-	runOpenLoopProjects(t,true)
+	runOpenLoopProjects(t,true,8)
 }
 
-func runOpenLoopProjects(t *testing.T, capacityTest bool) {
+// The sustained gate is separate and explicit. Never silently reduce its
+// offered rate or count eventual retries as first-pass acceptance.
+func TestOpenLoopSustainedCapacity(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_SUSTAINED_LOAD")!="1" {t.Skip("requires explicit isolated sustained-load opt-in")}
+	runOpenLoopProjects(t,true,30)
+}
+
+func logOpenLoopPressure(t *testing.T, phase string) {
+	t.Helper()
+	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/memory.events"} {
+		if raw,err:=os.ReadFile(path);err==nil {t.Logf("resource %s %s: %s",phase,path,bytes.TrimSpace(raw))}
+	}
+}
+
+func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
 	}
 	_, pool := deliveryTestDatabase(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Duration(seconds+60)*time.Second)
 	defer cancel()
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
 	writer := openPool(ctx, dsn, 12)
@@ -55,7 +71,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	projectCount, highCount := 3,1
 	if capacityTest {projectCount,highCount=7,5}
 	tenants:=make([]testTenant,projectCount)
-	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,2000)}
+	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,seconds*100+1200)}
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
 	admission.rateRetryAfter = "1"
@@ -84,9 +100,9 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	client.Timeout = 6*time.Second
 	client.Transport = &http.Transport{MaxIdleConns:64,MaxIdleConnsPerHost:64}
 	defer client.CloseIdleConnections()
-	ticks,interval,offered:=80,100*time.Millisecond,960
+	ticks,interval,offered:=seconds*10,100*time.Millisecond,seconds*120
 	generatorWorkers,queueSize:=32,64
-	if capacityTest {ticks,interval,offered=800,10*time.Millisecond,4160;generatorWorkers,queueSize=128,1024}
+	if capacityTest {ticks,interval,offered=seconds*100,10*time.Millisecond,seconds*520;generatorWorkers,queueSize=128,1024}
 	queue := make(chan offeredRequest,queueSize)
 	results := make(chan offeredResult,offered)
 	var group sync.WaitGroup
@@ -101,7 +117,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 				req.Header.Set("Content-Type","application/json")
 				req.Header.Set("Idempotency-Key",fmt.Sprintf("open-loop-%d",item.number))
 				resp,err := client.Do(req)
-				result := offeredResult{tenant:item.tenant,ms:float64(time.Since(item.due).Microseconds())/1000}
+				result := offeredResult{tenant:item.tenant,number:item.number,ms:float64(time.Since(item.due).Microseconds())/1000}
 				if err != nil {
 					result.code="transport_error"
 				} else {
@@ -109,7 +125,10 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 					raw,readErr:=io.ReadAll(io.LimitReader(resp.Body,4096))
 					resp.Body.Close()
 					result.ms=float64(time.Since(item.due).Microseconds())/1000
-					if readErr != nil { result.code="transport_error" } else if resp.StatusCode==429 || resp.StatusCode==503 {
+					if readErr != nil { result.code="transport_error" } else if resp.StatusCode==201 {
+						var accepted event
+						if json.Unmarshal(raw,&accepted)!=nil || accepted.ID=="" {result.code="invalid_acknowledgement"} else {result.eventID=accepted.ID}
+					} else if resp.StatusCode==429 || resp.StatusCode==503 {
 						if resp.Header.Get("Retry-After")=="" {t.Error("overload response missing Retry-After")}
 						var problem struct { Code string `json:"code"` }
 						if json.Unmarshal(raw,&problem)!=nil {
@@ -129,6 +148,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 	}
 	// 100 requests/sec for noisy project; 10/sec each for two quiet
 	// projects. A 100ms schedule is fixed regardless of server throughput.
+	logOpenLoopPressure(t,"before")
 	start := time.Now().Add(100*time.Millisecond)
 	for tick:=0;tick<ticks;tick++ {
 		due:=start.Add(time.Duration(tick)*interval)
@@ -144,18 +164,24 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 			item:=offeredRequest{tenant:tenant,number:tick*12+offset,due:due}
 			select {
 			case queue<-item:
-			default: results<-offeredResult{tenant:tenant,code:"generator_saturated"}
+			default: results<-offeredResult{tenant:tenant,number:item.number,code:"generator_saturated"}
 			}
 		}
 	}
 	close(queue)
 	group.Wait()
+	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)
 	type stats struct { accepted, throttled, rateLimited, concurrencyLimited, busy, missed, errors int; latencies []float64 }
 	totals:=make([]stats,len(tenants))
+	outcomes:=make([]map[string]offeredResult,len(tenants))
+	for i:=range outcomes {outcomes[i]=make(map[string]offeredResult)}
 	for r:=range results {
 		s:=&totals[r.tenant]
+		key:=fmt.Sprintf("open-loop-%d",r.number)
+		if _,exists:=outcomes[r.tenant][key];exists {t.Errorf("duplicate generator result for %s",key)}
+		outcomes[r.tenant][key]=r
 		switch {
 		case r.code=="generator_saturated":s.missed++
 		case r.code!="":s.errors++
@@ -168,8 +194,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 		}
 	}
 	for i,s:=range totals {
-		want:=80
-		if i<highCount {want=800}
+		want:=seconds*10
+		if i<highCount {want=seconds*100}
 		if s.accepted+s.throttled+s.busy+s.missed+s.errors!=want {t.Fatalf("offered accounting mismatch: project %d",i)}
 		var used,events,queued,receipts int
 		err:=pool.QueryRow(ctx,`
@@ -177,7 +203,33 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool) {
 			       (SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid),
 			       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid),
 			       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid)`,tenants[i].project).Scan(&used,&events,&queued,&receipts)
-		if err!=nil || used!=s.accepted || events!=used || queued!=used || receipts!=used {t.Fatalf("project %d reconciliation accepted=%d usage=%d events=%d queued=%d receipts=%d err=%v",i,s.accepted,used,events,queued,receipts,err)}
+		if err!=nil || events!=used || queued!=used || receipts!=used {t.Errorf("project %d durable accounting accepted=%d usage=%d events=%d queued=%d receipts=%d err=%v",i,s.accepted,used,events,queued,receipts,err)}
+		// Reconcile individual durable identities, not only HTTP counts.
+		// A transport error or unconfirmed commit can leave a receipt.
+		rows,err:=pool.Query(ctx,`SELECT idempotency_key,result->0->>'id' FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid`,tenants[i].project)
+		if err!=nil {t.Errorf("project %d receipt query: %v",i,err);continue}
+		confirmed,uncertain:=0,0
+		seen:=make(map[string]bool)
+		for rows.Next() {
+			var key,id string
+			if err:=rows.Scan(&key,&id);err!=nil {t.Error(err);break}
+			r,ok:=outcomes[i][key]
+			if !ok || seen[id] || id=="" {t.Errorf("project %d unexpected or duplicate durable identity",i);continue}
+			seen[id]=true
+			switch {
+			case r.status==201 && r.code=="":
+				if r.eventID!=id {t.Errorf("project %d acknowledged identity mismatch for %s",i,key)}
+				confirmed++
+			case r.code=="transport_error" || r.code=="unexpected_service_failure" || r.code=="invalid_acknowledgement":
+				uncertain++
+			default:
+				t.Errorf("project %d rejected/unsubmitted key %s has a durable receipt",i,key)
+			}
+		}
+		if err:=rows.Err();err!=nil {t.Error(err)}
+		rows.Close()
+		if confirmed!=s.accepted || confirmed+uncertain!=used {t.Errorf("project %d receipt reconciliation: confirmed=%d uncertain=%d accepted=%d usage=%d",i,confirmed,uncertain,s.accepted,used)}
+		t.Logf("project=%d durable=%d acknowledged=%d unconfirmed-but-durable=%d",i,used,confirmed,uncertain)
 		if s.errors!=0 || s.missed!=0 || s.accepted==0 {t.Errorf("project %d invalid or saturated generator: accepted=%d throttled=%d busy=%d missed=%d errors=%d",i,s.accepted,s.throttled,s.busy,s.missed,s.errors)}
 		if capacityTest || i>=highCount {
 			if s.accepted!=want {t.Errorf("eligible project %d admitted %d/%d; require 100%%",i,s.accepted,want)}
