@@ -2,8 +2,7 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
-
+from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
 from .models import Account, DeliveryAttempt, Endpoint, Event, Project, UsageMonthly
 from .payloads import validate_event_payload, validate_event_type
@@ -38,6 +37,9 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
     events_remaining = serializers.SerializerMethodField()
     workspace_plan = serializers.SerializerMethodField()
     workspace_monthly_events = serializers.SerializerMethodField()
+    allowance_window = serializers.SerializerMethodField()
+    plan_events_remaining = serializers.SerializerMethodField()
+    flex_credits_remaining = serializers.SerializerMethodField()
 
     class Meta:
         model = UsageMonthly
@@ -51,24 +53,35 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
             "events_remaining",
             "workspace_plan",
             "workspace_monthly_events",
+            "allowance_window",
+            "plan_events_remaining",
+            "flex_credits_remaining",
             "updated_at",
         ]
 
-    def get_event_quota(self, obj: UsageMonthly) -> int | None:
-        return self._entitlement(obj).monthly_limit
-
-    def _entitlement(self, obj):
-        if not hasattr(self, "_plans"):
-            self._plans = {}
+    def _allowance(self, obj):
+        # Allowance fields describe the live entitlement, not a historical
+        # subscription snapshot. Calendar-month activity fields remain historical.
+        supplied = self.context.get("allowance")
+        if supplied is not None:
+            return supplied
+        if not hasattr(self, "_allowances"):
+            self._allowances = {}
         account = obj.project.account_id
-        if account not in self._plans:
-            self._plans[account] = workspace_entitlement(obj.project)
-        return self._plans[account]
+        if account not in self._allowances:
+            self._allowances[account] = usage_snapshot(obj.project)
+        return self._allowances[account]
+
+    def get_event_quota(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["event_quota"]
 
     def get_workspace_plan(self, obj: UsageMonthly) -> str:
-        return self._entitlement(obj).plan
+        return self._allowance(obj)["effective_plan"]
 
     def get_workspace_monthly_events(self, obj: UsageMonthly) -> int:
+        allowance = self._allowance(obj)
+        if obj.period_start.isoformat() == allowance["period_start"]:
+            return allowance["workspace_monthly_events"]
         if not hasattr(self, "_monthly_usage"):
             self._monthly_usage = {}
         key = (obj.project.account_id, obj.period_start)
@@ -76,16 +89,24 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
             self._monthly_usage[key] = workspace_monthly_used(*key)
         return self._monthly_usage[key]
 
+    def get_allowance_window(self, obj: UsageMonthly) -> str:
+        return self._allowance(obj)["allowance_window"]
+
+    def get_plan_events_remaining(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["events_remaining"]
+
+    def get_flex_credits_remaining(self, obj: UsageMonthly) -> int | None:
+        return self._allowance(obj)["flex_credits_remaining"]
+
     def get_events_remaining(self, obj: UsageMonthly) -> int | None:
-        entitlement = self._entitlement(obj)
-        credits = sum(flex_credits(item) for item in entitlement.flex)
-        if entitlement.plan == "flex" or entitlement.flex_suspended:
+        # Preserve the legacy total (plan units plus eligible Flex credits).
+        # The split fields above expose the two components without ambiguity.
+        allowance = self._allowance(obj)
+        credits = allowance["flex_credits_remaining"] or 0
+        if allowance["allowance_type"] == "credits":
             return credits
-        limit = entitlement.monthly_limit
-        if limit is None:
-            return None
-        used = self.get_workspace_monthly_events(obj)
-        return max(limit - used, 0) + credits
+        remaining = allowance["events_remaining"]
+        return None if remaining is None else remaining + credits
 
 
 class EndpointSerializer(serializers.ModelSerializer):
