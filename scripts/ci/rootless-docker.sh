@@ -4,25 +4,30 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev) ;;
-  *) echo "Usage: $0 main|backend-dev" >&2; exit 2 ;;
+  main|backend-dev|go-load) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load" >&2; exit 2 ;;
 esac
 
-# The builder is only invoked after a trusted branch push. Never build PR code
-# on the persistent runner, even when a PR author is the repository owner.
-if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
+# Never execute PR code on the persistent runner. The benchmark is manual
+# and can only run from the same trusted branch used for staging deploys.
+expected_event=push
+if [[ "$mode" == go-load ]]; then
+  expected_event=workflow_dispatch
+fi
+if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quarj0/webhook-reliability-api" ]]; then
   echo "Refusing a container build for an untrusted event." >&2
   exit 1
 fi
 if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
-      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]]; then
+      "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
+   [[ "$mode" == go-load && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
 expected_user=gha-hookstride
-if [[ "$mode" == backend-dev ]]; then
+if [[ "$mode" != main ]]; then
   expected_user=gha-hookstride-ci
 fi
 if [[ "$(id -un)" != "$expected_user" ]]; then
@@ -73,7 +78,7 @@ fi
 
 # The Dockerfile image build can run without a user manager; dev Squid tests
 # require a running systemd user manager to start rootless containers.
-if [[ "$mode" == backend-dev ]]; then
+if [[ "$mode" != main ]]; then
   hookstride_uid="$(id -u)"
   cgroup_path="/sys/fs/cgroup/user.slice/user-${hookstride_uid}.slice/cgroup.controllers"
   bus_path="/run/user/${hookstride_uid}/bus"
@@ -97,6 +102,9 @@ cleanup() {
   set +e
   if [[ -n "${hook_worker:-}" ]]; then
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${go_load_db:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f -v "$go_load_db" >/dev/null 2>&1 || status=1
   fi
   if [[ "$mode" == backend-dev && "$compose_started" == 1 ]]; then
     docker -H "$DOCKER_HOST" compose -f docker-compose.api-dev.yml down --remove-orphans --volumes >/dev/null 2>&1 || true
@@ -194,6 +202,40 @@ echo "Verified rootless Docker with private socket and image storage."
 case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
+    ;;
+  go-load)
+    # Closed-loop benchmarks with fixture credentials, no worker, and a
+    # throwaway database. Nothing is routed to staging or external receivers.
+    POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+    export POSTGRES_PASSWORD
+    go_load_db="$(docker -H "$DOCKER_HOST" run -d \
+      -e POSTGRES_DB=hookstride_data_plane_test -e POSTGRES_PASSWORD \
+      -p 127.0.0.1::5432 --health-cmd 'pg_isready -h 127.0.0.1 -U postgres' \
+      --health-interval 1s postgres:17-alpine)"
+    ready=0
+    for _ in {1..45}; do
+      if [[ "$(docker -H "$DOCKER_HOST" inspect --format '{{.State.Health.Status}}' "$go_load_db")" == healthy ]]; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    if (( ready != 1 )); then
+      echo "The disposable PostgreSQL fixture did not become healthy." >&2
+      exit 1
+    fi
+    address="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
+    if [[ ! "$address" =~ ^127\.0\.0\.1:[0-9]+$ ]]; then
+      echo "Expected an ephemeral loopback database address." >&2
+      exit 1
+    fi
+    export HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@$address/hookstride_data_plane_test?sslmode=disable"
+    unset POSTGRES_PASSWORD
+    export HOOKSTRIDE_INTAKE_LOAD=1
+    (
+      cd dataplane
+      go test -count=1 -run '^Test(IntakeLatencyUnderTenantLoad|ManagedInboundStagingBenchmark)$' -v .
+    )
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"

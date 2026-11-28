@@ -4,6 +4,11 @@ on:
   push:
     branches: [backend-dev, ops/staging-ci-optimization, ops/staging-ghcr, feat/team-prepaid-period-renewal, fix/shared-usage-allowance]
   workflow_dispatch:
+    inputs:
+      isolated_go_load:
+        description: Run 100,000 events per direction on a disposable Go fixture
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -11,7 +16,7 @@ permissions:
 jobs:
   api:
     # Run staging checks on the separate CI-only account.
-    if: github.repository == 'quarj0/webhook-reliability-api'
+    if: github.repository == 'quarj0/webhook-reliability-api' && !inputs.isolated_go_load
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
     concurrency:
@@ -149,6 +154,28 @@ jobs:
         run: uv run pytest -q
       - name: Offline static compilation
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
+
+  isolated-go-load:
+    if: >-
+      github.repository == 'quarj0/webhook-reliability-api' &&
+      github.ref == 'refs/heads/backend-dev' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.isolated_go_load
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
+    concurrency:
+      group: hookstride-isolated-go-load
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: dataplane/go.mod
+          cache-dependency-path: dataplane/go.sum
+      - name: Benchmark both Go intake paths on an isolated database
+        run: bash scripts/ci/rootless-docker.sh go-load
 
   docker:
     # Dev images run with a disposable rootless daemon on the CI-only runner.

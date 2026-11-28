@@ -519,6 +519,22 @@ repeats, start with a fresh database each time. This closed-loop benchmark
 measures local performance at the achieved rate. Regional latency and sustained
 throughput under a specified arrival rate require a deployed load test.
 
+The managed ingress benchmark uses the same disposable database setup and
+checks 100,000 signed requests through the Go `/go/ingest/v1/` handler.
+Eight clients submit equal numbers of Custom and Shopify events with one
+matching destination. The test reconciles signed receipts, events, allowance
+debits and queued deliveries, and requires an HTTP p99 below 50 ms.
+
+```sh
+HOOKSTRIDE_INTAKE_LOAD=1 go test -count=1 -run '^TestManagedInboundStagingBenchmark$' -v .
+```
+
+To run both checks on the Contabo CI runner, select **Backend dev API + Docker
+Compose checks** on `backend-dev` and enable **isolated_go_load** when starting
+the workflow. The run creates a disposable loopback database and uses synthetic
+credentials. It does not touch the staging workspace allowance, contact an
+external destination, or measure latency through the public proxy.
+
 The single-event writer groups up to 16 waiting requests for the same API
 credential in one PostgreSQL transaction. It sends no successful response until
 the commit completes with synchronous WAL flush. A definitive quota rollback
