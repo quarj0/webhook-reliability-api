@@ -3374,8 +3374,9 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
   border-radius: 50%;
   animation: destination-url-spin 1s linear infinite;
 }
-.workspace-field .destination-url-status { margin: 0; font-size: .8rem; font-weight: 400; }
-.destination-url-status:empty { position: absolute; }
+.destination-url-status { display: flex; align-items: baseline; gap: .2rem .6rem; flex-wrap: wrap; font-size: .8rem; font-weight: 400; }
+.destination-url-status:has([role="status"]:empty) { position: absolute; }
+.destination-url-retry { text-decoration: underline; color: var(--teal-text, var(--teal)); cursor: pointer; }
 @keyframes destination-url-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .destination-url-spinner { animation: none; } }
 

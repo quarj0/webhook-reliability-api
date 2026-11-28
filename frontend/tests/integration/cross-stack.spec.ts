@@ -208,6 +208,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const pendingURL = "https://pending.example.test/webhook";
   const unreachableURL = "https://unreachable.example.test/webhook";
   const probed: string[] = [];
+  let fixtureAttempts = 0;
   const releasePending = Promise.withResolvers<void>();
   const pendingFinished = Promise.withResolvers<void>();
   await page.route(probeRoute, async (route) => {
@@ -218,6 +219,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       // Changing the input may already have aborted this request.
       await route.fulfill({ json: { reachable: true } }).catch(() => {});
       pendingFinished.resolve();
+    } else if (url === fixtureURL && ++fixtureAttempts === 1) {
+      await route.fulfill({ status: 503, json: { detail: "Destination check is unavailable." } });
     } else {
       await route.fulfill({ json: { reachable: url === fixtureURL } });
     }
@@ -257,10 +260,14 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await pendingFinished.promise;
   await expect(addDestination).toBeDisabled();
   await destinationURL.fill(fixtureURL);
+  await expect(reachability).toHaveText("Destination check is unavailable.");
+  await expect(addDestination).toBeDisabled();
+  await destinationSetup.getByRole("button", { name: "Retry reachability check" }).click();
+  await expect(destinationURL).toHaveValue(fixtureURL);
   await expect(reachability).toHaveText("Hookstride reached this URL.");
   await expect(destinationSetup.locator('.destination-url-icon[data-reachable="true"]')).toBeVisible();
   await expect(addDestination).toBeEnabled();
-  expect(probed).toEqual([pendingURL, unreachableURL, fixtureURL]);
+  expect(probed).toEqual([pendingURL, unreachableURL, fixtureURL, fixtureURL]);
   await page.unroute(probeRoute);
   const [destinationResponse] = await Promise.all([
     page.waitForResponse(response =>

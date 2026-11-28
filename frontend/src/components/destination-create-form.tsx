@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { CircleCheck, CircleX, Globe, Terminal } from "lucide-react";
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
 import type { Destination } from "@/lib/types";
@@ -45,8 +45,10 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [probe, setProbe] = useState<ProbeResult>();
+  const [probeAttempt, setProbeAttempt] = useState(0);
   const [port, setPort] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const urlInput = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const urlFieldId = titleId + "-url";
   const probeStatusId = titleId + "-reachability";
@@ -90,7 +92,7 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [probeEndpoint, probeURL]);
+  }, [probeAttempt, probeEndpoint, probeURL]);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -195,6 +197,7 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
           <span className="destination-url-control">
             <input
               id={urlFieldId}
+              ref={urlInput}
               type="url"
               required
               maxLength={500}
@@ -215,9 +218,17 @@ export function DestinationCreateForm({ projectId, reachabilityRequired, onCreat
             )}
           </span>
           {reachabilityRequired && (
-            <span id={probeStatusId} role="status" className="destination-url-status workspace-muted">
-              {checking ? "Checking URL…" : feedback?.message}
-            </span>
+            <div className="destination-url-status workspace-muted">
+              <span id={probeStatusId} role="status">{checking ? "Checking URL…" : feedback?.message}</span>
+              {feedback && !feedback.reachable && (
+                <button type="button" className="destination-url-retry" aria-label="Retry reachability check"
+                  onClick={() => {
+                    urlInput.current?.focus();
+                    setProbe(undefined);
+                    setProbeAttempt((attempt) => attempt + 1);
+                  }}>Retry</button>
+              )}
+            </div>
           )}
         </div>
         <p className="workspace-muted workspace-full">
