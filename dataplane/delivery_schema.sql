@@ -76,3 +76,14 @@ CREATE TABLE IF NOT EXISTS hookstride_data.destination_circuits (
     CHECK (failures >= 0),
     CHECK ((probe_token IS NULL) = (probe_until IS NULL))
 );
+
+CREATE TABLE IF NOT EXISTS hookstride_data.destination_permits (
+    project_id uuid NOT NULL,
+    destination_id uuid NOT NULL,
+    lease_token uuid PRIMARY KEY,
+    expires_at timestamptz NOT NULL,
+    FOREIGN KEY (project_id, destination_id)
+        REFERENCES hookstride_data.destinations(project_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS destination_permits_scope_idx
+    ON hookstride_data.destination_permits(project_id,destination_id,expires_at);

@@ -16,6 +16,7 @@ type deliveryResult struct {
 	failureType           string
 	retryDelay            time.Duration
 	circuit               *circuitPermit
+	destinationPermit     bool
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -38,6 +39,11 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	}
 	if err != nil {
 		return false, err
+	}
+	if result.destinationPermit {
+		if _, err := tx.Exec(ctx, "DELETE FROM hookstride_data.destination_permits WHERE lease_token=$1::uuid", job.lease); err != nil {
+			return false, err
+		}
 	}
 	completedAttempts := job.attempt
 	if result.outcome == "deferred" {

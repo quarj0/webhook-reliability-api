@@ -25,6 +25,7 @@ type deliveryWorker struct {
 	resolveTarget func(deliveryJob) (deliveryTarget, error)
 	notify        bool
 	circuit       bool
+	limitDestination bool
 	observe       func(deliveryObservation)
 }
 
@@ -67,7 +68,7 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	started := time.Now()
 	claimCtx, cancelClaim := context.WithTimeout(ctx, deliveryDBTimeout)
-	job, err := w.store.claimDeliveryWithCircuit(claimCtx, w.target.scope, deliveryLease, w.circuit)
+	job, err := w.store.claimDeliveryWithLimits(claimCtx, w.target.scope, deliveryLease, w.circuit, w.limitDestination)
 	cancelClaim()
 	claimElapsed := time.Since(started)
 	if err != nil {
@@ -88,19 +89,28 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	requestCtx, cancelRequest := context.WithTimeout(context.WithoutCancel(ctx), deliveryHTTPTimeout)
 	var result deliveryResult
 	var permit *circuitPermit
-	if w.circuit {
+	allowed := true
+	if w.limitDestination {
+		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
+		allowed, err = w.store.acquireDestinationPermit(gateCtx, w.target.scope.project, *job)
+		cancelGate()
+	}
+	if err == nil && allowed && w.circuit {
 		gateCtx, cancelGate := context.WithTimeout(requestCtx, deliveryDBTimeout)
 		permit, err = w.store.acquireCircuit(gateCtx, w.target.scope.project, *job)
 		cancelGate()
 	}
 	if err == nil {
-		if w.circuit && permit == nil {
+		if !allowed {
+			result = deliveryResult{outcome: "deferred", failureType: "destination_concurrency", retryDelay: deliveryPollInterval}
+		} else if w.circuit && permit == nil {
 			result = deliveryResult{outcome: "deferred", failureType: "circuit_open", retryDelay: circuitCooldown}
 		} else {
 			result, err = w.dispatch(requestCtx, *job, started)
 			result.circuit = permit
 		}
 	}
+	result.destinationPermit = w.limitDestination && allowed
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)

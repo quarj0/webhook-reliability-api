@@ -35,6 +35,10 @@ func (s postgresStore) claimDelivery(ctx context.Context, scope destinationScope
 }
 
 func (s postgresStore) claimDeliveryWithCircuit(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit bool) (*deliveryJob, error) {
+	return s.claimDeliveryWithLimits(ctx, scope, leaseDuration, circuit, false)
+}
+
+func (s postgresStore) claimDeliveryWithLimits(ctx context.Context, scope destinationScope, leaseDuration time.Duration, circuit, limited bool) (*deliveryJob, error) {
 	var job deliveryJob
 	scopeFilter := `AND o.scope_destination = $2::uuid AND m.project_id IS NULL`
 	var destination *string
@@ -51,6 +55,11 @@ func (s postgresStore) claimDeliveryWithCircuit(ctx context.Context, scope desti
 		    WHERE c.project_id=o.scope_project AND c.destination_id=o.scope_destination
 		      AND (c.open_until > statement_timestamp() OR c.probe_until > statement_timestamp())
 		)`
+	}
+	if limited {
+		circuitFilter += ` AND (SELECT count(*) FROM hookstride_data.destination_permits dp
+			WHERE dp.project_id=o.scope_project AND dp.destination_id=o.scope_destination
+			AND dp.expires_at>statement_timestamp()) < 2`
 	}
 	err := s.db.QueryRow(ctx, `
 		WITH candidate AS (

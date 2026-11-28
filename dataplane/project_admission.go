@@ -17,6 +17,8 @@ type projectAdmission struct {
 	perProject, capacity int
 	auth chan struct{}
 	resolve func(context.Context, [32]byte) (string, error)
+	fair *fairWriter
+	rate func(context.Context, string) (bool, error)
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -80,9 +82,8 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, err)
 			return
 		}
-		release, status := a.acquire(project)
+		release := a.enter(w, r, project)
 		if release == nil {
-			admissionRejected(w, status)
 			return
 		}
 		defer release()
@@ -102,4 +103,48 @@ func (s postgresStore) resolveAdmissionProject(ctx context.Context, digest [32]b
 		return "", errAuthorization
 	}
 	return project, err
+}
+
+func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project string) func() {
+	local, status := a.acquire(project)
+	if local == nil {
+		admissionRejected(w, status)
+		return nil
+	}
+	var writer func()
+	if a.fair != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
+		writer = a.fair.acquire(ctx, project)
+		cancel()
+		if writer == nil {
+			local()
+			admissionRejected(w, http.StatusServiceUnavailable)
+			return nil
+		}
+	}
+	release := sync.OnceFunc(func() {
+		if writer != nil {
+			writer()
+		}
+		local()
+	})
+	if a.rate != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		allowed, err := a.rate(ctx, project)
+		cancel()
+		if err != nil {
+			release()
+			writeStoreError(w, err)
+			return nil
+		}
+		if !allowed {
+			release()
+			w.Header().Set("Retry-After", "60")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{
+				"code": "PROJECT_RATE_LIMIT", "detail": "project request rate exceeded",
+			})
+			return nil
+		}
+	}
+	return release
 }

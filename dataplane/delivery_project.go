@@ -63,6 +63,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		store: postgresStore{pool}, target: deliveryTarget{scope: destinationScope{project: project}},
 		client: client, resolveTarget: resolver, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
+		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 	}.run(ctx, parallelism)
 }
 

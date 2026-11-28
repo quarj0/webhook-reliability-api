@@ -116,3 +116,9 @@ CREATE TABLE IF NOT EXISTS hookstride_data.inbound_receipts (
     routed int NOT NULL CHECK(routed >= 0),
     PRIMARY KEY(project_id,source_id,external_id)
 );
+
+CREATE TABLE IF NOT EXISTS hookstride_data.project_request_windows (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    window_start timestamptz NOT NULL,
+    requests integer NOT NULL CHECK (requests > 0)
+);
