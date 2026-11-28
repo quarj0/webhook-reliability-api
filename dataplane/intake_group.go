@@ -42,6 +42,9 @@ func (q *intakeQueue[K, V]) drain(key K, commit func(K, []V)) {
 		q.waiting[key] = queue[n:]
 		q.mu.Unlock()
 		commit(key, calls)
+		// Drop references to completed payloads even if a busy route keeps
+		// the queue backing array alive for subsequent batches.
+		clear(calls)
 	}
 }
 
@@ -53,6 +56,7 @@ type outboundRoute struct {
 type groupedIntake struct {
 	postgresStore
 	observeWait func(time.Duration)
+	observeCommit func(time.Duration,int)
 	outbound    intakeQueue[outboundRoute, *intakeCall]
 	incoming    intakeQueue[managedRoute, *inboundCall]
 }
@@ -92,7 +96,9 @@ func (g *groupedIntake) accept(ctx context.Context, key [32]byte, input acceptan
 }
 
 func (g *groupedIntake) single(key [32]byte, c *intakeCall) {
+	started:=time.Now()
 	events, dup, err := g.acceptOne(c.ctx, key, c.input)
+	if g.observeCommit!=nil {g.observeCommit(time.Since(started),1)}
 	c.done <- intakeResult{events, dup, err}
 }
 
@@ -124,7 +130,9 @@ func (g *groupedIntake) commitOutbound(route outboundRoute, calls []*intakeCall)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	started:=time.Now()
 	records, err := g.bulkIntake(ctx, outboundBulkStatement, len(active), route.key[:], route.endpoint, keys, fingerprints, types, payloads)
+	if g.observeCommit!=nil {g.observeCommit(time.Since(started),len(active))}
 	for i, c := range active {
 		if errors.Is(err, errRetrySeparately) {
 			g.single(route.key, c)

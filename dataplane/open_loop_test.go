@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type offeredRequest struct {
@@ -34,18 +36,28 @@ type offeredResult struct {
 // Fixed offered rate, independent of completion time. A full load-generator
 // queue is counted as a missed offer, not silently shifted to a later time.
 func TestOpenLoopProjectIsolation(t *testing.T) {
-	runOpenLoopProjects(t,false,8)
+	runOpenLoopProjects(t,false,8,1)
 }
 
 func TestOpenLoopSevenProjectCapacity(t *testing.T) {
-	runOpenLoopProjects(t,true,8)
+	runOpenLoopProjects(t,true,8,5)
 }
 
 // The sustained gate is separate and explicit. Never silently reduce its
 // offered rate or count eventual retries as first-pass acceptance.
 func TestOpenLoopSustainedCapacity(t *testing.T) {
 	if os.Getenv("HOOKSTRIDE_SUSTAINED_LOAD")!="1" {t.Skip("requires explicit isolated sustained-load opt-in")}
-	runOpenLoopProjects(t,true,30)
+	runOpenLoopProjects(t,true,30,5)
+}
+
+func TestOpenLoopTwelveProjectCapacity(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_EXPANDED_LOAD")!="1" {t.Skip("requires explicit isolated expanded-load opt-in")}
+	runOpenLoopProjects(t,true,8,10)
+}
+
+func TestOpenLoopSeventeenProjectCapacity(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_EXPANDED_LOAD")!="1" {t.Skip("requires explicit isolated expanded-load opt-in")}
+	runOpenLoopProjects(t,true,8,15)
 }
 
 func logOpenLoopPressure(t *testing.T, phase string) {
@@ -55,7 +67,7 @@ func logOpenLoopPressure(t *testing.T, phase string) {
 	}
 }
 
-func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
+func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int) {
 	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
@@ -68,8 +80,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	defer writer.Close()
 	reader := openPool(ctx, dsn, 4)
 	defer reader.Close()
-	projectCount, highCount := 3,1
-	if capacityTest {projectCount,highCount=7,5}
+	projectCount:=highCount+2
 	tenants:=make([]testTenant,projectCount)
 	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,seconds*100+1200)}
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
@@ -92,15 +103,18 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	admission.observe=observe
 	intake:=newGroupedIntake(postgresStore{writer})
 	intake.observeWait=func(elapsed time.Duration){observe("group intake queue",elapsed)}
+	intake.observeCommit=func(elapsed time.Duration,n int){observe("intake database commit",elapsed); timingMu.Lock();timings["database batch size"]=append(timings["database batch size"],float64(n));timingMu.Unlock()}
 	server := httptest.NewServer(api{writes:intake,reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 6*time.Second
-	client.Transport = &http.Transport{MaxIdleConns:64,MaxIdleConnsPerHost:64}
+	// Generator pool capacity should not cause avoidable connection churn.
+	client.Transport = &http.Transport{MaxIdleConns:224,MaxIdleConnsPerHost:224}
 	defer client.CloseIdleConnections()
 	ticks,interval,offered:=seconds*10,100*time.Millisecond,seconds*120
 	generatorWorkers,queueSize:=32,64
-	if capacityTest {ticks,interval,offered=seconds*100,10*time.Millisecond,seconds*520;generatorWorkers,queueSize=128,1024}
+	if capacityTest {ticks,interval,offered=seconds*100,10*time.Millisecond,seconds*(highCount*100+20);generatorWorkers,queueSize=128,1024}
+	if highCount>5 {generatorWorkers,queueSize=224,4096}
 	queue := make(chan offeredRequest,queueSize)
 	results := make(chan offeredResult,offered)
 	var group sync.WaitGroup
@@ -114,6 +128,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 				req.Header.Set("Authorization","Bearer "+tenant.key)
 				req.Header.Set("Content-Type","application/json")
 				req.Header.Set("Idempotency-Key",fmt.Sprintf("open-loop-%d",item.number))
+				submitted:=time.Now()
+				observe("generator scheduling delay",submitted.Sub(item.due))
 				resp,err := client.Do(req)
 				result := offeredResult{tenant:item.tenant,number:item.number,ms:float64(time.Since(item.due).Microseconds())/1000}
 				if err != nil {
@@ -140,6 +156,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 						}
 					}
 				}
+				observe("HTTP round trip",time.Since(submitted))
 				results <- result
 			}
 		})
@@ -154,12 +171,12 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 		var scheduled []int
 		if capacityTest {
 			for project:=0;project<highCount;project++ {scheduled=append(scheduled,project)}
-			if tick%10==0 {scheduled=append(scheduled,5,6)}
+			if tick%10==0 {scheduled=append(scheduled,highCount,highCount+1)}
 		} else {
 			scheduled=[]int{0,0,0,0,0,0,0,0,0,0,1,2}
 		}
 		for offset,tenant:=range scheduled {
-			item:=offeredRequest{tenant:tenant,number:tick*12+offset,due:due}
+			item:=offeredRequest{tenant:tenant,number:tick*(projectCount+10)+offset,due:due}
 			select {
 			case queue<-item:
 			default: results<-offeredResult{tenant:tenant,number:item.number,code:"generator_saturated"}
@@ -173,9 +190,10 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	timingMu.Lock()
 	for stage,samples:=range timings {
 		slices.Sort(samples)
-		if len(samples)>0 {t.Logf("intake stage=%s n=%d p50=%.2fms p95=%.2fms p99=%.2fms",stage,len(samples),loadPercentile(samples,.5),loadPercentile(samples,.95),loadPercentile(samples,.99))}
+		if len(samples)>0 {unit:="ms";if stage=="database batch size" {unit=" events"};t.Logf("intake stage=%s n=%d p50=%.2f%s p95=%.2f%s p99=%.2f%s",stage,len(samples),loadPercentile(samples,.5),unit,loadPercentile(samples,.95),unit,loadPercentile(samples,.99),unit)}
 	}
 	timingMu.Unlock()
+	for name,pool:=range map[string]interface{Stat() *pgxpool.Stat}{"writer":writer,"reader":reader} {stat:=pool.Stat();t.Logf("pool=%s acquires=%d empty_acquires=%d acquire_total=%s cancelled_acquires=%d",name,stat.AcquireCount(),stat.EmptyAcquireCount(),stat.AcquireDuration(),stat.CanceledAcquireCount())}
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)

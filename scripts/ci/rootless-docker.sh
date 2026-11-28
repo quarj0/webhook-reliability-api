@@ -256,6 +256,12 @@ case "$mode" in
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
           -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_SUSTAINED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
           -test.count=1 -test.run '^TestOpenLoopSustainedCapacity$' -test.timeout=120s -test.v
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_EXPANDED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopTwelveProjectCapacity$' -test.timeout=120s -test.v
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_EXPANDED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopSeventeenProjectCapacity$' -test.timeout=120s -test.v
       fi
       # Hard-stop only the disposable, network-isolated fixture container.
       docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \

@@ -4,6 +4,7 @@ import (
 	"time"
 	"sync/atomic"
 	"context"
+	"errors"
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
@@ -173,4 +174,29 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 	select {case release:=<-waiting:if release==nil {t.Fatal("queued request lost")};release();case <-ctx.Done():t.Fatal("queued request did not progress")}
 	q.mu.Lock();defer q.mu.Unlock()
 	if q.active!=0 || len(q.waiting)!=0 || len(q.projects)!=0 {t.Fatal("admission queue leaked state")}
+}
+
+func TestProjectAdmissionEarlyRateReservation(t *testing.T) {
+	a:=newProjectAdmission(2,4,nil)
+	a.fair=&fairWriter{capacity:1,maxWaiting:4}
+	a.rateBeforeWriter=true
+	a.rateWait=250*time.Millisecond
+	var calls int
+	a.rate=func(ctx context.Context,project string)(bool,error){
+		a.fair.mu.Lock();active:=a.fair.active;a.fair.mu.Unlock()
+		if active!=0 {t.Error("rate reservation occupied writer slot")}
+		calls++
+		return calls==2,nil
+	}
+	req:=httptest.NewRequest(http.MethodPost,"/",nil)
+	w:=httptest.NewRecorder()
+	release:=a.enter(w,req,"project")
+	if release==nil || calls!=2 {t.Fatalf("definitive denial did not recover: calls=%d status=%d",calls,w.Code)}
+	release()
+	if a.total!=0 || a.fair.active!=0 {t.Fatal("admission slot leaked")}
+	calls=0
+	a.rate=func(context.Context,string)(bool,error){calls++;return false,errors.New("uncertain database result")}
+	w=httptest.NewRecorder()
+	if release:=a.enter(w,req,"project");release!=nil || calls!=1 || w.Code!=503 {t.Fatalf("ambiguous rate result retried or accepted: calls=%d status=%d",calls,w.Code)}
+	if a.total!=0 || a.fair.active!=0 {t.Fatal("failed rate reservation leaked admission")}
 }
