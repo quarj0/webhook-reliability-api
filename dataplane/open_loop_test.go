@@ -75,24 +75,11 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
 	admission.rateRetryAfter = "1"
-	spacing,burst:=100*time.Millisecond,60
-	if capacityTest {
-		// Candidate in-memory admission profile, not deployed configuration.
-		admission=newProjectAdmission(64,224,(postgresStore{reader}).resolveAdmissionProject)
-		admission.auth=make(chan struct{},64)
-		admission.authPerKey=16
-		admission.writerWait=2*time.Second
-		// These are request slots, not database connections. Permit enough
-		// concurrent requests to form batches while the writer pool stays at 12.
-		admission.fair=&fairWriter{capacity:64,maxWaiting:160}
-		admission.rateRetryAfter="1"
-		spacing,burst=10*time.Millisecond,100
-	}
 	admission.rate = func(ctx context.Context, project string) (bool,error) {
-		return (postgresStore{writer}).takeProjectToken(ctx,project,spacing,burst)
+		return (postgresStore{writer}).takeProjectToken(ctx,project,100*time.Millisecond,60)
 	}
 	if capacityTest {
-		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
+		admission=newCapacityAdmission(postgresStore{reader},postgresStore{writer})
 	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
