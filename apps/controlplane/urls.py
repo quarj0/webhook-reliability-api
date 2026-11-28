@@ -5,6 +5,7 @@ from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotate
 from apps.billing.control_api import (
     BillingCheckoutView,
     BillingOverviewView,
+    BillingRenewalView,
     BillingVerifyView,
 )
 from apps.destinations.api_views import (
@@ -247,6 +248,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/billing/checkout/",
         BillingCheckoutView.as_view(),
         name="control-billing-checkout",
+    ),
+    path(
+        "projects/<uuid:project_id>/billing/renewal/",
+        BillingRenewalView.as_view(),
+        name="control-billing-renewal",
     ),
     path(
         "projects/<uuid:project_id>/billing/verify/",

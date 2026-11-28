@@ -425,6 +425,8 @@ GOOGLE_OAUTH_CLIENT_ID = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
 GOOGLE_OAUTH_CLIENT_SECRET = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
 PAYSTACK_WEBHOOK_SECRET = os.getenv("PAYSTACK_WEBHOOK_SECRET", "")
+# Empty disables automatic renewal; use a separate Fernet key in staging.
+PAYSTACK_RENEWAL_ENCRYPTION_KEY = os.getenv("PAYSTACK_RENEWAL_ENCRYPTION_KEY", "")
 
 
 if WEBHOOK_MAX_ATTEMPTS < 1:
@@ -518,6 +520,10 @@ CELERY_BEAT_SCHEDULE = {
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
+    },
+    "renew-team-periods": {
+        "task": "apps.billing.tasks.renew_team_periods",
+        "schedule": 300.0,
     },
     "expire-direct-prepaid-subscriptions": {
         "task": "apps.controlplane.tasks.expire_direct_billing_periods",

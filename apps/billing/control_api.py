@@ -11,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.renewal import cancel_renewal, pending_renewal, renewal_available, reserve_checkout
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -24,6 +25,7 @@ from apps.webhooks.models import Project
 
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
+    auto_renew = serializers.BooleanField(default=False)
 
 
 class VerifySerializer(serializers.Serializer):
@@ -78,6 +80,9 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     "provider": subscription.provider,
                     "status": subscription.status,
                     "current_period_end": subscription.current_period_end,
+                    "auto_renew_available": renewal_available(),
+                    "auto_renew": bool((subscription.metadata or {}).get("renewal_token")),
+                    "renewal_pending": pending_renewal(subscription),
                     "flex_credits": int(
                         (subscription.metadata or {}).get("flex_credits", 0)
                     ),
@@ -143,15 +148,9 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
-        record = BillingRecord.objects.create(
-            subscription=subscription,
-            provider=BillingRecord.Provider.DIRECT,
-            external_id=reference,
-            plan_code=code,
-            amount_minor=plan["amount_minor"],
-            currency=plan["currency"],
-            status=BillingRecord.Status.PENDING,
-            occurred_at=timezone.now(),
+        record = reserve_checkout(
+            project, request.user, reference=reference, plan_code=code, plan=plan,
+            auto_renew=serializer.validated_data["auto_renew"],
         )
         try:
             reply = _paystack(
@@ -188,6 +187,14 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             {"authorization_url": url, "reference": reference},
             status=status.HTTP_201_CREATED,
         )
+
+
+class BillingRenewalView(ControlPlaneAuthenticatedView):
+    @extend_schema(request=None, responses={200: dict})
+    def delete(self, request, project_id):
+        project = _owner(request.user, project_id)
+        cancel_renewal(project)
+        return Response({"auto_renew": False, "renewal_pending": pending_renewal(project.subscription)})
 
 
 class BillingVerifyView(ControlPlaneAuthenticatedView):
