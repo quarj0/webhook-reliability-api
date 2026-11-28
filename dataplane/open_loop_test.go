@@ -81,7 +81,17 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	if capacityTest {
 		admission=newCapacityAdmission(postgresStore{reader},postgresStore{writer})
 	}
-	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
+	var timingMu sync.Mutex
+	timings:=make(map[string][]float64)
+	observe:=func(stage string,elapsed time.Duration) {
+		timingMu.Lock()
+		defer timingMu.Unlock()
+		timings[stage]=append(timings[stage],float64(elapsed.Microseconds())/1000)
+	}
+	admission.observe=observe
+	intake:=newGroupedIntake(postgresStore{writer})
+	intake.observeWait=func(elapsed time.Duration){observe("group intake queue",elapsed)}
+	server := httptest.NewServer(api{writes:intake,reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()
 	client := server.Client()
 	client.Timeout = 6*time.Second
@@ -157,6 +167,14 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	}
 	close(queue)
 	group.Wait()
+	// All completed HTTP calls have returned. Lock because a timed-out
+	// request may still be completing its bounded database operation.
+	timingMu.Lock()
+	for stage,samples:=range timings {
+		slices.Sort(samples)
+		if len(samples)>0 {t.Logf("intake stage=%s n=%d p50=%.2fms p95=%.2fms p99=%.2fms",stage,len(samples),loadPercentile(samples,.5),loadPercentile(samples,.95),loadPercentile(samples,.99))}
+	}
+	timingMu.Unlock()
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)
