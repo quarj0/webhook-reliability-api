@@ -88,7 +88,7 @@ jobs:
               (counts.total !== undefined && counts.total !== 0)) process.exitCode = 1;
           NODE
       - name: Preserve frontend audit report
-        if: always()
+        if: ${{ always() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: frontend-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
@@ -165,7 +165,7 @@ jobs:
           sys.exit(int(failed))
           PY
       - name: Preserve Python audit reports
-        if: always()
+        if: ${{ always() && vars.HOOKSTRIDE_CI_ARTIFACTS_ENABLED == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-security-audit-${{ github.run_id }}-${{ github.run_attempt }}
