@@ -86,6 +86,8 @@ func TestOpenLoopProjectIsolation(t *testing.T) {
 							result.code="invalid_error_response"
 						} else if resp.StatusCode==429 && problem.Code!="PROJECT_CONCURRENCY_LIMIT" && problem.Code!="PROJECT_RATE_LIMIT" {
 							result.code="unexpected_throttle"
+						} else if resp.StatusCode==503 && problem.Code!="SERVICE_BUSY" {
+							result.code="unexpected_service_failure"
 						}
 					}
 				}
