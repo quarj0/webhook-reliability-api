@@ -33,6 +33,10 @@ def check_sdist(path: Path) -> None:
             if relative in {"README.md", "pyproject.toml", "PKG-INFO"}:
                 check_document(member.name, archive.extractfile(member).read())
                 found.add(relative)
+            elif relative == ".gitignore":
+                # Hatchling includes the VCS ignore file even with an explicit
+                # source-distribution include list. Check it for internal text.
+                check_document(member.name, archive.extractfile(member).read())
             elif not relative.startswith("src/hookstride_cli/"):
                 raise SystemExit(f"Unexpected source distribution file: {relative}")
         if found != {"README.md", "pyproject.toml", "PKG-INFO"}:
