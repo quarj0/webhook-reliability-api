@@ -132,9 +132,11 @@ class TeamRenewalTests(TestCase):
         end = self.sub.current_period_end
         with self.assertRaises(CommandError):
             call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
-        with override_settings(HOOKSTRIDE_RENEWAL_SANDBOX=True, PAYSTACK_SECRET_KEY="sk_live_fake"):
-            with self.assertRaises(CommandError):
-                call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
+        with (
+            override_settings(HOOKSTRIDE_RENEWAL_SANDBOX=True, PAYSTACK_SECRET_KEY="sk_live_fake"),
+            self.assertRaises(CommandError),
+        ):
+            call_command("simulate_team_renewal", project=self.project.pk, confirm=True)
         with override_settings(HOOKSTRIDE_RENEWAL_SANDBOX=True, PAYSTACK_SECRET_KEY="sk_test_fake"):
             call_command("simulate_team_renewal", project=self.project.pk)
             self.sub.refresh_from_db()
