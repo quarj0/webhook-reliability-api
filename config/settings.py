@@ -384,7 +384,7 @@ HOOKSTRIDE_DIRECT_PLANS = {
         "currency": "GHS",
         "monthly_event_quota": 100000,
         "billing_kind": "period",
-        "description": "100,000 events per calendar month during the 30-day pass.",
+        "description": "100,000 event units per 30-day prepaid period.",
     },
     "flex": {
         "amount_minor": 3000,

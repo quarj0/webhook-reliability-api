@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import secrets
-from datetime import timedelta
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -24,6 +23,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
+from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.signatures import verify_paystack_signature
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
@@ -377,10 +377,20 @@ def _reconcile_verified_payment(reference):
             )
         else:
             now = timezone.now()
+            bounds = period_bounds(subscription, now)
+            metadata = dict(subscription.metadata or {})
+            if bounds:
+                start, _ = bounds
+                metadata["team_period_used"] = period_used(subscription, start)
+                metadata["team_period_start"] = start.isoformat()
+            else:
+                metadata["team_period_used"] = 0
+                metadata["team_period_start"] = now.isoformat()
             start = max(now, subscription.current_period_end or now)
-            subscription.current_period_end = start + timedelta(days=30)
+            subscription.current_period_end = start + TEAM_DURATION
+            subscription.metadata = metadata
             subscription.save(
-                update_fields=["provider", "plan_code", "status", "current_period_end"]
+                update_fields=["provider", "plan_code", "status", "current_period_end", "metadata"]
             )
 
         project = subscription.project
