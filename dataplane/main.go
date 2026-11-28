@@ -115,7 +115,13 @@ func main() {
 		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
 		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
 			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
+			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
+				admission.rateRetryAfter = "1"
+			}
 			admission.rate = func(ctx context.Context, project string) (bool, error) {
+				if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
+					return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
+				}
 				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
 			}
 		}

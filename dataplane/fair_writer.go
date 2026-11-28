@@ -11,28 +11,54 @@ type writerWaiter struct {
 	granted bool
 }
 
-// Bounded per-process intake scheduler. Choose the oldest waiting project
-// other than the last served when possible, preserving FIFO within a project.
+type writerProject struct {
+	active int
+	lastServed uint64
+}
+
+// Least-recently-served project wins, with FIFO within each project.
+// State is bounded by the admitted and queued requests, not tenant count.
 type fairWriter struct {
 	mu sync.Mutex
 	capacity, maxWaiting, active int
-	last string
+	sequence uint64
+	projects map[string]*writerProject
 	waiting []*writerWaiter
+}
+
+func (f *fairWriter) remove(index int) {
+	copy(f.waiting[index:], f.waiting[index+1:])
+	f.waiting[len(f.waiting)-1] = nil
+	f.waiting = f.waiting[:len(f.waiting)-1]
+}
+
+func (f *fairWriter) clean(project string) {
+	if f.projects[project].active != 0 {
+		return
+	}
+	for _, w := range f.waiting {
+		if w.project == project {
+			return
+		}
+	}
+	delete(f.projects, project)
 }
 
 func (f *fairWriter) dispatch() {
 	for f.active < f.capacity && len(f.waiting) > 0 {
 		index := 0
 		for i, w := range f.waiting {
-			if w.project != f.last {
+			if f.projects[w.project].lastServed < f.projects[f.waiting[index].project].lastServed {
 				index = i
-				break
 			}
 		}
 		w := f.waiting[index]
-		f.waiting = append(f.waiting[:index], f.waiting[index+1:]...)
+		f.remove(index)
 		f.active++
-		f.last = w.project
+		f.sequence++
+		state := f.projects[w.project]
+		state.active++
+		state.lastServed = f.sequence
 		w.granted = true
 		close(w.ready)
 	}
@@ -48,35 +74,45 @@ func (f *fairWriter) acquire(ctx context.Context, project string) func() {
 		f.mu.Unlock()
 		return nil
 	}
+	if f.projects == nil {
+		f.projects = make(map[string]*writerProject)
+	}
+	if f.projects[project] == nil {
+		f.projects[project] = &writerProject{}
+	}
 	f.waiting = append(f.waiting, w)
 	f.dispatch()
 	f.mu.Unlock()
 	select {
 	case <-w.ready:
 		if ctx.Err() == nil {
-			return sync.OnceFunc(f.release)
+			return sync.OnceFunc(func() { f.release(project) })
 		}
 	case <-ctx.Done():
 	}
 	f.mu.Lock()
 	if w.granted {
 		f.active--
+		f.projects[project].active--
 	} else {
 		for i, candidate := range f.waiting {
 			if candidate == w {
-				f.waiting = append(f.waiting[:i], f.waiting[i+1:]...)
+				f.remove(i)
 				break
 			}
 		}
 	}
+	f.clean(project)
 	f.dispatch()
 	f.mu.Unlock()
 	return nil
 }
 
-func (f *fairWriter) release() {
+func (f *fairWriter) release(project string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.active--
+	f.projects[project].active--
+	f.clean(project)
 	f.dispatch()
 }

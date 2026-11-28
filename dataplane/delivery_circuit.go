@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"time"
 
@@ -36,6 +37,21 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 		VALUES ($1::uuid, $2::uuid) ON CONFLICT DO NOTHING`, project, job.destination); err != nil {
 		return nil, err
 	}
+	// Validate current ownership and use the existing lease deadline, not
+	// a new independent probe timer that could outlive the job.
+	var expires time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT available_at FROM hookstride_data.delivery_outbox
+		WHERE event_id=$1::uuid AND lease_token=$2::uuid
+		  AND scope_project=$3::uuid AND scope_destination=$4::uuid
+		  AND available_at > clock_timestamp()+$5::interval`,
+		job.id, job.lease, project, job.destination, deliveryHTTPTimeout+deliveryDBTimeout+time.Second).Scan(&expires)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	permit := &circuitPermit{project: project, destination: job.destination}
 	var open, cooling, probing bool
 	if err := tx.QueryRow(ctx, `
@@ -54,9 +70,9 @@ func (s postgresStore) acquireCircuit(ctx context.Context, project string, job d
 		permit.probe = job.lease
 		if _, err := tx.Exec(ctx, `
 			UPDATE hookstride_data.destination_circuits
-			SET probe_token=$3::uuid, probe_until=clock_timestamp()+$4::interval
+			SET probe_token=$3::uuid, probe_until=$4::timestamptz
 			WHERE project_id=$1::uuid AND destination_id=$2::uuid`,
-			project, job.destination, job.lease, deliveryLease); err != nil {
+			project, job.destination, job.lease, expires); err != nil {
 			return nil, err
 		}
 	}
