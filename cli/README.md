@@ -1,11 +1,16 @@
 # Hookstride CLI
 
-Hookstride CLI lets you manage projects and webhook destinations, inspect delivery activity and incoming sources, and view billing records. It includes an interactive console with the same selected-project commands.
+Hookstride CLI is the command-line interface for [Hookstride](https://hookstride.com), a hosted webhook delivery and routing platform. Manage projects and destinations, inspect delivery activity, and automate supported workflows from your terminal.
 
-Version 0.3.2 adds queue metrics, redacted JSON exports and explicitly confirmed actions, and fixes missing-argument console exits. It also supports signed test-event sending, optional delivery-status polling, and project/destination management. Upgrade an older installation to use the new commands with a compatible backend. Billing and credential management remain outside the confirmed-action interface. Check [PyPI](https://pypi.org/project/hookstride-cli/) for package availability.
+- **Deliver:** send signed events, monitor delivery results, and replay eligible events.
+- **Manage:** configure projects, destinations, incoming connections, team access, and alerts through authorized commands.
+- **Observe:** inspect delivery attempts, queue health, pipeline readiness, and redacted JSON exports.
+- **Develop:** preview verified incoming webhooks on a local HTTP receiver where local forwarding is enabled.
+- **Automate:** use structured JSON output and explicit confirmation for supported actions.
+
+Feature availability depends on your account permissions and the connected API. Local forwarding is a restricted preview, not a generally available production feature.
 
 ## Installation
-
 
 Requires Python 3.11 or later.
 
@@ -112,17 +117,17 @@ The command securely prompts for a project delivery API key (`whrk_`). It cannot
 Control API token (`whrctl_`); these credentials have different permissions.
 
 ```bash
-hookstride --env production projects use PROJECT_UUID
-hookstride --env production events send DESTINATION_UUID --wait
-hookstride --env production events show EVENT_UUID
+hookstride --env dev projects use PROJECT_UUID
+hookstride --env dev events send DESTINATION_UUID --wait
+hookstride --env dev events show EVENT_UUID
 ```
 
-The event type defaults to `webhook.test`, with a harmless JSON payload:
+Use a dedicated test destination that you control. The default event type is `webhook.test`, with the following JSON payload:
 `{"message":"Hookstride CLI delivery test","source":"cli"}`.
 To send a different JSON object without placing its contents in shell history:
 
 ```bash
-hookstride --env production events send DESTINATION_UUID --type demo.delivery --payload-file ./demo-payload.json --wait
+hookstride --env dev events send DESTINATION_UUID --type demo.delivery --payload-file ./demo-payload.json --wait
 ```
 
 To avoid the hidden prompt, set `HOOKSTRIDE_PRODUCTION_API_KEY` or
@@ -135,7 +140,6 @@ A non-delivered event can be examined using `events show` with the usual Control
 ## Environments and local settings
 
 The CLI connects to the production API by default: `https://api.hookstride.com`.
-A new release must be published to PyPI before existing installations receive this change.
 
 To inspect the development API explicitly, select it:
 
@@ -149,21 +153,23 @@ Project selections are stored separately by environment in `~/.config/hookstride
 
 ## Documentation
 
-Documentation: https://hookstride.com
+- [Website](https://hookstride.com)
+- [Documentation](https://hookstride.com/docs)
+- [Service status](https://status.hookstride.com)
+- [Support](https://hookstride.com/support)
 
 ## Capability boundaries
 
 The CLI supports project/destination creation and updates, event submission and
 inspection, incoming configuration inspection, billing history and statistics.
-Version 0.3.2 adds JSON exports and confirmed configuration, replay, team and
-alert actions. Use the dashboard for CSV exports, purchasing, credential
+JSON exports and confirmed configuration, replay, team and alert actions are also supported. Use the dashboard for CSV exports, purchasing, credential
 management, MFA/ownership controls and Support tickets. Billing output
 preserves the actual recorded currency; it does not
 convert historical payments into display estimates. `status` checks API and
-dependency readiness. Version 0.3.2 adds `status --pipeline` for the
+dependency readiness. Use `status --pipeline` for the
 worker-readiness check. Neither mode proves signed delivery or historical uptime.
 
-### Delivery metrics — version 0.3.2
+### Delivery metrics
 
 Inspect the dashboard's queue-health measurements:
 
@@ -177,10 +183,9 @@ waiting events; the current queue includes all accepted dates. `stats` retains
 its existing lifetime response and labels its denominator as delivered/all,
 including pending events. Neither command measures service uptime or quota usage.
 The interactive console supports `metrics --days 7` and `show metrics` too.
-This command needs version 0.3.2 or later and a backend with the delivery-metrics
-endpoint. Select `--env dev` when using a separate development project/token.
+This command requires API support for delivery metrics. Select `--env dev` when using a separate development project/token.
 
-### JSON event export — version 0.3.2
+### JSON event export
 
 ```bash
 hookstride --project PROJECT_UUID --json events export --status failed > ./failed-events.json
@@ -191,10 +196,9 @@ recorded attempts. JSON is limited to 200 matching events; the response retains
 `truncated` and `limit`, and the CLI reports truncation on stderr. Narrow status,
 `--origin` or `--type` filters when needed. CSV remains available in the dashboard.
 
-## Confirmed actions — version 0.3.2
+## Confirmed actions
 
-The CLI exposes the same role-scoped, reviewed actions as Support,
-without making AI calls. Inspect what this backend permits:
+The CLI supports role-scoped actions with an explicit preview and confirmation flow. Inspect what this backend permits:
 
 ```bash
 hookstride --project PROJECT_UUID actions list
@@ -250,29 +254,14 @@ commands containing them are never retained in console history. Resource
 creation can return a one-time signing secret outside chat: save it privately
 and do not pipe creation output into logs or public artifacts.
 
-## Server-gated preview: local webhook forwarding
+## Local webhook forwarding (restricted preview)
 
-Version 0.3.2 includes the opt-in listener from issue #163. **The server feature
-remains disabled by default; inclusion of the command does not enable it in
-production.** Use a separately configured development backend for verification.
-Older installations must be upgraded to receive the command.
-
-The backend requires the new ingress migration and both
-`WEBHOOK_INGRESS_ENABLED=1` and `WEBHOOK_LOCAL_FORWARDING_ENABLED=1`. Local
-forwarding is disabled by default. Enable it only after reviewing this change;
-do not change production ingress/egress security gates to test it. The Celery Beat schedule queues cleanup every minute when both feature flags
-are enabled. Verify the worker and scheduler are running. Operators can also
-run `python manage.py prune_local_sessions` manually; each run removes at most
-500 expired, revoked or idle sessions.
-It does not delete incoming events, destinations, or billing records.
-
-From a source checkout, install the CLI's locked development dependencies:
+Forward newly verified incoming webhooks to a local development receiver. This feature requires a compatible API with local forwarding enabled for your environment. Installing the CLI does not grant access to the preview. Use an authorized development project and a dedicated test source.
 
 ```bash
-uv sync --frozen --group dev --project cli
-uv run --project cli hookstride --env dev projects list
-uv run --project cli hookstride --env dev projects use PROJECT_UUID
-uv run --project cli hookstride --env dev incoming sources
+hookstride --env dev projects list
+hookstride --env dev projects use PROJECT_UUID
+hookstride --env dev incoming sources
 ```
 
 Use an MFA-verified Control API token where the account role requires MFA, as
@@ -288,7 +277,7 @@ source if its payloads must not be copied to a development machine.
 Start your local HTTP receiver on **127.0.0.1**, then run:
 
 ```bash
-hookstride listen 8000 --path /webhooks
+hookstride --env dev listen 8000 --path /webhooks
 ```
 
 The project must have been explicitly selected already. An interactive terminal
@@ -299,7 +288,6 @@ source. For scripts or the interactive console, supply it explicitly:
 hookstride --env dev --project PROJECT_UUID listen 8000 --path /webhooks --source SOURCE_UUID
 ```
 
-For source-checkout testing, prefix these examples with `uv run --project cli`.
 A custom development API may be selected with the existing global `--api-url`;
 remote origins require HTTPS. The local receiver URL is always
 `http://127.0.0.1:8000/webhooks`. Paths cannot select a different host, include
@@ -307,7 +295,7 @@ queries/fragments or contain traversal. Proxy environment variables are ignored
 for the receiver, redirects are never followed, receiver requests time out after
 five seconds, and receiver response bodies are never read or printed.
 
-The console shows connection/reconnection state, stable event IDs, attempts,
+The listener shows connection/reconnection state, stable event IDs, attempts,
 forwarding results and bounded failure messages. It never prints provider
 credentials, management tokens, request payloads, or receiver response bodies.
 Listener commands/paths are not added to console command history. `--json` is
@@ -352,7 +340,7 @@ receivers must atomically deduplicate by envelope `id` before applying side
 effects. Do not claim exactly-once behavior.
 
 Poll requests return immediately with up to five events; empty results are
-paced client-side every two seconds so synchronous API workers remain free. The
+paced client-side every two seconds to avoid unnecessary requests. The
 CLI reconnects with capped backoff. A session lasts at most one hour (`--ttl 60` through
 `--ttl 3600`), and expires after two idle minutes. The same creating Control token
 is checked on every API request, and every poll rechecks token/MFA, membership,
@@ -386,8 +374,7 @@ subscribes only to future events.
   events during the gap will not be replayed.
 - HTTP 401/403: check the environment's Control token, revocation/expiry, MFA and
   developer membership. Delivery API keys cannot create or read sessions.
-- HTTP 404: check project/source selection and the backend's feature flags and
-  migration. HTTP 410 means the temporary session stopped or expired.
+- HTTP 404: check project/source selection and whether local forwarding is available in your environment. HTTP 410 means the temporary session stopped or expired.
 - Queue full or retry-limit feedback: fix the receiver, then start a new session.
   Unforwarded events from the old session are not moved into a new one.
 - Local connection errors: bind the receiver to `127.0.0.1`, confirm the port and
@@ -395,6 +382,4 @@ subscribes only to future events.
   are failures. Check your receiver's own development logs; Hookstride does not
   display its response content.
 
-Production release and remote Coolify staging verification remain separate
-release gates. Do not send synthetic provider events to production/customer
-sources or destinations to verify this preview.
+Use only dedicated development sources and receivers for testing. Do not send synthetic provider events to production or customer integrations.

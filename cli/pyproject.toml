@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "hookstride-cli"
 version = "0.3.2"
-description = "Manage Hookstride projects and destinations, inspect webhook activity and billing."
+description = "Manage webhook delivery, monitor events, and automate Hookstride workflows from your terminal."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Proprietary" }
@@ -17,6 +17,12 @@ dependencies = [
   "typer>=0.20,<1",
 ]
 
+[project.urls]
+Homepage = "https://hookstride.com"
+Documentation = "https://hookstride.com/docs"
+Support = "https://hookstride.com/support"
+"Service status" = "https://status.hookstride.com"
+
 [project.scripts]
 hookstride = "hookstride_cli.main:main"
 
@@ -25,6 +31,9 @@ dev = [
   "pytest>=8.4,<10",
   "ruff>=0.12,<1",
 ]
+
+[tool.hatch.build.targets.sdist]
+include = ["/README.md", "/pyproject.toml", "/src/hookstride_cli"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hookstride_cli"]
