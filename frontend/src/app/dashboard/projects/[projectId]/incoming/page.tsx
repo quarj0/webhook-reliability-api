@@ -2,6 +2,8 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { IncomingManager } from "@/components/incoming-manager";
+import { LocalPreviewGuide } from "@/components/local-preview-guide";
+import { checkLocalPreview } from "@/lib/local-preview";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -101,6 +103,13 @@ export default async function IncomingPage({
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
       responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
     ]);
+  const canManage = ["owner", "admin", "developer"].includes(project.role ?? "");
+  // Do not infer feature availability from a provider or a merged PR.
+  // The authenticated control API and explicit dev origin must both agree.
+  const localPreview = canManage && await checkLocalPreview(
+    process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN?.trim() ?? "",
+    signal => djangoFetch(base + "local-sessions/", { signal }, token),
+  );
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -124,7 +133,7 @@ export default async function IncomingPage({
       </header>
       <IncomingManager
         projectId={projectId}
-        canManage={["owner", "admin", "developer"].includes(project.role ?? "")}
+        canManage={canManage}
         destinations={destinations.results}
         initialSources={sources.sources}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
@@ -133,6 +142,7 @@ export default async function IncomingPage({
         initialBindings={bindings.bindings}
         initialKeys={registration.keys}
       />
+      {localPreview && <LocalPreviewGuide projectId={projectId} sources={sources.sources} />}
     </div>
   );
 }
