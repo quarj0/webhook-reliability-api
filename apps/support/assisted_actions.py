@@ -40,6 +40,7 @@ from apps.ingress.verification import valid_match_path
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
+from apps.billing.destination_capacity import lock_destination_capacity
 
 from . import user_actions
 from .models import SupportActionApproval
@@ -519,6 +520,7 @@ def _perform(project, action, payload, *, request=None):
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "one_time_secret": endpoint.signing_secret}
     if action == "destination.update":
+        lock_destination_capacity(project)
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
@@ -531,7 +533,7 @@ def _perform(project, action, payload, *, request=None):
             }, partial=True,
         )
         ser.is_valid(raise_exception=True)
-        ser.save()
+        endpoint = ser.save()
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "url": endpoint.url, "is_active": endpoint.is_active}
     if action == "destination.delete":
