@@ -688,6 +688,8 @@ class StaffTicketDetailView(APIView):
         if data.get("reply") and not data.get("note"):
             return Response({"detail": "A reply needs a message."}, status=400)
         with transaction.atomic():
+            # Serialize legacy dashboard writes with the Ops desk versioned writes.
+            ticket = SupportTicket.objects.select_for_update().get(pk=ticket.pk)
             if "status" in data and ticket.status != data["status"]:
                 ticket.status = data["status"]
                 ticket.save(update_fields=["status", "updated_at"])
@@ -702,6 +704,7 @@ class StaffTicketDetailView(APIView):
                     ticket=ticket, author=request.user,
                     content=safe_text(data["note"]), is_public=data["reply"],
                 )
+                ticket.save(update_fields=["updated_at"])
                 if note.is_public:
                     new_notification(
                         ticket, "reply", ticket.email,
