@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { parseNotificationCredits } from "@/lib/notification-credits";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { includedAlertLimit, alertLimitConfirmed, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
 import { djangoFetch, readResponse } from "@/lib/backend";
@@ -70,6 +71,19 @@ export async function PATCH(
   try { data = await request.json(); } catch { return reply({ detail: "Invalid JSON." }, 400); }
   if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).length !== 1)
     return reply({ detail: "Provide only the hourly limit." }, 400);
+  if (Object.hasOwn(data, "paid_alerts_enabled")) {
+    const enabled = (data as { paid_alerts_enabled?: unknown }).paid_alerts_enabled;
+    if (typeof enabled !== "boolean") return reply({ detail: "Use a boolean." }, 400);
+    const result = await boundedBackendRead<{ paid_alerts_enabled?: unknown; notification_credits?: unknown }>(
+      signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/", {
+        method: "PATCH", body: JSON.stringify({ paid_alerts_enabled: enabled }), signal,
+      }, token), response => response.json(), 4000,
+    );
+    const credits = parseNotificationCredits(result?.data?.notification_credits);
+    if (!result?.ok || result.data?.paid_alerts_enabled !== enabled || !credits)
+      return reply({ detail: "Paid preference not confirmed." }, 503);
+    return reply({ paid_alerts_enabled: enabled, notification_credits: credits }, 200);
+  }
   const requested = includedAlertLimit((data as { alerts_per_hour?: unknown }).alerts_per_hour, 5);
   if (requested === null) return reply({ detail: "Choose an integer from 1 to 5." }, 400);
   try {
@@ -98,15 +112,18 @@ export async function GET(
   if (!uuid.test(projectId)) return reply({ detail: "Invalid project." }, 404);
   const token = await sessionToken();
   if (!token) return reply({ detail: "Not authenticated." }, 401);
-  const result = await boundedBackendRead<{ workspace_notification_budget?: unknown }>(
+  const result = await boundedBackendRead<{ workspace_notification_budget?: unknown; notification_credits?: unknown; paid_alerts_enabled?: unknown }>(
     signal => djangoFetch("/control/v1/projects/" + projectId + "/alerts/", { signal }, token),
     response => response.json(), 4000,
   );
   if (!result?.ok || !result.data) return reply({ detail: "Budget unavailable." },
     result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
   const raw = result.data.workspace_notification_budget;
-  if (raw === null || raw === undefined) return reply({ workspace_notification_budget: null }, 200);
-  const budget = parseWorkspaceNotificationBudget(raw);
-  return budget ? reply({ workspace_notification_budget: budget }, 200) :
-    reply({ detail: "Budget unavailable." }, 503);
+  const budget = raw == null ? null : parseWorkspaceNotificationBudget(raw);
+  if (raw != null && !budget) return reply({ detail: "Budget unavailable." }, 503);
+  const credits = parseNotificationCredits(result.data.notification_credits);
+  const paid = result.data.paid_alerts_enabled;
+  if (result.data.notification_credits !== undefined && (!credits || typeof paid !== "boolean"))
+    return reply({ detail: "Notification credits unavailable." }, 503);
+  return reply({ workspace_notification_budget: budget, ...(credits ? { notification_credits: credits, paid_alerts_enabled: paid } : {}) }, 200);
 }
