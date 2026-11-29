@@ -122,3 +122,27 @@ progress.failed::-moz-progress-bar { background: #a94432; }
 #message[data-error] { padding: 8px 12px; background: #fff2e9; border: 1px solid #e7c5b3; border-radius: 6px; }
 @media (max-width: 720px) { #delivery-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 380px) { .trend-row { grid-template-columns: 48px minmax(0, 1fr) minmax(8ch, auto); } }
+
+.workspace { display: grid; grid-template-columns: 208px minmax(0, 1fr); max-width: 1600px; margin-inline: auto; align-items: start; }
+.workspace main { width: 100%; min-width: 0; padding-inline: clamp(16px, 2.5vw, 36px); }
+.sidebar { position: sticky; top: 0; padding: 20px 12px; min-height: calc(100vh - 66px); border-right: 1px solid var(--border); }
+.sidebar .section-nav { display: grid; gap: 4px; padding: 0; margin: 0; border: 0; }
+.sidebar .section-nav a { padding: 9px 10px; border-radius: 6px; color: var(--dark); }
+.sidebar .section-nav a:hover, .sidebar .section-nav a:focus-visible { background: #e4efeb; text-decoration: none; }
+.nav-label, .sidebar-note { font-size: .75rem; color: var(--muted); padding: 8px 10px; }
+.sidebar-note { margin-top: 24px; }
+.live-health { margin-block: 24px; }
+.health-message { margin-bottom: 10px; font-size: .85rem; color: var(--muted); }
+.health-message[data-error] { color: #8c2c15; }
+.auto-refresh { display: flex; align-items: center; gap: 6px; font-size: .82rem; }
+.report-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--border); padding-top: 20px; }
+#service-kpis dd, #health-kpis dd { font-size: clamp(1rem, 2vw, 1.55rem); }
+[data-state="good"] { color: var(--accent); }
+[data-state="warning"] { color: #8c2c15; }
+@media (max-width: 850px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: static; min-height: 0; border-right: 0; border-bottom: 1px solid var(--border); padding: 8px 14px; }
+  .sidebar .section-nav { display: flex; flex-wrap: wrap; gap: 2px; }
+  .sidebar .section-nav a { padding: 6px 9px; }
+  .nav-label, .sidebar-note { display: none; }
+}
