@@ -971,6 +971,353 @@
         "credential_configured": true
       },
       "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/",
+      "title": "List project destinations",
+      "description": "Workspace members can list destinations for this project, 50 per page. Supply ?page=2 for the next page. No signing secrets are returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "count": 1,
+        "next": null,
+        "previous": null,
+        "results": [
+          {
+            "id": "DESTINATION_UUID",
+            "name": "Order receiver",
+            "url": "https://example.com/webhooks",
+            "is_active": true,
+            "created_at": "2026-11-29T10:00:00Z",
+            "updated_at": "2026-11-29T10:00:00Z"
+          }
+        ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/destinations/",
+      "title": "Create a project destination",
+      "description": "Developer access or higher. Register a public HTTPS receiving URL. Reachability checks may be required. Save the returned signing secret once, in the receiving backend.",
+      "auth": "control",
+      "body": {
+        "name": "Order receiver",
+        "url": "https://example.com/webhooks"
+      },
+      "response": {
+        "destination": {
+          "id": "DESTINATION_UUID",
+          "name": "Order receiver",
+          "url": "https://example.com/webhooks",
+          "is_active": true,
+          "created_at": "2026-11-29T10:00:00Z",
+          "updated_at": "2026-11-29T10:00:00Z"
+        },
+        "signing_secret": "SECRET_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Read a project destination",
+      "description": "Workspace members can inspect a destination in this project. No signing secret is returned.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Order receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": true,
+        "created_at": "2026-11-29T10:00:00Z",
+        "updated_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PATCH",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Update or pause a project destination",
+      "description": "Developer access or higher. Update the name, receiving URL or active status. Pausing stops dispatch; it does not delete retained history.",
+      "auth": "control",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "DESTINATION_UUID",
+        "name": "Order receiver",
+        "url": "https://example.com/webhooks",
+        "is_active": false,
+        "created_at": "2026-11-29T10:00:00Z",
+        "updated_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+      "title": "Delete an unused destination",
+      "description": "Developer access or higher. Returns 409 if delivery history or routing references prevent deletion; pause instead to preserve history.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
+      "title": "Rotate a destination signing secret",
+      "description": "Developer access or higher. Replace the secret and update receiver verification. The new value is shown once.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "endpoint": "DESTINATION_UUID",
+        "signing_secret": "NEW_SECRET_SAVE_ONCE"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/health/",
+      "title": "Read destination recovery health",
+      "description": "Available only to eligible development projects with recovery measurements enabled. Read-only, no receiver probe; current pause takes precedence. Queue count is capped at 10,000 with an explicit capped flag. A cooldown is not a delivery guarantee. Returns 404 when unsupported or 503 when measurements are unavailable.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "destination": "DESTINATION_UUID",
+        "active": true,
+        "circuit_state": "open",
+        "queued_count": 12,
+        "queued_count_capped": false,
+        "observed_at": "2026-11-29T10:00:00Z",
+        "circuit_open_until": "2026-11-29T10:01:00Z",
+        "probe_until": null,
+        "dispatch_blocked_until": null,
+        "earliest_queue_availability_at": "2026-11-29T10:00:00Z",
+        "consecutive_failures": 5,
+        "dispatch_concurrency": 1
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/alerts/",
+      "title": "Read failure alert preferences",
+      "description": "Workspace owner only. Inspect terminal failure email preference and recent pending or suppressed notices.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PUT",
+      "path": "/control/v1/projects/{project_id}/alerts/",
+      "title": "Set failure alert preferences",
+      "description": "Workspace owner only. Enabling requires a verified owner email. Only the enabled boolean is accepted. This is the terminal-failure alert preference, not recovery alerts.",
+      "auth": "control",
+      "body": {
+        "enabled": true
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/alerts/test/",
+      "title": "Queue a test failure alert",
+      "description": "Workspace owner only. Enable alerts for a verified email first. A 202 response confirms queueing, not email delivery. Test requests are rate limited.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "queued": true
+      },
+      "status": 202
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/api-keys/{key_id}/rotate/",
+      "title": "Rotate a project API key",
+      "description": "Developer access or higher. Issue a replacement key and revoke the old key atomically. Save the new raw value once. Expired or revoked keys cannot be rotated.",
+      "auth": "control",
+      "body": {
+        "expires_days": 90
+      },
+      "response": {
+        "api_key": {
+          "id": "NEW_KEY_UUID",
+          "name": "Production server"
+        },
+        "key": "NEW_KEY_SAVE_ONCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/api-keys/{key_id}/delete/",
+      "title": "Delete a project API key",
+      "description": "Developer access or higher. Permanently delete the selected project key. No response body.",
+      "auth": "control",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/delivery-stats/",
+      "title": "Read project delivery totals",
+      "description": "Workspace members can read retained delivery totals. These counts are not billing allowances.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "project": "PROJECT_UUID",
+        "events": {
+          "total": 10,
+          "delivered": 7,
+          "failed": 1,
+          "pending": 2,
+          "success_rate": 70
+        }
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Read an event routing rule",
+      "description": "Inspect an existing supported project rule. Runtime-managed sources can require dashboard configuration; ingress availability depends on the environment.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "match_path": "",
+        "match_value": "",
+        "is_active": true,
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "PATCH",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Update an event routing rule",
+      "description": "Change an existing supported project rule, including active status. Does not configure the development-only multi-condition evaluator. Runtime-managed sources require dashboard configuration.",
+      "auth": "project",
+      "body": {
+        "is_active": false
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "match_path": "",
+        "match_value": "",
+        "is_active": false,
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/api/v1/routes/{id}/",
+      "title": "Delete an event routing rule",
+      "description": "Remove a supported project rule. Existing accepted deliveries are not recalled. Runtime-managed sources require dashboard configuration.",
+      "auth": "project",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/reference-bindings/{id}/",
+      "title": "Read a trusted reference binding",
+      "description": "Inspect a project-owned registered reference and destination.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "BINDING_UUID",
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "reference": "ORDER-123",
+        "created_at": "2026-11-29T10:00:00Z"
+      },
+      "status": 200
+    },
+    {
+      "group": "ingress",
+      "method": "DELETE",
+      "path": "/api/v1/reference-bindings/{id}/",
+      "title": "Remove a trusted reference binding",
+      "description": "Remove an existing project-owned reference binding; this does not recall deliveries already accepted.",
+      "auth": "project",
+      "body": null,
+      "response": null,
+      "status": 204
+    },
+    {
+      "group": "ingress",
+      "method": "GET",
+      "path": "/api/v1/inbound-events/{id}/",
+      "title": "Read an incoming event",
+      "description": "Inspect retained incoming event metadata and related delivery statuses. The original provider payload is not returned by this endpoint.",
+      "auth": "project",
+      "body": null,
+      "response": {
+        "id": "MESSAGE_UUID",
+        "source": "SOURCE_UUID",
+        "external_id": "provider-event-123",
+        "event_type": "order.created",
+        "reference": "ORDER-123",
+        "route_count": 1,
+        "created_at": "2026-11-29T10:00:00Z",
+        "deliveries": [
+          {
+            "event_id": "EVENT_UUID",
+            "endpoint_id": "DESTINATION_UUID",
+            "status": "delivered",
+            "attempt_count": 1,
+            "next_attempt_at": null
+          }
+        ]
+      },
+      "status": 200
     }
   ]
 }

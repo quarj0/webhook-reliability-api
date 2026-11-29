@@ -54,7 +54,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile --prefer-offline
       - name: Check documentation catalog sync
-        run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
+        run: |
+          cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
+          node --test tests/runtime/api-catalog.test.mjs
       - name: Audit customer-facing copy
         run: node scripts/audit-copy.mjs
       - name: Check dev Worker branch preflight

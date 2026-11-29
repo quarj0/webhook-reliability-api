@@ -1,0 +1,5 @@
+# API reference coverage audit
+
+The previous reference contained 48 HTTP method/path combinations. This change adds 19 operations confirmed in the merged backend-dev URL registrations and views, for 67 documented operations. Both catalog copies remain byte-identical. Examples are illustrative, not live responses. The reference intentionally excludes private runtime/worker routes, support staff routes, unreleased recovery-alert preferences, unsupported multi-condition/transform editors and development-only local session APIs (covered in the CLI guide). This is not a claim that every implemented backend route is publicly supported or that production has deployed these changes.
+
+Keep the catalog synchronized when customer-facing contracts change. Verify method, path, auth role, status and response shape from the relevant implementation before adding entries. Never increase the count by including internal or alias routes. CI checks mirror parity and operation uniqueness; production availability requires deployment evidence.
