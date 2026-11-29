@@ -23,6 +23,7 @@ from apps.ingress.models import (
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
+from apps.billing.reference_capacity import get_or_create_binding
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
 from rest_framework.exceptions import PermissionDenied
 
@@ -32,7 +33,7 @@ def _capacity_console_action(request, *, action):
         try:
             return action(project, membership, projects)
         except PermissionDenied as exc:
-            if not isinstance(exc.detail, dict) or exc.detail.get("code") not in ("PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT"):
+            if not isinstance(exc.detail, dict) or exc.detail.get("code") not in ("PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT", "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT"):
                 raise
             messages.error(request, str(exc.detail["detail"]))
             return redirect(f"/app/?project={project.pk}#connections")
@@ -294,7 +295,7 @@ def create_incoming_binding(request):
                 error="Enter an event reference up to 255 characters.",
             )
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=source,
                 reference=reference,
                 defaults={"endpoint": endpoint},
