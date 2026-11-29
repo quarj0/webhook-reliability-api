@@ -406,8 +406,8 @@ export function IncomingManager({
           <span>
             <strong>Choose a destination</strong>
             <small>
-              {activeDestinations.length
-                ? activeDestinations.length + " available"
+              {destinationPage.count > 0
+                ? destinationPage.count + " configured"
                 : "Add a receiver"}
             </small>
           </span>
