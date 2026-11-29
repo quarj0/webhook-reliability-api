@@ -543,12 +543,30 @@ class SupportTicketView(APIView):
             if data.get("conversation")
             else None
         )
+        if conv and conv.project_id != (project.pk if project else None):
+            raise PermissionDenied("Select the conversation's project before attaching it.")
         with transaction.atomic():
+            if conv:
+                conv = SupportConversation.objects.select_for_update().filter(pk=conv.pk).first()
+                if not conv:
+                    raise PermissionDenied("Conversation unavailable.")
+                if request.user.is_authenticated:
+                    existing = SupportTicket.objects.filter(
+                        user=request.user, conversation=conv, in_app=True,
+                        status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
+                    ).order_by("-created_at").first()
+                    if existing:
+                        return Response(
+                            {"reference": existing.reference, "status": existing.status,
+                             "ticket_id": str(existing.pk), "in_app": True},
+                            headers={"Cache-Control": "private, no-store"},
+                        )
             ticket = SupportTicket.objects.create(
                 user=request.user if request.user.is_authenticated else None,
                 account=project.account if project else None,
                 project=project,
                 conversation=conv,
+                in_app=request.user.is_authenticated,
                 email=email,
                 subject=data["subject"],
                 description=data["description"],
@@ -578,7 +596,8 @@ class SupportTicketView(APIView):
                 )
             transaction.on_commit(enqueue_notifications)
         result = Response(
-            {"reference": ticket.reference, "status": ticket.status},
+            {"reference": ticket.reference, "status": ticket.status,
+             **({"ticket_id": str(ticket.pk), "in_app": True} if ticket.in_app else {})},
             status=status.HTTP_201_CREATED,
         )
         result["Cache-Control"] = "no-store"
@@ -668,7 +687,7 @@ class StaffTicketDetailView(APIView):
             "category": ticket.category, "status": ticket.status,
             "priority": ticket.priority, "conversation": messages,
             "notes": [
-                {"content": n.content, "public": n.is_public, "created_at": n.created_at}
+                {"content": n.content, "public": n.is_public, "customer": n.is_customer, "created_at": n.created_at}
                 for n in ticket.notes.all()
             ],
         })
@@ -709,7 +728,8 @@ class StaffTicketDetailView(APIView):
                     new_notification(
                         ticket, "reply", ticket.email,
                         "Hookstride support reply " + ticket.reference,
-                        "Ticket " + ticket.reference + "\n\n" + note.content,
+                        ("A support reply is available in your Hookstride Support inbox. Reference: " + ticket.reference
+                         if ticket.in_app else "Ticket " + ticket.reference + "\n\n" + note.content),
                     )
             transaction.on_commit(enqueue_notifications)
         return Response({"reference": ticket.reference, "status": ticket.status})
