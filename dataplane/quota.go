@@ -14,6 +14,9 @@ func chargeQuota(ctx context.Context, tx pgx.Tx, project string, limit *int64, q
 		ON CONFLICT (project_id, month) DO UPDATE SET accepted = monthly_usage.accepted + excluded.accepted
 		WHERE $3::bigint IS NULL OR monthly_usage.accepted <= $3 - excluded.accepted`,
 		project, quantity, limit)
+	if quotaFailure(err) {
+		return errQuota
+	}
 	if err != nil {
 		return err
 	}
