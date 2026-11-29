@@ -69,6 +69,16 @@ jobs:
         run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
+      - name: Integrated frontend feature regressions
+        run: |
+          node --test \
+            tests/runtime/destination-pages.test.mjs \
+            tests/runtime/recovery-alerts.test.mjs \
+            tests/runtime/local-preview.test.mjs \
+            tests/runtime/api-catalog.test.mjs \
+            tests/runtime/inspector-destination-filter.test.mjs \
+            tests/runtime/workspace-allowance.test.mjs \
+            tests/runtime/incoming-route-capabilities.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build
