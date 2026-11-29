@@ -340,6 +340,35 @@ class DashboardResourceContractTests(TestCase):
             resolve_destinations(source, "invoice.failed", {}, ""), set()
         )
 
+    @override_settings(HOOKSTRIDE_FREE_REFERENCE_BINDING_LIMIT=1,
+                       HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    def test_reference_caps_preserve_retries_and_expired_or_revoked_slots(self):
+        from apps.ingress.models import ReferenceRegistrationKey
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom",
+            routing="reference", reference_path="data.reference", signing_secret="fixture-secret",
+        )
+        bindings = self.url("incoming/bindings/")
+        keys = self.url("incoming/registration-keys/")
+        binding = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1"}
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 201)
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 200)
+        denied = self.client.post(bindings, {**binding, "reference": "order-2"}, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(bindings).data["capacity"], {"active": 1, "limit": 1})
+        payload = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "name": "app", "expires_days": 7}
+        first = self.client.post(keys, payload, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.post(keys, payload, format="json").status_code, 403)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 1, "limit": 1})
+        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(expires_at=timezone.now() - timedelta(seconds=1))
+        second = self.client.post(keys, payload, format="json")
+        self.assertEqual(second.status_code, 201, second.data)
+        revoke = self.client.post(self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json")
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 0, "limit": 1})
+        self.assertEqual(self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"], {"active": 0, "limit": 1})
+
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(
             self.url("incoming/sources/"),
