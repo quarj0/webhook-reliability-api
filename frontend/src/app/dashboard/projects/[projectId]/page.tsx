@@ -74,7 +74,7 @@ export default async function ProjectPage({
   );
 
   return (
-    <div>
+    <div className="project-overview">
       <section className="console-hero">
         <div>
           <span className="hero-eyebrow">

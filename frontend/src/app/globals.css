@@ -3444,3 +3444,16 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
     margin-block-start: 12px;
   }
 }
+
+/* Overview renders its cards as siblings across Suspense boundaries, not inside
+   workspace-panels. Keep the compact usage/health layout and separate only cards. */
+.console-shell .project-overview > :is(.content-card, .workspace-card)
+  + :is(.content-card, .workspace-card) {
+  margin-block-start: 18px;
+}
+@media (max-width: 650px) {
+  .console-shell .project-overview > :is(.content-card, .workspace-card)
+    + :is(.content-card, .workspace-card) {
+    margin-block-start: 14px;
+  }
+}
