@@ -7,6 +7,7 @@ import Link from "next/link";
 
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
+import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -28,17 +29,25 @@ function errorMessage(body: Feedback, fallback: string) {
 export function DestinationManager({
   projectId,
   initial,
+  pagination,
   canManage,
   reachabilityRequired,
+  recoveryHealthAvailable = false,
   apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
+  pagination?: { page: number; count: number };
   canManage: boolean;
   reachabilityRequired?: boolean;
+  recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
+  const [total, setTotal] = useState(pagination?.count ?? initial.length);
+  const [creating, setCreating] = useState(false);
+  const currentPage = pagination?.page ?? 1;
+  const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
   const [testing, setTesting] = useState<Destination | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -48,8 +57,11 @@ export function DestinationManager({
   const [busy, setBusy] = useState(false);
   const sampleDestination = items.find((item) => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
+  const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
+  const navigationLocked = busy || creating || Boolean(secret || testing || editingId);
 
   function startEdit(item: Destination) {
+    if (creating || busy || secret || testing) return;
     setSecret("");
     setEditingId(item.id);
     setEditName(item.name);
@@ -117,6 +129,7 @@ export function DestinationManager({
       setItems((previous) =>
         previous.filter((current) => current.id !== item.id),
       );
+      setTotal(count => Math.max(0, count - 1));
       if (editingId === item.id) setEditingId(null);
       toast.success("Destination deleted.");
     } catch {
@@ -195,13 +208,21 @@ export function DestinationManager({
           onDone={() => setSecret("")}
         />
       )}
-      {canManage && (
+      {canManage && currentPage === 1 && (
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          interactionLocked={Boolean(editingId || busy || secret || testing)}
+          onBusyChange={setCreating}
           onCreated={(destination, signingSecret) => {
+            // Defensive reset: an inserted row may evict the last edited row.
+            setEditingId(null);
             setTesting(destination);
-            setItems((previous) => [destination, ...previous]);
+            setItems((previous) => {
+              const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
+              return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
+            });
+            setTotal(count => count + 1);
             setSecret(signingSecret);
           }}
         />
@@ -221,7 +242,7 @@ export function DestinationManager({
         <div className="workspace-card-head">
           <h2 id="destinations-heading">Your destinations</h2>
           <span className="workspace-badge">
-            {items.length} {items.length === 1 ? "destination" : "destinations"}
+            {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
           </span>
         </div>
         {items.length ? (
@@ -266,6 +287,14 @@ export function DestinationManager({
                           >
                             Delivery settings ↗
                           </Link>
+                          {recoveryHealthAvailable && (
+                            <Link
+                              className="destination-action"
+                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
+                            >
+                              Recovery health ↗
+                            </Link>
+                          )}
                           {canManage && (
                             <>
                               {item.is_active && (
@@ -281,7 +310,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy}
+                                disabled={busy || creating || Boolean(secret || testing)}
                                 aria-expanded={editingId === item.id}
                                 onClick={() =>
                                   editingId === item.id
@@ -385,9 +414,26 @@ export function DestinationManager({
           </div>
         ) : (
           <div className="workspace-empty">
-            No destinations yet. Add your first receiving URL to start
-            delivering events.
+            {total === 0 ? "No destinations yet. Add your first receiving URL to start delivering events." : "No destinations on this page. Refresh the list or return to the previous page."}
           </div>
+        )}
+        {pagination && showDestinationNavigation(currentPage, total, items.length) && (
+          <nav aria-label="Destination pagination" className="workspace-actions mt-4 flex flex-wrap items-center gap-2">
+            <span className="workspace-muted text-sm" aria-live="polite">
+              Page {currentPage} of {Math.max(currentPage, pageCount)} · {items.length} shown
+            </span>
+            {currentPage > 1 && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage - 1}`}>Previous</Link>
+            )}
+            {currentPage < pageCount && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage + 1}`}>Next</Link>
+            )}
+            {currentPage > 1 && canManage && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot}>Add a destination</Link>
+            )}
+            <button type="button" className="workspace-button workspace-button-alt" disabled={navigationLocked} onClick={() => window.location.reload()}>Refresh list</button>
+            {navigationLocked && <span className="workspace-muted text-sm">Finish the current action before changing pages.</span>}
+          </nav>
         )}
       </section>
       {sampleDestination && apiOrigin && !testing && (
