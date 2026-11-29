@@ -2,8 +2,7 @@
 
 `ops.hookstride.com` is a separate Cloudflare Worker in the production
 `hookstride.com` account. The customer dashboard still serves individual
-projects. The operator Worker fetches a read-only aggregate from the production
-API and never receives a database connection string or recovery key.
+projects. Ops is primarily the staff support desk at `/`, with aggregate business reporting at `/overview`. It uses fixed internal API routes and never receives a database connection string or recovery key. Better Stack and Coolify remain the monitoring and deployment tools.
 
 ## Activate in production
 
@@ -25,8 +24,7 @@ API and never receives a database connection string or recovery key.
    ```
 
    The API verifies the JWT signature, issuer, audience, expiry and human
-   identity against the allowlist. Workspace membership, customer sessions
-   and API keys cannot grant access. Leave the test-workspace list blank
+   identity against the allowlist. For the customer support desk, the verified email must also match exactly one active Django staff user. Workspace membership, customer sessions and API keys cannot grant access. Do not automatically elevate a customer account. Leave the test-workspace list blank
    if you have none. Add known demo and synthetic workspaces before using
    this report to measure adoption. Find the workspace ID as `account_id`
    in `hookstride --json projects list` for a project in that workspace.
@@ -61,9 +59,9 @@ the production settings in place. Verify the dashboard shows a recent
 verification time after the backup task succeeds. Restore verification is
 tracked separately.
 
-## Deployment order for independent health
+## Deployment order for customer operations
 
-Deploy the production API revision with the authenticated `scope=health` probe before the Worker revision. Older API revisions do not implement the probe and the independent health widget will report unavailable. The Worker keeps the original combined report contract for existing clients. The new UI requests historical analytics and health independently, without persisting operator data in browser storage. Explicit authorization rejection clears both widgets.
+Run the new support assignment migration with the reviewed production API revision before deploying the Worker. The API must contain the staff desk routes and authenticated `scope=health` probe. Older API revisions do not implement the probe and the independent health widget will report unavailable. The Worker keeps the original combined report contract for existing clients. The new UI requests historical analytics and health independently, without persisting operator data in browser storage. Explicit authorization rejection clears both widgets.
 
 ## Reading the report
 
@@ -85,9 +83,17 @@ Deploy the production API revision with the authenticated `scope=health` probe b
   are included.
 - Service checks use the existing operational status endpoint. Use the public
   status page and Better Stack for uptime and incident history.
-- All displayed values and CSV rows are aggregates. The dashboard exposes no
+- All displayed values and CSV rows on the business overview are aggregates. The overview exposes no
   tenant names, customer payloads, signing credentials, ticket text or backup
   object keys. Both API and Worker responses are private and non-cacheable.
 
 - Customer capacity counts enabled workspaces/projects and fixed active subscription plan categories, excluding configured test workspaces. Other/unassigned includes projects without an active free, flex or team subscription. These are current counts, not usage history.
-- Host resource utilization, Go delivery metrics, alert usage, incident history, audit logs and restore evidence are not present in the inspected production aggregate contract. Integrate only with authenticated, bounded telemetry sources; never substitute synthetic production metrics.
+- Host resource utilization and incident history remain in the existing monitoring tools. Ops does not duplicate them. Go-only delivery records are not yet included in the staff investigation endpoints.
+
+## Customer support desk
+
+- The home page lists support tickets with server-side reference, category, status, priority and assignment filters, and bounded pagination. Operators may claim unassigned tickets and release their own. Status and public replies reuse the existing email outbox; priority changes and internal notes do not send customer messages. Writes require an exact current ticket version and are serialized by a row lock, so a stale duplicate submission cannot send the same reply twice. The customer dashboard's existing staff interface is retained for compatibility.
+- Customer lookup accepts exact member email, workspace UUID, slug or name. Workspace detail exposes bounded members, projects and recent linked tickets; project investigation exposes bounded retained Django delivery records, subscriptions, charges and refunds. An individual delivery lookup must match the selected project. Raw request/response content, headers, credentials, destination URLs and provider metadata are omitted. Billing is read-only.
+- Detailed reads and successful ticket mutations record the authenticated staff ID, target ID, action and time in Django's existing admin log; no customer message or secret is written to the audit record. This is operational history, not a tamper-proof external audit store. Operators must not share ticket content outside authorized support workflows.
+- The Worker only proxies explicitly allowed routes. Ticket writes require same-origin JSON and a bounded body. All responses are private and non-cacheable. Explicit access rejection clears the current desk from view. No customer impersonation, credential changes, account restrictions, payment changes, or event replay are exposed here.
+- Before release verify staff mapping, filters, claim/release, stale-write rejection, note/reply delivery through the existing outbox, project scoping, audit, mobile layout and the Worker asset routes. Do not deploy until backend tests and Worker/browser checks pass.
