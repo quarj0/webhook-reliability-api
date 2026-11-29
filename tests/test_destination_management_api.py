@@ -134,3 +134,66 @@ class DestinationManagementAPITests(TestCase):
         self.assertEqual(patch.status_code, 403)
         self.assertEqual(delete.status_code, 403)
         self.assertTrue(Endpoint.objects.filter(pk=self.destination.pk).exists())
+
+
+    def health_snapshot(self):
+        return {
+            "project": str(self.project.pk),
+            "destination": str(self.destination.pk),
+            "active": True,
+            "circuit_state": "open",
+            "queued_count": 10000,
+            "queued_count_capped": True,
+            "consecutive_failures": 5,
+            "dispatch_concurrency": 1,
+            "observed_at": "2026-11-29T01:00:00Z",
+            "circuit_open_until": "2026-11-29T01:05:00Z",
+            "probe_until": None,
+            "dispatch_blocked_until": None,
+            "earliest_queue_availability_at": "2026-11-29T01:02:00Z",
+            "secret": "must-not-be-forwarded",
+        }
+
+    @patch("apps.events.go_history._read")
+    def test_recovery_health_membership_and_pause(self, read):
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            read.return_value = self.health_snapshot()
+            response = self.client.get(self.endpoint_url() + "health/")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(response["Cache-Control"], "no-store")
+            self.assertNotIn("secret", response.data)
+            self.assertEqual(response.data["queued_count"], 10000)
+            self.assertTrue(response.data["queued_count_capped"])
+            self.authenticate(self.viewer)
+            self.destination.is_active = False
+            self.destination.save(update_fields=["is_active"])
+            response = self.client.get(self.endpoint_url() + "health/")
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertFalse(response.data["active"])
+            self.assertEqual(read.call_count, 2)
+            for project in (self.staging, self.foreign):
+                response = self.client.get(self.endpoint_url(project=project.pk) + "health/")
+                self.assertEqual(response.status_code, 404)
+            self.assertEqual(read.call_count, 2)
+
+    @patch("apps.events.go_history._read")
+    def test_recovery_health_unavailable_and_invalid_upstream(self, read):
+        with self.settings(GO_DASHBOARD_PROJECT_ID=""):
+            self.assertEqual(self.client.get(self.endpoint_url() + "health/").status_code, 404)
+            read.assert_not_called()
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            for field, value in (
+                ("project", str(self.foreign.pk)),
+                ("destination", str(self.foreign.pk)),
+                ("circuit_state", []),
+                ("queued_count", True),
+                ("queued_count", 10001),
+                ("dispatch_concurrency", 9),
+                ("observed_at", "2026-11-29T01:00:00"),
+                ("probe_until", "invalid"),
+                ("queued_count_capped", "true"),
+            ):
+                with self.subTest(field=field, value=value):
+                    read.return_value = {**self.health_snapshot(), field: value}
+                    response = self.client.get(self.endpoint_url() + "health/")
+                    self.assertEqual(response.status_code, 503, response.data)

@@ -17,6 +17,7 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.destinations.reachability import require_reachable_destination
+from apps.events.go_history import destination_health, uses_go_history
 from apps.ingress.models import EndpointDeliveryContract
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.webhooks.models import Endpoint, generate_signing_secret
@@ -163,3 +164,20 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         contract = serializer.save(endpoint=endpoint)
         return Response(EndpointDeliveryContractSerializer(contract).data)
+
+
+class DestinationRecoveryHealthView(ControlPlaneAuthenticatedView):
+    """Read a private runtime observation after membership and destination checks."""
+
+    @extend_schema(responses={200: dict, 404: dict, 503: dict})
+    def get(self, request, project_id, destination_id):
+        project, _ = get_project_membership(request.user, project_id)
+        endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
+        if not uses_go_history(project):
+            raise Http404
+        snapshot = destination_health(project, endpoint.pk)
+        # The latest control-plane pause takes precedence over stale synced state.
+        snapshot["active"] = snapshot["active"] and endpoint.is_active
+        response = Response(snapshot)
+        response["Cache-Control"] = "no-store"
+        return response

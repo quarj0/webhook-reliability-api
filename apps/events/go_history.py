@@ -7,6 +7,7 @@ from uuid import UUID
 
 import httpx
 from django.conf import settings
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.utils.urls import remove_query_param, replace_query_param
 
@@ -283,3 +284,64 @@ def _project_summary(project, path, fields, params=None):
     ):
         raise GoHistoryUnavailable
     return {"project": str(project.id), **{key: data[key] for key in fields}}
+
+
+def destination_health(project, destination_id):
+    """Project-bound snapshot; never forward arbitrary upstream fields."""
+    data = _read(project, f"destinations/{destination_id}/health/")
+    if data.get("project") != str(project.id) or data.get("destination") != str(destination_id):
+        raise GoHistoryUnavailable
+    states = {"not_observed", "closed", "degraded", "open", "half_open_ready", "probe_in_progress"}
+    state = data.get("circuit_state")
+    count = data.get("queued_count")
+    capped = data.get("queued_count_capped")
+    active = data.get("active")
+    if (
+        not isinstance(state, str)
+        or state not in states
+        or type(active) is not bool
+        or type(count) is not int
+        or not 0 <= count <= 10000
+        or type(capped) is not bool
+        or (capped and count != 10000)
+    ):
+        raise GoHistoryUnavailable
+    result = {
+        "project": str(project.id),
+        "destination": str(destination_id),
+        "active": active,
+        "circuit_state": state,
+        "queued_count": count,
+        "queued_count_capped": capped,
+    }
+    for field, minimum, maximum in (
+        ("consecutive_failures", 0, 2**31 - 1),
+        ("dispatch_concurrency", 1, 8),
+    ):
+        value = data.get(field)
+        if field not in data or (
+            value is not None and (type(value) is not int or not minimum <= value <= maximum)
+        ):
+            raise GoHistoryUnavailable
+        result[field] = value
+    for field in (
+        "observed_at",
+        "circuit_open_until",
+        "probe_until",
+        "dispatch_blocked_until",
+        "earliest_queue_availability_at",
+    ):
+        value = data.get(field)
+        if field not in data or (value is None and field == "observed_at"):
+            raise GoHistoryUnavailable
+        if value is not None:
+            try:
+                stamp = parse_datetime(value) if isinstance(value, str) else None
+                if stamp is None or stamp.utcoffset() is None:
+                    raise ValueError
+            except (ValueError, OverflowError):
+                raise GoHistoryUnavailable from None
+        result[field] = value
+    if (count == 0) != (result["earliest_queue_availability_at"] is None):
+        raise GoHistoryUnavailable
+    return result
