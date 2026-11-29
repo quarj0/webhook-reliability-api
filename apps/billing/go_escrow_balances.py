@@ -1,15 +1,40 @@
 """Read allocation balances while holding the workspace lock for mutations."""
 
-from django.db.models import Q, Sum
+from django.db.models import BigIntegerField, Case, Exists, F, OuterRef, Q, Sum, When
+
+from apps.controlplane.models import BillingRefund
 
 from .models import WorkspaceGoAllocation
+
+
+def refunds_requiring_review():
+    return BillingRefund.objects.filter(
+        status=BillingRefund.Status.PROCESSED, requires_review=True, entitlement_adjusted=False,
+    )
+
+
+def _held_units():
+    disputed = refunds_requiring_review().filter(
+        billing_record__subscription__project__account_id=OuterRef("workspace_id"),
+        billing_record__occurred_at__lt=OuterRef("expires_at"),
+    )
+    return Case(
+        When(consumed__isnull=True, then=F("units")),
+        When(
+            Q(refund_seal_requested_at__isnull=False) & Exists(disputed),
+            then=F("units") - F("consumed"),
+        ),
+        default=0,
+        output_field=BigIntegerField(),
+    )
 
 
 def outstanding_flex_credits(subscription_id):
     return WorkspaceGoAllocation.objects.filter(
         subscription_id=subscription_id, source=WorkspaceGoAllocation.Source.FLEX,
-        consumed__isnull=True,
-    ).aggregate(units=Sum("units", default=0))["units"]
+    ).filter(
+        Q(consumed__isnull=True) | Q(refund_seal_requested_at__isnull=False),
+    ).aggregate(units=Sum(_held_units(), default=0))["units"]
 
 
 def team_escrow(subscription_id, start):
@@ -17,7 +42,7 @@ def team_escrow(subscription_id, start):
         subscription_id=subscription_id, source=WorkspaceGoAllocation.Source.TEAM,
         period_start=start,
     ).aggregate(
-        held=Sum("units", filter=Q(consumed__isnull=True), default=0),
+        held=Sum(_held_units(), default=0),
         spent=Sum("consumed", default=0),
     )
 

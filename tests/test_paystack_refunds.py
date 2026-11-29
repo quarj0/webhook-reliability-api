@@ -11,7 +11,8 @@ from uuid import uuid4
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.billing.go_escrow import GoEscrowConflict, reserve
+from apps.billing.go_escrow import GoEscrowConflict, _settle, reserve
+from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
@@ -197,6 +198,8 @@ class RefundReconciliationTests(TestCase):
         grant.refresh_from_db()
         self.assertEqual(grant.refund_seal_requested_at, now)
         self.assertIsNone(grant.consumed)
+        _settle(self.project.account_id, grant.pk, 0, {})
+        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 1)
         with (
             patch("django.utils.timezone.now", return_value=now + timedelta(days=20)),
             self.assertRaisesMessage(GoEscrowConflict, "confirmed refund requires review"),
@@ -208,6 +211,9 @@ class RefundReconciliationTests(TestCase):
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.requires_review)
         self.assertFalse(refund.entitlement_adjusted)
+        refund.requires_review = False
+        refund.save(update_fields=["requires_review"])
+        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 0)
 
     @patch("apps.billing.views._paystack")
     def test_pending_and_failed_refunds_do_not_change_credits(self, paystack):

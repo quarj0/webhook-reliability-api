@@ -8,10 +8,9 @@ from django.db.models import Max
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
-from apps.controlplane.models import BillingRefund
 from apps.webhooks.models import Project, UsageMonthly
 
-from .go_escrow_balances import outstanding_flex_credits, team_escrow
+from .go_escrow_balances import outstanding_flex_credits, refunds_requiring_review, team_escrow
 from .models import WorkspaceGoAllocation
 from .team_periods import period_bounds, period_used
 from .workspace_entitlements import active_paid_subscriptions, flex_credits, lock_workspace
@@ -58,12 +57,9 @@ def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
     )
     if subscription is None:
         raise GoEscrowConflict("The workspace has no eligible subscription with that identity.")
-    if BillingRefund.objects.filter(
+    if refunds_requiring_review().filter(
         billing_record__subscription_id=subscription_id,
         billing_record__plan_code=subscription.plan_code,
-        status=BillingRefund.Status.PROCESSED,
-        requires_review=True,
-        entitlement_adjusted=False,
     ).exists():
         raise GoEscrowConflict("A confirmed refund requires review before reserving more credits.")
     period_start = None
