@@ -2,11 +2,14 @@ import hashlib
 import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from unittest import skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase
 from django.utils import timezone
@@ -14,6 +17,7 @@ from psycopg import DatabaseError
 
 from apps.billing import go_escrow
 from apps.billing.go_escrow import GoEscrowConflict, provision, reserve, seal_and_reconcile
+from apps.billing.go_escrow_balances import request_refund_seal
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, Project, UsageMonthly
@@ -229,3 +233,83 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
             )
         with self.assertRaises(GoEscrowConflict):
             seal_and_reconcile(self.target, **args)
+
+
+    def test_refund_seal_retries_and_preserves_accepted_usage(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = true WHERE id = %s",
+                (self.project.pk,),
+            )
+        self.charge_go(self.project, 2)
+        request_refund_seal(self.owner.pk, timezone.now(), timezone.now())
+        with self.assertRaisesMessage(GoEscrowConflict, "awaiting a refund seal"):
+            provision(self.target, **args)
+
+        dsn = os.environ["HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"]
+        with patch.dict(os.environ, {"HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL": dsn}):
+            with self.assertRaisesMessage(CommandError, "No refund seal request"):
+                call_command(
+                    "seal_refunded_go_allocation", workspace=self.foreign.account_id,
+                    allocation=grant.pk,
+                )
+            for _ in range(2):
+                output = StringIO()
+                call_command(
+                    "seal_refunded_go_allocation", workspace=self.owner.pk,
+                    allocation=grant.pk, stdout=output,
+                )
+                self.assertIn("Reconciled 2 events", output.getvalue())
+
+        grant.refresh_from_db()
+        self.assertEqual(grant.consumed, 2)
+        self.assertEqual(grant.project_usage, {str(self.project.pk): 2})
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 8)
+        with self.assertRaises(DatabaseError) as sealed:
+            self.charge_go(self.project, 1)
+        self.assertEqual(sealed.exception.sqlstate, "HSB02")
+
+    def test_wrong_authority_cannot_seal_grant(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        grant.refresh_from_db()
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.workspace_escrow_authority SET id = %s", (uuid4(),),
+            )
+        try:
+            with self.assertRaisesMessage(GoEscrowConflict, "different Go database"):
+                seal_and_reconcile(self.target, **args)
+        finally:
+            with self.target.transaction():
+                self.target.execute(
+                    "UPDATE hookstride_data.workspace_escrow_authority SET id = %s",
+                    (grant.target_id,),
+                )
+        grant.refresh_from_db()
+        self.assertIsNone(grant.consumed)
+
+    def test_counter_mismatch_keeps_target_sealed_and_django_credits_held(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.workspace_intake_grants SET consumed = 1 "
+                "WHERE allocation_id = %s", (grant.pk,),
+            )
+        with self.assertRaisesMessage(GoEscrowConflict, "Target is sealed"):
+            seal_and_reconcile(self.target, **args)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.consumed)
+        self.assertEqual(usage_snapshot(self.project)["flex_credits_remaining"], 3)
+        with self.target.transaction():
+            self.assertTrue(self.target.execute(
+                "SELECT sealed_at IS NOT NULL FROM hookstride_data.workspace_intake_grants "
+                "WHERE allocation_id = %s", (grant.pk,),
+            ).fetchone()[0])

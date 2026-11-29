@@ -1,3 +1,12 @@
+-- Persist the authority even before a grant is written. A different Go database
+-- must not be allowed to seal an empty tombstone and release the same credits.
+CREATE TABLE IF NOT EXISTS hookstride_data.workspace_escrow_authority (
+    singleton boolean PRIMARY KEY CHECK (singleton),
+    id uuid NOT NULL DEFAULT gen_random_uuid()
+);
+INSERT INTO hookstride_data.workspace_escrow_authority (singleton)
+VALUES (true) ON CONFLICT DO NOTHING;
+
 -- A finite grant is an independently reserved Go intake budget,
 -- never a copy of an unreserved commercial balance.
 CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_grants (
