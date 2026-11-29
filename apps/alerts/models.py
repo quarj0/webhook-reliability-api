@@ -14,6 +14,8 @@ class FailureAlertPreference(models.Model):
     )
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     enabled = models.BooleanField(default=False)
+    go_last_sequence = models.PositiveBigIntegerField(default=0)
+    go_history_gap = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -41,8 +43,9 @@ class FailureAlertOutbox(models.Model):
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     event = models.OneToOneField(
-        Event, on_delete=models.CASCADE, related_name="failure_alert"
+        Event, on_delete=models.CASCADE, related_name="failure_alert", null=True
     )
+    go_event_id = models.UUIDField(null=True)
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
@@ -57,6 +60,19 @@ class FailureAlertOutbox(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(event__isnull=False, go_event_id__isnull=True)
+                    | models.Q(event__isnull=True, go_event_id__isnull=False)
+                ),
+                name="alert_one_failure_identity",
+            ),
+            models.UniqueConstraint(
+                fields=["project", "go_event_id"], condition=models.Q(go_event_id__isnull=False),
+                name="alert_unique_go_failure",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["status", "next_attempt_at"], name="alert_outbox_due_idx"

@@ -44,7 +44,11 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err := pool.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
 		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
-		  AND to_regclass('hookstride_data.recovery_notices') IS NOT NULL
+		  AND EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
+		      AND column_name = 'event_id'
+		  )
 		  AND EXISTS (
 		    SELECT 1 FROM hookstride_data.projects
 		    WHERE id = $1::uuid AND config_expires_at IS NOT NULL
@@ -72,6 +76,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
+		terminalNotices: os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}.run(ctx, parallelism)
 }

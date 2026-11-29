@@ -17,6 +17,7 @@ from apps.webhooks.models import Endpoint
 
 from .models import (
     FailureAlertOutbox,
+    FailureAlertPreference,
     FailureAlertRateWindow,
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
@@ -26,12 +27,13 @@ from .tasks import (
     MAX_PER_PROJECT_HOUR,
     MAX_SEND_ATTEMPTS,
     SEND_LEASE_SECONDS,
+    go_terminal_alerts_enabled,
     owner_is_verified,
 )
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
-KINDS = frozenset({"circuit_opened", "circuit_closed", "delivery_recovered"})
+KINDS = frozenset({"circuit_opened", "circuit_closed", "delivery_recovered", "terminal_failure"})
 MAX_NOTICE_AGE = timedelta(hours=12)
 
 
@@ -57,6 +59,13 @@ def validate_page(value, project_id, after, now):
             destination = uuid.UUID(row["destination"])
             if str(destination) != row["destination"] or row["kind"] not in KINDS:
                 raise ValueError
+            event_id = None
+            if row["kind"] == "terminal_failure":
+                event_id = uuid.UUID(row["event_id"])
+                if str(event_id) != row["event_id"]:
+                    raise ValueError
+            elif row.get("event_id") is not None:
+                raise ValueError
             raw = row["observed_at"]
             if not isinstance(raw, str) or len(raw) > 64:
                 raise ValueError
@@ -66,7 +75,7 @@ def validate_page(value, project_id, after, now):
                 or observed > now + timedelta(minutes=5)
             ):
                 raise ValueError
-            result.append((sequence, destination, row["kind"], observed))
+            result.append((sequence, destination, row["kind"], observed, event_id))
             after = sequence
         except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
             raise go_history.GoHistoryUnavailable from None
@@ -99,11 +108,11 @@ def reconcile_preference(preference):
             id__in=[row[1] for row in rows],
         ).values_list("id", flat=True))
         counter = None
-        for sequence, destination, kind, observed in rows:
+        for sequence, destination, kind, observed, _ in rows:
             if sequence != current.last_sequence + 1:
                 current.history_gap = True
             current.last_sequence = sequence
-            if (kind == "circuit_closed" or destination not in destinations
+            if (kind in {"circuit_closed", "terminal_failure"} or destination not in destinations
                     or current.enabled_at is None or observed < current.enabled_at
                     or observed < now - MAX_NOTICE_AGE):
                 continue
@@ -285,3 +294,79 @@ def deliver_recovery_alerts():
             current.save(update_fields=[
                 "status", "lease_id", "lease_until", "sent_at", "next_attempt_at",
             ])
+
+
+def reconcile_terminal_preference(preference):
+    if not go_terminal_alerts_enabled(preference.project) or not owner_is_verified(preference):
+        return
+    cursor = preference.go_last_sequence
+    value = go_history._read(preference.project, "recovery-notices/", {"after": cursor})
+    rows, high_water = validate_page(value, preference.project_id, cursor, timezone.now())
+    if not rows and high_water == cursor:
+        return
+
+    with transaction.atomic():
+        current = (
+            FailureAlertPreference.objects.select_for_update()
+            .select_related("owner", "project__account").filter(pk=preference.pk).first()
+        )
+        if (
+            current is None or not current.enabled or current.owner_id != preference.owner_id
+            or current.updated_at != preference.updated_at or current.go_last_sequence != cursor
+            or not go_terminal_alerts_enabled(current.project) or not owner_is_verified(current)
+        ):
+            return
+        now = timezone.now()
+        eligible_destinations = set(Endpoint.objects.filter(
+            project_id=current.project_id, is_active=True,
+            id__in=[destination for _, destination, _, _, event_id in rows if event_id],
+        ).values_list("id", flat=True))
+        counter = None
+        for sequence, destination, _, observed, event_id in rows:
+            if sequence != current.go_last_sequence + 1:
+                current.go_history_gap = True
+            current.go_last_sequence = sequence
+            if (
+                event_id is None or destination not in eligible_destinations
+                or observed < max(current.updated_at, now - MAX_NOTICE_AGE)
+            ):
+                continue
+            if counter is None:
+                counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
+                    project_id=current.project_id,
+                    window_start=now.replace(minute=0, second=0, microsecond=0),
+                )
+            suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+            _, created = FailureAlertOutbox.objects.get_or_create(
+                project_id=current.project_id, go_event_id=event_id,
+                defaults={
+                    "owner": current.owner, "recipient_email": current.owner.email.strip(),
+                    "status": Status.SUPPRESSED if suppressed else Status.PENDING,
+                },
+            )
+            if created and not suppressed:
+                counter.reserved_count += 1
+                counter.save(update_fields=["reserved_count"])
+        if len(rows) < 100 and current.go_last_sequence < high_water:
+            current.go_history_gap = True
+            current.go_last_sequence = high_water
+        current.save(update_fields=["go_last_sequence", "go_history_gap"])
+
+
+@shared_task(ignore_result=True)
+def reconcile_go_terminal_failures():
+    if not settings.GO_TERMINAL_ALERTS_ENABLED or not settings.GO_DASHBOARD_PROJECT_ID:
+        return
+    try:
+        project_id = uuid.UUID(settings.GO_DASHBOARD_PROJECT_ID)
+    except ValueError:
+        return
+    preference = FailureAlertPreference.objects.select_related("owner", "project__account").filter(
+        project_id=project_id, enabled=True,
+    ).first()
+    if preference is None:
+        return
+    try:
+        reconcile_terminal_preference(preference)
+    except (go_history.GoHistoryUnavailable, httpx.HTTPError):
+        logger.warning("Private terminal failure notification feed unavailable")
