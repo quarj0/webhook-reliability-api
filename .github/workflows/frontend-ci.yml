@@ -71,6 +71,8 @@ jobs:
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
       - name: Incoming route capability regression tests
         run: node --test tests/runtime/incoming-route-capabilities.test.mjs
+      - name: Incoming destination picker regression tests
+        run: node --test tests/runtime/incoming-destination-picker.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build

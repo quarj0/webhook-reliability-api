@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { destinationPageNumber, parseDestinationPage } from "@/lib/destination-pages";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -53,4 +54,35 @@ export async function POST(
       { status: 503 },
     );
   }
+}
+
+const listHeaders = { "Cache-Control": "private, no-store" };
+
+// Reuse the existing scoped control API. No arbitrary upstream URL, page
+// size, filter, or token is supplied by the browser.
+export async function GET(request: NextRequest, context: { params: Promise<{ projectId: string }> }) {
+  const { projectId } = await context.params;
+  const query = request.nextUrl.searchParams;
+  const raw = query.get("page");
+  const page = destinationPageNumber(raw);
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectId) ||
+      raw !== String(page) || query.getAll("page").length !== 1 ||
+      [...query.keys()].some(key => key !== "page")) {
+    return NextResponse.json({ detail: "Invalid destination page." }, { status: 400, headers: listHeaders });
+  }
+  const token = await sessionToken();
+  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401, headers: listHeaders });
+  try {
+    const response = await djangoFetch("/control/v1/projects/" + projectId + "/destinations/?page=" + page,
+      { signal: AbortSignal.timeout(4000) }, token);
+    if (!response.ok) {
+      const status = [401, 403, 404, 429].includes(response.status) ? response.status : 503;
+      return NextResponse.json({ detail: "Destination page unavailable." }, { status, headers: listHeaders });
+    }
+    const data = parseDestinationPage(await response.json(), page);
+    if (data) return NextResponse.json(data, { headers: listHeaders });
+  } catch {
+    // No raw upstream error or response body is exposed.
+  }
+  return NextResponse.json({ detail: "Destination page unavailable." }, { status: 503, headers: listHeaders });
 }

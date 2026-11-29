@@ -6,6 +6,8 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
+import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
+import { singleDestination } from "@/lib/incoming-destination-picker";
 import { routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
@@ -16,7 +18,7 @@ import type {
   IncomingRoute,
   IncomingSource,
 } from "@/lib/console-entities";
-import type { Destination } from "@/lib/types";
+import type { Destination, PageResult } from "@/lib/types";
 
 const providers = [
   {
@@ -71,7 +73,7 @@ function responseError(body: Reply): string {
 export function IncomingManager({
   projectId,
   canManage,
-  destinations,
+  destinationPage,
   initialSources,
   shopifyIngestOrigin,
   goCustomEnabled,
@@ -81,7 +83,7 @@ export function IncomingManager({
 }: {
   projectId: string;
   canManage: boolean;
-  destinations: Destination[];
+  destinationPage: PageResult<Destination>;
   initialSources: IncomingSource[];
   shopifyIngestOrigin?: string;
   goCustomEnabled?: boolean;
@@ -99,12 +101,12 @@ export function IncomingManager({
   const [routing, setRouting] = useState<string>("rules");
   const [secret, setSecret] = useState("");
   const [sourceId, setSourceId] = useState("");
-  const activeDestinations = destinations.filter((d) => d.is_active);
-  const preferredDestination =
-    activeDestinations.length === 1 ? activeDestinations[0].id : "";
-  const [destinationId, setDestinationId] = useState(preferredDestination);
-  const [defaultDestinationId, setDefaultDestinationId] =
-    useState(preferredDestination);
+  const destinations = destinationPage.results;
+  const preferredDestination = singleDestination(destinationPage);
+  const [selectedDestination, setSelectedDestination] = useState<Destination | undefined>(preferredDestination);
+  const [defaultDestination, setDefaultDestination] = useState<Destination | undefined>(preferredDestination);
+  const destinationId = selectedDestination?.id ?? "";
+  const defaultDestinationId = defaultDestination?.id ?? "";
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
@@ -174,6 +176,7 @@ export function IncomingManager({
 
   async function createSource(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || (provider === "shopify" && !defaultDestination?.is_active)) return;
     setBusy(true);
 
     setNewCredential("");
@@ -251,7 +254,7 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canManage || !ruleFields || !activeDestinations.some(d => d.id === destinationId)) return;
+    if (busy || !canManage || !ruleFields || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
@@ -283,6 +286,7 @@ export function IncomingManager({
 
   async function createBinding(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || selected?.routing !== "reference" || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
@@ -312,6 +316,7 @@ export function IncomingManager({
 
   async function issueKey(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || selected?.routing !== "reference" || !selectedDestination?.is_active) return;
     setBusy(true);
 
     setNewCredential("");
@@ -368,9 +373,7 @@ export function IncomingManager({
     }
   }
 
-  const selectedDestination = activeDestinations.find(
-    (item) => item.id === destinationId,
-  );
+
   const configured = routes.length + bindings.length > 0;
   const providerInstructions: Record<string, string> = {
     custom:
@@ -524,43 +527,19 @@ export function IncomingManager({
               </label>
             )}
             {routing === "rules" && (
-              <label>
-                <span className="mb-2 block text-sm">
-                  Default destination
-                  {provider === "shopify" ? "" : " (optional)"}
-                </span>
-                <select
-                  className="field"
-                  required={provider === "shopify"}
-                  value={defaultDestinationId}
-                  onChange={(e) => setDefaultDestinationId(e.target.value)}
-                >
-                  <option value="">
-                    {provider === "shopify"
-                      ? "Choose an active destination"
-                      : "No default — only events matching your rules"}
-                  </option>
-                  {activeDestinations.map((destination) => (
-                    <option value={destination.id} key={destination.id}>
-                      {destination.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="min-w-0">
+                <IncomingDestinationPicker projectId={projectId} initial={destinationPage}
+                  label={provider === "shopify" ? "Default destination" : "Default destination (optional)"}
+                  placeholder={provider === "shopify" ? "Choose an active destination" : "No default — only events matching your rules"}
+                  required={provider === "shopify"} disabled={busy}
+                  selected={defaultDestination} onSelect={setDefaultDestination} />
                 {provider !== "shopify" && (
-                  <span className="workspace-muted text-sm">
-                    Leave empty to forward only matching events. Add your event
-                    rules below after creating the source.
-                  </span>
+                  <span className="workspace-muted text-sm">Leave empty to forward only matching events. Add your event rules below after creating the source.</span>
                 )}
-                {!activeDestinations.length && (
-                  <Link
-                    href={"/dashboard/projects/" + projectId + "/destinations"}
-                    className="guide-link text-sm"
-                  >
-                    Add a destination first →
-                  </Link>
+                {destinationPage.count === 0 && (
+                  <Link href={"/dashboard/projects/" + projectId + "/destinations"} className="guide-link text-sm">Add a destination first →</Link>
                 )}
-              </label>
+              </div>
             )}
             {provider !== "custom" && (
               <label>
@@ -735,7 +714,7 @@ export function IncomingManager({
       <section className="workspace-card" id="incoming-destination">
         <p className="incoming-section-label">STEP 02 · SELECT RECEIVER</p>
         <h2>Choose where events go</h2>
-        {activeDestinations.length === 0 && (
+        {destinationPage.count === 0 && (
           <div className="incoming-caution">
             No active destinations yet.{" "}
             <Link href={"/dashboard/projects/" + projectId + "/destinations"}>
@@ -771,23 +750,9 @@ export function IncomingManager({
                   ))}
                 </select>
               </label>
-              <label>
-                <span className="mb-2 block text-sm">Destination</span>
-                <select
-                  className="field"
-                  value={destinationId}
-                  onChange={(e) => setDestinationId(e.target.value)}
-                >
-                  <option value="">Select a destination</option>
-                  {destinations
-                    .filter((d) => d.is_active)
-                    .map((d) => (
-                      <option value={d.id} key={d.id}>
-                        {d.name}
-                      </option>
-                    ))}
-                </select>
-              </label>
+              <IncomingDestinationPicker projectId={projectId} initial={destinationPage}
+                label="Destination" placeholder="Select a destination" disabled={busy}
+                selected={selectedDestination} onSelect={setSelectedDestination} />
             </div>
             {routeMode !== "unavailable" && (
               <form
@@ -937,7 +902,7 @@ export function IncomingManager({
                     {sources.find((s) => s.id === r.source)?.name || r.source}
                   </td>
                   <td>
-                    {destinations.find((d) => d.id === r.endpoint)?.name ||
+                    {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === r.endpoint)?.name ||
                       r.endpoint}
                   </td>
                   <td>{r.event_pattern}</td>
@@ -973,7 +938,7 @@ export function IncomingManager({
                   </td>
                   <td>{b.reference}</td>
                   <td>
-                    {destinations.find((d) => d.id === b.endpoint)?.name ||
+                    {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === b.endpoint)?.name ||
                       b.endpoint}
                   </td>
                 </tr>

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { IncomingManager } from "@/components/incoming-manager";
+import { parseDestinationPage } from "@/lib/destination-pages";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -101,6 +102,8 @@ export default async function IncomingPage({
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
       responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
     ]);
+  const destinationPage = parseDestinationPage(destinations, 1);
+  if (!destinationPage) return <p role="alert" className="error">Could not load the destination list. Refresh incoming connections.</p>;
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -125,7 +128,7 @@ export default async function IncomingPage({
       <IncomingManager
         projectId={projectId}
         canManage={["owner", "admin", "developer"].includes(project.role ?? "")}
-        destinations={destinations.results}
+        destinationPage={destinationPage}
         initialSources={sources.sources}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
         goCustomEnabled={sources.go_custom_enabled}
