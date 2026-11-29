@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { destinationPageNumber, parseDestinationPage } from "@/lib/destination-pages";
+import { destinationPageNumber, parseDestinationPage, parseDestinationCapacity } from "@/lib/destination-pages";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -50,7 +50,12 @@ export async function POST(
       },
       token,
     );
-    const result = response.ok || body.delivery_contract === undefined ? await readResponse(response) : { detail: "Destination configuration rejected." };
+    const upstream = await readResponse(response);
+    const capacityDenied = response.status === 403 && upstream && typeof upstream === "object" &&
+      "code" in upstream && upstream.code === "PROJECT_DESTINATION_LIMIT";
+    const result = capacityDenied
+      ? { detail: "This project has reached its active destination limit. Pause another destination before activating a new one.", code: "PROJECT_DESTINATION_LIMIT" }
+      : response.ok || body.delivery_contract === undefined ? upstream : { detail: "Destination configuration rejected." };
     return NextResponse.json(result, {
       status: response.status,
       headers: { "Cache-Control": "private, no-store" },
@@ -87,7 +92,16 @@ export async function GET(request: NextRequest, context: { params: Promise<{ pro
       return NextResponse.json({ detail: "Destination page unavailable." }, { status, headers: listHeaders });
     }
     const data = parseDestinationPage(await response.json(), page);
-    if (data) return NextResponse.json(data, { headers: listHeaders });
+    if (data) {
+      const capacity = parseDestinationCapacity(response.headers);
+      return NextResponse.json(data, { headers: {
+        ...listHeaders,
+        ...(capacity ? {
+          "X-Hookstride-Active-Destination-Count": String(capacity.active),
+          "X-Hookstride-Active-Destination-Limit": String(capacity.limit),
+        } : {}),
+      } });
+    }
   } catch {
     // No raw upstream error or response body is exposed.
   }
