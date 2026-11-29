@@ -26,7 +26,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
    [[ ( "$mode" == go-load || "$mode" == go-diagnostics ) && "$GITHUB_REF" != refs/heads/backend-dev ]] ||
    [[ "$mode" == go-delivery-load && "$GITHUB_REF" != refs/heads/backend-dev && "$GITHUB_REF" != refs/heads/perf/delivery-latency ]] ||
-   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
+   [[ "$mode" == go-reliability-test && "$GITHUB_REF" != refs/heads/feature/go-dead-letter-bulk-replay && "$GITHUB_REF" != refs/heads/feature/go-destination-circuit-breaker && "$GITHUB_REF" != refs/heads/feature/go-conditional-routing && "$GITHUB_REF" != refs/heads/feature/go-payload-transformations && "$GITHUB_REF" != refs/heads/feature/go-durability-gates && "$GITHUB_REF" != refs/heads/feature/go-project-admission && "$GITHUB_REF" != refs/heads/feature/go-shared-fairness && "$GITHUB_REF" != refs/heads/feature/go-reliability-hardening && "$GITHUB_REF" != refs/heads/feature/go-open-loop-validation && "$GITHUB_REF" != refs/heads/feature/go-delivery-hardening-tests && "$GITHUB_REF" != refs/heads/feature/go-delivery-timing-hardening && "$GITHUB_REF" != refs/heads/feature/go-seven-project-capacity && "$GITHUB_REF" != refs/heads/feature/go-adaptive-destination && "$GITHUB_REF" != refs/heads/feature/go-recovery-replay-hardening && "$GITHUB_REF" != refs/heads/feature/go-extended-outage-recovery && "$GITHUB_REF" != refs/heads/feature/go-destination-recovery-health && "$GITHUB_REF" != refs/heads/feature/go-sustained-intake-hardening && "$GITHUB_REF" != refs/heads/feature/go-batched-authorization && "$GITHUB_REF" != refs/heads/feature/go-workspace-budget-foundation && "$GITHUB_REF" != refs/heads/backend-dev ]]; then
   echo "Refusing to build from an unexpected branch." >&2
   exit 1
 fi
@@ -215,6 +215,9 @@ case "$mode" in
     (
       cd dataplane
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
+      if [[ "$mode" == go-reliability-test ]]; then
+        CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
+      fi
     )
     if [[ "$mode" == go-diagnostics ]]; then
       python3 scripts/ci/go-intake-diagnostics.py "$base/go-intake.test"
@@ -247,15 +250,45 @@ case "$mode" in
       tests=(TestDeliveryWakeupAfterCommit TestDeliveryLatencyUnderConcurrentIntake)
     fi
     if [[ "$mode" == go-reliability-test ]]; then
+      stress_status=0
+      docker -H "$DOCKER_HOST" cp "$base/hookstride-soak" "$go_load_db:/tmp/hookstride-soak"
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
-        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth)' -test.timeout=3m -test.v
+        -e HOOKSTRIDE_SOAK_BINARY=/tmp/hookstride-soak "$go_load_db" /tmp/go-intake.test \
+        -test.count=1 -test.run '^TestSyntheticSoakCommandSmoke$' -test.timeout=60s -test.v || stress_status=1
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth)' -test.timeout=3m -test.v || stress_status=1
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
-        -test.count=1 -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.timeout=90s -test.v
-      if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
+        -test.count=1 -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.timeout=90s -test.v || stress_status=1
+      # Retain candidate capacity gates after merging into backend-dev.
+      if [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/feature/go-sustained-intake-hardening || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_SUSTAINED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopSustainedCapacity$' -test.timeout=120s -test.v || stress_status=1
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_EXPANDED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopTwelveProjectCapacity$' -test.timeout=120s -test.v || stress_status=1
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_EXPANDED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopSeventeenProjectCapacity$' -test.timeout=120s -test.v || stress_status=1
+      fi
+      # Retain the extended outage recovery gate on subsequent backend-dev pushes.
+      if [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
           -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
-          -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v
+          -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v || stress_status=1
+      fi
+      # The baseline mixed workload is a permanent dev gate. Run the peak
+      # experiment on the candidate branch, even if an earlier test failed.
+      if [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_MIXED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopMixedTwoHundredProjects$' -test.timeout=120s -test.v || stress_status=1
+      fi
+      if [[ "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_MIXED_PEAK_LOAD=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestOpenLoopMixedTwoHundredProjectsPeak$' -test.timeout=120s -test.v || stress_status=1
       fi
       # Hard-stop only the disposable, network-isolated fixture container.
       docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
@@ -284,7 +317,7 @@ case "$mode" in
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=verify "$go_load_db" \
         /tmp/go-intake.test -test.run '^TestPostgresCrashRecovery$' -test.count=1 -test.timeout=30s -test.v
-      exit
+      exit "$stress_status"
     fi
     for test_name in "${tests[@]}"; do
       docker -H "$DOCKER_HOST" exec \

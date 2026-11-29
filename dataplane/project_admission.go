@@ -19,6 +19,8 @@ type projectAdmission struct {
 	authActive map[[32]byte]int
 	resolving map[[32]byte]*projectResolution
 	authPerKey int
+	authQueue *fairWriter
+	authWait time.Duration
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
@@ -26,6 +28,9 @@ type projectAdmission struct {
 	localWait time.Duration
 	rate func(context.Context, string) (bool, error)
 	rateRetryAfter string
+	observe func(string,time.Duration)
+	rateBeforeWriter bool
+	rateWait time.Duration
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
@@ -75,13 +80,16 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		authRelease := a.acquireAuth(digest)
+		authRelease := a.acquireAuthContext(r.Context(),digest)
 		if authRelease == nil {
+			if a.observe!=nil {a.observe("rejected auth slots",0)}
 			admissionRejected(w, http.StatusServiceUnavailable)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		began:=time.Now()
 		project, err := a.resolveShared(ctx, digest)
+		if a.observe!=nil {a.observe("authorization",time.Since(began))}
 		cancel()
 		authRelease()
 		if err != nil {
@@ -120,48 +128,24 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 	} else { local,status=a.acquire(project) }
 	if local == nil {
+		if a.observe!=nil {a.observe("rejected local slots",0)}
 		admissionRejected(w, status)
 		return nil
 	}
+	// Rate reservations do not need to occupy scarce writer-admission
+	// slots. This mode still holds a bounded local project slot.
+	if a.rateBeforeWriter && !a.reserveRate(w,r,project) {local();return nil}
 	var writer func()
 	if a.fair != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), a.writerWait)
-		writer = a.fair.acquire(ctx, project)
+		ctx,cancel:=context.WithTimeout(r.Context(),a.writerWait)
+		began:=time.Now()
+		writer=a.fair.acquire(ctx,project)
+		if a.observe!=nil {a.observe("writer admission",time.Since(began))}
 		cancel()
-		if writer == nil {
-			local()
-			admissionRejected(w, http.StatusServiceUnavailable)
-			return nil
-		}
+		if writer==nil {if a.observe!=nil {a.observe("rejected writer slots",0)};local();admissionRejected(w,http.StatusServiceUnavailable);return nil}
 	}
-	release := sync.OnceFunc(func() {
-		if writer != nil {
-			writer()
-		}
-		local()
-	})
-	if a.rate != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		allowed, err := a.rate(ctx, project)
-		cancel()
-		if err != nil {
-			release()
-			writeStoreError(w, err)
-			return nil
-		}
-		if !allowed {
-			release()
-			retry := a.rateRetryAfter
-			if retry == "" {
-				retry = "60"
-			}
-			w.Header().Set("Retry-After", retry)
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"code": "PROJECT_RATE_LIMIT", "detail": "project request rate exceeded",
-			})
-			return nil
-		}
-	}
+	release:=sync.OnceFunc(func(){if writer!=nil {writer()};local()})
+	if !a.rateBeforeWriter && !a.reserveRate(w,r,project) {release();return nil}
 	return release
 }
 
@@ -235,4 +219,52 @@ func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (
 func (a *projectAdmission) enableBoundedLocalWait() {
 	a.localQueue=&fairWriter{capacity:a.capacity,perProject:a.perProject,maxWaiting:32,maxWaitingPerProject:8}
 	a.localWait=500*time.Millisecond
+}
+
+func (a *projectAdmission) reserveRate(w http.ResponseWriter,r *http.Request,project string) bool {
+	if a.rate==nil {return true}
+	began:=time.Now()
+	if a.observe!=nil {defer func(){a.observe("shared rate reservation",time.Since(began))}()}
+	ctx,cancel:=context.WithTimeout(r.Context(),time.Second)
+	defer cancel()
+	deadline:=began.Add(a.rateWait)
+	for attempt:=0;;attempt++ {
+		callCtx:=ctx
+		stop:=func(){}
+		if attempt>0 {
+			if !time.Now().Before(deadline) {break}
+			callCtx,stop=context.WithDeadline(ctx,deadline)
+		}
+		allowed,err:=a.rate(callCtx,project)
+		expired:=callCtx.Err()
+		stop()
+		if err!=nil {writeStoreError(w,err);return false}
+		if expired!=nil {writeStoreError(w,expired);return false}
+		if allowed {return true}
+		// Only retry a definitive denial. The retry must finish within
+		// the original refill deadline, not a fresh one-second budget.
+		if a.rateWait<=0 || time.Until(deadline)<20*time.Millisecond {break}
+		timer:=time.NewTimer(20*time.Millisecond)
+		select {
+		case <-ctx.Done():timer.Stop();writeStoreError(w,ctx.Err());return false
+		case <-timer.C:
+		}
+	}
+	retry:=a.rateRetryAfter
+	if retry=="" {retry="60"}
+	w.Header().Set("Retry-After",retry)
+	writeJSON(w,http.StatusTooManyRequests,map[string]string{"code":"PROJECT_RATE_LIMIT","detail":"project request rate exceeded"})
+	return false
+}
+
+ // Candidate authentication waiting is bounded globally and per credential.
+ // No credential is trusted until the resolver and transaction authorize it.
+func (a *projectAdmission) acquireAuthContext(ctx context.Context,digest [32]byte) func() {
+	if a.authQueue==nil {return a.acquireAuth(digest)}
+	wait,cancel:=context.WithTimeout(ctx,a.authWait)
+	defer cancel()
+	started:=time.Now()
+	release:=a.authQueue.acquire(wait,string(digest[:]))
+	if a.observe!=nil {a.observe("auth admission wait",time.Since(started))}
+	return release
 }

@@ -18,6 +18,6 @@ var deliverySchema string
 var workspaceBudgetSchema string
 
 func initializeSchema(ctx context.Context, db *pgxpool.Pool) error {
-	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+workspaceBudgetSchema, pgx.QueryExecModeSimpleProtocol)
+	_, err := db.Exec(ctx, intakeSchema+"\n"+deliverySchema+"\n"+singleCommitSQL+"\n"+outboundBulkFunctionSQL+"\n"+workspaceBudgetSchema, pgx.QueryExecModeSimpleProtocol)
 	return err
 }

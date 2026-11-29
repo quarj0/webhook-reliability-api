@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -28,6 +29,12 @@ func newGroupedProjectRate(store postgresStore, spacing time.Duration, burst int
 
 func (g *groupedProjectRate) take(ctx context.Context, project string) (bool,error) {
 	if err:=ctx.Err();err!=nil {return false,err}
+	// A refill retry has a short deadline. Do not queue it behind an
+	// unrelated one-second reservation. Execute the same authoritative
+	// one-token SQL under its remaining context while holding admission.
+	if deadline,ok:=ctx.Deadline();ok && time.Until(deadline)<=250*time.Millisecond {
+		return reserveSingleGroupedToken(ctx,g.store,project,g.spacing,g.burst)
+	}
 	c:=&rateCall{ctx:ctx,done:make(chan rateResult,1)}
 	g.queue.add(project,c,g.commit)
 	// Wait for the bounded database call before releasing HTTP admission.
@@ -53,4 +60,13 @@ func (g *groupedProjectRate) commit(project string, calls []*rateCall) {
 		if err==nil && c.ctx.Err()!=nil {c.done<-rateResult{err:c.ctx.Err()};continue}
 		c.done<-rateResult{allowed:err==nil&&i<granted,err:err}
 	}
+}
+
+func reserveSingleGroupedToken(ctx context.Context,store postgresStore,project string,spacing time.Duration,burst int)(bool,error) {
+	var granted int
+	err:=store.db.QueryRow(ctx,"SELECT hookstride_data.take_project_tokens($1::uuid,$2::interval,$3,1)",project,spacing,burst).Scan(&granted)
+	if err!=nil {return false,err}
+	if err:=ctx.Err();err!=nil {return false,err}
+	if granted<0 || granted>1 {return false,errors.New("invalid shared rate grant")}
+	return granted==1,nil
 }

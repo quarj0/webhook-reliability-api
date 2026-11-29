@@ -4,6 +4,7 @@ import (
 	"time"
 	"sync/atomic"
 	"context"
+	"errors"
 	"crypto/sha256"
 	"net/http"
 	"net/http/httptest"
@@ -173,4 +174,84 @@ func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
 	select {case release:=<-waiting:if release==nil {t.Fatal("queued request lost")};release();case <-ctx.Done():t.Fatal("queued request did not progress")}
 	q.mu.Lock();defer q.mu.Unlock()
 	if q.active!=0 || len(q.waiting)!=0 || len(q.projects)!=0 {t.Fatal("admission queue leaked state")}
+}
+
+func TestProjectAdmissionEarlyRateReservation(t *testing.T) {
+	a:=newProjectAdmission(2,4,nil)
+	a.fair=&fairWriter{capacity:1,maxWaiting:4}
+	a.rateBeforeWriter=true
+	a.rateWait=250*time.Millisecond
+	var calls int
+	a.rate=func(ctx context.Context,project string)(bool,error){
+		a.fair.mu.Lock();active:=a.fair.active;a.fair.mu.Unlock()
+		if active!=0 {t.Error("rate reservation occupied writer slot")}
+		calls++
+		return calls==2,nil
+	}
+	req:=httptest.NewRequest(http.MethodPost,"/",nil)
+	w:=httptest.NewRecorder()
+	release:=a.enter(w,req,"project")
+	if release==nil || calls!=2 {t.Fatalf("definitive denial did not recover: calls=%d status=%d",calls,w.Code)}
+	release()
+	if a.total!=0 || a.fair.active!=0 {t.Fatal("admission slot leaked")}
+	calls=0
+	a.rate=func(context.Context,string)(bool,error){calls++;return false,errors.New("uncertain database result")}
+	w=httptest.NewRecorder()
+	if release:=a.enter(w,req,"project");release!=nil || calls!=1 || w.Code!=503 {t.Fatalf("ambiguous rate result retried or accepted: calls=%d status=%d",calls,w.Code)}
+	if a.total!=0 || a.fair.active!=0 {t.Fatal("failed rate reservation leaked admission")}
+}
+
+func TestProjectAdmissionRefillRetryDeadline(t *testing.T) {
+	a:=newProjectAdmission(2,4,nil)
+	a.rateBeforeWriter=true
+	a.rateWait=250*time.Millisecond
+	var calls int
+	var firstStarted time.Time
+	a.rate=func(ctx context.Context,project string)(bool,error){
+		calls++
+		if calls==1 {
+			firstStarted=time.Now()
+			return false,nil
+		}
+		deadline,ok:=ctx.Deadline()
+		if !ok || deadline.After(firstStarted.Add(a.rateWait)) {t.Error("retry exceeded original refill deadline")}
+		<-ctx.Done()
+		return false,ctx.Err()
+	}
+	w:=httptest.NewRecorder()
+	req:=httptest.NewRequest(http.MethodPost,"/",nil)
+	if release:=a.enter(w,req,"fixture");release!=nil {release();t.Fatal("expired retry admitted")}
+	if calls!=2 || w.Code!=503 || a.total!=0 {t.Fatalf("retry result calls=%d status=%d active=%d",calls,w.Code,a.total)}
+}
+
+func TestProjectAdmissionCandidateAuthWaitIsBounded(t *testing.T) {
+	a:=newProjectAdmission(4,32,nil)
+	a.authQueue=&fairWriter{capacity:2,perProject:1,maxWaiting:1,maxWaitingPerProject:1}
+	a.authWait=time.Second
+	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	defer cancel()
+	key,quiet:=[32]byte{1},[32]byte{2}
+	first:=a.acquireAuthContext(ctx,key)
+	if first==nil {t.Fatal("first auth unavailable")}
+	defer first()
+	peer,stop:=context.WithCancel(ctx)
+	defer stop()
+	done:=make(chan func(),1)
+	go func(){done<-a.acquireAuthContext(peer,key)}()
+	for {
+		a.authQueue.mu.Lock()
+		n:=len(a.authQueue.waiting)
+		a.authQueue.mu.Unlock()
+		if n==1 {break}
+		select {case <-ctx.Done():t.Fatal("auth waiter did not queue");case <-time.After(time.Millisecond):}
+	}
+	if release:=a.acquireAuthContext(ctx,key);release!=nil {release();t.Fatal("per-key waiting bound exceeded")}
+	if release:=a.acquireAuthContext(ctx,quiet);release==nil {t.Fatal("quiet key blocked by capped key")} else {release()}
+	stop()
+	if release:=<-done;release!=nil {release();t.Fatal("cancelled waiter admitted")}
+	first()
+	if release:=a.acquireAuthContext(ctx,key);release==nil {t.Fatal("slot leaked")} else {release()}
+	a.authQueue.mu.Lock()
+	defer a.authQueue.mu.Unlock()
+	if a.authQueue.active!=0 || len(a.authQueue.waiting)!=0 || len(a.authQueue.projects)!=0 {t.Fatal("auth state leaked")}
 }

@@ -110,26 +110,14 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
-	var admission *projectAdmission
-	if os.Getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION") == "1" || os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
-		admission = newProjectAdmission(4, 32, (postgresStore{reader}).resolveAdmissionProject)
-		if os.Getenv("HOOKSTRIDE_GO_SHARED_ADMISSION") == "1" {
-			admission.fair = &fairWriter{capacity: 12, maxWaiting: 32}
-			admission.enableBoundedLocalWait()
-			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
-				admission.rateRetryAfter = "1"
-			}
-			admission.rate = func(ctx context.Context, project string) (bool, error) {
-				if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" {
-					return (postgresStore{writer}).takeProjectToken(ctx, project, 100*time.Millisecond, 60)
-				}
-				return (postgresStore{writer}).takeProjectRequest(ctx, project, 600)
-			}
-			if os.Getenv("HOOKSTRIDE_GO_TOKEN_BUCKET") == "1" && os.Getenv("HOOKSTRIDE_GO_GROUPED_RATE") == "1" {
-				admission.rate = newGroupedProjectRate(postgresStore{writer}, 100*time.Millisecond, 60).take
-			}
-		}
+	if os.Getenv("HOOKSTRIDE_GO_ADMISSION_PROFILE")=="capacity-candidate" {
+		var groupReady bool
+		err:=writer.QueryRow(startup, `SELECT to_regprocedure('hookstride_data.accept_outbound_group(bytea,uuid,text[],bytea[],text[],text[])') IS NOT NULL`).Scan(&groupReady)
+		if err!=nil || !groupReady {log.Fatal("candidate outbound group schema unavailable")}
+		intake.atomicOutbound=true
 	}
+	admission, err := configuredProjectAdmission(postgresStore{reader},postgresStore{writer},os.Getenv)
+	if err != nil {log.Fatal(err)}
 	srv := http.Server{
 		Addr: listen,
 		Handler: api{sources: sources, managedSources: managedSources, inbound: intake,

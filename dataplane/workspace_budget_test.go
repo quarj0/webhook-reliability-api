@@ -124,3 +124,44 @@ func TestWorkspaceIntakeGrantMissingFailsClosed(t *testing.T) {
 		t.Fatalf("missing grant left durable effects: %d/%d/%d/%d err=%v", usage, events, queued, receipts, err)
 	}
 }
+
+func TestWorkspaceIntakeGrantPartialGroupedFallback(t *testing.T) {
+	for _, atomic := range []bool{false, true} {
+		t.Run(fmt.Sprintf("atomic=%t", atomic), func(t *testing.T) {
+			ctx, pool := deliveryTestDatabase(t)
+			tenant := seedTenant(t, ctx, pool, 100)
+			var workspace string
+			if err := pool.QueryRow(ctx, "SELECT gen_random_uuid()::text").Scan(&workspace); err != nil { t.Fatal(err) }
+			if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.workspace_intake_grants
+				(workspace_id, month, allocated, expires_at)
+				VALUES ($1::uuid, date_trunc('month', now() AT TIME ZONE 'UTC')::date, 1, clock_timestamp()+interval '1 hour')`, workspace); err != nil { t.Fatal(err) }
+			if _, err := pool.Exec(ctx, "INSERT INTO hookstride_data.workspace_intake_projects(project_id,workspace_id) VALUES($1::uuid,$2::uuid)", tenant.project, workspace); err != nil { t.Fatal(err) }
+			writer := newGroupedIntake(postgresStore{pool})
+			writer.atomicOutbound = atomic
+			digest := sha256.Sum256([]byte(tenant.key))
+			calls := make([]*intakeCall, 0, 2)
+			for i := range 2 {
+				key := fmt.Sprintf("partial-%d", i)
+				calls = append(calls, &intakeCall{ctx: ctx, done: make(chan intakeResult, 1),
+					input: acceptance{Key: key, Scope: tenant.endpoints[0], WithDetail: true,
+						Fingerprint: sha256.Sum256([]byte(key)),
+						Deliveries: []delivery{{tenant.endpoints[0], "fixture.created", json.RawMessage(`{}`)}}}})
+			}
+			writer.commitOutbound(outboundRoute{digest, tenant.endpoints[0]}, calls)
+			first, second := <-calls[0].done, <-calls[1].done
+			if first.err != nil || first.duplicate || len(first.events) != 1 || !errors.Is(second.err, errQuota) || len(second.events) != 0 {
+				t.Fatalf("group did not adjudicate remaining shared credit independently: %+v / %+v", first, second)
+			}
+			var consumed, usage, events, queued, receipts int
+			err := pool.QueryRow(ctx, `
+				SELECT (SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1::uuid),
+				       (SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$2::uuid),
+				       (SELECT count(*) FROM hookstride_data.events WHERE project_id=$2::uuid),
+				       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$2::uuid),
+				       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$2::uuid)`, workspace, tenant.project).Scan(&consumed,&usage,&events,&queued,&receipts)
+			if err != nil || consumed != 1 || usage != 1 || events != 1 || queued != 1 || receipts != 1 {
+				t.Fatalf("partial group reconciliation %d/%d/%d/%d/%d err=%v", consumed,usage,events,queued,receipts,err)
+			}
+		})
+	}
+}

@@ -13,3 +13,5 @@ A project can be bound to an internal workspace ledger. All current Go acceptanc
 - Paid correctness: Team/Flex/free, multiple projects, concurrent purchases/refunds, renewal, credit exhaustion, retries/replays, mixed engine races, crash between reservation and provisioning, duplicate reconciliation, stale grants, month boundary, tenant isolation. Test actual Django/Go round trip and hosted dev prior to enabling paid traffic. Billing dashboard must reflect shared usage and reserved balances correctly. Do not remove pilot restrictions until these tests pass.
 
 This is the first internal accounting primitive, not paid-plan or existing-customer migration support, and not deployment authorization. All production settings remain unchanged.
+
+The combined capacity candidate must run the same partial-workspace-grant regression through both explicit and implicit grouped transactions. Only a definitive quota rollback allows individual adjudication; missing or expired grants and uncertain commit results do not authorize new writes.
