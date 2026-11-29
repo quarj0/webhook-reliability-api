@@ -101,3 +101,52 @@ test("health probe and analytics-only report are independent", async t => {
   assert.equal(get.mock.callCount(), 1);
   assert.equal(upstream.mock.callCount(), 3);
 });
+
+test("desk uses fixed routes, forwards only the verified assertion and never caches", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com/internal/operator/tickets/?status=open");
+    assert.equal(options.method, "GET");
+    assert.deepEqual(options.headers, {"X-Hookstride-Operator-Assertion":"test-assertion",Accept:"application/json"});
+    return Response.json({tickets:[],next_page:null});
+  });
+  assert.equal((await worker.fetch(new Request(origin + "/api/tickets"), {})).status, 403);
+  assert.equal((await worker.fetch(authenticated("/api/arbitrary"), {})).status, 404);
+  const result = await worker.fetch(authenticated("/api/tickets?status=open"), {});
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get("cache-control"), /no-store/);
+  assert.equal(upstream.mock.callCount(),1);
+});
+
+test("ticket mutations reject cross-origin, non-JSON, oversized and arbitrary writes", async t => {
+  const path = "/api/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com/internal/operator/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/");
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["Content-Type"], "application/json");
+    assert.equal(JSON.parse(new TextDecoder().decode(options.body)).status, "resolved");
+    return Response.json({status:"resolved"});
+  });
+  const post = (target, requestOrigin, type, body) => new Request(origin + target, {
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion", Origin:requestOrigin, "Content-Type":type},
+    body,
+  });
+  assert.equal((await worker.fetch(post(path,"https://attacker.example","application/json","{}"),{})).status,403);
+  assert.equal((await worker.fetch(post(path,origin,"text/plain","{}"),{})).status,403);
+  assert.equal((await worker.fetch(post(path,origin,"application/json","x".repeat(24001)),{})).status,413);
+  assert.equal((await worker.fetch(post("/api/customers",origin,"application/json","{}"),{})).status,405);
+  assert.equal(upstream.mock.callCount(),0);
+  const result = await worker.fetch(post(path,origin,"application/json",JSON.stringify({status:"resolved"})),{});
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),{status:"resolved"});
+});
+
+test("desk is the primary route and reports remain separate", async () => {
+  const seen = [];
+  const ASSETS = {fetch: async request => {
+    seen.push(new URL(request.url).pathname);
+    return new Response("asset");
+  }};
+  assert.equal((await worker.fetch(authenticated("/"),{ASSETS})).status,200);
+  assert.equal((await worker.fetch(authenticated("/overview"),{ASSETS})).status,200);
+  assert.deepEqual(seen,["/desk.html","/index.html"]);
+});
