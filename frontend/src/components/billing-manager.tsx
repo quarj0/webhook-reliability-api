@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
+import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { PlanFeatures, UsageMeteringNote } from "@/components/plan-features";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
@@ -264,6 +265,7 @@ function BillingManagerContent({
                 )}
               </>
             ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
+            <WorkspaceAccountingNote allowance={allowance} />
           </div>
         </div>
       </section>

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { alertLimitConfirmed, includedAlertLimit } from "@/lib/alert-allowance";
 import toast from "react-hot-toast";
 
 export type FailureAlertState = {
@@ -8,6 +9,7 @@ export type FailureAlertState = {
   recipient_email: string;
   recipient_policy: string;
   max_alerts_per_hour: number;
+  alerts_per_hour?: number;
   suppressed_last_24h: number;
   pending_last_24h: number;
 };
@@ -21,9 +23,15 @@ export function FailureAlertSettings({
 }) {
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
+  const [limitUnknown, setLimitUnknown] = useState(false);
+  const pending = useRef(false);
+  const currentLimit = includedAlertLimit(state.alerts_per_hour, state.max_alerts_per_hour);
+  const [draftLimit, setDraftLimit] = useState(currentLimit ?? 1);
   const root = "/api/projects/" + projectId + "/alerts";
 
   async function update(enabled: boolean) {
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     try {
       const response = await fetch(root, {
@@ -43,11 +51,14 @@ export function FailureAlertSettings({
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
 
   async function sendTest() {
+    if (pending.current) return;
+    pending.current = true;
     setBusy(true);
     try {
       const response = await fetch(root + "/test", { method: "POST" });
@@ -58,6 +69,32 @@ export function FailureAlertSettings({
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function saveLimit() {
+    if (pending.current || limitUnknown || currentLimit === null ||
+        includedAlertLimit(draftLimit, state.max_alerts_per_hour) === null) return;
+    pending.current = true;
+    setBusy(true);
+    try {
+      const response = await fetch(root, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alerts_per_hour: draftLimit }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) throw new Error("unconfirmed");
+      const result: unknown = await response.json();
+      if (!alertLimitConfirmed(result, draftLimit)) throw new Error("unconfirmed");
+      setState(previous => ({ ...previous, alerts_per_hour: draftLimit }));
+      toast.success("Hourly notification limit saved.");
+    } catch {
+      setLimitUnknown(true);
+      toast.error("Could not confirm the limit. Refresh before changing it again.");
+    } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -80,9 +117,32 @@ export function FailureAlertSettings({
       </p>
       <p className="muted">
         Recipient: <strong>{state.recipient_email}</strong>. Maximum{" "}
-        {state.max_alerts_per_hour} alerts per project per hour. No webhook
+        {state.max_alerts_per_hour} included notifications per project per hour. No webhook
         payloads, signing secrets or receiver responses are emailed.
       </p>
+      {currentLimit !== null && (
+        <div className="my-3">
+          <label className="block text-sm" htmlFor="included-alert-limit">Hourly notification limit</label>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <select id="included-alert-limit" className="field w-auto max-w-full"
+              value={draftLimit} disabled={busy || limitUnknown}
+              onChange={event => setDraftLimit(Number(event.target.value))}>
+              {[1, 2, 3, 4, 5].map(value => (
+                <option key={value} value={value}>{value} per hour</option>
+              ))}
+            </select>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={busy || limitUnknown || draftLimit === currentLimit}
+              onClick={() => void saveLimit()}>Save limit</button>
+          </div>
+          <p className="muted text-sm mt-2">
+            Shared across terminal failure, recovery and test emails. New notifications
+            reserve a slot in the current UTC hour; changing the limit does not reset
+            used slots. Previously queued notifications and retries may arrive later.
+          </p>
+          {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
+        </div>
+      )}
       <p className="muted">
         Last 24 hours: {state.pending_last_24h} queued,{" "}
         {state.suppressed_last_24h} suppressed by preferences or limits. Inspect

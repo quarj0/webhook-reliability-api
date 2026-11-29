@@ -7,6 +7,7 @@ import "@/styles/delivery-inspector.css";
 import { notFound, redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
+import { boundedInspectorJSON, destinationFilterOptions } from "@/lib/inspector-destination-filter";
 import { sessionToken } from "@/lib/session";
 import type {
   DeliveryEvent,
@@ -72,16 +73,8 @@ export default async function EventsPage({
   search.set("page", page);
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  const optionalGet = (path: string) =>
-    djangoFetch(base + path, { signal: AbortSignal.timeout(3000) }, token);
-  async function optionalJSON<T>(path: string): Promise<T | null> {
-    try {
-      const response = await optionalGet(path);
-      return response.ok ? ((await response.json()) as T) : null;
-    } catch {
-      return null;
-    }
-  }
+  const optionalJSON = <T,>(path: string): Promise<T | null> =>
+    boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));
   const projectRequest = djangoFetch(base, {}, token).catch(() => null);
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
   const sources = optionalJSON<{ sources: IncomingSource[] }>(
@@ -211,9 +204,7 @@ async function DeliveryResultsSection({
     destinationRequest,
     sourceRequest,
   ]);
-  const destinations = Array.isArray(destinationResult?.results)
-    ? destinationResult.results
-    : undefined;
+  const destinationOptions = destinationFilterOptions(destinationResult);
   const sources = Array.isArray(sourceResult?.sources)
     ? sourceResult.sources
     : undefined;
@@ -244,7 +235,9 @@ async function DeliveryResultsSection({
         {
           key: "endpoint",
           label: "Destination",
-          options: destinations?.map((d) => ({ value: d.id, label: d.name })),
+          options: destinationOptions.options,
+          allowDestinationID: true,
+          optionHint: destinationOptions.hint,
         },
         {
           key: "source_id",

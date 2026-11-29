@@ -247,6 +247,24 @@ export default function HomePage() {
                   or incident notification service.
                 </p>
               </article>
+              <article className="feature">
+                <span className="feature-symbol">07 /</span>
+                <h3>Data &amp; synchronization</h3>
+                <p>
+                  <code>record.updated</code> can notify search indexes,
+                  reporting systems or data pipelines when application data
+                  changes.
+                </p>
+              </article>
+              <article className="feature">
+                <span className="feature-symbol">08 /</span>
+                <h3>Education &amp; learning</h3>
+                <p>
+                  <code>course.completed</code> can notify certificate services,
+                  learning records or student portals when a learner completes
+                  a course.
+                </p>
+              </article>
             </div>
           </div>
         </section>
