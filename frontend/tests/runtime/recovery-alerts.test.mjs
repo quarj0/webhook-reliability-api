@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+const require = createRequire(import.meta.url);
+function load(path, overrides = {}) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+  const m = { exports: {} };
+  vm.runInNewContext(compiled, { exports: m.exports, module: m, require: name => overrides[name] || require(name) });
+  return m.exports;
+}
+const lib = load("../../src/lib/recovery-alerts.ts");
+const { RecoveryAlertSettings } = load("../../src/components/recovery-alert-settings.tsx", {
+  "@/lib/recovery-alerts": lib,
+  "react-hot-toast": { __esModule: true, default: {} },
+});
+const valid = { enabled: false, recipient_email: "owner@example.net", history_gap: false };
+test("optional recovery feature distinguishes unsupported, unavailable and actual disabled", async () => {
+  assert.equal((await lib.readRecoveryAlerts(new Response(null, { status: 404 }))).kind, "unsupported");
+  for (const response of [null, new Response(null, { status: 403 }), new Response(null, { status: 503 }), new Response("broken"), Response.json({ ...valid, enabled: "false" })]) {
+    assert.equal((await lib.readRecoveryAlerts(response)).kind, "unavailable");
+  }
+  const result = await lib.readRecoveryAlerts(Response.json({ ...valid, unexpected_secret: "never-copy" }));
+  assert.equal(result.kind, "ready");
+  assert.equal(result.state.enabled, false);
+  assert.equal(Object.keys(result.state).length, 3);
+  assert.equal(lib.parseRecoveryAlerts({ ...valid, history_gap: null }), null);
+  assert.equal(lib.parseRecoveryAlerts({ ...valid, recipient_email: "not email" }), null);
+});
+const render = initial => renderToStaticMarkup(React.createElement(RecoveryAlertSettings, { projectId: "owned", initial }));
+test("recovery settings never claim delivery completion or enable an unconfirmed preference", () => {
+  assert.match(render(valid), /Enable recovery alerts/);
+  assert.match(render({ ...valid, enabled: true, history_gap: true }), /Pause recovery alerts/);
+  assert.match(render({ ...valid, history_gap: true }), /earlier recovery observations are no longer available/);
+  assert.match(render(valid), /does not mean the entire/);
+  assert.doesNotMatch(render(null), /<button/);
+  assert.match(render(null), /could not be confirmed/);
+});
