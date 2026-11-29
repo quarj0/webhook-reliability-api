@@ -6,7 +6,12 @@ rm -f "$marker"
 trap 'exit 0' INT TERM
 
 while :; do
-    if python manage.py sync_go_project --project "$HOOKSTRIDE_GO_DELIVERY_PROJECT_ID" --enable-delivery; then
+    if [ -n "${HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS:-}" ]; then
+        set -- --projects "$HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS"
+    else
+        set -- --project "$HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"
+    fi
+    if python manage.py sync_go_project "$@" --enable-delivery; then
         touch "$marker"
     else
         rm -f "$marker"

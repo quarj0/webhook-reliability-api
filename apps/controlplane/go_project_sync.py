@@ -133,19 +133,22 @@ def sync_project(
         config = read_configuration(project_id, delivery_key, inbound_key)
         if config.disabled_reason:
             cursor.execute(
-                """UPDATE hookstride_data.projects SET active = false
-                   WHERE id = %s AND config_expires_at IS NOT NULL""",
+                """UPDATE hookstride_data.projects
+                   SET active = false, config_generation = config_generation + 1
+                   WHERE id = %s AND active AND config_expires_at IS NOT NULL""",
                 (project_id,),
             )
             return config
 
         cursor.execute(
             """INSERT INTO hookstride_data.projects (
-                   id, active, monthly_limit, config_expires_at, log_retention_days
-               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s)
+                   id, active, monthly_limit, config_expires_at,
+                   log_retention_days, config_generation
+               ) VALUES (%s, true, %s, statement_timestamp() + interval '5 minutes', %s, 1)
                ON CONFLICT (id) DO UPDATE
                SET active = EXCLUDED.active, monthly_limit = EXCLUDED.monthly_limit,
                    config_expires_at = EXCLUDED.config_expires_at,
+                   config_generation = projects.config_generation + 1,
                    log_retention_days = EXCLUDED.log_retention_days
                WHERE projects.config_expires_at IS NOT NULL""",
             (project_id, config.limit, settings.WEBHOOK_FREE_LOG_RETENTION_DAYS),
