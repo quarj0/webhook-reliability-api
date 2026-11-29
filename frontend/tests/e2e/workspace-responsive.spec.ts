@@ -241,3 +241,25 @@ test("public routes do not overflow at intermediate laptop widths", async ({
     }
   }
 });
+
+
+test("workspace panel stacks have a single consistent gap in both themes", async ({ page }) => {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div class="console-shell"><main class="workspace-main"><div class="workspace-panels"><section class="workspace-card"><h2>Alerts</h2></section><section class="workspace-card"><h2>Recovery</h2></section><section class="workspace-card"><h2>Usage</h2></section></div></main></div>';
+  });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const gaps = await page.locator(".workspace-panels > .workspace-card").evaluateAll(cards =>
+        cards.slice(1).map((card, index) => card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom));
+      expect(gaps).toHaveLength(2);
+      for (const gap of gaps) {
+        expect(gap).toBeGreaterThanOrEqual(13);
+        expect(gap).toBeLessThanOrEqual(19);
+      }
+    }
+  }
+});

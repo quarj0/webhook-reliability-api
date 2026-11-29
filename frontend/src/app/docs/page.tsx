@@ -855,9 +855,9 @@ export default async function DocsPage() {
                 <span className="step-number">02</span>
                 <h3>Choose destinations</h3>
                 <p>
-                  Add any number of destinations. Route by event type, JSON
-                  field or a reference registered by your backend, depending on
-                  the source type. Shopify uses event subscriptions.
+                  Add destinations within your project and fan-out limits.
+                  Route by event type, an exact JSON field value where supported,
+                  or a trusted reference. Shopify uses event subscriptions.
                 </p>
                 <Link href="/dashboard">
                   Manage destinations <span aria-hidden="true">→</span>
@@ -904,6 +904,31 @@ export default async function DocsPage() {
               <a className="guide-link" href="#ingress">
                 Register an application reference →
               </a>
+            </div>
+            <div className="info-card">
+              <h3>Routing and delivery options</h3>
+              <p>
+                Event-type rules can match exact types or supported wildcard
+                patterns. Sources supporting JSON selectors can add an exact
+                field match; event-only Custom sources and Shopify do not accept
+                those selectors. Reference routing uses registered references
+                instead of matching general event rules.
+              </p>
+              <p>
+                Outbound fan-out supports shared or destination-specific event
+                types and payloads. Where delivery contracts are available,
+                choose a signed envelope, original JSON or bounded mapped JSON,
+                with optional Bearer or X-Api-Key authentication. Signatures
+                authenticate the actual outgoing body, not the upstream
+                provider&apos;s original signature.
+              </p>
+              <p>
+                <a className="guide-link" href="#endpoint-post-api-v1-events-fanout">Fan-out API →</a>
+                {" · "}
+                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                {" · "}
+                <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
+              </p>
             </div>
           </section>
           <section className="doc-section" id="webhook-security">
