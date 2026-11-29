@@ -11,6 +11,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.renewal import (
     cancel_renewal,
     pending_renewal,
@@ -18,6 +19,7 @@ from apps.billing.renewal import (
     reserve_checkout,
 )
 from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.workspace_entitlements import flex_credits
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -25,6 +27,7 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
+from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 
 
@@ -80,6 +83,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     }
                     for refund in refunds
                 ],
+                "workspace_allowance": usage_snapshot(project),
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
@@ -91,8 +95,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     "renewal_consent_pending": bool(
                         (subscription.metadata or {}).get("renewal_reference")
                     ),
-                    "flex_credits": int(
-                        (subscription.metadata or {}).get("flex_credits", 0)
+                    "flex_credits": max(
+                        0, flex_credits(subscription) - outstanding_flex_credits(subscription.pk),
                     ),
                 },
                 "plans": _plan_catalog(),

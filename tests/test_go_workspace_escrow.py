@@ -1,0 +1,231 @@
+import hashlib
+import os
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from unittest import skipUnless
+from unittest.mock import patch
+from uuid import uuid4
+
+import psycopg
+from django.db import close_old_connections, connection
+from django.test import TransactionTestCase
+from django.utils import timezone
+from psycopg import DatabaseError
+
+from apps.billing import go_escrow
+from apps.billing.go_escrow import GoEscrowConflict, provision, reserve, seal_and_reconcile
+from apps.controlplane.models import ProjectSubscription
+from apps.webhooks.allowances import usage_snapshot
+from apps.webhooks.models import Account, Project, UsageMonthly
+from apps.webhooks.usage import EventCreditsExhausted, EventQuotaExceeded, consume_event_quota
+
+
+class WorkspaceEscrowCase(TransactionTestCase):
+    def setUp(self):
+        self.owner = Account.objects.create(name="Workspace", slug="workspace")
+        self.project = self.make_project(self.owner, "primary")
+        self.sibling = self.make_project(self.owner, "sibling")
+        self.foreign = self.make_project(
+            Account.objects.create(name="Foreign", slug="foreign"), "other",
+        )
+        self.subscription = ProjectSubscription.objects.create(
+            project=self.project, provider="direct", plan_code="flex",
+            metadata={"flex_credits": 10},
+        )
+        now = timezone.now().astimezone(UTC)
+        self.expires_at = min(
+            now + timedelta(hours=1),
+            datetime.combine(go_escrow._next_month(now), datetime.min.time(), UTC),
+        )
+
+    def make_project(self, account, name):
+        return Project.objects.create(
+            account=account, name=name, slug=name, monthly_event_quota=10,
+        )
+
+    def reserve(self, *, units=7, allocation_id=None, workspace_id=None):
+        return reserve(
+            workspace_id=workspace_id or self.owner.pk, allocation_id=allocation_id or uuid4(),
+            subscription_id=self.subscription.pk, units=units, expires_at=self.expires_at,
+        )
+
+
+
+class WorkspaceEscrowTests(WorkspaceEscrowCase):
+    def test_reservation_holds_shared_flex_balance_and_is_idempotent(self):
+        allocation = self.reserve()
+        self.assertEqual(
+            self.reserve(allocation_id=allocation.pk).pk, allocation.pk,
+        )
+        self.assertEqual(set(allocation.project_ids), {str(self.project.pk), str(self.sibling.pk)})
+        with self.assertRaises(GoEscrowConflict):
+            self.reserve(units=6, allocation_id=allocation.pk)
+        with self.assertRaises(GoEscrowConflict):
+            self.reserve(workspace_id=self.foreign.account_id)
+        consume_event_quota(self.sibling, quantity=3)
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(self.project)
+        self.assertEqual(usage_snapshot(self.project)["flex_credits_remaining"], 0)
+        consume_event_quota(self.foreign)
+
+    def test_team_reservation_is_fenced_by_prepaid_period(self):
+        self.subscription.plan_code = "team"
+        self.subscription.current_period_end = self.expires_at - timedelta(seconds=2)
+        self.subscription.metadata = {
+            "team_period_start": (
+                self.subscription.current_period_end - timedelta(days=30)
+            ).isoformat(),
+            "team_period_used": 1,
+        }
+        self.subscription.save()
+
+        with self.assertRaises(GoEscrowConflict):
+            self.reserve()
+        self.expires_at -= timedelta(seconds=3)
+        grant = self.reserve()
+        consume_event_quota(self.sibling, quantity=2)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.project)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 3)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 0)
+        go_escrow._settle(self.owner.pk, grant.pk, 2, {str(self.project.pk): 2})
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 5)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 5)
+
+    def test_django_intake_and_reservation_serialize_on_postgresql(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Requires PostgreSQL workspace row locks")
+
+        def attempt(operation):
+            close_old_connections()
+            try:
+                operation()
+                return True
+            except (GoEscrowConflict, EventCreditsExhausted):
+                return False
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            hold = pool.submit(attempt, self.reserve)
+            accept = pool.submit(attempt, lambda: consume_event_quota(self.sibling, quantity=6))
+            self.assertNotEqual(hold.result(timeout=10), accept.result(timeout=10))
+
+
+@skipUnless(os.environ.get("HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"), "Requires disposable Go DB")
+class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
+    def setUp(self):
+        super().setUp()
+        self.target = psycopg.connect(os.environ["HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"])
+        self.addCleanup(self.target.close)
+        self.assertEqual(self.target.info.dbname, "hookstride_data_plane_test")
+        self.assertEqual(self.target.info.host, "127.0.0.1")
+        self.routes = {}
+        with self.target.transaction():
+            for project in (self.project, self.sibling, self.foreign):
+                self.target.execute(
+                    """INSERT INTO hookstride_data.projects (id, active, config_expires_at)
+                       VALUES (%s, false, clock_timestamp() + interval '10 minutes')""",
+                    (project.pk,),
+                )
+
+                endpoint = uuid4()
+                credential = hashlib.sha256(uuid4().bytes).digest()
+                self.target.execute(
+                    "INSERT INTO hookstride_data.destinations (project_id, id) VALUES (%s, %s)",
+                    (project.pk, endpoint),
+                )
+                self.target.execute(
+                    "INSERT INTO hookstride_data.api_keys (project_id, digest) VALUES (%s, %s)",
+                    (project.pk, credential),
+                )
+                self.routes[project.pk] = (credential, str(endpoint))
+
+    def charge_go(self, project, units):
+        digest, endpoint = self.routes[project.pk]
+        with self.target.transaction():
+            for _ in range(units):
+                receipt_key = uuid4().hex
+                result = self.target.execute(
+                    """SELECT accepted_event FROM hookstride_data.accept_single_event(
+                        %s, %s, %s, %s, 'fixture.escrow', '{}'::jsonb
+                    )""",
+                    (digest, endpoint, receipt_key, hashlib.sha256(receipt_key.encode()).digest()),
+                ).fetchone()[0]
+                self.assertIsNotNone(result)
+
+    def test_crash_between_databases_and_duplicate_reconciliation(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        # A retry after Django committed but before Go received the grant.
+        self.assertEqual(self.reserve(allocation_id=grant.pk).epoch, grant.epoch)
+        provision(self.target, **args)
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = true WHERE id = ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+        self.charge_go(self.project, 2)
+        self.charge_go(self.sibling, 4)
+        with self.assertRaises(DatabaseError) as exhausted:
+            self.charge_go(self.sibling, 2)
+        self.assertEqual(exhausted.exception.sqlstate, "HS429")
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        with (
+            patch.object(go_escrow, "_settle", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            seal_and_reconcile(self.target, **args)
+        with self.assertRaises(GoEscrowConflict):
+            provision(self.target, **args)
+        with self.assertRaises(DatabaseError) as stale:
+            self.charge_go(self.project, 1)
+        self.assertEqual(stale.exception.sqlstate, "HSB02")
+
+        settled = seal_and_reconcile(self.target, **args)
+        resent = seal_and_reconcile(self.target, **args)
+        self.assertEqual(settled.consumed, 6)
+        self.assertEqual(resent.project_usage, {str(self.project.pk): 2, str(self.sibling.pk): 4})
+        self.assertEqual(UsageMonthly.objects.get(project=self.sibling).go_events_ingested, 4)
+        self.assertEqual(usage_snapshot(self.project)["flex_credits_remaining"], 4)
+        with self.assertRaises(go_escrow.WorkspaceGoAllocation.DoesNotExist):
+            provision(self.target, **{**args, "workspace_id": self.foreign.account_id})
+
+    def test_seal_before_provision_keeps_a_tombstone(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        self.assertEqual(seal_and_reconcile(self.target, **args).consumed, 0)
+        with self.assertRaises(GoEscrowConflict):
+            provision(self.target, **args)
+        with self.target.transaction():
+            self.assertTrue(self.target.execute(
+                """SELECT sealed_at IS NOT NULL FROM hookstride_data.workspace_intake_grants
+                   WHERE allocation_id = %s AND allocation_epoch = %s""",
+                (grant.pk, grant.epoch),
+            ).fetchone()[0])
+
+    def test_mismatched_target_workspace_and_epoch_fail_closed(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        with self.target.transaction():
+            self.target.execute(
+                """INSERT INTO hookstride_data.workspace_intake_projects (project_id, workspace_id)
+                   VALUES (%s, %s)""",
+                (self.project.pk, self.foreign.account_id),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id, month, allocation_id, allocation_epoch, allocated, expires_at)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (
+                    self.owner.pk, grant.month, grant.pk, grant.epoch + 1,
+                    grant.units, grant.expires_at,
+                ),
+            )
+        with self.assertRaises(GoEscrowConflict):
+            seal_and_reconcile(self.target, **args)

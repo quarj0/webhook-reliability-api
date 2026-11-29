@@ -1,7 +1,10 @@
 """Read-only plan and balance facts shared by the dashboard and Support."""
 
+from django.db.models import Sum
 from django.utils import timezone
 
+from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
 
@@ -13,7 +16,10 @@ def usage_snapshot(project, *, current=None):
     period = current_period_start()
     usage = current or UsageMonthly.objects.filter(project=project, period_start=period).first()
     entitlement = workspace_entitlement(project)
-    credits = sum(flex_credits(item) for item in entitlement.flex)
+    credits = sum(
+        max(0, flex_credits(item) - outstanding_flex_credits(item.pk))
+        for item in entitlement.flex
+    )
     credits_only = entitlement.plan == "flex" or entitlement.flex_suspended
     limit = entitlement.monthly_limit
     monthly_used = workspace_monthly_used(project.account_id, period)
@@ -23,13 +29,25 @@ def usage_snapshot(project, *, current=None):
         undated = [row.project.monthly_event_quota for row in entitlement.team
                    if row.current_period_end is None]
         if limit is not None:
-            remaining = sum(max(0, cap - used) for _, _, _, cap, used in balances)
+            remaining = sum(
+                max(0, cap - used - escrow["spent"] - escrow["held"])
+                for _, _, _, cap, used, escrow in balances
+            )
             if undated:
                 remaining += max(0, sum(undated) - monthly_used)
+    workspace_usage = UsageMonthly.objects.filter(
+        project__account_id=project.account_id, period_start=period,
+    ).aggregate(django=Sum("events_ingested", default=0), go=Sum("go_events_ingested", default=0))
+    reserved = WorkspaceGoAllocation.objects.filter(
+        workspace_id=project.account_id, month=period, consumed__isnull=True,
+    ).aggregate(units=Sum("units", default=0))["units"]
     subscription = getattr(project, "subscription", None)
     return {
         "period_start": period.isoformat(),
-        "events_accepted": usage.events_ingested if usage else 0,
+        "events_accepted": usage.events_ingested + usage.go_events_ingested if usage else 0,
+        "workspace_events_accepted": workspace_usage["django"] + workspace_usage["go"],
+        "workspace_go_events_reconciled": workspace_usage["go"],
+        "workspace_go_events_reserved": reserved,
         "workspace_monthly_events": monthly_used,
         "allowance_type": "credits" if credits_only else "monthly",
         "event_quota": None if credits_only else limit,
@@ -39,8 +57,11 @@ def usage_snapshot(project, *, current=None):
         ),
         "team_periods": [
             {"start": start.isoformat(), "end": end.isoformat(), "limit": cap,
-             "used": used, "remaining": None if cap is None else max(0, cap - used)}
-            for _, start, end, cap, used in balances
+             "used": used + escrow["spent"],
+             "remaining": None if cap is None else max(
+                 0, cap - used - escrow["spent"] - escrow["held"],
+             )}
+            for _, start, end, cap, used, escrow in balances
         ],
         "flex_credits_remaining": credits if credits_only or entitlement.flex else None,
         "effective_plan": "flex" if entitlement.flex_suspended else entitlement.plan,

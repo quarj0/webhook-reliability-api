@@ -3,6 +3,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
+from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.team_periods import charge_team_periods, period_balances
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
@@ -87,7 +88,7 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
         if not debit:
             break
         credits = flex_credits(subscription)
-        charge = min(debit, credits)
+        charge = min(debit, max(0, credits - outstanding_flex_credits(subscription.pk)))
         if charge:
             subscription.metadata = {**subscription.metadata, "flex_credits": credits - charge}
             subscription.save(update_fields=["metadata", "updated_at"])

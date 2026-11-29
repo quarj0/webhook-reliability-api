@@ -24,6 +24,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.renewal import PREFIX, apply_verified_consent, clear_renewal, reserve_checkout
 from apps.billing.signatures import verify_paystack_signature
 from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
@@ -366,6 +367,12 @@ def _reconcile_verified_payment(reference):
             logger.error(
                 "Verified charge conflicts with active prepaid plan; review refund."
             )
+            return "conflict"
+        if (
+            subscription.plan_code == "flex" and record.plan_code != "flex"
+            and outstanding_flex_credits(subscription.pk)
+        ):
+            logger.error("Verified plan switch conflicts with reserved Flex credits.")
             return "conflict"
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
