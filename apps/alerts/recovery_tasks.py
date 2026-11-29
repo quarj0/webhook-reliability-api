@@ -18,13 +18,12 @@ from apps.webhooks.models import Endpoint
 from .models import (
     FailureAlertOutbox,
     FailureAlertPreference,
-    FailureAlertRateWindow,
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
+from .policy import locked_window
 from .tasks import (
     MAX_BATCH,
-    MAX_PER_PROJECT_HOUR,
     MAX_SEND_ATTEMPTS,
     SEND_LEASE_SECONDS,
     go_terminal_alerts_enabled,
@@ -117,11 +116,8 @@ def reconcile_preference(preference):
                     or observed < now - MAX_NOTICE_AGE):
                 continue
             if counter is None:
-                counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
-                    project_id=current.project_id,
-                    window_start=now.replace(minute=0, second=0, microsecond=0),
-                )
-            suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+                counter, limit = locked_window(current.project_id)
+            suppressed = counter.reserved_count >= limit
             _, created = RecoveryAlertOutbox.objects.get_or_create(
                 project_id=current.project_id, sequence=sequence,
                 defaults={
@@ -332,11 +328,8 @@ def reconcile_terminal_preference(preference):
             ):
                 continue
             if counter is None:
-                counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
-                    project_id=current.project_id,
-                    window_start=now.replace(minute=0, second=0, microsecond=0),
-                )
-            suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+                counter, limit = locked_window(current.project_id)
+            suppressed = counter.reserved_count >= limit
             _, created = FailureAlertOutbox.objects.get_or_create(
                 project_id=current.project_id, go_event_id=event_id,
                 defaults={

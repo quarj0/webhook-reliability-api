@@ -95,6 +95,8 @@ class RecoveryAlertTests(TestCase):
 
     def test_cursor_outbox_opt_in_and_distinct_recovery_semantics(self):
         pref = self.enable()
+        self.client.patch(self.url.replace('recovery-alerts/', 'alerts/'),
+                          {"alerts_per_hour": 2}, format="json")
         page = self.feed(
             self.row(1, when=pref.enabled_at-timedelta(seconds=1)),
             self.row(2),
@@ -148,6 +150,8 @@ class RecoveryAlertTests(TestCase):
 
     def test_shared_limit_gap_and_revoked_owner(self):
         pref = self.enable()
+        self.client.patch(self.url.replace('recovery-alerts/', 'alerts/'),
+                          {"alerts_per_hour": MAX_PER_PROJECT_HOUR}, format="json")
         FailureAlertRateWindow.objects.create(
             project=self.project,
             window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
