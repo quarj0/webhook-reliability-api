@@ -52,7 +52,7 @@ func (s postgresStore) bulkIntake(ctx context.Context, statement string, count i
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+		if quotaFailure(err) || (errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")) {
 			return nil, errRetrySeparately
 		}
 		return nil, err
@@ -104,7 +104,7 @@ func (s postgresStore) atomicOutboundGroup(ctx context.Context,count int,args ..
 	})
 	if err!=nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err,&pgErr) && (pgErr.Code=="HSB01" || strings.HasPrefix(pgErr.Code,"22")) {return nil,errRetrySeparately}
+		if quotaFailure(err) || (errors.As(err,&pgErr) && (pgErr.Code=="HSB01" || strings.HasPrefix(pgErr.Code,"22"))) {return nil,errRetrySeparately}
 		return nil,err
 	}
 	// An unexpected result shape is not proof of rollback. Never fall
