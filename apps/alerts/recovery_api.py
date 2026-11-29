@@ -42,7 +42,10 @@ class ProjectRecoveryAlertsView(ControlPlaneAuthenticatedView):
     @extend_schema(request={"application/json": dict}, responses={200: dict})
     def put(self, request, project_id):
         project = self._project(request, project_id)
-        if not isinstance(request.data, dict) or set(request.data) != {"enabled"} or type(request.data["enabled"]) is not bool:
+        if (
+            not isinstance(request.data, dict) or set(request.data) != {"enabled"}
+            or type(request.data["enabled"]) is not bool
+        ):
             raise ValidationError({"enabled": "Provide only an enabled boolean."})
         enabled = request.data["enabled"]
         with transaction.atomic():
@@ -56,7 +59,9 @@ class ProjectRecoveryAlertsView(ControlPlaneAuthenticatedView):
             if changed:
                 RecoveryAlertOutbox.objects.filter(
                     project=project, status__in=[Status.PENDING, Status.SENDING],
-                ).update(status=Status.SUPPRESSED, lease_id=None, lease_until=None, next_attempt_at=None)
+                ).update(
+                    status=Status.SUPPRESSED, lease_id=None, lease_until=None, next_attempt_at=None,
+                )
                 pref.enabled_at = timezone.now() if enabled else None
                 pref.enabled = enabled
                 pref.save(update_fields=["owner", "enabled", "enabled_at"])

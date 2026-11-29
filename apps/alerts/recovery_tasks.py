@@ -15,8 +15,19 @@ from django.utils.dateparse import parse_datetime
 from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
-from .models import FailureAlertOutbox, FailureAlertRateWindow, RecoveryAlertOutbox, RecoveryAlertPreference
-from .tasks import MAX_BATCH, MAX_PER_PROJECT_HOUR, MAX_SEND_ATTEMPTS, SEND_LEASE_SECONDS, owner_is_verified
+from .models import (
+    FailureAlertOutbox,
+    FailureAlertRateWindow,
+    RecoveryAlertOutbox,
+    RecoveryAlertPreference,
+)
+from .tasks import (
+    MAX_BATCH,
+    MAX_PER_PROJECT_HOUR,
+    MAX_SEND_ATTEMPTS,
+    SEND_LEASE_SECONDS,
+    owner_is_verified,
+)
 
 logger = logging.getLogger(__name__)
 Status = FailureAlertOutbox.Status
@@ -50,7 +61,10 @@ def validate_page(value, project_id, after, now):
             if not isinstance(raw, str) or len(raw) > 64:
                 raise ValueError
             observed = parse_datetime(raw)
-            if observed is None or not timezone.is_aware(observed) or observed > now + timedelta(minutes=5):
+            if (
+                observed is None or not timezone.is_aware(observed)
+                or observed > now + timedelta(minutes=5)
+            ):
                 raise ValueError
             result.append((sequence, destination, row["kind"], observed))
             after = sequence
@@ -60,7 +74,10 @@ def validate_page(value, project_id, after, now):
 
 
 def reconcile_preference(preference):
-    if not available(preference.project) or not preference.enabled or not owner_is_verified(preference):
+    if (
+        not available(preference.project) or not preference.enabled
+        or not owner_is_verified(preference)
+    ):
         return
     after = preference.last_sequence
     value = go_history._read(preference.project, "recovery-notices/", {"after": after})
@@ -141,10 +158,16 @@ def safe_recovery_message(notice):
         raise RuntimeError("recovery_alert_origin_unavailable")
     if notice.kind == "delivery_recovered":
         subject = "Hookstride: a delivery recovered"
-        message = "A recovery check received a successful response. Eligible queued deliveries can resume. This does not mean the entire backlog has drained."
+        message = (
+            "A recovery check received a successful response. Eligible queued deliveries "
+            "can resume. This does not mean the entire backlog has drained."
+        )
     else:
         subject = "Hookstride: a destination is temporarily unavailable"
-        message = "Repeated temporary receiver failures opened the circuit. Hookstride retains eligible queued deliveries and checks for recovery."
+        message = (
+            "Repeated temporary receiver failures opened the circuit. Hookstride retains "
+            "eligible queued deliveries and checks for recovery."
+        )
     return {
         "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
         "to": [notice.recipient_email],
@@ -152,7 +175,8 @@ def safe_recovery_message(notice):
         "text": (
             message + "\n\n"
             f"Observed at: {notice.observed_at.isoformat()}\n"
-            f"Review recovery: {origin}/dashboard/projects/{notice.project_id}/destinations/{notice.destination_id}/health\n"
+            f"Review recovery: {origin}/dashboard/projects/{notice.project_id}"
+            f"/destinations/{notice.destination_id}/health\n"
             f"Manage alerts: {origin}/dashboard/projects/{notice.project_id}/alerts\n"
         ),
     }
@@ -230,7 +254,9 @@ def deliver_recovery_alerts():
             notice.lease_until = now + timedelta(seconds=SEND_LEASE_SECONDS)
             notice.attempts += 1
             notice.save(update_fields=["status", "lease_id", "lease_until", "attempts"])
-        if not RecoveryAlertOutbox.objects.filter(pk=notice_id, status=Status.SENDING, lease_id=claim).exists():
+        if not RecoveryAlertOutbox.objects.filter(
+            pk=notice_id, status=Status.SENDING, lease_id=claim,
+        ).exists():
             continue
         try:
             send_recovery_email(notice)
@@ -239,7 +265,9 @@ def deliver_recovery_alerts():
             sent = False
             logger.warning("Recovery notification email deferred")
         with transaction.atomic():
-            current = RecoveryAlertOutbox.objects.select_for_update().filter(pk=notice_id, lease_id=claim).first()
+            current = RecoveryAlertOutbox.objects.select_for_update().filter(
+                pk=notice_id, lease_id=claim,
+            ).first()
             if current is None:
                 continue
             current.lease_id = None
@@ -254,4 +282,6 @@ def deliver_recovery_alerts():
                 current.status = Status.PENDING
                 delay = (30, 120, 600, 3600)[min(current.attempts - 1, 3)]
                 current.next_attempt_at = timezone.now() + timedelta(seconds=delay)
-            current.save(update_fields=["status", "lease_id", "lease_until", "sent_at", "next_attempt_at"])
+            current.save(update_fields=[
+                "status", "lease_id", "lease_until", "sent_at", "next_attempt_at",
+            ])

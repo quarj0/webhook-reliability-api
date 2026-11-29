@@ -622,7 +622,9 @@ if ACCOUNT_ERASURE_ENABLED and (
     )
 
 if ACCOUNT_ERASURE_ENABLED:
-    CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.controlplane.account_erasure_tasks")
+    CELERY_IMPORTS = (
+        *globals().get("CELERY_IMPORTS", ()), "apps.controlplane.account_erasure_tasks",
+    )
     CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
         "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,

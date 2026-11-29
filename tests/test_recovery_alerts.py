@@ -6,8 +6,17 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.alerts.models import FailureAlertOutbox, FailureAlertRateWindow, RecoveryAlertOutbox, RecoveryAlertPreference
-from apps.alerts.recovery_tasks import deliver_recovery_alerts, reconcile_recovery_alerts, safe_recovery_message
+from apps.alerts.models import (
+    FailureAlertOutbox,
+    FailureAlertRateWindow,
+    RecoveryAlertOutbox,
+    RecoveryAlertPreference,
+)
+from apps.alerts.recovery_tasks import (
+    deliver_recovery_alerts,
+    reconcile_recovery_alerts,
+    safe_recovery_message,
+)
 from apps.alerts.tasks import MAX_PER_PROJECT_HOUR
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Project
@@ -23,7 +32,9 @@ class RecoveryAlertTests(TestCase):
         self.member = AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.OWNER,
         )
-        UserMFA.objects.create(user=self.owner, encrypted_secret="fixture", confirmed_at=timezone.now())
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="fixture", confirmed_at=timezone.now(),
+        )
         self.endpoint = Endpoint.objects.create(
             project=self.project, name="Recovery", url="https://receiver.example.net/private",
         )
@@ -70,10 +81,14 @@ class RecoveryAlertTests(TestCase):
         with patch("apps.alerts.recovery_tasks.go_history._read") as read:
             reconcile_recovery_alerts()
             read.assert_not_called()
-        self.assertEqual(self.client.put(self.url, {"enabled": "true"}, format="json").status_code, 400)
+        self.assertEqual(
+            self.client.put(self.url, {"enabled": "true"}, format="json").status_code, 400,
+        )
         self.member.role = AccountMembership.Role.VIEWER
         self.member.save(update_fields=["role"])
-        self.assertEqual(self.client.put(self.url, {"enabled": True}, format="json").status_code, 403)
+        self.assertEqual(
+            self.client.put(self.url, {"enabled": True}, format="json").status_code, 403,
+        )
 
     def test_cursor_outbox_opt_in_and_distinct_recovery_semantics(self):
         pref = self.enable()
@@ -83,18 +98,27 @@ class RecoveryAlertTests(TestCase):
             self.row(3, "circuit_closed"),
             self.row(4, "delivery_recovered"),
         )
-        with patch("apps.alerts.recovery_tasks.go_history._read", side_effect=[page, self.feed(high_water=4)]):
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            side_effect=[page, self.feed(high_water=4)],
+        ):
             reconcile_recovery_alerts()
             reconcile_recovery_alerts()
         pref.refresh_from_db()
         self.assertEqual(pref.last_sequence, 4)
         self.assertFalse(pref.history_gap)
-        self.assertEqual(list(RecoveryAlertOutbox.objects.order_by("sequence").values_list("sequence", flat=True)), [2, 4])
+        self.assertEqual(
+            list(RecoveryAlertOutbox.objects.order_by("sequence").values_list("sequence", flat=True)),
+            [2, 4],
+        )
         with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
             deliver_recovery_alerts()
             deliver_recovery_alerts()
             self.assertEqual(send.call_count, 2)
-        self.assertEqual(RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SENT).count(), 2)
+        self.assertEqual(
+            RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SENT).count(),
+            2,
+        )
         msg = str(safe_recovery_message(RecoveryAlertOutbox.objects.get(sequence=4)))
         self.assertIn("does not mean the entire backlog has drained", msg)
         self.assertNotIn(self.endpoint.url, msg)
@@ -108,7 +132,10 @@ class RecoveryAlertTests(TestCase):
             self.feed({**self.row(1), "kind": "unknown"}),
             self.feed({**self.row(1), "sequence": True}),
         ):
-            with patch("apps.alerts.recovery_tasks.go_history._read", return_value=value):
+            with patch(
+                "apps.alerts.recovery_tasks.go_history._read",
+                return_value=value,
+            ):
                 reconcile_recovery_alerts()
             pref.refresh_from_db()
             self.assertEqual(pref.last_sequence, 0)
@@ -117,33 +144,56 @@ class RecoveryAlertTests(TestCase):
     def test_shared_limit_gap_and_revoked_owner(self):
         pref = self.enable()
         FailureAlertRateWindow.objects.create(
-            project=self.project, window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
+            project=self.project,
+            window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
             reserved_count=MAX_PER_PROJECT_HOUR-1,
         )
-        with patch("apps.alerts.recovery_tasks.go_history._read", return_value=self.feed(self.row(2), self.row(3))):
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            return_value=self.feed(self.row(2), self.row(3)),
+        ):
             reconcile_recovery_alerts()
         pref.refresh_from_db()
         self.assertTrue(pref.history_gap)
         self.assertEqual(pref.last_sequence, 3)
-        self.assertEqual(RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.PENDING).count(), 1)
-        self.assertEqual(RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(), 1)
+        self.assertEqual(
+            RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.PENDING).count(),
+            1,
+        )
+        self.assertEqual(
+            RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(),
+            1,
+        )
         self.member.role = AccountMembership.Role.VIEWER
         self.member.save(update_fields=["role"])
         with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
             deliver_recovery_alerts()
             send.assert_not_called()
-        self.assertEqual(RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(), 2)
+        self.assertEqual(
+            RecoveryAlertOutbox.objects.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(),
+            2,
+        )
 
     def test_opt_out_suppresses_and_paused_destination_is_not_notified(self):
         self.enable()
-        with patch("apps.alerts.recovery_tasks.go_history._read", return_value=self.feed(self.row(1))):
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            return_value=self.feed(self.row(1)),
+        ):
             reconcile_recovery_alerts()
-        self.assertEqual(self.client.put(self.url, {"enabled": False}, format="json").status_code, 200)
-        self.assertEqual(RecoveryAlertOutbox.objects.get(sequence=1).status, FailureAlertOutbox.Status.SUPPRESSED)
+        self.assertEqual(
+            self.client.put(self.url, {"enabled": False}, format="json").status_code, 200,
+        )
+        self.assertEqual(
+            RecoveryAlertOutbox.objects.get(sequence=1).status, FailureAlertOutbox.Status.SUPPRESSED,
+        )
         self.enable()
         self.endpoint.is_active = False
         self.endpoint.save(update_fields=["is_active"])
-        with patch("apps.alerts.recovery_tasks.go_history._read", return_value=self.feed(self.row(2))):
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            return_value=self.feed(self.row(2)),
+        ):
             reconcile_recovery_alerts()
         self.assertEqual(RecoveryAlertOutbox.objects.count(), 1)
         self.assertEqual(RecoveryAlertPreference.objects.get(project=self.project).last_sequence, 2)

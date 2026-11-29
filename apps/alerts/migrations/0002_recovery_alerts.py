@@ -14,19 +14,27 @@ class Migration(migrations.Migration):
         migrations.CreateModel(
             name="RecoveryAlertPreference",
             fields=[
-                ("id", models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name="ID")),
+                ("id", models.BigAutoField(
+                    auto_created=True, primary_key=True, serialize=False, verbose_name="ID",
+                )),
                 ("enabled", models.BooleanField(default=False)),
                 ("enabled_at", models.DateTimeField(blank=True, null=True)),
                 ("last_sequence", models.PositiveBigIntegerField(default=0)),
                 ("history_gap", models.BooleanField(default=False)),
-                ("project", models.OneToOneField(on_delete=django.db.models.deletion.CASCADE, to="webhooks.project")),
-                ("owner", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
+                ("project", models.OneToOneField(
+                    on_delete=django.db.models.deletion.CASCADE, to="webhooks.project",
+                )),
+                ("owner", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL,
+                )),
             ],
         ),
         migrations.CreateModel(
             name="RecoveryAlertOutbox",
             fields=[
-                ("id", models.UUIDField(default=uuid.uuid4, editable=False, primary_key=True, serialize=False)),
+                ("id", models.UUIDField(
+                    default=uuid.uuid4, editable=False, primary_key=True, serialize=False,
+                )),
                 ("recipient_email", models.EmailField(max_length=254)),
                 ("sequence", models.PositiveBigIntegerField()),
                 ("destination_id", models.UUIDField()),
@@ -42,15 +50,26 @@ class Migration(migrations.Migration):
                 ("lease_until", models.DateTimeField(blank=True, null=True)),
                 ("sent_at", models.DateTimeField(blank=True, null=True)),
                 ("created_at", models.DateTimeField(auto_now_add=True)),
-                ("project", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to="webhooks.project")),
-                ("owner", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
+                ("project", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to="webhooks.project",
+                )),
+                ("owner", models.ForeignKey(
+                    on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL,
+                )),
             ],
             options={
                 "constraints": [
-                    models.UniqueConstraint(fields=("project", "sequence"), name="alert_unique_recovery_sequence"),
-                    models.CheckConstraint(condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]), name="alert_recovery_kind_valid"),
+                    models.UniqueConstraint(
+                        fields=("project", "sequence"), name="alert_unique_recovery_sequence",
+                    ),
+                    models.CheckConstraint(
+                        condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]),
+                        name="alert_recovery_kind_valid",
+                    ),
                 ],
-                "indexes": [models.Index(fields=["status", "next_attempt_at"], name="alert_recovery_due_idx")],
+                "indexes": [models.Index(
+                    fields=["status", "next_attempt_at"], name="alert_recovery_due_idx",
+                )],
             },
         ),
     ]
