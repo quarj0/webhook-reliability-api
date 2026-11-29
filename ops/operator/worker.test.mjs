@@ -73,3 +73,31 @@ test("daily backup verification becomes overdue after 27 hours", async t => {
     assert.deepEqual((await response.json()).operations.backup, { state, verified_at: verifiedAt });
   }
 });
+
+test("independent health requires backend authorization before reading status or backups", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
+  const get = t.mock.fn();
+  const response = await worker.fetch(authenticated("/api/health"), { BACKUPS: { get } });
+  assert.equal(response.status, 403);
+  assert.equal(upstream.mock.callCount(), 1);
+  assert.equal(get.mock.callCount(), 0);
+});
+
+test("health probe and analytics-only report are independent", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("?scope=health")) return Response.json({ authorized: true });
+    if (url.endsWith("/status/")) return Response.json({ checks: { database: true, cache: true, delivery_pipeline: true } });
+    return Response.json({ days: 7 });
+  });
+  const get = t.mock.fn(async () => null);
+  const env = { BACKUPS: { get } };
+  const report = await worker.fetch(authenticated("/api/overview?days=7&include_operations=0"), env);
+  assert.deepEqual(await report.json(), { days: 7 });
+  assert.equal(get.mock.callCount(), 0);
+  const health = await worker.fetch(authenticated("/api/health"), env);
+  const data = await health.json();
+  assert.equal(data.service.state, "operational");
+  assert.equal(data.backup.state, "unknown");
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(upstream.mock.callCount(), 3);
+});
