@@ -61,7 +61,8 @@ class DatabaseUrlTests(SimpleTestCase):
         compose = (
             Path(__file__).resolve().parent.parent / "docker-compose.coolify.yml"
         ).read_text()
-        placeholders = set(re.findall(r"\$\{([^}]+)\}", compose))
+        # Match a complete expression, including the nested project-name default.
+        placeholders = set(re.findall(r"\$\{((?:[^{}]|\$\{[^{}]*\})+)\}", compose))
         required = {item for item in placeholders if item.endswith(":?")}
         self.assertEqual(
             required,
@@ -72,6 +73,9 @@ class DatabaseUrlTests(SimpleTestCase):
         self.assertEqual(
             placeholders - required,
             {
+                "HOOKSTRIDE_DB_NETWORK_NAME:-${COMPOSE_PROJECT_NAME}_database_uplink",
+                "HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false",
+                "HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt",
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "WEBHOOK_DATABASE_IDLE_MODE:-0",
                 "WEBHOOK_RECOVERY_POLL_SECONDS:-5",
