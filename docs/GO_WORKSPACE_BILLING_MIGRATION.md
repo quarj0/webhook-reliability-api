@@ -46,3 +46,9 @@ A provider-confirmed refund of a settled purchase records a seal request for eac
 For an authorized pilot, point `HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL` at the authoritative Go database and run `python manage.py seal_refunded_go_allocation --workspace WORKSPACE_UUID --allocation ALLOCATION_UUID`. Initialize the Go schema before using the command. An allocation records the target database identity before Go publishes the grant. A different target cannot settle that grant. An older allocation without a recorded target identity adopts the trusted target on its first operation after upgrade.
 
 The command can be retried after Go commits the fence or Django becomes unavailable. It reconciles the final settled intake count and reports a counter mismatch while keeping the Go grant sealed and the Django credits held. Accepted jobs can still deliver. A published Go grant can continue accepting until the fence commits. Unused units from a sealed grant stay held while an overlapping confirmed refund needs entitlement review. The hold prevents unresolved units from returning to the Django spendable balance. The command is operator-invoked and does not activate paid ingress.
+
+## Account erasure and escrow
+
+Account deletion requires pending Go allocations to settle before the workspace is frozen, using the same authoritative Go fence and Django reconciliation used for normal closure. Refund-driven closures can use the refund seal command. Offline restore also requires any restored open source allocation to be reconciled before erasing its Go records.
+
+The Go erasure transaction verifies any recorded database authority, checks workspace and project scope against the existing bindings and grants and requires the workspace grants to be sealed. It then removes those grants and bindings before deleting the captured projects. Any scope or settlement mismatch holds the erasure for review. Existing payment and refund retention continues alongside this check.

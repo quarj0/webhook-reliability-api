@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.models import (
     AccountErasure,
     AccountMembership,
@@ -70,6 +71,12 @@ def workspace_scope(user):
     return sorted(mine)
 
 
+def unsettled_go_escrow(accounts):
+    return WorkspaceGoAllocation.objects.filter(
+        workspace_id__in=accounts, consumed__isnull=True,
+    ).exists()
+
+
 def unsettled_billing(accounts):
     return (
         BillingRecord.objects.filter(
@@ -81,6 +88,7 @@ def unsettled_billing(accounts):
         )
         .exclude(status__in=[BillingRefund.Status.PROCESSED, BillingRefund.Status.FAILED])
         .exists()
+        or unsettled_go_escrow(accounts)
     )
 
 
@@ -101,7 +109,9 @@ def freeze_account(job):
     ):
         raise ErasureBlocked("Workspace ownership changed. Request a new deletion link.")
     if unsettled_billing(accounts):
-        raise ErasureBlocked("Resolve pending payments or refunds before deleting your account.")
+        raise ErasureBlocked(
+            "Resolve pending payments, refunds, or Go allocations before deleting your account."
+        )
     projects = list(Project.objects.filter(account_id__in=accounts).values_list("id", flat=True))
     now = timezone.now()
     job.workspace_ids = [str(value) for value in accounts]
