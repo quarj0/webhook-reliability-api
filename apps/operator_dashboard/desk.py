@@ -73,7 +73,7 @@ def ticket_row(ticket, actor=None):
         "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
         "category": ticket.category, "priority": ticket.priority, "status": ticket.status,
         "account_id": ticket.account_id, "project_id": ticket.project_id,
-        "assigned_to": ticket.assigned_to_id,
+        "assigned_to": ticket.assigned_to_id, "in_app": ticket.in_app, "email_required": ticket.email_required,
         "assigned_to_me": actor is not None and ticket.assigned_to_id == actor.pk,
         "created_at": ticket.created_at, "updated_at": ticket.updated_at,
     }
@@ -121,6 +121,7 @@ class TicketUpdate(serializers.Serializer):
     note = serializers.CharField(max_length=4000, required=False)
     reply = serializers.BooleanField(default=False)
     assignment = serializers.ChoiceField(choices=["claim", "release"], required=False)
+    email_required = serializers.BooleanField(required=False)
 
 
 class TicketView(StaffOpsView):
@@ -133,7 +134,7 @@ class TicketView(StaffOpsView):
         audit(request.user, ticket, "ticket.view")
         return Response({
             **ticket_row(ticket, request.user), "email": ticket.email, "description": ticket.description,
-            "notes": [{"content": n.content, "public": n.is_public, "created_at": n.created_at}
+            "notes": [{"content": n.content, "public": n.is_public, "customer": n.is_customer, "created_at": n.created_at}
                       for n in reversed(notes[:50])],
             "notes_truncated": len(notes) > 50,
             "conversation": [{"role": m.role, "content": m.content, "created_at": m.created_at}
@@ -155,6 +156,11 @@ class TicketView(StaffOpsView):
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
             changes = []
+            if "email_required" in data and data["email_required"] != ticket.email_required:
+                if not ticket.in_app or not note or not data["reply"]:
+                    raise serializers.ValidationError("Channel changes require a public explanation on an in-app ticket.")
+                ticket.email_required = data["email_required"]
+                changes.append("email_required")
             assignment = data.get("assignment")
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
                 return Response({"detail": "Ticket is already assigned."}, status=409)
@@ -175,7 +181,8 @@ class TicketView(StaffOpsView):
                                                  content=note, is_public=data["reply"])
                 if data["reply"]:
                     new_notification(ticket, "reply", ticket.email, "Hookstride support reply " + ticket.reference,
-                                     "Ticket " + ticket.reference + "\n\n" + note)
+                                     ("A support reply is available in your Hookstride Support inbox. Reference: " + ticket.reference
+                                      if ticket.in_app and not ticket.email_required else "Ticket " + ticket.reference + "\n\n" + note))
             if changes or note:
                 ticket.save(update_fields=[*changes, "updated_at"])
                 audit(request.user, ticket, "ticket.update:" + ",".join(changes + (
