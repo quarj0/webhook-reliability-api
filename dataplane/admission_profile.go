@@ -9,7 +9,8 @@ import (
 // This explicitly opt-in profile matches the seven-project acceptance fixture.
 // It is a candidate for dev measurements, not a production service guarantee.
 func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
-	a:=newProjectAdmission(64,224,reader.resolveAdmissionProject)
+	resolver:=newBatchedProjectResolver(reader)
+	a:=newProjectAdmission(64,224,resolver.resolve)
 	a.auth=make(chan struct{},64)
 	a.authPerKey=16
 	a.writerWait=2*time.Second

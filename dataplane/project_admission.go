@@ -80,6 +80,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 		}
 		authRelease := a.acquireAuth(digest)
 		if authRelease == nil {
+			if a.observe!=nil {a.observe("rejected auth slots",0)}
 			admissionRejected(w, http.StatusServiceUnavailable)
 			return
 		}
@@ -125,6 +126,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		cancel()
 	} else { local,status=a.acquire(project) }
 	if local == nil {
+		if a.observe!=nil {a.observe("rejected local slots",0)}
 		admissionRejected(w, status)
 		return nil
 	}
@@ -138,7 +140,7 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		writer=a.fair.acquire(ctx,project)
 		if a.observe!=nil {a.observe("writer admission",time.Since(began))}
 		cancel()
-		if writer==nil {local();admissionRejected(w,http.StatusServiceUnavailable);return nil}
+		if writer==nil {if a.observe!=nil {a.observe("rejected writer slots",0)};local();admissionRejected(w,http.StatusServiceUnavailable);return nil}
 	}
 	release:=sync.OnceFunc(func(){if writer!=nil {writer()};local()})
 	if !a.rateBeforeWriter && !a.reserveRate(w,r,project) {release();return nil}
