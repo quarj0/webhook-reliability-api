@@ -49,8 +49,11 @@ is out of scope. No database port should be published.
    migration/backup tools and constraints in NEON_PRIMARY_SUPABASE_BACKUPS.md
    apply, using the verified local target instead of Neon. Cross-major schema
    definition differences must be reviewed, not silently skipped.
-3. Use docker-compose.coolify.local-db.yml in the same application and Compose
-   project. Verify the exact existing Redis mount is retained (including
+3. Keep docker-compose.coolify.yml in the same application and Compose project.
+   Set HOOKSTRIDE_DB_NETWORK_NAME=coolify, HOOKSTRIDE_DB_NETWORK_EXTERNAL=true,
+   and HOOKSTRIDE_DB_CA_PATH=/data/coolify/ssl/coolify-ca.crt in Coolify.
+   Other deployments can use the default project-scoped bridge and Linux host
+   CA bundle without the local DB settings. Verify the exact existing Redis mount is retained (including
    Coolify's generated volume name), the worker remains isolated, and only
    API, migrate, beat, delivery recovery and the DB gateway join the destination
    network. Mount the public CA read-only; do not mount the CA private key.

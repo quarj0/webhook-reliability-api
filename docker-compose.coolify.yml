@@ -9,6 +9,9 @@
 # The only required Coolify Environment Variables are DATABASE_URL,
 # DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
 # deployment defaults; application-level settings live in config/settings.py.
+# Native Coolify PostgreSQL: set HOOKSTRIDE_DB_NETWORK_NAME=coolify,
+# HOOKSTRIDE_DB_NETWORK_EXTERNAL=true and HOOKSTRIDE_DB_CA_PATH to its public CA.
+# Other Linux deployments keep the defaults (host public CA bundle).
 x-app-env: &app-env
   DATABASE_URL: ${DATABASE_URL:?}
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
@@ -84,11 +87,17 @@ services:
 
   migrate:
     <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     restart: "no"
     command: ["python", "manage.py", "migrate", "--noinput"]
 
   api:
     <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
@@ -134,6 +143,8 @@ services:
 
   worker:
     <<: *app
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     stop_grace_period: 45s
     environment:
       <<: *app-env
@@ -177,6 +188,8 @@ services:
         condition: service_healthy
 
   database-gateway:
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     build:
       context: .
       dockerfile: Dockerfile
@@ -190,6 +203,7 @@ services:
       - no-new-privileges:true
     networks:
       proxy_uplink: {}
+      coolify_database: {}
       egress:
         ipv4_address: 10.240.242.4
     # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
@@ -203,6 +217,9 @@ services:
 
   delivery-recovery:
     <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       PGCONNECT_TIMEOUT: "5"
@@ -215,6 +232,9 @@ services:
 
   beat:
     <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     command:
       [
         "celery",
@@ -254,6 +274,11 @@ services:
       start_period: 30s
 
 networks:
+  # Default is a project-scoped bridge, so remote DB users and CI need no
+  # pre-existing Coolify network. Opt in to the native DB network at deployment.
+  coolify_database:
+    name: "${HOOKSTRIDE_DB_NETWORK_NAME:-${COMPOSE_PROJECT_NAME}_database_uplink}"
+    external: ${HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false}
   default:
     driver: bridge
   proxy_uplink:
