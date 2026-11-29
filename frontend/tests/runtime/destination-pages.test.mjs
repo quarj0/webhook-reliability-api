@@ -34,3 +34,12 @@ test("refresh remains reachable when deleting one of 51 destinations from page o
   assert.equal(showDestinationNavigation(2, 50, 0), true);
   assert.equal(showDestinationNavigation(1, 0, 0), false);
 });
+
+test("creation and editing cannot strand an evicted destination row", () => {
+  const manager = readFileSync(new URL("../../src/components/destination-manager.tsx", import.meta.url), "utf8");
+  const form = readFileSync(new URL("../../src/components/destination-create-form.tsx", import.meta.url), "utf8");
+  assert.match(manager, /interactionLocked=\{Boolean\(editingId \|\| busy \|\| secret \|\| testing\)\}/);
+  assert.match(manager, /if \(creating \|\| busy \|\| secret \|\| testing\) return/);
+  assert.match(manager, /onCreated=\{\(destination, signingSecret\) => \{[\s\S]*?setEditingId\(null\);[\s\S]*?setTesting\(destination\)/);
+  assert.match(form, /busy \|\| interactionLocked \|\|/);
+});

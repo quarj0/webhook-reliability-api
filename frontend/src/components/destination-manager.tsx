@@ -61,6 +61,7 @@ export function DestinationManager({
   const navigationLocked = busy || creating || Boolean(secret || testing || editingId);
 
   function startEdit(item: Destination) {
+    if (creating || busy || secret || testing) return;
     setSecret("");
     setEditingId(item.id);
     setEditName(item.name);
@@ -211,8 +212,11 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          interactionLocked={Boolean(editingId || busy || secret || testing)}
           onBusyChange={setCreating}
           onCreated={(destination, signingSecret) => {
+            // Defensive reset: an inserted row may evict the last edited row.
+            setEditingId(null);
             setTesting(destination);
             setItems((previous) => {
               const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
@@ -306,7 +310,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy}
+                                disabled={busy || creating || Boolean(secret || testing)}
                                 aria-expanded={editingId === item.id}
                                 onClick={() =>
                                   editingId === item.id

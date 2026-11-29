@@ -50,12 +50,14 @@ export function DestinationCreateForm({
   onCreated,
   onCancel,
   onBusyChange,
+  interactionLocked = false,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
   onCreated: (destination: Destination, signingSecret: string) => void;
   onCancel?: () => void;
   onBusyChange?: (busy: boolean) => void;
+  interactionLocked?: boolean;
 }) {
   const [mode, setMode] = useState<"https" | "local">("https");
   const [name, setName] = useState("");
@@ -132,7 +134,7 @@ export function DestinationCreateForm({
     event.preventDefault();
     if (
       mode !== "https" ||
-      busy ||
+      busy || interactionLocked ||
       (reachabilityRequired && !feedback?.reachable)
     )
       return;
@@ -185,7 +187,7 @@ export function DestinationCreateForm({
           </button>
         )}
       </div>
-      <fieldset className="destination-modes" disabled={busy}>
+      <fieldset className="destination-modes" disabled={busy || interactionLocked}>
         <legend>Receiver type</legend>
         <label>
           <input
@@ -217,6 +219,9 @@ export function DestinationCreateForm({
           </span>
         </label>
       </fieldset>
+      {interactionLocked && (
+        <p role="status" className="workspace-muted">Finish the current destination action before creating another destination.</p>
+      )}
       {mode === "local" ? (
         <div className="destination-local">
           <h3>Connect a local receiver</h3>
@@ -360,7 +365,7 @@ export function DestinationCreateForm({
               className="workspace-button"
               type="submit"
               disabled={
-                busy ||
+                busy || interactionLocked ||
                 checking ||
                 !hydrated ||
                 (reachabilityRequired && !feedback?.reachable)
