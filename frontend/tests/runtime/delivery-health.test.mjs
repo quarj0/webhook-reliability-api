@@ -74,3 +74,44 @@ test("delivery timing uses only measured stages and supports older API responses
   data.attempts.mean_internal_pre_dispatch_ms = "5";
   assert.match(renderTiming(data), /Detailed timing measurements are not available/);
 });
+
+const { DestinationRecoveryHealth, parseRecoverySnapshot } = load("../../src/components/destination-recovery-health.tsx", {});
+test("destination recovery shows observed data, pause precedence and bounded count", () => {
+  const snapshot = {
+    project: "p", destination: "d", active: false, circuit_state: "open",
+    observed_at: "2026-11-29T00:00:00Z", queued_count: 10000, queued_count_capped: true,
+    consecutive_failures: 5, dispatch_concurrency: 1, circuit_open_until: null,
+    probe_until: null, dispatch_blocked_until: null, earliest_queue_availability_at: null,
+  };
+  const render = value => renderToStaticMarkup(React.createElement(DestinationRecoveryHealth, { snapshot: value }));
+  assert.match(render(snapshot), /Paused/);
+  assert.match(render(snapshot), /More than 10,000/);
+  assert.doesNotMatch(render(snapshot), /Temporarily unavailable/);
+  assert.match(render({...snapshot, active: true}), /Temporarily unavailable/);
+  assert.match(render({...snapshot, active: true, circuit_state: "not_observed"}), /Not yet observed/);
+  assert.match(render(null), /currently unavailable/);
+});
+
+test("recovery response fails closed for foreign, malformed or inconsistent measurements", () => {
+  const valid = {
+    project: "p", destination: "d", active: true, circuit_state: "open",
+    observed_at: "2026-11-29T00:00:00Z", queued_count: 10000, queued_count_capped: true,
+    consecutive_failures: 5, dispatch_concurrency: 1, circuit_open_until: null,
+    probe_until: null, dispatch_blocked_until: null,
+    earliest_queue_availability_at: "2026-11-29T00:01:00Z",
+  };
+  assert.ok(parseRecoverySnapshot(valid, "p", "d"));
+  assert.ok(parseRecoverySnapshot({...valid, queued_count: 0, queued_count_capped: false, earliest_queue_availability_at: null}, "p", "d"));
+  for (const malformed of [
+    null, [], {...valid, project: "foreign"}, {...valid, destination: "foreign"},
+    {...valid, active: "false"}, {...valid, circuit_state: "unknown"},
+    {...valid, circuit_state: "constructor"}, {...valid, queued_count: 10001},
+    {...valid, queued_count: 5}, {...valid, queued_count_capped: "false"},
+    {...valid, dispatch_concurrency: 9}, {...valid, consecutive_failures: -1},
+    {...valid, observed_at: "not-a-date"}, {...valid, observed_at: "2026-11-29T00:00:00"},
+    {...valid, earliest_queue_availability_at: null}, {...valid, probe_until: undefined},
+    {...valid, dispatch_blocked_until: {}},
+  ]) {
+    assert.equal(parseRecoverySnapshot(malformed, "p", "d"), null);
+  }
+});
