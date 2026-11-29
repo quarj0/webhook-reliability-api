@@ -87,6 +87,32 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
+        from apps.ingress.models import EventRoute
+        from apps.ingress.verification import matches_route
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Advanced", provider="custom",
+            routing="rules", signing_secret="test-only",
+        )
+        rules = [{"path": "order.paid", "op": "eq", "value": True},
+                 {"path": "order.id", "op": "exists"}]
+        data = {"source": str(source.pk), "endpoint": str(self.endpoint.pk),
+                "event_pattern": "*", "conditions": {"mode": "all", "rules": rules}}
+        result = self.client.post(self.url("incoming/routes/"), data, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        route = EventRoute.objects.get(pk=result.data["id"])
+        self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
+        with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
+            self.assertFalse(matches_route(route, {"order": {"paid": True, "id": "a"}}, "order.paid"))
+            route.is_active = False
+            route.save(update_fields=["is_active"])
+        data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
+        self.assertEqual(self.client.post(self.url("incoming/routes/"), data, format="json").status_code, 400)
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
