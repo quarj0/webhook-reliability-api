@@ -16,6 +16,7 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership
+from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
@@ -90,18 +91,23 @@ def enqueue_terminal_failure(event_id):
         return
 
 
+def go_terminal_alerts_enabled(project):
+    return settings.GO_TERMINAL_ALERTS_ENABLED and go_history.uses_go_history(project)
+
+
 def _safe_message(outbox):
+    event_id = outbox.event_id or outbox.go_event_id
     origin = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
     if not origin.startswith("https://") or "@" in origin or "?" in origin:
         origin = "https://hookstride.com"
-    url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{outbox.event_id}"
+    url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{event_id}"
     return {
         "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
         "to": [outbox.recipient_email],
         "subject": "Hookstride: a webhook delivery failed",
         "text": (
             "A webhook event reached terminal failed status in your Hookstride project.\n\n"
-            f"Event ID: {outbox.event_id}\n"
+            f"Event ID: {event_id}\n"
             f"Review the delivery attempts: {url}\n\n"
             "This notification does not include webhook contents or receiver responses.\n"
             f"To pause alerts, open: {origin}/dashboard/projects/{outbox.project_id}/alerts\n"
@@ -165,6 +171,7 @@ def deliver_failure_alerts():
             if (
                 pref is None or not owner_is_verified(pref)
                 or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
+                or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
                 outbox.lease_id = None

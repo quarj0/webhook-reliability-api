@@ -19,6 +19,7 @@ type deliveryResult struct {
 	circuit               *circuitPermit
 	destinationPermit     bool
 	adaptivePermit        bool
+	terminalNotice        bool
 }
 
 // A recovered claim replaces its lease token. Only its owner can move the job,
@@ -30,12 +31,12 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	}
 	defer tx.Rollback(ctx)
 
-	var owned bool
+	var project, destination string
 	err = tx.QueryRow(ctx, `
-		SELECT true FROM hookstride_data.delivery_outbox
+		SELECT scope_project::text, scope_destination::text FROM hookstride_data.delivery_outbox
 		WHERE event_id = $1::uuid AND lease_token = $2::uuid FOR UPDATE`,
 		job.id, job.lease,
-	).Scan(&owned)
+	).Scan(&project, &destination)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -75,6 +76,11 @@ func (s postgresStore) finishDelivery(ctx context.Context, job deliveryJob, resu
 	}
 	if _, err := tx.Exec(ctx, "UPDATE hookstride_data.events SET status = $2 WHERE id = $1::uuid", job.id, status); err != nil {
 		return false, err
+	}
+	if status == "failed" && result.terminalNotice {
+		if err := appendDeliveryNotice(ctx, tx, project, destination, nil, "terminal_failure", &job.id); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return false, err

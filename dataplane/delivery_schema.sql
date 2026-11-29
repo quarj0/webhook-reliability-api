@@ -127,3 +127,28 @@ CREATE TABLE IF NOT EXISTS hookstride_data.recovery_notices (
 );
 CREATE INDEX IF NOT EXISTS recovery_notices_expiry_idx
     ON hookstride_data.recovery_notices(project_id,observed_at,sequence);
+
+-- Permit terminal failures in the same project sequence while retaining the
+-- existing uniqueness fence for circuit transitions.
+ALTER TABLE hookstride_data.recovery_notices ADD COLUMN IF NOT EXISTS event_id uuid;
+ALTER TABLE hookstride_data.recovery_notices ALTER COLUMN generation DROP NOT NULL;
+DO $migration$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'hookstride_data.recovery_notices'::regclass
+          AND conname = 'recovery_notice_scope'
+    ) THEN
+        ALTER TABLE hookstride_data.recovery_notices
+            DROP CONSTRAINT IF EXISTS recovery_notices_kind_check;
+        ALTER TABLE hookstride_data.recovery_notices
+            ADD CONSTRAINT recovery_notice_scope CHECK (
+                (kind IN ('circuit_opened','circuit_closed','delivery_recovered')
+                    AND generation IS NOT NULL AND event_id IS NULL)
+                OR (kind = 'terminal_failure' AND generation IS NULL AND event_id IS NOT NULL)
+            );
+    END IF;
+END;
+$migration$;
+CREATE UNIQUE INDEX IF NOT EXISTS recovery_notice_terminal_event_idx
+    ON hookstride_data.recovery_notices(project_id,event_id) WHERE event_id IS NOT NULL;
