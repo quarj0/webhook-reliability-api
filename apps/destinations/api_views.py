@@ -13,6 +13,7 @@ from rest_framework import serializers, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
+from apps.billing.destination_capacity import destination_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -64,9 +65,15 @@ class DestinationListView(ControlPlaneAuthenticatedView):
         queryset = Endpoint.objects.filter(project=project).order_by("-created_at")
         paginator = DestinationPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
-        return paginator.get_paginated_response(
+        response = paginator.get_paginated_response(
             EndpointSerializer(page, many=True).data
         )
+        response["Cache-Control"] = "private, no-store"
+        capacity = destination_capacity(project)
+        if capacity is not None:
+            response["X-Hookstride-Active-Destination-Count"] = str(capacity[0])
+            response["X-Hookstride-Active-Destination-Limit"] = str(capacity[1])
+        return response
 
     @extend_schema(
         request=DestinationProvisionSerializer, responses={201: EndpointCreateSerializer}
