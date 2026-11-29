@@ -1,5 +1,6 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
@@ -9,6 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.billing.go_escrow import reserve
 from apps.billing.renewal import cancel_renewal, reserve_checkout, reserve_renewal, run_renewals
 from apps.billing.views import _plan_catalog, _reconcile_verified_payment
 from apps.controlplane.models import AccountMembership, BillingRecord
@@ -125,6 +127,24 @@ class TeamRenewalTests(TestCase):
         self.sub.refresh_from_db()
         self.assertEqual(self.sub.current_period_end, old_end + timedelta(days=30))
         self.assertEqual(usage_snapshot(self.project)["events_remaining"], 99997)
+
+    def test_verified_renewal_preserves_current_escrow_and_starts_fresh_at_boundary(self):
+        now = datetime(2026, 11, 15, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=now):
+            self.assertEqual(self.verify(self.checkout()), "succeeded")
+            self.sub.refresh_from_db()
+            period_end = self.sub.current_period_end
+            reserve(
+                allocation_id=uuid4(), workspace_id=self.project.account_id,
+                subscription_id=self.sub.pk, units=90000, expires_at=now + timedelta(days=2),
+            )
+            consume_event_quota(self.project, quantity=3)
+            self.assertEqual(
+                self.verify(self.checkout(reference="whr_escrow_renewal")), "succeeded",
+            )
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 9997)
+        with patch("django.utils.timezone.now", return_value=period_end):
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 100000)
 
     def test_sandbox_expiry_requires_test_credentials_and_confirmation(self):
         self.assertEqual(self.verify(self.checkout(True)), "succeeded")
