@@ -53,6 +53,8 @@ def _plan_catalog():
     for code, details in plans.items():
         if not isinstance(code, str) or not 1 <= len(code) <= 80:
             raise ValueError("Invalid billing plan code.")
+        if code == "notification_credits":
+            raise ValueError("Notification credit packs are not subscription plans.")
         if not isinstance(details, dict):
             raise ValueError("Invalid billing plan entry.")
         amount = details.get("amount_minor")
@@ -338,6 +340,10 @@ def _reconcile_verified_payment(reference):
         if provider_status != "success":
             # pending, ongoing and processing are not final payment outcomes.
             return "unpaid"
+        from apps.alerts.credits import PLAN_CODE, settle_credit_pack
+        if record.plan_code == PLAN_CODE:
+            lock_workspace(record.subscription.project.account_id)
+            return settle_credit_pack(record)
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
