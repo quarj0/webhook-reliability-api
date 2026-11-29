@@ -22,6 +22,7 @@ from .models import (
     RecoveryAlertPreference,
 )
 from .policy import locked_window
+from .credits import reserve_paid_notification
 from .tasks import (
     MAX_BATCH,
     MAX_SEND_ATTEMPTS,
@@ -118,7 +119,7 @@ def reconcile_preference(preference):
             if counter is None:
                 counter, limit = locked_window(current.project_id)
             suppressed = counter.reserved_count >= limit
-            _, created = RecoveryAlertOutbox.objects.get_or_create(
+            outbox, created = RecoveryAlertOutbox.objects.get_or_create(
                 project_id=current.project_id, sequence=sequence,
                 defaults={
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
@@ -129,6 +130,8 @@ def reconcile_preference(preference):
             if created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
+            elif created:
+                reserve_paid_notification(counter, outbox)
         # A short page exhausts the retained snapshot. The committed high-water
         # mark exposes gaps even if every notice has already expired.
         if len(rows) < 100 and current.last_sequence < high_water:
@@ -330,7 +333,7 @@ def reconcile_terminal_preference(preference):
             if counter is None:
                 counter, limit = locked_window(current.project_id)
             suppressed = counter.reserved_count >= limit
-            _, created = FailureAlertOutbox.objects.get_or_create(
+            outbox, created = FailureAlertOutbox.objects.get_or_create(
                 project_id=current.project_id, go_event_id=event_id,
                 defaults={
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
@@ -340,6 +343,8 @@ def reconcile_terminal_preference(preference):
             if created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
+            elif created:
+                reserve_paid_notification(counter, outbox)
         if len(rows) < 100 and current.go_last_sequence < high_water:
             current.go_history_gap = True
             current.go_last_sequence = high_water
