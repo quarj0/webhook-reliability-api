@@ -42,3 +42,13 @@ export function parseDestinationPage(raw: unknown, page: number): PageResult<Des
 export function showDestinationNavigation(page: number, total: number, shown: number): boolean {
   return page > 1 || total > DESTINATION_PAGE_SIZE || shown < total;
 }
+
+export type DestinationCapacity = { active: number; limit: number };
+
+export function parseDestinationCapacity(headers: Pick<Headers, "get">): DestinationCapacity | null {
+  const active = headers.get("X-Hookstride-Active-Destination-Count");
+  const limit = headers.get("X-Hookstride-Active-Destination-Limit");
+  if (active === null || limit === null || !/^\d+$/.test(active) || !/^\d+$/.test(limit)) return null;
+  const values = { active: Number(active), limit: Number(limit) };
+  return Number.isSafeInteger(values.active) && Number.isSafeInteger(values.limit) ? values : null;
+}
