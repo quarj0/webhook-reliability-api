@@ -1,7 +1,6 @@
 """Authenticated customer side of the existing human ticket thread."""
 from django.conf import settings
 from django.db import transaction
-from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -84,7 +83,7 @@ class CustomerHumanView(APIView):
         data = form.validated_data
         content = safe_text(data["message"])
         with transaction.atomic():
-            ticket = owned_tickets(request.user).select_for_update().filter(pk=ticket_id).first()
+            ticket = owned_tickets(request.user).select_for_update(of=("self",)).filter(pk=ticket_id).first()
             if not ticket:
                 raise NotFound("Ticket unavailable.")
             if ticket.status not in ACTIVE or ticket.email_required:
