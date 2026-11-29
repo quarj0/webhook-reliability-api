@@ -79,7 +79,8 @@ jobs:
             tests/runtime/inspector-destination-filter.test.mjs \
             tests/runtime/workspace-allowance.test.mjs \
             tests/runtime/incoming-route-capabilities.test.mjs \
-            tests/runtime/alert-allowance.test.mjs
+            tests/runtime/alert-allowance.test.mjs \
+            tests/runtime/incoming-destination-picker.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build

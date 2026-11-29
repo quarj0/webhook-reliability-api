@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import { IncomingManager } from "@/components/incoming-manager";
 import { LocalPreviewGuide } from "@/components/local-preview-guide";
 import { checkLocalPreview } from "@/lib/local-preview";
+import { parseDestinationPage } from "@/lib/destination-pages";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -103,6 +104,8 @@ export default async function IncomingPage({
       responses[4].json() as Promise<{ bindings: IncomingBinding[] }>,
       responses[5].json() as Promise<{ keys: IncomingRegistrationKey[] }>,
     ]);
+  const destinationPage = parseDestinationPage(destinations, 1);
+  if (!destinationPage) return <p role="alert" className="error">Could not load the destination list. Refresh incoming connections.</p>;
   const canManage = ["owner", "admin", "developer"].includes(project.role ?? "");
   // Do not infer feature availability from a provider or a merged PR.
   // The authenticated control API and explicit dev origin must both agree.
@@ -134,7 +137,7 @@ export default async function IncomingPage({
       <IncomingManager
         projectId={projectId}
         canManage={canManage}
-        destinations={destinations.results}
+        destinationPage={destinationPage}
         initialSources={sources.sources}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
         goCustomEnabled={sources.go_custom_enabled}
