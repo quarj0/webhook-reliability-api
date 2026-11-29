@@ -14,7 +14,7 @@ function load(path, overrides = {}, fetcher = fetch) {
 }
 const shared = load("../../src/lib/bounded-backend-read.ts");
 const deps = { "@/lib/bounded-backend-read": shared };
-const { parseEventPage, parseEventDetail, attemptBatch } = load("../../src/lib/activity-read.ts", deps);
+const { parseEventPage, parseEventDetail, attemptBatch, replayRejection } = load("../../src/lib/activity-read.ts", deps);
 const row = n => ({ id: "00000000-0000-0000-0000-" + String(n).padStart(12, "0"), event_type: "test.event", destination_name: "Receiver", status: "delivered", attempt_count: 1, created_at: "2026-11-29T00:00:00Z", delivered_at: null });
 const page = results => ({ count: 1_000_000, next: "ignored", previous: null, results });
 test("large history uses bounded page and attempt batches", () => {
@@ -47,4 +47,22 @@ test("superseded reads never return a snapshot", async () => {
     return Response.json(page([row(1)]));
   });
   assert.equal(await readActivity("/test",parseEventPage,controller.signal,1000),null);
+});
+
+test("definitive replay rejection retains quota feedback but transport failures remain ambiguous", async () => {
+  for (const [status, code, detail] of [
+    [402, "EVENT_CREDITS_EXHAUSTED", "Purchase credits first."],
+    [429, "EVENT_QUOTA_EXCEEDED", "Monthly quota exceeded."],
+  ]) {
+    const response = await shared.boundedBackendRead(async () => Response.json({code, detail}, {status}), r => r.json(), 1000, true);
+    assert.equal(response.ok, false);
+    assert.equal(replayRejection(response.status, response.data), detail);
+    const defaultRead = await shared.boundedBackendRead(async () => Response.json({code, detail}, {status}), r => r.json(), 1000);
+    assert.equal(defaultRead.data, null);
+  }
+  assert.match(replayRejection(403, null), /Replay rejected/);
+  for (const status of [200, 408, 500, 502, 503, 504]) assert.equal(replayRejection(status, { detail: "unknown" }), null);
+  const form = readFileSync(new URL("../../src/components/replay-button.tsx", import.meta.url), "utf8");
+  assert.match(form, /replayRejection\(response.status, data\)/);
+  assert.match(form, /toast.error\(rejection\);\s*return;/);
 });
