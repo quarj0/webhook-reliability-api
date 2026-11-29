@@ -92,6 +92,15 @@ function render(data) {
     `${rate}${delivery.success_rate == null ? "" : " of completed events delivered"} · ${n(delivery.waiting)} waiting in this period. Delivery counts use retained event history (up to ${n(data.retention_days)} days for completed events).`;
   renderTrend(delivery.daily);
 
+  const capacity = data.customer_capacity;
+  renderRows("capacity-kpis", capacity ? [
+    ["Enabled workspaces", n(capacity.enabled_workspaces)],
+    ["Enabled projects", n(capacity.active_projects)],
+    ["Free plan projects", n(capacity.free)],
+    ["Flex plan projects", n(capacity.flex)],
+    ["Team plan projects", n(capacity.team)],
+    ["Other or no active subscription", n(capacity.other_or_unassigned)],
+  ] : [["Capacity metrics", "Not reported"]]);
   renderRows("growth-kpis", [
     ["New user signups", n(growth.signups)], ["New workspaces", n(growth.new_workspaces)],
     ["Workspaces sending events", n(growth.active_workspaces)],
@@ -169,7 +178,7 @@ function clearAccess() {
   healthSnapshot = undefined;
   report.hidden = true;
   healthReport.hidden = true;
-  for (const id of ["attention-list", "health-kpis", "queue-kpis", "delivery-kpis", "delivery-note", "trend", "growth-kpis", "billing-kpis", "operations-kpis", "service-kpis", "backup-kpis", "attention-count", "period-description"]) {
+  for (const id of ["attention-list", "health-kpis", "queue-kpis", "delivery-kpis", "delivery-note", "trend", "growth-kpis", "capacity-kpis", "billing-kpis", "operations-kpis", "service-kpis", "backup-kpis", "attention-count", "period-description"]) {
     byId(id).replaceChildren();
   }
   for (const button of [...periods, byId("refresh"), byId("export"), byId("health-refresh"), byId("auto-health")]) button.disabled = true;
