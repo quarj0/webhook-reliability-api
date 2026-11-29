@@ -73,9 +73,8 @@ export default async function EventsPage({
   search.set("page", page);
   const base = "/control/v1/projects/" + projectId + "/";
   const baseLink = "/dashboard/projects/" + projectId + "/events";
-  function optionalJSON<T>(path: string): Promise<T | null> {
-    return boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));
-  }
+  const optionalJSON = <T,>(path: string): Promise<T | null> =>
+    boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));
   const projectRequest = djangoFetch(base, {}, token).catch(() => null);
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
   const sources = optionalJSON<{ sources: IncomingSource[] }>(
