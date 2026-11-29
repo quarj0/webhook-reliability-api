@@ -12,6 +12,7 @@ import (
 type intakeQueue[K comparable, V any] struct {
 	mu      sync.Mutex
 	limit   int
+	collect time.Duration
 	waiting map[K][]V
 }
 
@@ -29,6 +30,9 @@ func (q *intakeQueue[K, V]) add(key K, value V, commit func(K, []V)) {
 }
 
 func (q *intakeQueue[K, V]) drain(key K, commit func(K, []V)) {
+	if q.collect > 0 {
+		time.Sleep(q.collect)
+	}
 	for {
 		q.mu.Lock()
 		queue := q.waiting[key]

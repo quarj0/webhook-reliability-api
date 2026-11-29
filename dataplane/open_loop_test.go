@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -115,6 +116,15 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 	defer cancel()
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
 	writer, rate := openAdmissionWritePools(ctx, dsn, capacityTest)
+	if raw := os.Getenv("HOOKSTRIDE_TEST_WRITER_POOL"); capacityTest && raw != "" {
+		connections, err := strconv.Atoi(raw)
+		if err != nil || connections <= 0 || connections > 12 {
+			t.Fatal("expected a disposable benchmark writer pool of 1 to 12 connections")
+		}
+		writer.Close()
+		writer = openPool(ctx, dsn, int32(connections))
+		t.Logf("disposable benchmark writer pool connections=%d", connections)
+	}
 	defer writer.Close()
 	if rate != writer {
 		defer rate.Close()
@@ -154,6 +164,14 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 	}
 	admission.observe=observe
 	intake:=newGroupedIntake(postgresStore{writer})
+	if raw := os.Getenv("HOOKSTRIDE_TEST_WRITER_COLLECT"); capacityTest && raw != "" {
+		collect, err := time.ParseDuration(raw)
+		if err != nil || collect < 0 || collect > 15*time.Millisecond {
+			t.Fatal("expected a disposable benchmark group collection window of 0 to 15ms")
+		}
+		intake.outbound.collect = collect
+		t.Logf("disposable benchmark group collection window=%s", collect)
+	}
 	intake.atomicOutbound=capacityTest
 	intake.observeWait=func(elapsed time.Duration){observe("group intake queue",elapsed)}
 	intake.observeCommit=func(elapsed time.Duration,n int){observe("intake database commit",elapsed); timingMu.Lock();timings["database batch size"]=append(timings["database batch size"],float64(n));timingMu.Unlock()}
