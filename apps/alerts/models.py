@@ -25,6 +25,7 @@ class FailureAlertRateWindow(models.Model):
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
     test_reserved = models.BooleanField(default=False)
+    paid_reserved_count = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [
@@ -130,6 +131,7 @@ class ProjectAlertPolicy(models.Model):
 
     project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
     included_per_hour = models.PositiveSmallIntegerField(default=1)
+    paid_alerts_enabled = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
