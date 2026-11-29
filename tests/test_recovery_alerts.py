@@ -55,8 +55,14 @@ class RecoveryAlertTests(TestCase):
             "observed_at": (when or timezone.now()).isoformat(),
         }
 
-    def feed(self, *rows):
-        return {"project": str(self.project.pk), "results": list(rows)}
+    def feed(self, *rows, high_water=None):
+        if high_water is None:
+            high_water = max((row["sequence"] for row in rows), default=0)
+        return {
+            "project": str(self.project.pk),
+            "results": list(rows),
+            "high_water": high_water,
+        }
 
     def test_disabled_and_owner_only(self):
         with self.settings(GO_RECOVERY_ALERTS_ENABLED=False):
@@ -77,7 +83,7 @@ class RecoveryAlertTests(TestCase):
             self.row(3, "circuit_closed"),
             self.row(4, "delivery_recovered"),
         )
-        with patch("apps.alerts.recovery_tasks.go_history._read", side_effect=[page, self.feed()]):
+        with patch("apps.alerts.recovery_tasks.go_history._read", side_effect=[page, self.feed(high_water=4)]):
             reconcile_recovery_alerts()
             reconcile_recovery_alerts()
         pref.refresh_from_db()
@@ -141,3 +147,22 @@ class RecoveryAlertTests(TestCase):
             reconcile_recovery_alerts()
         self.assertEqual(RecoveryAlertOutbox.objects.count(), 1)
         self.assertEqual(RecoveryAlertPreference.objects.get(project=self.project).last_sequence, 2)
+
+    def test_expired_empty_feed_reports_gap_and_advances_cursor(self):
+        pref = self.enable()
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            return_value=self.feed(high_water=12),
+        ):
+            reconcile_recovery_alerts()
+        pref.refresh_from_db()
+        self.assertEqual(pref.last_sequence, 12)
+        self.assertTrue(pref.history_gap)
+        self.assertFalse(RecoveryAlertOutbox.objects.exists())
+        with patch(
+            "apps.alerts.recovery_tasks.go_history._read",
+            return_value=self.feed(high_water=3),
+        ):
+            reconcile_recovery_alerts()
+        pref.refresh_from_db()
+        self.assertEqual(pref.last_sequence, 12)

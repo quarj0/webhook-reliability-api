@@ -19,6 +19,7 @@ type recoveryNotice struct {
 }
 type recoveryNoticePage struct {
  Project string `json:"project"`
+ HighWater int64 `json:"high_water"`
  Results []recoveryNotice `json:"results"`
 }
 type recoveryNoticeStore interface {
@@ -66,8 +67,9 @@ func (s postgresStore) recoveryNotices(ctx context.Context,digest [32]byte,after
    WHERE k.digest=$1 AND p.active
      AND (p.config_expires_at IS NULL OR p.config_expires_at>statement_timestamp())
  )
- SELECT p.id::text,n.sequence,n.destination_id::text,n.kind,n.observed_at
+ SELECT p.id::text,COALESCE(s.last_sequence,0),n.sequence,n.destination_id::text,n.kind,n.observed_at
  FROM authorized p
+ LEFT JOIN hookstride_data.recovery_notice_sequences s ON s.project_id=p.id
  LEFT JOIN LATERAL (
    SELECT sequence,destination_id,kind,observed_at
    FROM hookstride_data.recovery_notices
@@ -81,7 +83,7 @@ func (s postgresStore) recoveryNotices(ctx context.Context,digest [32]byte,after
   var sequence *int64
   var destination,kind *string
   var observed *time.Time
-  if err:=rows.Scan(&result.Project,&sequence,&destination,&kind,&observed);err!=nil{return recoveryNoticePage{},err}
+  if err:=rows.Scan(&result.Project,&result.HighWater,&sequence,&destination,&kind,&observed);err!=nil{return recoveryNoticePage{},err}
   if sequence!=nil{
    result.Results=append(result.Results,recoveryNotice{*sequence,*destination,*kind,observed.UTC()})
   }

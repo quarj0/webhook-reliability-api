@@ -29,7 +29,7 @@ func TestRecoveryNoticeScopeTransitionsAndRollback(t *testing.T) {
  if err:=recordCircuitResult(ctx,tx,permit,deliveryResult{status:&code,outcome:"retry"});err!=nil{t.Fatal(err)}
  if err:=tx.Rollback(ctx);err!=nil{t.Fatal(err)}
  page,err:=store.recoveryNotices(ctx,digest,0)
- if err!=nil || len(page.Results)!=0{t.Fatalf("rolled back notice visible: %+v %v",page,err)}
+ if err!=nil || len(page.Results)!=0 || page.HighWater!=0{t.Fatalf("rolled back notice visible: %+v %v",page,err)}
  for _,tenant:=range []testTenant{owner,foreign}{
   id:=seedDelivery(t,ctx,store,tenant)
   scope:=destinationScope{tenant.project,tenant.endpoints[0]}
@@ -69,7 +69,7 @@ func TestRecoveryNoticeScopeTransitionsAndRollback(t *testing.T) {
  }
  path:="/api/v1/recovery-notices/"
  page=request(path,token,owner.project,200)
- if page.Project!=owner.project || len(page.Results)!=2 ||
+ if page.Project!=owner.project || page.HighWater!=2 || len(page.Results)!=2 ||
   page.Results[0].Sequence!=1 || page.Results[0].Kind!="circuit_opened" ||
   page.Results[1].Sequence!=2 || page.Results[1].Kind!="circuit_closed" ||
   page.Results[0].Destination!=owner.endpoints[0] || page.Results[1].Destination!=owner.endpoints[0]{
@@ -77,6 +77,9 @@ func TestRecoveryNoticeScopeTransitionsAndRollback(t *testing.T) {
  }
  if page=request(path+"?after=1",token,owner.project,200);len(page.Results)!=1 || page.Results[0].Sequence!=2{t.Fatalf("cursor: %+v",page)}
  if page=request(path+"?after=2",token,owner.project,200);len(page.Results)!=0 || page.Results==nil{t.Fatal("empty page must be an array")}
+ if _,err:=pool.Exec(ctx,"DELETE FROM hookstride_data.recovery_notices WHERE project_id=$1::uuid",owner.project);err!=nil{t.Fatal(err)}
+ page=request(path,token,owner.project,200)
+ if len(page.Results)!=0 || page.HighWater!=2 {t.Fatalf("expired history concealed high-water mark: %+v",page)}
  request(path+"?after=-1",token,owner.project,400)
  request(path+"?after=1&after=2",token,owner.project,400)
  request(path,owner.key,owner.project,401)

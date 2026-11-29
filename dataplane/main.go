@@ -69,6 +69,7 @@ func main() {
 		AND to_regclass('hookstride_data.delivery_attempts') IS NOT NULL
 		AND to_regclass('hookstride_data.history_keys') IS NOT NULL
 		AND to_regclass('hookstride_data.recovery_notices') IS NOT NULL
+		AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
 		AND to_regprocedure('hookstride_data.accept_single_event(bytea,text,text,bytea,text,jsonb)') IS NOT NULL
 		AND EXISTS (
 			SELECT 1 FROM information_schema.columns

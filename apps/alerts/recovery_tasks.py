@@ -29,7 +29,10 @@ def available(project):
 
 
 def validate_page(value, project_id, after, now):
-    if value.get("project") != str(project_id):
+    if not isinstance(value, dict) or value.get("project") != str(project_id):
+        raise go_history.GoHistoryUnavailable
+    high_water = value.get("high_water")
+    if type(high_water) is not int or not after <= high_water <= 2**63 - 1:
         raise go_history.GoHistoryUnavailable
     rows = value.get("results")
     if not isinstance(rows, list) or len(rows) > 100:
@@ -38,7 +41,7 @@ def validate_page(value, project_id, after, now):
     for row in rows:
         try:
             sequence = row["sequence"]
-            if type(sequence) is not int or not after < sequence <= 2**63 - 1:
+            if type(sequence) is not int or not after < sequence <= high_water:
                 raise ValueError
             destination = uuid.UUID(row["destination"])
             if str(destination) != row["destination"] or row["kind"] not in KINDS:
@@ -53,7 +56,7 @@ def validate_page(value, project_id, after, now):
             after = sequence
         except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
             raise go_history.GoHistoryUnavailable from None
-    return result
+    return result, high_water
 
 
 def reconcile_preference(preference):
@@ -61,8 +64,8 @@ def reconcile_preference(preference):
         return
     after = preference.last_sequence
     value = go_history._read(preference.project, "recovery-notices/", {"after": after})
-    rows = validate_page(value, preference.project_id, after, timezone.now())
-    if not rows:
+    rows, high_water = validate_page(value, preference.project_id, after, timezone.now())
+    if not rows and high_water == after:
         return
     with transaction.atomic():
         current = (
@@ -104,6 +107,11 @@ def reconcile_preference(preference):
             if created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
+        # A short page exhausts the retained snapshot. The committed high-water
+        # mark exposes gaps even if every notice has already expired.
+        if len(rows) < 100 and current.last_sequence < high_water:
+            current.history_gap = True
+            current.last_sequence = high_water
         # Outbox and cursor commit together; a worker crash cannot skip a notice.
         current.save(update_fields=["last_sequence", "history_gap"])
 
