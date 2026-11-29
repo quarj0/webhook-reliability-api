@@ -42,6 +42,7 @@ class Command(BaseCommand):
             raise CommandError(str(exc)) from None
 
         failures = []
+        refreshed = 0
         password = os.environ.get("HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_PASSWORD")
         connection_options = {"password": password} if password else {}
         try:
@@ -63,6 +64,7 @@ class Command(BaseCommand):
                     if result.disabled_reason:
                         failures.append(result.disabled_reason)
                         continue
+                    refreshed += 1
                     self.stdout.write(
                         f"Refreshed Go intake configuration for {project_id} "
                         f"({len(result.keys)} active keys, {len(result.destinations)} "
@@ -71,7 +73,10 @@ class Command(BaseCommand):
         except psycopg.Error:
             raise CommandError("Go configuration sync could not connect to the target.") from None
         if failures:
-            raise CommandError(f"{len(failures)} project refresh(es) failed. {failures[0]}")
+            summary = f"{len(failures)} project refresh(es) failed. {failures[0]}"
+            if refreshed == 0:
+                raise CommandError(summary)
+            self.stderr.write(summary)
 
     @staticmethod
     def project_configuration(single, multiple):

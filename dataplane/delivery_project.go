@@ -43,10 +43,10 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
 		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
 		  AND to_regclass('hookstride_data.recovery_notices') IS NOT NULL
-		  AND (
-		    SELECT count(*) FROM hookstride_data.projects
+		  AND EXISTS (
+		    SELECT 1 FROM hookstride_data.projects
 		    WHERE id = ANY($1::text[]::uuid[]) AND config_expires_at IS NOT NULL
-		  ) = cardinality($1::text[])`, projects).Scan(&ready); err != nil || !ready {
+		  )`, projects).Scan(&ready); err != nil || !ready {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 

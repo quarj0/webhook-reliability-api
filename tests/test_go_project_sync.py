@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
 from queue import SimpleQueue
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -262,10 +263,14 @@ def test_bounded_multi_project_sync_refreshes_independently(
     monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS", json.dumps(
         {str(first.pk): first_token, str(second.pk): second_token},
     ))
-    call_command("sync_go_project", projects=projects)
+    unknown = uuid4()
+    partial = StringIO()
+    call_command("sync_go_project", projects=f"{projects},{unknown}", stderr=partial)
+    assert "missing or inactive" in partial.getvalue()
     ProjectSubscription.objects.create(project=first, plan_code="flex", provider="direct")
-    with pytest.raises(CommandError, match="paid plan"):
-        call_command("sync_go_project", projects=projects)
+    partial = StringIO()
+    call_command("sync_go_project", projects=projects, stderr=partial)
+    assert "paid plan" in partial.getvalue()
 
     with psycopg.connect(dsn) as target:
         rows = target.execute(
