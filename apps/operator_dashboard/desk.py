@@ -68,11 +68,13 @@ def choice(request, name, choices):
     return value
 
 
-def ticket_row(ticket):
+def ticket_row(ticket, actor=None):
     return {
         "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
         "category": ticket.category, "priority": ticket.priority, "status": ticket.status,
         "account_id": ticket.account_id, "project_id": ticket.project_id,
+        "assigned_to": ticket.assigned_to_id,
+        "assigned_to_me": actor is not None and ticket.assigned_to_id == actor.pk,
         "created_at": ticket.created_at, "updated_at": ticket.updated_at,
     }
 
@@ -95,6 +97,11 @@ class TicketsView(StaffOpsView):
             value = choice(request, name, values)
             if value:
                 tickets = tickets.filter(**{name: value})
+        assignment = choice(request, "assignment", {"mine", "unassigned"})
+        if assignment == "mine":
+            tickets = tickets.filter(assigned_to=request.user)
+        elif assignment == "unassigned":
+            tickets = tickets.filter(assigned_to__isnull=True)
         ref = request.query_params.get("reference", "").strip().upper()
         if ref:
             import re
@@ -104,7 +111,7 @@ class TicketsView(StaffOpsView):
             tickets = tickets.filter(id__range=(uuid.UUID(hex=prefix + "0" * 20),
                                                 uuid.UUID(hex=prefix + "f" * 20)))
         rows, next_page = page(tickets, request)
-        return Response({"tickets": [ticket_row(t) for t in rows], "next_page": next_page})
+        return Response({"tickets": [ticket_row(t, request.user) for t in rows], "next_page": next_page})
 
 
 class TicketUpdate(serializers.Serializer):
@@ -113,6 +120,7 @@ class TicketUpdate(serializers.Serializer):
     priority = serializers.ChoiceField(choices=SupportTicket.Priority.choices, required=False)
     note = serializers.CharField(max_length=4000, required=False)
     reply = serializers.BooleanField(default=False)
+    assignment = serializers.ChoiceField(choices=["claim", "release"], required=False)
 
 
 class TicketView(StaffOpsView):
@@ -124,7 +132,7 @@ class TicketView(StaffOpsView):
         messages = list(ticket.conversation.messages.order_by("-created_at", "-pk")[:41]) if ticket.conversation_id else []
         audit(request.user, ticket, "ticket.view")
         return Response({
-            **ticket_row(ticket), "email": ticket.email, "description": ticket.description,
+            **ticket_row(ticket, request.user), "email": ticket.email, "description": ticket.description,
             "notes": [{"content": n.content, "public": n.is_public, "created_at": n.created_at}
                       for n in reversed(notes[:50])],
             "notes_truncated": len(notes) > 50,
@@ -147,6 +155,14 @@ class TicketView(StaffOpsView):
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
             changes = []
+            assignment = data.get("assignment")
+            if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
+                return Response({"detail": "Ticket is already assigned."}, status=409)
+            if assignment == "release" and ticket.assigned_to_id != request.user.pk:
+                return Response({"detail": "Only the assigned operator can release this ticket."}, status=409)
+            if assignment and (assignment == "release" or ticket.assigned_to_id is None):
+                ticket.assigned_to = request.user if assignment == "claim" else None
+                changes.append("assigned_to")
             for field in ("status", "priority"):
                 if field in data and getattr(ticket, field) != data[field]:
                     setattr(ticket, field, data[field])
@@ -165,7 +181,7 @@ class TicketView(StaffOpsView):
                 audit(request.user, ticket, "ticket.update:" + ",".join(changes + (
                     ["reply" if data["reply"] else "note"] if note else [])))
                 transaction.on_commit(enqueue_notifications)
-            return Response(ticket_row(ticket))
+            return Response(ticket_row(ticket, request.user))
 
 
 def workspace_row(account):
@@ -212,7 +228,7 @@ class CustomerView(StaffOpsView):
             "projects": [{"id": str(p.pk), "name": p.name, "active": p.is_active} for p in projects[:50]],
             "projects_truncated": len(projects) > 50,
             "members": members[:50], "members_truncated": len(members) > 50,
-            "tickets": [ticket_row(t) for t in tickets[:20]], "tickets_truncated": len(tickets) > 20,
+            "tickets": [ticket_row(t, request.user) for t in tickets[:20]], "tickets_truncated": len(tickets) > 20,
         })
 
 
