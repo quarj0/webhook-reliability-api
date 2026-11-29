@@ -1,0 +1,291 @@
+# Explicit Coolify PostgreSQL 18 cutover candidate. Do not select before restore and comparison.
+# Git-based Docker Compose application for Coolify.
+# In Coolify: choose Docker Compose build pack, this file, and add the public
+# API domain https://api.hookstride.com to 'api' (internal port 8000).
+# The apex https://hookstride.com belongs to the Cloudflare frontend.
+# Do NOT use Raw deployment.
+#
+# All secrets are supplied via Coolify Environment Variables. No local
+# .env.production file or public host port is needed.
+# The only required Coolify Environment Variables are DATABASE_URL,
+# DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
+# deployment defaults; application-level settings live in config/settings.py.
+x-app-env: &app-env
+  DATABASE_URL: ${DATABASE_URL:?}
+  DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
+  DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
+  DJANGO_DEBUG: "0"
+  HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
+  # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
+  POSTGRES_CONN_MAX_AGE: "0"
+  # Coolify may create optional variables with empty values. The :- fallback
+  # supplies the application default even when the variable is present but blank.
+  WEBHOOK_MAX_ATTEMPTS: "${WEBHOOK_MAX_ATTEMPTS:-6}"
+  WEBHOOK_INDEPENDENT_RECOVERY: "1"
+  WEBHOOK_RECOVERY_POLL_SECONDS: "${WEBHOOK_RECOVERY_POLL_SECONDS:-5}"
+  # Opt in for serverless idle compute. SQL samples are cached; maintenance uses
+  # half-hour windows. Immediate acceptance, delivery and retries stay enabled.
+  WEBHOOK_DATABASE_IDLE_MODE: "${WEBHOOK_DATABASE_IDLE_MODE:-0}"
+  WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS: "${WEBHOOK_DATABASE_PROBE_INTERVAL_SECONDS:-21600}"
+  # Optional integrations. Secrets are supplied via Coolify, never committed.
+  RESEND_API_KEY: "${RESEND_API_KEY:-}"
+  AUTH_EMAIL_FROM: "${AUTH_EMAIL_FROM:-}"
+  HOOKSTRIDE_SUPPORT_EMAIL: "${HOOKSTRIDE_SUPPORT_EMAIL:-}"
+  SUPPORT_NOTIFICATION_EMAIL: "${SUPPORT_NOTIFICATION_EMAIL:-}"
+  SUPPORT_EMAIL_FROM: "${SUPPORT_EMAIL_FROM:-}"
+  GOOGLE_OAUTH_CLIENT_ID: "${GOOGLE_OAUTH_CLIENT_ID:-}"
+  GOOGLE_OAUTH_CLIENT_SECRET: "${GOOGLE_OAUTH_CLIENT_SECRET:-}"
+  PAYSTACK_SECRET_KEY: "${PAYSTACK_SECRET_KEY:-}"
+  PAYSTACK_WEBHOOK_SECRET: "${PAYSTACK_WEBHOOK_SECRET:-}"
+  # Explicit trusted proxy peers; encrypted destination writes require a private keyring.
+  TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
+  WEBHOOK_SIGNING_KEYS: "${WEBHOOK_SIGNING_KEYS:-}"
+  WEBHOOK_SIGNING_ACTIVE_KEY_ID: "${WEBHOOK_SIGNING_ACTIVE_KEY_ID:-k1}"
+  WEBHOOK_SIGNING_WRITE_MODE: "${WEBHOOK_SIGNING_WRITE_MODE:-encrypted}"
+  WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "${WEBHOOK_SIGNING_ALLOW_PLAINTEXT:-1}"
+  # Inbound remains opt-in after independent review and network/WAF validation.
+  WEBHOOK_INGRESS_ENABLED: "${WEBHOOK_INGRESS_ENABLED:-0}"
+  WEBHOOK_INGRESS_ENCRYPTION_KEY: "${WEBHOOK_INGRESS_ENCRYPTION_KEY:-}"
+  # CLI forwarding requires a separate release decision.
+  WEBHOOK_LOCAL_FORWARDING_ENABLED: "${WEBHOOK_LOCAL_FORWARDING_ENABLED:-0}"
+  # Production Squid listens only on this private egress-network address.
+  # Use its fixed IP to avoid ambiguous service-name resolution across networks.
+  # This must be available to Django at startup, including the migrate service.
+  WEBHOOK_EGRESS_PROXY: "http://10.240.242.3:3128"
+  # Explicitly preserve public legacy receivers during the production migration.
+  # Keep the dev worker strict; Squid still blocks private/metadata targets.
+  WEBHOOK_EGRESS_LEGACY_DESTINATIONS: "1"
+  RAPIDAPI_ENABLED: "0"
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: *app-env
+  restart: unless-stopped
+  depends_on:
+    redis:
+      condition: service_healthy
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      default: {}
+      backend: {}
+
+  migrate:
+    <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    restart: "no"
+    command: ["python", "manage.py", "migrate", "--noinput"]
+
+  api:
+    <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    environment:
+      <<: *app-env
+      POSTGRES_CONN_MAX_AGE: "60"
+      HOOKSTRIDE_OPS_ACCESS_ISSUER: "${HOOKSTRIDE_OPS_ACCESS_ISSUER:-}"
+      HOOKSTRIDE_OPS_ACCESS_AUD: "${HOOKSTRIDE_OPS_ACCESS_AUD:-}"
+      HOOKSTRIDE_OPS_OPERATOR_EMAILS: "${HOOKSTRIDE_OPS_OPERATOR_EMAILS:-}"
+      HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS: "${HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS:-}"
+      SUPPORT_AI_API_KEY: "${SUPPORT_AI_API_KEY:-}"
+      SUPPORT_AI_MODEL: "${SUPPORT_AI_MODEL:-gpt-4.1-mini}"
+      SUPPORT_AI_BASE_URL: "${SUPPORT_AI_BASE_URL:-https://api.openai.com/v1}"
+    command:
+      [
+        "gunicorn",
+        "config.wsgi:application",
+        "--bind",
+        "0.0.0.0:8000",
+        "--workers",
+        "3",
+        "--timeout",
+        "30",
+        "--access-logfile",
+        "-",
+        "--error-logfile",
+        "-",
+      ]
+    expose:
+      - "8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import http.client,os; h={'Host':os.environ['DJANGO_ALLOWED_HOSTS'].split(',')[0].strip(),'X-Forwarded-Proto':'https'}; c=http.client.HTTPConnection('127.0.0.1',8000,timeout=8);c.request('GET','/ready/',headers=h); r=c.getresponse(); raise SystemExit(0 if r.status==200 else 1)"
+      interval: 20s
+      timeout: 10s
+      retries: 6
+      start_period: 60s
+
+  worker:
+    <<: *app
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    stop_grace_period: 45s
+    environment:
+      <<: *app-env
+      # Outbound support email uses the already restricted egress gateway.
+      HTTPS_PROXY: "http://10.240.242.3:3128"
+      HOOKSTRIDE_WORKER_ISOLATION: production
+      # Keep the provider hostname for TLS verification; only TCP routing changes.
+      POSTGRES_CONNECT_HOSTADDR: "10.240.242.4"
+      POSTGRES_CONNECT_PORT: "5432"
+    command:
+      [
+        "python",
+        "deploy/egress/start_worker.py",
+        "celery",
+        "-A",
+        "config",
+        "worker",
+        "-P",
+        "gevent",
+        "-c",
+        "100",
+        "--prefetch-multiplier",
+        "1",
+        "-l",
+        "info",
+      ]
+    # Only internal networks. The two gateways have fixed private listeners;
+    # they alone have uplinks, and the DB gateway has one configured TCP target.
+    networks:
+      backend: {}
+      egress:
+        ipv4_address: 10.240.242.2
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      egress-proxy:
+        condition: service_healthy
+      database-gateway:
+        condition: service_healthy
+
+  database-gateway:
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+      DATABASE_GATEWAY_BIND_HOST: "10.240.242.4"
+      WEBHOOK_DATABASE_IDLE_MODE: "${WEBHOOK_DATABASE_IDLE_MODE:-0}"
+    command: ["python", "deploy/egress/database_gateway.py"]
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      proxy_uplink: {}
+      coolify_database: {}
+      egress:
+        ipv4_address: 10.240.242.4
+    # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
+    # samples and the explicit deployment hook still verify the database route.
+    healthcheck:
+      test: ["CMD", "python", "deploy/egress/database_gateway.py", "--health-check"]
+      interval: 20s
+      timeout: 12s
+      retries: 6
+      start_period: 15s
+
+  delivery-recovery:
+    <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    environment:
+      <<: *app-env
+      PGCONNECT_TIMEOUT: "5"
+    command: ["python", "manage.py", "run_delivery_recovery"]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  beat:
+    <<: *app
+    networks: [default, coolify_database]
+    volumes:
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
+    command:
+      [
+        "celery",
+        "-A",
+        "config",
+        "beat",
+        "-l",
+        "info",
+        "--schedule",
+        "/tmp/webhook-celerybeat-schedule",
+      ]
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: deploy/egress/Dockerfile.production
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    # No host port: only the worker's fixed internal IP is permitted.
+    # A separate uplink keeps the proxy reachable only via the egress
+    # interface from the worker. Do not attach it to the worker default network.
+    networks:
+      proxy_uplink: {}
+      egress:
+        ipv4_address: 10.240.242.3
+    healthcheck:
+      test: ["CMD", "squid", "-k", "check"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+networks:
+  coolify_database:
+    name: coolify
+    external: true
+  default:
+    driver: bridge
+  proxy_uplink:
+    driver: bridge
+  backend:
+    internal: true
+  egress:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.240.242.0/29
+
+volumes:
+  redis_data:

@@ -47,7 +47,8 @@ def test_old_alias_writer_is_reported_without_connection_details():
     old = "postgresql://postgres.projectref:private-fixture@aws-region.pooler.supabase.com/postgres"
     groups = {
         "selected": [
-            container("selected", service, current) for service in ("api", "worker", "beat")
+            container("selected", service, current)
+            for service in ("api", "worker", "beat", "delivery-recovery")
         ],
         "old": [container("old", "worker", old)],
     }
