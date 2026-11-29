@@ -135,7 +135,7 @@ class EventRoute(models.Model):
             self.conditions = validate_conditions(self.conditions)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        if self.conditions and (self.match_path or self.match_value or not advanced_route_available(self.source)):
+        if self.conditions and (self.match_path or self.match_value or (self.is_active and not advanced_route_available(self.source))):
             raise ValidationError("Advanced conditions require an eligible Django rule source and no legacy selector.")
         self.condition_signature = condition_signature(self.conditions)
         fields = kwargs.get("update_fields")
