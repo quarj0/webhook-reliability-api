@@ -206,14 +206,14 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     with psycopg.connect(dsn) as go:
         for filename in ["schema.sql", "delivery_schema.sql", "workspace_budget.sql"]:
             go.execute((Path("dataplane") / filename).read_text())
-        for workspace, project, grant in (
+        for workspace, go_project_id, grant in (
             (account_id, project_id, allocation),
             (other_workspace, other_project, other_allocation),
         ):
-            go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (project,))
+            go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (go_project_id,))
             go.execute(
                 """INSERT INTO hookstride_data.workspace_intake_projects (project_id, workspace_id)
-                   VALUES (%s, %s)""", (project, workspace),
+                   VALUES (%s, %s)""", (go_project_id, workspace),
             )
             go.execute(
                 """INSERT INTO hookstride_data.workspace_intake_grants
@@ -223,8 +223,20 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             )
             go.execute(
                 """INSERT INTO hookstride_data.workspace_intake_grant_projects
-                   (allocation_id, project_id) VALUES (%s, %s)""", (grant, project),
+                   (allocation_id, project_id) VALUES (%s, %s)""", (grant, go_project_id),
             )
+        authority = go.execute(
+            "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+        ).fetchone()[0]
+    now = timezone.now()
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct",
+    )
+    WorkspaceGoAllocation.objects.create(
+        id=allocation, workspace=account, subscription=subscription, epoch=1, units=1,
+        source=WorkspaceGoAllocation.Source.FLEX, consumed=0, month=now.date().replace(day=1),
+        target_id=authority, project_ids=[str(project_id)], expires_at=now,
+    )
     call_command("process_account_erasure", "--init-journal")
     client, _ = session(user)
     token = request_link(client)
@@ -268,6 +280,16 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         go.execute(
             "UPDATE hookstride_data.workspace_intake_projects SET workspace_id = %s "
             "WHERE project_id = %s", (other_workspace, other_project),
+        )
+        go.execute(
+            "UPDATE hookstride_data.workspace_escrow_authority SET id = %s", (uuid4(),),
+        )
+    with pytest.raises(CommandError, match="need attention"):
+        call_command("process_account_erasure")
+    assert User.objects.filter(pk=user_id).exists()
+    with psycopg.connect(dsn) as go:
+        go.execute(
+            "UPDATE hookstride_data.workspace_escrow_authority SET id = %s", (authority,),
         )
     call_command("process_account_erasure")
     [entry] = list(journal_entries())

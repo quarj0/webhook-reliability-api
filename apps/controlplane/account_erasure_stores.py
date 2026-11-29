@@ -7,6 +7,8 @@ import psycopg
 from django.conf import settings
 from django.core.management.base import CommandError
 
+from apps.billing.models import WorkspaceGoAllocation
+
 
 def identity_digest(email):
     return hmac.new(
@@ -115,12 +117,26 @@ def _purge_workspace_escrow(connection, workspaces, projects):
         )
 
 
+def _validate_escrow_authority(connection, workspaces):
+    expected = set(WorkspaceGoAllocation.objects.filter(
+        workspace_id__in=workspaces, target_id__isnull=False,
+    ).values_list("target_id", flat=True).distinct())
+    if not expected:
+        return
+    row = connection.execute(
+        "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+    ).fetchone()
+    if row is None or expected != {row[0]}:
+        raise CommandError("Go erasure must use the workspace's authoritative escrow database.")
+
+
 def go_project_erasure(projects, *, workspaces, purge):
     if not projects and not workspaces:
         return
     with psycopg.connect(settings.ACCOUNT_ERASURE_GO_DATABASE_URL, connect_timeout=5) as connection:
         connection.execute("SET LOCAL lock_timeout = '5s'")
         connection.execute("SET LOCAL statement_timeout = '30s'")
+        _validate_escrow_authority(connection, workspaces)
         # Escrow operations take the same workspace lock before Go project/grant rows.
         for workspace in sorted(map(str, workspaces)):
             connection.execute(
