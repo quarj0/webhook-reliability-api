@@ -72,3 +72,10 @@ test("incoming capacity snapshots validate nonnegative safe integers without hid
     assert.equal(readIngressCapacity(invalid), null);
   }
 });
+
+test("reference capacity is refreshed after confirmed mutations without duplicating binding rows", () => {
+  const manager = readFileSync(new URL("../../src/components/incoming-manager.tsx", import.meta.url), "utf8");
+  assert.match(manager, /read\("bindings"\), read\("registration-keys"\)/);
+  assert.match(manager, /old\.some\(item => item\.id === result\.id\) \? old/);
+  assert.match(manager, /if \(registrationCapacityKnown\) void refreshCapacity\(\)/);
+});
