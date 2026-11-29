@@ -15,19 +15,13 @@ test("documentation catalogs match and contain unique operations", () => {
 test("documented destination, alert and ingress operations remain present", () => {
   const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
   for (const key of [
-  "GET /control/v1/projects/{project_id}/destinations/",
-  "POST /control/v1/projects/{project_id}/destinations/",
-  "GET /control/v1/projects/{project_id}/destinations/{destination_id}/",
-  "PATCH /control/v1/projects/{project_id}/destinations/{destination_id}/",
   "DELETE /control/v1/projects/{project_id}/destinations/{destination_id}/",
-  "POST /control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
   "GET /control/v1/projects/{project_id}/destinations/{destination_id}/health/",
   "GET /control/v1/projects/{project_id}/alerts/",
   "PUT /control/v1/projects/{project_id}/alerts/",
   "POST /control/v1/projects/{project_id}/alerts/test/",
   "POST /control/v1/projects/{project_id}/api-keys/{key_id}/rotate/",
   "POST /control/v1/projects/{project_id}/api-keys/{key_id}/delete/",
-  "GET /control/v1/projects/{project_id}/delivery-stats/",
   "GET /api/v1/routes/{id}/",
   "PATCH /api/v1/routes/{id}/",
   "DELETE /api/v1/routes/{id}/",
@@ -38,4 +32,43 @@ test("documented destination, alert and ingress operations remain present", () =
   const health = byKey.get("GET /control/v1/projects/{project_id}/destinations/{destination_id}/health/");
   assert.match(health.description, /eligible development projects/);
   assert.match(health.description, /not a delivery guarantee/);
+});
+
+test("equivalent control operations are cross-referenced rather than duplicated", () => {
+  const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
+  for (const [method, alternative, canonical] of [
+  [
+    "GET",
+    "/control/v1/projects/{project_id}/destinations/",
+    "/api/v1/endpoints/"
+  ],
+  [
+    "POST",
+    "/control/v1/projects/{project_id}/destinations/",
+    "/api/v1/endpoints/"
+  ],
+  [
+    "GET",
+    "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+    "/api/v1/endpoints/{id}/"
+  ],
+  [
+    "PATCH",
+    "/control/v1/projects/{project_id}/destinations/{destination_id}/",
+    "/api/v1/endpoints/{id}/"
+  ],
+  [
+    "POST",
+    "/control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
+    "/api/v1/endpoints/{id}/rotate-secret/"
+  ],
+  [
+    "GET",
+    "/control/v1/projects/{project_id}/delivery-stats/",
+    "/api/v1/stats/"
+  ]
+]) {
+    assert.ok(!byKey.has(method + " " + alternative));
+    assert.ok(byKey.get(method + " " + canonical)?.description.includes(method + " " + alternative));
+  }
 });

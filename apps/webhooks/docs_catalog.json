@@ -387,7 +387,7 @@
       "method": "GET",
       "path": "/api/v1/endpoints/",
       "title": "List endpoints",
-      "description": "List paginated delivery destinations for the current project.",
+      "description": "List paginated delivery destinations for the current project. Control-token alternative: GET /control/v1/projects/{project_id}/destinations/ (workspace member; 50 rows per page).",
       "auth": "project",
       "body": null,
       "response": {
@@ -410,7 +410,7 @@
       "method": "POST",
       "path": "/api/v1/endpoints/",
       "title": "Create endpoint",
-      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response.",
+      "description": "Register a public HTTPS webhook destination. The signing secret appears only in this response. Control-token alternative: POST /control/v1/projects/{project_id}/destinations/ (developer or higher); returns {destination, signing_secret} with status 201. Reachability checks may apply.",
       "auth": "project",
       "body": {
         "name": "Production receiver",
@@ -430,7 +430,7 @@
       "method": "GET",
       "path": "/api/v1/endpoints/{id}/",
       "title": "Endpoint details",
-      "description": "Inspect one destination belonging to the authenticated project.",
+      "description": "Inspect one destination belonging to the authenticated project. Control-token alternative: GET /control/v1/projects/{project_id}/destinations/{destination_id}/ (workspace member).",
       "auth": "project",
       "body": null,
       "response": {
@@ -446,7 +446,7 @@
       "method": "PATCH",
       "path": "/api/v1/endpoints/{id}/",
       "title": "Update endpoint",
-      "description": "Change a destination's name, URL, or active status.",
+      "description": "Change a destination's name, URL, or active status. Control-token alternative: PATCH /control/v1/projects/{project_id}/destinations/{destination_id}/ (developer or higher). Pause with is_active=false; retained history remains.",
       "auth": "project",
       "body": {
         "name": "Updated receiver",
@@ -465,7 +465,7 @@
       "method": "POST",
       "path": "/api/v1/endpoints/{id}/rotate-secret/",
       "title": "Rotate signing secret",
-      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately.",
+      "description": "Issue a new endpoint signing secret. Rotation takes effect immediately. Control-token alternative: POST /control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/ (developer or higher); the replacement secret is shown once.",
       "auth": "project",
       "body": null,
       "response": {
@@ -612,7 +612,7 @@
       "method": "GET",
       "path": "/api/v1/stats/",
       "title": "Delivery statistics",
-      "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate.",
+      "description": "Retrieve totals, successful deliveries, failures, pending events, and success rate. Control-token alternative: GET /control/v1/projects/{project_id}/delivery-stats/ (workspace member).",
       "auth": "project",
       "body": null,
       "response": {
@@ -974,93 +974,6 @@
     },
     {
       "group": "control",
-      "method": "GET",
-      "path": "/control/v1/projects/{project_id}/destinations/",
-      "title": "List project destinations",
-      "description": "Workspace members can list destinations for this project, 50 per page. Supply ?page=2 for the next page. No signing secrets are returned.",
-      "auth": "control",
-      "body": null,
-      "response": {
-        "count": 1,
-        "next": null,
-        "previous": null,
-        "results": [
-          {
-            "id": "DESTINATION_UUID",
-            "name": "Order receiver",
-            "url": "https://example.com/webhooks",
-            "is_active": true,
-            "created_at": "2026-11-29T10:00:00Z",
-            "updated_at": "2026-11-29T10:00:00Z"
-          }
-        ]
-      },
-      "status": 200
-    },
-    {
-      "group": "control",
-      "method": "POST",
-      "path": "/control/v1/projects/{project_id}/destinations/",
-      "title": "Create a project destination",
-      "description": "Developer access or higher. Register a public HTTPS receiving URL. Reachability checks may be required. Save the returned signing secret once, in the receiving backend.",
-      "auth": "control",
-      "body": {
-        "name": "Order receiver",
-        "url": "https://example.com/webhooks"
-      },
-      "response": {
-        "destination": {
-          "id": "DESTINATION_UUID",
-          "name": "Order receiver",
-          "url": "https://example.com/webhooks",
-          "is_active": true,
-          "created_at": "2026-11-29T10:00:00Z",
-          "updated_at": "2026-11-29T10:00:00Z"
-        },
-        "signing_secret": "SECRET_SAVE_ONCE"
-      },
-      "status": 201
-    },
-    {
-      "group": "control",
-      "method": "GET",
-      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
-      "title": "Read a project destination",
-      "description": "Workspace members can inspect a destination in this project. No signing secret is returned.",
-      "auth": "control",
-      "body": null,
-      "response": {
-        "id": "DESTINATION_UUID",
-        "name": "Order receiver",
-        "url": "https://example.com/webhooks",
-        "is_active": true,
-        "created_at": "2026-11-29T10:00:00Z",
-        "updated_at": "2026-11-29T10:00:00Z"
-      },
-      "status": 200
-    },
-    {
-      "group": "control",
-      "method": "PATCH",
-      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
-      "title": "Update or pause a project destination",
-      "description": "Developer access or higher. Update the name, receiving URL or active status. Pausing stops dispatch; it does not delete retained history.",
-      "auth": "control",
-      "body": {
-        "is_active": false
-      },
-      "response": {
-        "id": "DESTINATION_UUID",
-        "name": "Order receiver",
-        "url": "https://example.com/webhooks",
-        "is_active": false,
-        "created_at": "2026-11-29T10:00:00Z",
-        "updated_at": "2026-11-29T10:00:00Z"
-      },
-      "status": 200
-    },
-    {
-      "group": "control",
       "method": "DELETE",
       "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/",
       "title": "Delete an unused destination",
@@ -1069,20 +982,6 @@
       "body": null,
       "response": null,
       "status": 204
-    },
-    {
-      "group": "control",
-      "method": "POST",
-      "path": "/control/v1/projects/{project_id}/destinations/{destination_id}/rotate-secret/",
-      "title": "Rotate a destination signing secret",
-      "description": "Developer access or higher. Replace the secret and update receiver verification. The new value is shown once.",
-      "auth": "control",
-      "body": null,
-      "response": {
-        "endpoint": "DESTINATION_UUID",
-        "signing_secret": "NEW_SECRET_SAVE_ONCE"
-      },
-      "status": 200
     },
     {
       "group": "control",
@@ -1189,26 +1088,6 @@
       "body": null,
       "response": null,
       "status": 204
-    },
-    {
-      "group": "control",
-      "method": "GET",
-      "path": "/control/v1/projects/{project_id}/delivery-stats/",
-      "title": "Read project delivery totals",
-      "description": "Workspace members can read retained delivery totals. These counts are not billing allowances.",
-      "auth": "control",
-      "body": null,
-      "response": {
-        "project": "PROJECT_UUID",
-        "events": {
-          "total": 10,
-          "delivered": 7,
-          "failed": 1,
-          "pending": 2,
-          "success_rate": 70
-        }
-      },
-      "status": 200
     },
     {
       "group": "ingress",
