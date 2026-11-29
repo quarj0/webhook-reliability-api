@@ -44,3 +44,12 @@ export function attemptBatch<T>(rows: T[], index: number): T[] {
   const start = Math.max(0, index) * ATTEMPT_BATCH_SIZE;
   return rows.slice(start, start + ATTEMPT_BATCH_SIZE);
 }
+
+/** Only statuses known to reject before replay persistence are safe to retry. */
+export function replayRejection(status: number, data: unknown): string | null {
+  if (![400, 401, 402, 403, 404, 409, 429].includes(status)) return null;
+  if (object(data) && typeof data.detail === "string" && data.detail.trim()) {
+    return data.detail.slice(0, 300);
+  }
+  return "Replay rejected. Check permissions, event status, or available quota before trying again.";
+}
