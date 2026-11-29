@@ -28,7 +28,7 @@ export async function PUT(
   try {
     const response = await djangoFetch(
       "/control/v1/projects/" + projectId + "/recovery-alerts/",
-      { method: "PUT", body: JSON.stringify({ enabled }) }, token,
+      { method: "PUT", body: JSON.stringify({ enabled }), signal: AbortSignal.timeout(5000) }, token,
     );
     if (!response.ok) {
       const status = [400, 401, 403, 404, 429].includes(response.status) ? response.status : 503;

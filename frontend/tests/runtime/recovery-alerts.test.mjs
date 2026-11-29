@@ -11,7 +11,7 @@ function load(path, overrides = {}) {
   const source = readFileSync(new URL(path, import.meta.url), "utf8");
   const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
   const m = { exports: {} };
-  vm.runInNewContext(compiled, { exports: m.exports, module: m, require: name => overrides[name] || require(name) });
+  vm.runInNewContext(compiled, { exports: m.exports, module: m, require: name => overrides[name] || require(name), AbortController, setTimeout, clearTimeout });
   return m.exports;
 }
 const lib = load("../../src/lib/recovery-alerts.ts");
@@ -40,4 +40,29 @@ test("recovery settings never claim delivery completion or enable an unconfirmed
   assert.match(render(valid), /does not mean the entire/);
   assert.doesNotMatch(render(null), /<button/);
   assert.match(render(null), /could not be confirmed/);
+});
+
+test("optional recovery deadline covers stalled headers and body consumption", async () => {
+  let signal;
+  const headers = await lib.loadRecoveryAlerts(s => {
+    signal = s;
+    return new Promise(() => {});
+  }, 15);
+  assert.equal(headers.kind, "unavailable");
+  assert.equal(signal.aborted, true);
+  let bodyStarted = false;
+  const body = await lib.loadRecoveryAlerts(async s => {
+    signal = s;
+    return { ok: true, status: 200, json: () => {
+      bodyStarted = true;
+      return new Promise(() => {});
+    } };
+  }, 15);
+  assert.equal(bodyStarted, true);
+  assert.equal(body.kind, "unavailable");
+  assert.equal(signal.aborted, true);
+  const loaded = await lib.loadRecoveryAlerts(async () => Response.json(valid), 1000);
+  assert.equal(loaded.kind, "ready");
+  const missing = await lib.loadRecoveryAlerts(async () => new Response(null, { status: 404 }), 1000);
+  assert.equal(missing.kind, "unsupported");
 });

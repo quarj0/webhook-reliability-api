@@ -32,3 +32,27 @@ export async function readRecoveryAlerts(response: Response | null): Promise<Rec
     return { kind: "unavailable" };
   }
 }
+
+/** Bound both the optional fetch and body consumption, even if an adapter
+ * ignores the abort signal. No retry or fallback to a fabricated preference. */
+export async function loadRecoveryAlerts(
+  fetchState: (signal: AbortSignal) => Promise<Response>,
+  timeoutMs = 2500,
+): Promise<RecoveryAlertResult> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<RecoveryAlertResult>(resolve => {
+      timer = setTimeout(() => {
+        resolve({ kind: "unavailable" });
+        controller.abort();
+      }, timeoutMs);
+    });
+    const read = Promise.resolve().then(() => fetchState(controller.signal))
+      .then(readRecoveryAlerts)
+      .catch((): RecoveryAlertResult => ({ kind: "unavailable" }));
+    return await Promise.race([deadline, read]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}

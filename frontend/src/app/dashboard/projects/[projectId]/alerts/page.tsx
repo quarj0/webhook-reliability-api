@@ -7,7 +7,7 @@ import {
 } from "@/components/failure-alert-settings";
 import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
 import { djangoFetch } from "@/lib/backend";
-import { readRecoveryAlerts } from "@/lib/recovery-alerts";
+import { loadRecoveryAlerts } from "@/lib/recovery-alerts";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
@@ -58,8 +58,9 @@ export default async function AlertsPage({
   }
   // The optional recovery feature must not break existing failure alerts.
   // A 404 is the backend eligibility decision, not an implied disabled state.
-  const recoveryResponse = await djangoFetch(root + "recovery-alerts/", {}, token).catch(() => null);
-  const recovery = await readRecoveryAlerts(recoveryResponse);
+  const recovery = await loadRecoveryAlerts(signal =>
+    djangoFetch(root + "recovery-alerts/", { signal }, token),
+  );
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
