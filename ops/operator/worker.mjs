@@ -5,7 +5,61 @@ const ARCHIVE = /^\d{8}T\d{6}Z-[a-f0-9]{32}\.dump\.age$/;
 // Daily midnight backups plus a three-hour completion grace period.
 const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
-const STATIC = new Set(["/", "/app.mjs", "/styles.css"]);
+const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit)$");
+const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
+
+async function boundedBody(request) {
+  if (!request.body) return null;
+  const reader = request.body.getReader();
+  const chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 24000) { await reader.cancel(); return null; }
+      chunks.push(value);
+    }
+    const body = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) { body.set(chunk, offset); offset += chunk.byteLength; }
+    return body;
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function proxyDesk(request, url, assertion) {
+  const headers = { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" };
+  let body;
+  if (request.method === "POST") {
+    if (!TICKET_WRITE.test(url.pathname)) return reply({ error: "method_not_allowed" }, 405);
+    if (request.headers.get("Origin") !== url.origin ||
+        request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+      return reply({ error: "invalid_origin_or_content_type" }, 403);
+    }
+    if (url.search) return reply({ error: "invalid_request" }, 400);
+    body = await boundedBody(request);
+    if (!body) return reply({ error: "invalid_body" }, 413);
+    headers["Content-Type"] = "application/json";
+  }
+  if (url.search.length > 1500) return reply({ error: "invalid_query" }, 400);
+  try {
+    const upstream = await fetch(API + "/internal/operator/" + url.pathname.slice(5) + "/" + url.search, {
+      method: request.method, headers, body, redirect: "manual", cache: "no-store",
+      signal: AbortSignal.timeout(12000),
+    });
+    if ([401, 403].includes(upstream.status)) return reply({ error: "operator_access_required" }, 403);
+    if (![200, 400, 404, 409, 429].includes(upstream.status)) return reply({ error: "desk_unavailable" }, 503);
+    if (!upstream.ok) return reply({ error: {400:"invalid_request",404:"not_found",409:"stale_ticket",429:"rate_limited"}[upstream.status] }, upstream.status);
+    return reply(await upstream.json());
+  } catch {
+    return reply({ error: "desk_unavailable" }, 503);
+  }
+}
 const HEADERS = {
   "Cache-Control": "private, no-store, max-age=0",
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -62,9 +116,12 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.hostname !== HOST) return reply({ error: "not_found" }, 404);
-    if (request.method !== "GET") return reply({ error: "method_not_allowed" }, 405);
+    if (!["GET", "POST"].includes(request.method)) return reply({ error: "method_not_allowed" }, 405);
     const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
     if (!assertion) return reply({ error: "operator_access_required" }, 403);
+
+    if (DESK.test(url.pathname)) return proxyDesk(request, url, assertion);
+    if (request.method !== "GET") return reply({ error: "method_not_allowed" }, 405);
 
     if (url.pathname === "/api/health") {
       try {
@@ -113,7 +170,7 @@ export default {
     }
 
     if (!STATIC.has(url.pathname)) return reply({ error: "not_found" }, 404);
-    const asset = await env.ASSETS.fetch(new Request(url.origin + url.pathname));
+    const asset = await env.ASSETS.fetch(new Request(url.origin + STATIC.get(url.pathname)));
     const headers = new Headers(asset.headers);
     for (const [name, value] of Object.entries(HEADERS)) headers.set(name, value);
     return new Response(asset.body, { status: asset.status, headers });
