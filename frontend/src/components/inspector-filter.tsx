@@ -2,11 +2,14 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Search } from "lucide-react";
+import { exactDestinationID } from "@/lib/inspector-destination-filter";
 
 export type InspectorField = {
   key: string;
   label: string;
   options?: { value: string; label: string }[];
+  allowDestinationID?: boolean;
+  optionHint?: string;
 };
 
 export function InspectorFilter({
@@ -47,6 +50,7 @@ export function InspectorFilter({
     : fields.filter((f) =>
         (f.key + " " + f.label).toLowerCase().includes(value.toLowerCase()),
       );
+  const exactID = field?.allowDestinationID ? exactDestinationID(value) : null;
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
       const target = event.target;
@@ -133,8 +137,9 @@ export function InspectorFilter({
             } else if (e.key === "Enter") {
               e.preventDefault();
               if (open && active >= 0) pick(active);
+              else if (field?.allowDestinationID && exactID) commit(field.key, exactID);
               else if (field?.options && choices.length === 1) pick(0);
-              else if (!field?.options && value)
+              else if (!field?.options && !field?.allowDestinationID && value)
                 commit(field?.key ?? "q", value);
             }
           }}
@@ -164,10 +169,13 @@ export function InspectorFilter({
             ))}
             {choices.length === 0 && (
               <div role="presentation">
-                {field?.options ? "No matching values" : "Press Enter to apply"}
+                {field?.allowDestinationID
+                  ? exactID ? "Press Enter to filter this destination UUID" : "No matching suggestions. Enter an exact destination UUID."
+                  : field?.options ? "No matching values" : "Press Enter to apply"}
               </div>
             )}
           </div>
+          {field?.optionHint && <p className="workspace-muted text-sm px-2 py-1">{field.optionHint}</p>}
           <div className="inspector-filter-hints" aria-hidden>
             <span>
               <kbd>↑</kbd> <kbd>↓</kbd> Select
