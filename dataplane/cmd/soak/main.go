@@ -195,13 +195,14 @@ func main(){
  input:=flag.String("manifest","","private synthetic project manifest")
  target:=flag.String("origin","","literal loopback HTTP origin")
  journal:=flag.String("journal","","new outcome TSV path, or existing journal in verify mode")
- verify:=flag.Bool("verify",false,"reconcile a completed intake-only journal against a disposable database")
+ verify:=flag.Bool("verify",false,"reconcile a completed journal against a disposable database")
+ receiverJournal:=flag.String("receiver-journal","","optional signed receiver journal for completed delivery reconciliation")
  workers:=flag.Int("workers",256,"bounded concurrent HTTP workers")
  queue:=flag.Int("queue",4096,"bounded generator and result queue")
  flag.Parse()
  if os.Getenv("HOOKSTRIDE_SYNTHETIC_SOAK")!="1" {fmt.Fprintln(os.Stderr,"explicit synthetic soak opt-in required");os.Exit(2)}
  var err error
- if *verify {err=verifyJournal(*input,*journal)} else {err=execute(*input,*target,*journal,*workers,*queue)}
+ if *verify {err=verifyJournal(*input,*journal,*receiverJournal)} else if *receiverJournal!="" {err=errors.New("receiver journal requires verify mode")} else {err=execute(*input,*target,*journal,*workers,*queue)}
  if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
 }
 func readManifest(input string)(manifest,error) {

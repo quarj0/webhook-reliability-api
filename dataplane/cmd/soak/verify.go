@@ -69,7 +69,7 @@ func scanJournal(m manifest, input io.Reader, reconcile func([]journalRow)error)
  return projects,nil
 }
 
-func verifyJournal(input,journal string)error {
+func verifyJournal(input,journal,receiverJournal string)error {
  m,err:=readManifest(input);if err!=nil{return err}
  f,err:=os.Open(journal);if err!=nil{return errors.New("cannot open outcome journal")};defer f.Close()
  info,err:=f.Stat();if err!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077!=0{return errors.New("journal must be a private regular file")}
@@ -87,7 +87,8 @@ func verifyJournal(input,journal string)error {
   projects,scopes,keys,ids,kinds:=make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch))
   for _,r:=range batch {projects=append(projects,r.project);scopes=append(scopes,r.destination);keys=append(keys,r.key);ids=append(ids,r.id);kinds=append(kinds,r.kind)}
   // Project, destination, idempotency key and event ID all match. The
-  // fixture is intake-only: no workers or retention run until verification.
+  // Intake-only requires untouched pending work; delivery mode requires
+  // a durable successful final attempt and no remaining queue job.
   const query = `
   WITH offered AS (
    SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::text[]) AS x(project,scope,key,expected,kind)
@@ -96,8 +97,15 @@ func verifyJournal(input,journal string)error {
       COALESCE(jsonb_array_length(r.result)=1
        AND e.id IS NOT NULL AND e.project_id=x.project::uuid
        AND e.destination_id=x.scope::uuid AND e.idempotency_key=x.key
-       AND e.event_type='fixture.soak' AND e.status='pending'
-       AND q.event_id IS NOT NULL AND q.scope_project=e.project_id AND q.scope_destination=e.destination_id,false) AS valid,
+       AND e.event_type='fixture.soak'
+       AND (CASE WHEN $6::boolean THEN
+         e.status='delivered' AND q.event_id IS NULL
+         AND EXISTS (SELECT 1 FROM hookstride_data.delivery_attempts a
+           WHERE a.event_id=e.id AND a.outcome='delivered' AND a.http_status BETWEEN 200 AND 299
+           AND NOT EXISTS (SELECT 1 FROM hookstride_data.delivery_attempts later
+             WHERE later.event_id=a.event_id AND later.attempt_number>a.attempt_number))
+         ELSE e.status='pending' AND q.event_id IS NOT NULL
+           AND q.scope_project=e.project_id AND q.scope_destination=e.destination_id END),false) AS valid,
       r.result->0->>'id' AS actual
    FROM offered x
    LEFT JOIN hookstride_data.acceptance_receipts r
@@ -112,7 +120,7 @@ func verifyJournal(input,journal string)error {
    count(*) FILTER (WHERE kind NOT IN ('accepted','rejected','generator_missed') AND has_receipt AND valid)
   FROM checked`
   var mismatches,uncertain int
-  if err:=tx.QueryRow(ctx,query,projects,scopes,keys,ids,kinds).Scan(&mismatches,&uncertain);err!=nil{return errors.New("database identity reconciliation query failed")}
+  if err:=tx.QueryRow(ctx,query,projects,scopes,keys,ids,kinds,receiverJournal!="").Scan(&mismatches,&uncertain);err!=nil{return errors.New("database identity reconciliation query failed")}
   if uncertain>0{fmt.Fprintf(os.Stderr,"batch uncertain-but-durable=%d\n",uncertain)}
   if mismatches!=0{return fmt.Errorf("batch contains %d durable identity mismatches",mismatches)}
   return nil
@@ -127,8 +135,13 @@ func verifyJournal(input,journal string)error {
    (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid),
    (SELECT count(*) FROM hookstride_data.delivery_attempts a JOIN hookstride_data.events e ON e.id=a.event_id WHERE e.project_id=$1::uuid)`,p.tenant.Project).Scan(&usage,&receipts,&events,&outbox,&attempts)
   want:=p.tenant.Count
-  if err!=nil || usage!=want || receipts!=want || events!=want || outbox!=want || attempts!=0{return fmt.Errorf("project %s: exact intake reconciliation failed (usage=%d receipts=%d events=%d outbox=%d attempts=%d expected=%d)",p.tenant.Project,usage,receipts,events,outbox,attempts,want)}
+  validDelivery:=outbox==want && attempts==0
+  if receiverJournal!="" {validDelivery=outbox==0 && attempts>=want}
+  if err!=nil || usage!=want || receipts!=want || events!=want || !validDelivery{return fmt.Errorf("project %s: exact intake reconciliation failed (usage=%d receipts=%d events=%d outbox=%d attempts=%d expected=%d)",p.tenant.Project,usage,receipts,events,outbox,attempts,want)}
   fmt.Fprintf(os.Stderr,"project=%s verified=%d\n",p.tenant.Project,want)
+ }
+ if receiverJournal!="" {
+  if err:=verifyReceiverJournal(ctx,tx,m,receiverJournal);err!=nil{return err}
  }
  if err:=tx.Commit(ctx);err!=nil{return errors.New("read-only snapshot completion failed")}
  return nil
