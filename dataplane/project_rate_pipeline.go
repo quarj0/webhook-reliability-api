@@ -18,7 +18,10 @@ type pipelineRateCall struct {
 
 // Candidate-only bounded cross-project batching. No local token cache:
 // every grant is recorded by the existing shared PostgreSQL limiter.
-// Two shards allow unrelated projects to progress independently.
+// Four shards allow unrelated projects to progress independently.
+// Bound database concurrency independently of tenant count.
+const pipelineRateShards = 4
+
 type pipelineProjectRate struct {
 	store postgresStore
 	spacing time.Duration
@@ -35,7 +38,7 @@ func (g *pipelineProjectRate) take(ctx context.Context, project string)(bool,err
 	h:=fnv.New32a()
 	_,_=h.Write([]byte(project))
 	c:=&pipelineRateCall{project:project,ctx:ctx,done:make(chan rateResult,1)}
-	g.queue.add(h.Sum32()%2,c,g.commit)
+	g.queue.add(h.Sum32()%pipelineRateShards,c,g.commit)
 	// Keep the admission slot until the queued transaction has finished.
 	r:=<-c.done
 	return r.allowed,r.err

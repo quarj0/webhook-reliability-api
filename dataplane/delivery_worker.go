@@ -27,6 +27,7 @@ type deliveryWorker struct {
 	circuit       bool
 	limitDestination bool
 	adaptiveDestination bool
+	extendedRecovery bool
 	observe       func(deliveryObservation)
 	observeHTTP   func(deliveryHTTPObservation)
 }
@@ -192,6 +193,10 @@ func (w deliveryWorker) dispatch(ctx context.Context, job deliveryJob, started t
 		}
 	}
 	result.receiverRetryAfter = max(0, requestedDelay(retryAfter, headersAt))
-	result.classify(job.attempt, retryAfter, headersAt)
+	if w.extendedRecovery {
+		result.classifyExtended(job.attempt,retryAfter,headersAt,job.createdAt)
+	} else {
+		result.classify(job.attempt, retryAfter, headersAt)
+	}
 	return result, nil
 }
