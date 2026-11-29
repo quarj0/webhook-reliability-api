@@ -241,3 +241,54 @@ test("public routes do not overflow at intermediate laptop widths", async ({
     }
   }
 });
+
+
+test("workspace panel stacks have a single consistent gap in both themes", async ({ page }) => {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div class="console-shell"><main class="workspace-main"><div class="workspace-panels"><section class="workspace-card"><h2>Alerts</h2></section><section class="workspace-card"><h2>Recovery</h2></section><section class="workspace-card"><h2>Usage</h2></section></div></main></div>';
+  });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const gaps = await page.locator(".workspace-panels > .workspace-card").evaluateAll(cards =>
+        cards.slice(1).map((card, index) => card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom));
+      expect(gaps).toHaveLength(2);
+      for (const gap of gaps) {
+        expect(gap).toBeGreaterThanOrEqual(13);
+        expect(gap).toBeLessThanOrEqual(19);
+      }
+    }
+  }
+});
+
+
+test("project overview activity, credentials and delete cards do not touch", async ({ page }) => {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <div class="console-shell"><main class="console-main">
+        <div class="project-overview">
+          <section class="content-card activity-card" id="activity"><h2>Recent activity</h2></section>
+          <section class="content-card hs-project-keys" id="keys"><h2>API keys</h2></section>
+          <section class="workspace-card" aria-labelledby="delete-project-heading"><h2 id="delete-project-heading">Delete project</h2></section>
+        </div>
+      </main></div>`;
+  });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 390, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const gaps = await page.locator(".project-overview > section").evaluateAll(cards =>
+        cards.slice(1).map((card, index) =>
+          card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom));
+      expect(gaps).toHaveLength(2);
+      const expected = width <= 650 ? 14 : 18;
+      for (const gap of gaps) expect(Math.abs(gap - expected)).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 3);
+    }
+  }
+});

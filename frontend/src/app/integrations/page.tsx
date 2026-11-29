@@ -62,7 +62,8 @@ export default function IntegrationsPage() {
             verified events by type, exact match or trusted reference to one or
             more destinations. The outgoing API works independently of incoming
             connections. Shopify uses event subscription routing where its ingress
-            is enabled.
+            is enabled. Exact field matching and delivery formats depend on
+            the source and destination capabilities available in your project.
           </p>
           <div
             className="integration-choices"
@@ -149,6 +150,15 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>JSON-field filtering</h3>
+                <p>
+                  For sources supporting field selectors, combine an event
+                  pattern with an exact JSON field value, such as
+                  <code> data.status = paid</code>. Event-only sources do not
+                  accept field selectors.
+                </p>
+              </div>
+              <div>
                 <h3>Trusted reference routing</h3>
                 <p>
                   When applications share a sender account, use restricted
@@ -158,12 +168,37 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>Atomic outbound fan-out</h3>
+                <p>
+                  Send the same event to multiple destinations or give each
+                  destination its own event type and payload in one submission.
+                  Each recipient has its own delivery lifecycle.
+                </p>
+                <Link href="/docs#endpoint-post-api-v1-events-fanout">
+                  Fan-out API →
+                </Link>
+              </div>
+              <div>
                 <h3>Destination-specific payload format</h3>
                 <p>
-                  Choose a standard envelope, a JSON representation of the
-                  original payload, or bounded field mapping. Every destination
-                  gets an independent Hookstride signature.
+                  Where delivery contracts are supported, choose a standard
+                  envelope, original JSON or bounded field mapping from event
+                  fields, payload fields and scalar constants.
                 </p>
+                <Link href="/docs#endpoint-put-api-v1-destinations-id-delivery">
+                  Delivery formats →
+                </Link>
+              </div>
+              <div>
+                <h3>Destination authentication</h3>
+                <p>
+                  Supported delivery contracts can add a Bearer token or
+                  X-Api-Key for receivers that require authentication. Every
+                  delivery still carries an independent Hookstride HMAC signature.
+                </p>
+                <Link href="/docs#endpoint-get-api-v1-destinations-id-delivery">
+                  Inspect delivery settings →
+                </Link>
               </div>
             </div>
             <p>
@@ -173,6 +208,9 @@ export default function IntegrationsPage() {
               notify multiple project destinations in one atomic submission;
               each destination consumes one event allowance unit. Incoming
               routing rules and field mapping remain deliberately constrained.
+              Feature availability and destination limits depend on your
+              project and deployment. Shopify uses event subscriptions;
+              event-only Custom connections do not support JSON-field filtering.
             </p>
           </section>
 
