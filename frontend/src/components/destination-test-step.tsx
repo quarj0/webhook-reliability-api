@@ -199,6 +199,7 @@ export function DestinationTestStep({
     >
       <div className="workspace-card-head">
         <div>
+          <p className="incoming-section-label">STEP 05 · TEST RECEIVER</p>
           <h2>
             <FlaskConical size={18} aria-hidden /> Test {destination.name}
           </h2>

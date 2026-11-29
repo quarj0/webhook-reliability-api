@@ -78,7 +78,8 @@ export function DeliveryContractForm({
       if (!response.ok)
         throw new Error(payload.detail || "Invalid delivery configuration.");
       const confirmed = parseDeliveryContract(payload, destinationId);
-      if (!confirmed || confirmed.payload_format !== format || confirmed.auth_mode !== mode)
+      if (!confirmed || confirmed.payload_format !== format || confirmed.auth_mode !== mode ||
+          (mode !== "signed" && !confirmed.credential_configured))
         throw new Error("Delivery settings could not be confirmed. Retry or reopen the saved configuration.");
       setConfigured(confirmed.credential_configured);
       setSavedMode(confirmed.auth_mode);
@@ -112,7 +113,7 @@ export function DeliveryContractForm({
       </div>
 
       <form onSubmit={save}>
-        <fieldset disabled={busy} className="workspace-form-grid">
+        <fieldset disabled={busy} className="workspace-form-grid delivery-setup-widget">
           <div className="workspace-full"><h3>03 · Payload format</h3><p className="workspace-muted">Choose the JSON body your receiver expects.</p></div>
           <label className="workspace-field">
             <span>Payload format</span>
@@ -134,10 +135,12 @@ export function DeliveryContractForm({
               />
             </label>
           )}
-          <div className="workspace-full mt-3"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>
+        </fieldset>
+        <fieldset disabled={busy} className="workspace-form-grid delivery-setup-widget">
+          <div className="workspace-full"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>
           <label className="workspace-field">
             <span>Destination authorization</span>
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            <select value={mode} onChange={(e) => { setMode(e.target.value); setCredential(""); }}>
               <option value="signed">Hookstride HMAC signed request</option>
               <option value="bearer">Bearer token + HMAC signed request</option>
               <option value="api_key">X-Api-Key + HMAC signed request</option>

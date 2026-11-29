@@ -48,13 +48,12 @@ export function DestinationSetupContract({ projectId, destination, onContinue, o
       <p className="incoming-section-label">STEP 03–04 · CONFIGURE DELIVERY</p>
       <h2>Configure {destination.name}</h2>
       <p className="workspace-muted" role="status">{result === null ? "Loading current delivery settings…" :
-        result === "unsupported" ? "Delivery contract configuration is not available for this receiver." :
+        result === "unsupported" ? "Delivery contract configuration is unavailable or this receiver is no longer accessible." :
         "Delivery settings could not be confirmed. Retry before testing."}</p>
       <div className="workspace-actions mt-3">
         {result !== null && <button type="button" className="workspace-button workspace-button-alt" onClick={() => {
           setResult(null); setAttempt(value => value + 1);
         }}>Retry settings</button>}
-        {result === "unsupported" && <button type="button" className="workspace-button" onClick={onContinue}>Continue to test →</button>}
         <button type="button" className="workspace-button workspace-button-alt" onClick={onFinishLater}>Finish setup later</button>
       </div>
     </section>

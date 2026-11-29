@@ -205,7 +205,7 @@ export function DestinationManager({
         <OneTimeSecretModal
           secret={secret}
           title="Save your signing secret"
-          description="This secret is shown only once. Store it in your receiving backend, never your frontend."
+          description={configuring ? "Step 02: save this one-time signing secret in your receiving backend. Select Done to configure delivery." : "This secret is shown only once. Store it in your receiving backend, never your frontend."}
           copyLabel="Copy secret"
           onDone={() => setSecret("")}
         />
