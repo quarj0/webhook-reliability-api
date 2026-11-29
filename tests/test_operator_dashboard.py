@@ -211,3 +211,90 @@ def test_operator_health_probe_authorizes_without_aggregating(client, access_ass
     assert result.json() == {"authorized": True}
     assert "no-store" in result.headers["Cache-Control"]
     assert client.get(URL + "?scope=health&scope=overview", headers=headers).status_code == 400
+
+
+@pytest.mark.django_db
+def test_ops_desk_requires_verified_unique_active_staff(client, access_assertion):
+    url = "/internal/operator/tickets/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    assert client.get(url).status_code == 403
+    assert client.get(url, headers=headers).status_code == 403
+    user = get_user_model().objects.create_user(username="operator", email=EMAIL)
+    assert client.get(url, headers=headers).status_code == 403
+    user.is_staff = True
+    user.save(update_fields=["is_staff"])
+    assert client.get(url, headers=headers).status_code == 200
+    assert "no-store" in client.get(url, headers=headers).headers["Cache-Control"]
+    user.is_active = False
+    user.save(update_fields=["is_active"])
+    assert client.get(url, headers=headers).status_code == 403
+
+
+@pytest.mark.django_db
+def test_ops_ticket_claim_reply_version_and_audit(client, access_assertion):
+    from django.contrib.admin.models import LogEntry
+
+    operator = get_user_model().objects.create_user(username="operator", email=EMAIL, is_staff=True)
+    ticket = SupportTicket.objects.create(
+        email="customer@example.test", subject="Delivery issue",
+        description="Please investigate.", category="technical",
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    url = f"/internal/operator/tickets/{ticket.pk}/"
+    detail = client.get(url, headers=headers).json()
+    assert detail["assigned_to"] is None
+    payload = {"version": detail["updated_at"], "assignment": "claim",
+               "priority": "urgent", "status": "in_progress",
+               "note": "We are investigating.", "reply": True}
+    response = client.post(url, payload, content_type="application/json", headers=headers)
+    assert response.status_code == 200
+    ticket.refresh_from_db()
+    assert ticket.assigned_to_id == operator.pk
+    assert ticket.status == "in_progress"
+    assert ticket.priority == "urgent"
+    assert ticket.notes.get().author_id == operator.pk
+    assert ticket.notifications.count() == 2
+    assert client.post(url, payload, content_type="application/json", headers=headers).status_code == 409
+    assert ticket.notifications.count() == 2
+    assert ticket.notes.count() == 1
+    assert client.get("/internal/operator/tickets/?assignment=mine", headers=headers).json()["tickets"][0]["id"] == str(ticket.pk)
+    assert not client.get("/internal/operator/tickets/?assignment=unassigned", headers=headers).json()["tickets"]
+    audit = LogEntry.objects.get(change_message__startswith="ops:ticket.update")
+    assert audit.user_id == operator.pk
+    assert "We are investigating" not in audit.change_message
+    assert "We are investigating" not in client.get("/internal/operator/audit/", headers=headers).content.decode()
+
+
+@pytest.mark.django_db
+def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(client, access_assertion):
+    from apps.webhooks.models import DeliveryAttempt
+
+    get_user_model().objects.create_user(username="operator", email=EMAIL, is_staff=True)
+    user = get_user_model().objects.create_user(username="customer", email="buyer@example.test")
+    account = Account.objects.create(name="Customer workspace", slug="customer")
+    other = Account.objects.create(name="Other workspace", slug="other")
+    AccountMembership.objects.create(user=user, account=account, role="owner")
+    project = Project.objects.create(account=account, name="Project", slug="project")
+    wrong = Project.objects.create(account=other, name="Other project", slug="other")
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://private.example.test/path")
+    event = Event.objects.create(endpoint=endpoint, event_type="test", payload={"secret": "private payload"},
+                                 status=Event.Status.FAILED, attempt_count=1)
+    DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=500,
+                                   request_body="private payload", request_headers={"Authorization": "private token"},
+                                   response_body="private response", error="private raw error")
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    found = client.get("/internal/operator/customers/?q=buyer%40example.test", headers=headers).json()
+    assert [a["id"] for a in found["customers"]] == [str(account.pk)]
+    detail = client.get(f"/internal/operator/customers/{account.pk}/", headers=headers).json()
+    assert [p["id"] for p in detail["projects"]] == [str(project.pk)]
+    project_detail = client.get(f"/internal/operator/projects/{project.pk}/", headers=headers)
+    assert project_detail.status_code == 200
+    assert project_detail.json()["events"][0]["id"] == str(event.pk)
+    url = f"/internal/operator/projects/{project.pk}/events/{event.pk}/"
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["attempts"][0]["status_code"] == 500
+    for secret in ("private payload", "private token", "private response", "private raw error", "private.example.test"):
+        assert secret not in response.content.decode()
+        assert secret not in project_detail.content.decode()
+    assert client.get(f"/internal/operator/projects/{wrong.pk}/events/{event.pk}/", headers=headers).status_code == 404
