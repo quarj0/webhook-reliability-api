@@ -134,3 +134,41 @@ class DestinationManagementAPITests(TestCase):
         self.assertEqual(patch.status_code, 403)
         self.assertEqual(delete.status_code, 403)
         self.assertTrue(Endpoint.objects.filter(pk=self.destination.pk).exists())
+
+    def test_recovery_health_is_project_scoped_and_pause_takes_precedence(self):
+        snapshot = {
+            "project": str(self.project.pk), "destination": str(self.destination.pk),
+            "active": True, "circuit_state": "open", "queued_count": 10000,
+            "queued_count_capped": True, "observed_at": "2026-11-29T00:00:00Z",
+            "circuit_open_until": "2026-11-29T00:05:00Z", "probe_until": None,
+            "dispatch_blocked_until": None, "earliest_queue_availability_at": None,
+            "consecutive_failures": 5, "dispatch_concurrency": 1,
+            "secret": "must-not-be-returned",
+        }
+        self.destination.is_active = False
+        self.destination.save(update_fields=["is_active"])
+        with self.settings(GO_DASHBOARD_PROJECT_ID=str(self.project.pk)):
+            with patch("apps.events.go_history._read", return_value=snapshot) as read:
+                self.authenticate(self.viewer)
+                response = self.client.get(self.endpoint_url() + "health/")
+                self.assertEqual(response.status_code, 200, response.data)
+                self.assertFalse(response.data["active"])
+                self.assertTrue(response.data["queued_count_capped"])
+                self.assertNotIn("secret", response.data)
+                self.assertEqual(response["Cache-Control"], "no-store")
+                read.assert_called_once()
+                for project in (self.staging, self.foreign):
+                    wrong = self.client.get(self.endpoint_url(project=project.pk) + "health/")
+                    self.assertEqual(wrong.status_code, 404)
+                read.assert_called_once()
+                snapshot["destination"] = str(self.staging.pk)
+                wrong = self.client.get(self.endpoint_url() + "health/")
+                self.assertEqual(wrong.status_code, 503)
+                snapshot["destination"] = str(self.destination.pk)
+                snapshot["queued_count"] = True
+                malformed = self.client.get(self.endpoint_url() + "health/")
+                self.assertEqual(malformed.status_code, 503)
+        with self.settings(GO_DASHBOARD_PROJECT_ID=""):
+            with patch("apps.events.go_history._read") as read:
+                self.assertEqual(self.client.get(self.endpoint_url() + "health/").status_code, 404)
+                read.assert_not_called()
