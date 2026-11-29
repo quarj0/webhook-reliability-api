@@ -72,7 +72,7 @@ function entry(title, subtitle, fn) {
   return button;
 }
 function ticketEntry(t) {
-  return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category), () => inspect("tickets/" + t.id, renderTicket));
+  return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category) + " · " + (t.assigned_to_me ? "Mine" : t.assigned_to ? "Assigned" : "Unassigned"), () => inspect("tickets/" + t.id, renderTicket));
 }
 function resetDetail() {
   detailController?.abort();
@@ -156,7 +156,7 @@ function select(name, options, value) {
 }
 function renderTicket(t) {
   detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
-  rows(detail, [["Customer",t.email],["Category",label(t.category)],["Status",label(t.status)],["Priority",label(t.priority)],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
+  rows(detail, [["Customer",t.email],["Category",label(t.category)],["Status",label(t.status)],["Priority",label(t.priority)],["Assignment",t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
   const links = el("div", undefined, "desk-actions");
   if (t.account_id) links.append(action("Open workspace", () => inspect("customers/" + t.account_id, renderCustomer)));
   if (t.project_id) links.append(action("Investigate project", () => inspect("projects/" + t.project_id, renderProject)));
@@ -174,6 +174,7 @@ function renderTicket(t) {
   heading(detail,"Update ticket");
   const form = el("form",undefined,"desk-update");
   form.append(select("status",statusOptions,t.status),select("priority",priorityOptions,t.priority));
+  if (!t.assigned_to || t.assigned_to_me) form.append(select("assignment",["keep", t.assigned_to_me ? "release" : "claim"],"keep"));
   const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
   const noteLabel = el("label","Message or internal note"); noteLabel.append(note);
   const check = el("input"); check.type = "checkbox"; check.name = "reply";
@@ -187,6 +188,7 @@ function renderTicket(t) {
     const values = new FormData(form);
     const body = {version:t.updated_at,status:values.get("status"),priority:values.get("priority"),reply:check.checked};
     if (note.value.trim()) body.note = note.value.trim();
+    if (["claim","release"].includes(values.get("assignment"))) body.assignment = values.get("assignment");
     if (body.reply && !body.note) { feedback.textContent = "Enter a customer reply first."; return; }
     if ((body.reply || body.status !== t.status) && !window.confirm("This update will notify the customer by email. Continue?")) return;
     saving = true;
