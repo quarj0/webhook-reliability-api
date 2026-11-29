@@ -14,7 +14,7 @@ function eventRow(v: unknown): v is DeliveryEvent {
     typeof v.destination_name === "string" && typeof v.created_at === "string" &&
     Number.isFinite(Date.parse(v.created_at)) &&
     (v.delivered_at === null || (typeof v.delivered_at === "string" && Number.isFinite(Date.parse(v.delivered_at)))) &&
-    ["pending", "delivering", "delivered", "failed"].includes(String(v.status)) && count(v.attempt_count);
+    typeof v.status === "string" && ["pending", "delivering", "delivered", "failed"].includes(v.status) && count(v.attempt_count);
 }
 export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
   if (!object(v) || !count(v.count) || !Array.isArray(v.results) || v.results.length > 100 ||
@@ -22,7 +22,7 @@ export function parseEventPage(v: unknown): PageResult<DeliveryEvent> | null {
       new Set(v.results.map(row => row.id)).size !== v.results.length ||
       !(v.next === null || typeof v.next === "string") ||
       !(v.previous === null || typeof v.previous === "string")) return null;
-  return v as PageResult<DeliveryEvent>;
+  return { count: v.count, next: v.next, previous: v.previous, results: v.results };
 }
 export function parseEventDetail(v: unknown, id: string): DeliveryEventDetail | null {
   if (!eventRow(v) || v.id !== id) return null;
