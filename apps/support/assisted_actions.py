@@ -41,6 +41,7 @@ from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
 from apps.billing.destination_capacity import lock_destination_capacity
+from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
 
 from . import user_actions
 from .models import SupportActionApproval
@@ -393,6 +394,11 @@ def _perform(project, action, payload, *, request=None):
         )
         credential = data.pop("signing_secret", "") or new_source_secret()
         active = not (data["provider"] == "stripe" and not payload.get("signing_secret"))
+        lock_ingress_capacity(project)
+        if active:
+            require_ingress_slot(project, "source")
+        if destination:
+            require_ingress_slot(project, "route")
         source = IncomingSource.objects.create(
             project=project, signing_secret=credential, is_active=active, **data
         )
@@ -410,6 +416,7 @@ def _perform(project, action, payload, *, request=None):
             result["one_time_secret"] = source.get_signing_secret()
         return result
     if action == "source.update":
+        lock_ingress_capacity(project)
         source = get_object_or_404(
             IncomingSource.objects.select_for_update(),
             pk=payload["source_id"], project=project,
@@ -425,6 +432,8 @@ def _perform(project, action, payload, *, request=None):
             source.routing != "reference" and path != source.reference_path
         ):
             raise ValidationError("Invalid reference field path.")
+        if not source.is_active and payload["is_active"]:
+            require_ingress_slot(project, "source")
         source.name = payload["name"]
         source.is_active = payload["is_active"]
         source.reference_path = path
@@ -456,6 +465,8 @@ def _perform(project, action, payload, *, request=None):
         endpoint = get_object_or_404(
             Endpoint, pk=data["endpoint"], project=project, is_active=True
         )
+        lock_ingress_capacity(project)
+        require_ingress_slot(project, "route")
         try:
             route = EventRoute.objects.create(
                 source=source, endpoint=endpoint,
@@ -467,6 +478,7 @@ def _perform(project, action, payload, *, request=None):
             raise ValidationError("This route already exists.") from None
         return {"id": str(route.pk)}
     if action == "route.update":
+        lock_ingress_capacity(project)
         route = get_object_or_404(
             EventRoute.objects.select_for_update(),
             pk=payload["route_id"], source__project=project,
@@ -498,6 +510,8 @@ def _perform(project, action, payload, *, request=None):
         route.event_pattern = validated.validated_data["event_pattern"]
         route.match_path = validated.validated_data.get("match_path", "")
         route.match_value = validated.validated_data.get("match_value", "")
+        if not route.is_active and payload["is_active"]:
+            require_ingress_slot(project, "route")
         route.is_active = payload["is_active"]
         try:
             route.save(update_fields=[
