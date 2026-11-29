@@ -16,6 +16,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
 from apps.billing.ingress_capacity import ingress_capacity, lock_ingress_capacity, require_ingress_slot
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
@@ -375,6 +376,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": reference_capacity(project, "reference_binding"),
                 "bindings": [
                     {
                         "id": str(binding.pk),
@@ -408,7 +410,7 @@ class IncomingBindingsView(ControlPlaneAuthenticatedView):
             is_active=True,
         )
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=source,
                 reference=data["reference"],
                 defaults={"endpoint": endpoint},
@@ -430,6 +432,7 @@ class IncomingRegistrationKeysView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": reference_capacity(project, "registration_key"),
                 "keys": [
                     {
                         "id": str(key.pk),
