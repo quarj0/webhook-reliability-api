@@ -105,3 +105,25 @@ CREATE TABLE IF NOT EXISTS hookstride_data.destination_dispatch_limits (
 );
 ALTER TABLE hookstride_data.destination_permits
     ADD COLUMN IF NOT EXISTS generation bigint NOT NULL DEFAULT 0;
+
+-- Durable observations for a private, project-scoped notification consumer.
+-- Per-project sequence allocation is transactional, so a later committed
+-- observation cannot hide an earlier uncommitted sequence from polling.
+CREATE TABLE IF NOT EXISTS hookstride_data.recovery_notice_sequences (
+    project_id uuid PRIMARY KEY REFERENCES hookstride_data.projects(id) ON DELETE CASCADE,
+    last_sequence bigint NOT NULL CHECK (last_sequence > 0)
+);
+CREATE TABLE IF NOT EXISTS hookstride_data.recovery_notices (
+    project_id uuid NOT NULL,
+    sequence bigint NOT NULL CHECK (sequence > 0),
+    destination_id uuid NOT NULL,
+    generation bigint NOT NULL CHECK (generation > 0),
+    kind text NOT NULL CHECK (kind IN ('circuit_opened','circuit_closed','delivery_recovered')),
+    observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (project_id,sequence),
+    UNIQUE (project_id,destination_id,generation),
+    FOREIGN KEY (project_id,destination_id)
+        REFERENCES hookstride_data.destinations(project_id,id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS recovery_notices_expiry_idx
+    ON hookstride_data.recovery_notices(project_id,observed_at,sequence);

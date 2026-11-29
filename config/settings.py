@@ -583,6 +583,16 @@ GO_DESTINATION_PROBE_ORIGIN = env_optional_text("HOOKSTRIDE_GO_DESTINATION_PROBE
 GO_EVENT_API_ORIGIN = env_optional_text("HOOKSTRIDE_GO_EVENT_API_ORIGIN", "")
 GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
+# Separate, disabled-by-default pilot; requires verified private feed and migration.
+GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
+if GO_RECOVERY_ALERTS_ENABLED:
+    CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
+    CELERY_BEAT_SCHEDULE["reconcile-go-recovery-alerts"] = {
+        "task": "apps.alerts.recovery_tasks.reconcile_recovery_alerts", "schedule": 60.0,
+    }
+    CELERY_BEAT_SCHEDULE["deliver-go-recovery-alerts"] = {
+        "task": "apps.alerts.recovery_tasks.deliver_recovery_alerts", "schedule": 60.0,
+    }
 DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 
 # Unreleased opt-in local preview; independent of destination delivery.
@@ -612,7 +622,9 @@ if ACCOUNT_ERASURE_ENABLED and (
     )
 
 if ACCOUNT_ERASURE_ENABLED:
-    CELERY_IMPORTS = ("apps.controlplane.account_erasure_tasks",)
+    CELERY_IMPORTS = (
+        *globals().get("CELERY_IMPORTS", ()), "apps.controlplane.account_erasure_tasks",
+    )
     CELERY_BEAT_SCHEDULE["process-account-erasure"] = {
         "task": "apps.controlplane.account_erasure_tasks.process_confirmed_account_erasure",
         "schedule": 60.0,

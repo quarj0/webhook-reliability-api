@@ -95,5 +95,16 @@ WHERE (r.project_id, r.scope, r.idempotency_key) =
 	if err != nil {
 		return 0, 0, err
 	}
+	// Compact operational notices obey the project's history retention.
+	// Sequence high-water marks are never reused when old rows expire.
+	if _,err:=tx.Exec(ctx,`
+		DELETE FROM hookstride_data.recovery_notices n USING (
+		 SELECT candidate.project_id,candidate.sequence
+		 FROM hookstride_data.recovery_notices candidate
+		 JOIN hookstride_data.projects p ON p.id=candidate.project_id
+		 WHERE candidate.project_id=$1::uuid AND candidate.observed_at<
+		 statement_timestamp()-make_interval(days=>p.log_retention_days)
+		 ORDER BY candidate.observed_at,candidate.sequence LIMIT 250 FOR UPDATE OF candidate SKIP LOCKED
+		) expired WHERE (n.project_id,n.sequence)=(expired.project_id,expired.sequence)`,project);err!=nil{return 0,0,err}
 	return events.RowsAffected(), receipts.RowsAffected(), tx.Commit(ctx)
 }
