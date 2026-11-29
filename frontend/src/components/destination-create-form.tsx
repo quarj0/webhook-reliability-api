@@ -49,11 +49,13 @@ export function DestinationCreateForm({
   reachabilityRequired,
   onCreated,
   onCancel,
+  onBusyChange,
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
   onCreated: (destination: Destination, signingSecret: string) => void;
   onCancel?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const [mode, setMode] = useState<"https" | "local">("https");
   const [name, setName] = useState("");
@@ -141,6 +143,7 @@ export function DestinationCreateForm({
       return;
     }
     setBusy(true);
+    onBusyChange?.(true);
     try {
       const response = await fetch(base, {
         method: "POST",
@@ -160,6 +163,7 @@ export function DestinationCreateForm({
       toast.error("Could not connect to the destination service.");
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
