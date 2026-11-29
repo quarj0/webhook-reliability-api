@@ -373,6 +373,10 @@ WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
+# Independent included operational notification admission caps, disabled by default.
+HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR")
+HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH")
+
 
 # Hookstride launch pricing is non-secret configuration. Currency is GHS,
 # amounts are in pesewas and payments are prepaid through Paystack.

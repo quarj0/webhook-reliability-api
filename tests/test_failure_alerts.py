@@ -1,14 +1,18 @@
 """Security and deduplication tests for opt-in terminal failure notifications."""
 
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from threading import Barrier
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.db import close_old_connections, connection, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
+from apps.alerts.policy import locked_window
 from apps.alerts.tasks import (
     MAX_PER_PROJECT_HOUR,
     _safe_message,
@@ -289,6 +293,103 @@ class FailureAlertTests(TestCase):
         counter = FailureAlertRateWindow.objects.get(project=self.project)
         self.assertEqual(counter.reserved_count, 2)
         self.assertTrue(counter.test_reserved)
+
+    @override_settings(
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=1,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=2,
+    )
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_workspace_ceiling_spans_projects_tests_and_utc_boundaries(self, enqueue):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        sibling = Project.objects.create(account=self.account, name="Sibling", slug="sibling")
+        FailureAlertPreference.objects.create(project=sibling, owner=self.owner, enabled=True)
+        endpoint = Endpoint.objects.create(
+            project=sibling, name="Sibling", url="https://receiver.example.net/hook",
+        )
+        now = datetime(2026, 11, 20, 10, tzinfo=UTC)
+        def failure():
+            return Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed")
+
+        with patch("django.utils.timezone.now", return_value=now):
+            queue_failure(self.failed_event().pk)
+            queue_failure(failure().pk)
+            self.assertEqual(
+                FailureAlertOutbox.objects.filter(project=sibling).get().status,
+                FailureAlertOutbox.Status.SUPPRESSED,
+            )
+            # Archiving does not free reserved notification volume.
+            Project.objects.filter(pk=self.project.pk).update(is_active=False)
+            snapshot = self.client.get(self.url(sibling.pk)).data["workspace_notification_budget"]
+            self.assertEqual((snapshot["hour_reserved"], snapshot["month_reserved"]), (1, 1))
+            with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+                self.assertEqual(self.client.post(
+                    self.url(sibling.pk) + "test/", {}, format="json",
+                ).status_code, 429)
+        with patch("django.utils.timezone.now", return_value=now + timedelta(hours=1)):
+            queue_failure(failure().pk)
+        with patch("django.utils.timezone.now", return_value=now + timedelta(hours=2)):
+            queue_failure(failure().pk)
+            snapshot = self.client.get(self.url(sibling.pk)).data["workspace_notification_budget"]
+            self.assertEqual((snapshot["hour_reserved"], snapshot["month_reserved"]), (0, 2))
+        with patch("django.utils.timezone.now", return_value=datetime(2026, 12, 1, tzinfo=UTC)):
+            queue_failure(failure().pk)
+            self.assertEqual(
+                self.client.get(self.url(sibling.pk)).data["workspace_notification_budget"][
+                    "month_reserved"
+                ], 1,
+            )
+        enqueue.assert_not_called()
+
+    @override_settings(HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=1)
+    def test_workspace_budget_is_tenant_scoped(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        FailureAlertPreference.objects.create(
+            project=self.foreign, owner=self.other, enabled=True,
+        )
+        endpoint = Endpoint.objects.create(
+            project=self.foreign, name="Other", url="https://receiver.example.net/hook",
+        )
+        event = Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed")
+        queue_failure(event.pk)
+        self.assertEqual(
+            FailureAlertOutbox.objects.get(event=event).status, FailureAlertOutbox.Status.PENDING,
+        )
+
+
+@override_settings(HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=1)
+class WorkspaceAlertConcurrencyTests(TransactionTestCase):
+    def test_two_projects_cannot_reserve_same_last_slot(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Row lock requires PostgreSQL.")
+        account = Account.objects.create(name="Budget", slug="alert-budget")
+        first = Project.objects.create(account=account, name="First", slug="first")
+        second = Project.objects.create(account=account, name="Second", slug="second")
+        barrier = Barrier(2)
+        def reserve(project_id):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=5)
+                with transaction.atomic():
+                    counter, limit = locked_window(project_id)
+                    if counter.reserved_count >= limit:
+                        return False
+                    counter.reserved_count += 1
+                    counter.save(update_fields=["reserved_count"])
+                    return True
+            finally:
+                close_old_connections()
+        now = datetime(2026, 11, 20, 10, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=now):
+            with ThreadPoolExecutor(2) as workers:
+                outcomes = list(workers.map(reserve, [first.pk, second.pk]))
+                self.assertCountEqual(outcomes, [True, False])
+        self.assertEqual(
+            sum(FailureAlertRateWindow.objects.values_list("reserved_count", flat=True)), 1,
+        )
+
 
 if __name__ == "__main__":
     import unittest
