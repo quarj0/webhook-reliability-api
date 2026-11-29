@@ -2,7 +2,7 @@
 
 import toast from "react-hot-toast";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { isDeliveryID } from "@/lib/activity-read";
+import { isDeliveryID, replayRejection } from "@/lib/activity-read";
 
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -31,11 +31,18 @@ export function ReplayButton({
     setBusy(true);
 
     try {
-      const response = await boundedBackendRead<{ id?: string }>(signal => fetch(
+      const response = await boundedBackendRead<{ id?: string; detail?: unknown; code?: unknown }>(signal => fetch(
         "/api/projects/" + projectId + "/events/" + eventId + "/replay",
         { method: "POST", signal },
-      ), r => r.json(), 8000);
+      ), r => r.json(), 8000, true);
       const data = response?.data;
+      if (response && !response.ok) {
+        const rejection = replayRejection(response.status, data);
+        if (rejection !== null) {
+          toast.error(rejection);
+          return;
+        }
+      }
       if (!response?.ok || !isDeliveryID(data?.id)) {
         throw new Error("Unconfirmed replay");
       }
