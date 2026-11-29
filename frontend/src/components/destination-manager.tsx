@@ -282,7 +282,7 @@ export function DestinationManager({
                       </td>
                       <td data-label="Actions">
                         <div className="workspace-actions workspace-row-actions destination-actions">
-                          <Link
+                          {!navigationLocked && <Link
                             className="destination-action"
                             href={
                               "/dashboard/projects/" +
@@ -293,8 +293,8 @@ export function DestinationManager({
                             }
                           >
                             Delivery settings ↗
-                          </Link>
-                          {recoveryHealthAvailable && (
+                          </Link>}
+                          {recoveryHealthAvailable && !navigationLocked && (
                             <Link
                               className="destination-action"
                               href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}

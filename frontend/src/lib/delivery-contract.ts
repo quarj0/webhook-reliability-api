@@ -20,3 +20,20 @@ export function parseDeliveryContract(value: unknown, destinationId: string): De
 export function needsReceiverCredential(mode: string, savedMode: string, configured: boolean): boolean {
   return mode !== "signed" && (mode !== savedMode || !configured);
 }
+
+export function mappingMatches(saved: Record<string, unknown>, requested: Record<string, unknown>): boolean {
+  const a = Object.keys(saved).sort();
+  const b = Object.keys(requested).sort();
+  if (a.length !== b.length || a.some((key, index) => key !== b[index])) return false;
+  return a.every(key => {
+    const left = saved[key], right = requested[key];
+    if (left === right) return true;
+    if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
+        Array.isArray(left) || Array.isArray(right)) return false;
+    const l = left as Record<string, unknown>, r = right as Record<string, unknown>;
+    return Object.keys(l).length === 1 && Object.keys(r).length === 1 &&
+      Object.hasOwn(l, "const") && Object.hasOwn(r, "const") &&
+      (l.const === null || ["string", "number", "boolean"].includes(typeof l.const)) &&
+      l.const === r.const;
+  });
+}
