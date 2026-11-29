@@ -141,7 +141,7 @@ class DestinationManagementAPITests(TestCase):
             "active": True, "circuit_state": "open", "queued_count": 10000,
             "queued_count_capped": True, "observed_at": "2026-11-29T00:00:00Z",
             "circuit_open_until": "2026-11-29T00:05:00Z", "probe_until": None,
-            "dispatch_blocked_until": None, "earliest_queue_availability_at": None,
+            "dispatch_blocked_until": None, "earliest_queue_availability_at": "2026-11-29T00:02:00Z",
             "consecutive_failures": 5, "dispatch_concurrency": 1,
             "secret": "must-not-be-returned",
         }
@@ -172,3 +172,35 @@ class DestinationManagementAPITests(TestCase):
             with patch("apps.events.go_history._read") as read:
                 self.assertEqual(self.client.get(self.endpoint_url() + "health/").status_code, 404)
                 read.assert_not_called()
+
+
+    def test_recovery_health_rejects_inconsistent_or_malformed_observations(self):
+        from apps.destinations.recovery_health import validate_snapshot
+        from apps.events.go_history import GoHistoryUnavailable
+
+        snapshot = {
+            "project": str(self.project.pk), "destination": str(self.destination.pk),
+            "active": True, "circuit_state": "open", "queued_count": 10000,
+            "queued_count_capped": True, "observed_at": "2026-11-29T00:00:00Z",
+            "circuit_open_until": "2026-11-29T00:05:00Z", "probe_until": None,
+            "dispatch_blocked_until": None,
+            "earliest_queue_availability_at": "2026-11-29T00:02:00Z",
+            "consecutive_failures": 5, "dispatch_concurrency": 1,
+        }
+        self.assertEqual(
+            validate_snapshot(snapshot, self.project.pk, self.destination.pk), snapshot
+        )
+        for field, value in (
+            ("circuit_state", []),
+            ("queued_count", 10001),
+            ("dispatch_concurrency", 9),
+            ("observed_at", "2026-11-29T01:00:00"),
+            ("probe_until", "invalid"),
+            ("queued_count_capped", "true"),
+            ("earliest_queue_availability_at", None),
+        ):
+            with self.subTest(field=field, value=value):
+                with self.assertRaises(GoHistoryUnavailable):
+                    validate_snapshot(
+                        {**snapshot, field: value}, self.project.pk, self.destination.pk
+                    )

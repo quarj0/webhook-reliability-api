@@ -57,6 +57,8 @@ def validate_snapshot(value, project_id, destination_id):
             if item is not None and (type(item) is not int or not lower <= item <= upper):
                 raise ValueError
             result[field] = item
+        if (count == 0) != (result["earliest_queue_availability_at"] is None):
+            raise ValueError
         return result
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         raise go_history.GoHistoryUnavailable from None
