@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { parseEventPage } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
@@ -36,17 +38,17 @@ export async function GET(
       query.set(key, value);
   }
   try {
-    const response = await djangoFetch(
+    const response = await boundedBackendRead(signal => djangoFetch(
       "/control/v1/projects/" + projectId + "/events/?" + query.toString(),
-      {},
+      { signal },
       token,
-    );
-    if (!response.ok)
+    ), async result => parseEventPage(await result.json()), 5000);
+    if (!response?.ok || !response.data)
       return NextResponse.json(
         { detail: "Unable to load events." },
-        { status: response.status, headers: { "Cache-Control": "no-store" } },
+        { status: response && !response.ok ? response.status : 503, headers: { "Cache-Control": "no-store" } },
       );
-    return NextResponse.json(await response.json(), {
+    return NextResponse.json(response.data, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch {

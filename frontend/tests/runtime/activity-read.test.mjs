@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+const require = createRequire(import.meta.url);
+function load(path, overrides = {}, fetcher = fetch) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const m = { exports: {} };
+  vm.runInNewContext(compiled, { exports: m.exports, module: m, require: name => overrides[name] || require(name), AbortController, AbortSignal, setTimeout, clearTimeout, fetch: fetcher });
+  return m.exports;
+}
+const shared = load("../../src/lib/bounded-backend-read.ts");
+const deps = { "@/lib/bounded-backend-read": shared };
+const { parseEventPage, parseEventDetail, attemptBatch } = load("../../src/lib/activity-read.ts", deps);
+const row = n => ({ id: "00000000-0000-0000-0000-" + String(n).padStart(12, "0"), event_type: "test.event", destination_name: "Receiver", status: "delivered", attempt_count: 1, created_at: "2026-11-29T00:00:00Z", delivered_at: null });
+const page = results => ({ count: 1_000_000, next: "ignored", previous: null, results });
+test("large history uses bounded page and attempt batches", () => {
+  const rows = Array.from({length:100}, (_, i) => row(i));
+  assert.equal(parseEventPage(page(rows)).results.length, 100);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(attemptBatch(rows, i).length, 20);
+    assert.equal(attemptBatch(rows, i)[0].id, row(i * 20).id);
+  }
+  assert.equal(attemptBatch(rows, 5).length, 0);
+  assert.equal(parseEventPage(page([...rows, row(100)])), null);
+  assert.equal(parseEventPage(page([row(1),row(1)])), null);
+  assert.equal(parseEventPage({...page(rows),count:1}), null);
+});
+test("malformed page and mismatched event detail are unavailable", () => {
+  for (const v of [null, {}, page([{...row(1), id:"other"}]), page([{...row(1), status:"unknown"}])]) assert.equal(parseEventPage(v),null);
+  assert.equal(parseEventDetail({...row(1), attempts:[]},row(2).id),null);
+  assert.equal(parseEventDetail({...row(1), attempts:[]},row(1).id).id,row(1).id);
+});
+test("manual and live reads cannot get stuck on stalled headers or bodies", async () => {
+  for (const fetcher of [() => new Promise(() => {}), async () => ({ok:true,status:200,headers:new Headers(),json:()=>new Promise(()=>{})})]) {
+    const {readActivity} = load("../../src/lib/activity-read.ts",deps,fetcher);
+    assert.equal(await readActivity("/test",parseEventPage,new AbortController().signal,15),null);
+  }
+});
+test("superseded reads never return a snapshot", async () => {
+  const controller = new AbortController();
+  const {readActivity} = load("../../src/lib/activity-read.ts",deps,async () => {
+    controller.abort();
+    return Response.json(page([row(1)]));
+  });
+  assert.equal(await readActivity("/test",parseEventPage,controller.signal,1000),null);
+});
