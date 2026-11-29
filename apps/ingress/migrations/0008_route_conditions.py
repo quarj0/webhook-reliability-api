@@ -1,0 +1,13 @@
+from django.db import migrations, models
+
+
+class Migration(migrations.Migration):
+    dependencies = [("ingress", "0007_go_managed_connections")]
+    operations = [
+        migrations.AddField(model_name="eventroute", name="conditions", field=models.JSONField(default=dict, blank=True)),
+        migrations.AddField(model_name="eventroute", name="condition_signature", field=models.CharField(default="", blank=True, max_length=64, editable=False)),
+        migrations.RemoveConstraint(model_name="eventroute", name="uniq_ing_route_selector"),
+        migrations.AddConstraint(model_name="eventroute", constraint=models.UniqueConstraint(
+            fields=["source", "endpoint", "event_pattern", "match_path", "match_value", "condition_signature"],
+            name="uniq_ing_route_selector")),
+    ]
