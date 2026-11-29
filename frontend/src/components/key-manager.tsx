@@ -1,8 +1,9 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import type { ApiKey } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -21,50 +22,60 @@ export function KeyManager({
   const [secret, setSecret] = useState("");
 
   const [busy, setBusy] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const pending = useRef(false);
 
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canManage || pending.current || secret || unknown) return;
+    pending.current = true;
     setBusy(true);
 
     setSecret("");
     try {
-      const response = await fetch("/api/projects/" + projectId + "/keys", {
+      const response = await boundedBackendRead(signal => fetch("/api/projects/" + projectId + "/keys", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, expires_days: Number(days) }),
-      });
-      const data = (await response.json()) as {
+      }), r => r.json(), 10000);
+      const data = response?.data as {
         detail?: string;
         api_key?: ApiKey;
         key?: string;
       };
-      if (!response.ok || !data.api_key || !data.key) {
-        toast.error(data.detail || "Could not issue API key.");
-        return;
+      if (!response?.ok || !data?.api_key || typeof data.key !== "string" || !data.key) {
+        if (response && [400, 401, 403, 404, 429].includes(response.status)) { toast.error("Could not issue API key."); return; }
+        throw new Error("unconfirmed");
       }
       setKeys((old) => [data.api_key!, ...old]);
       setSecret(data.key);
       setName("");
     } catch {
-      toast.error("The API key service is unavailable.");
+      setUnknown(true);
+      toast.error("Key operation could not be confirmed. Reload key history before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
   async function revoke(keyId: string) {
+    if (!canManage || pending.current || secret || unknown) return;
     if (
       !window.confirm(
         "Revoke this API key? This immediately disables its access.",
       )
     )
       return;
+    pending.current = true;
     setBusy(true);
 
     try {
-      const response = await fetch(
+      const response = await boundedBackendRead(signal => fetch(
         "/api/projects/" + projectId + "/keys/" + keyId,
-        { method: "DELETE" },
-      );
+        { method: "DELETE", signal },
+      ), async () => true, 10000);
+      if (!response || response.status >= 500) throw new Error("unconfirmed");
       if (!response.ok) {
         toast.error("Could not revoke API key.");
         return;
@@ -75,39 +86,44 @@ export function KeyManager({
         ),
       );
     } catch {
-      toast.error("Could not connect to the API key service.");
+      setUnknown(true);
+      toast.error("Key operation could not be confirmed. Reload key history before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
 
   async function rotate(keyId: string) {
+    if (!canManage || pending.current || secret || unknown) return;
     if (
       !window.confirm(
         "Rotate this key? The old key will immediately stop working.",
       )
     )
       return;
+    pending.current = true;
     setBusy(true);
 
     setSecret("");
     try {
-      const response = await fetch(
+      const response = await boundedBackendRead(signal => fetch(
         "/api/projects/" + projectId + "/keys/" + keyId + "/rotate",
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ expires_days: Number(days) }),
+          signal,
         },
-      );
-      const data = (await response.json()) as {
+      ), r => r.json(), 10000);
+      const data = response?.data as {
         detail?: string;
         api_key?: ApiKey;
         key?: string;
       };
-      if (!response.ok || !data.api_key || !data.key) {
-        toast.error(data.detail || "Could not rotate API key.");
-        return;
+      if (!response?.ok || !data?.api_key || typeof data.key !== "string" || !data.key) {
+        if (response && [400, 401, 403, 404, 429].includes(response.status)) { toast.error("Could not rotate API key."); return; }
+        throw new Error("unconfirmed");
       }
       setKeys((old) => [
         data.api_key!,
@@ -120,27 +136,32 @@ export function KeyManager({
         "Replacement key issued. Update your application's environment.",
       );
     } catch {
-      toast.error("The API key service is unavailable.");
+      setUnknown(true);
+      toast.error("Key operation could not be confirmed. Reload key history before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
 
   async function remove(keyId: string) {
+    if (!canManage || pending.current || secret || unknown) return;
     if (
       !window.confirm(
         "Permanently delete this API key record? This cannot be undone.",
       )
     )
       return;
+    pending.current = true;
     setBusy(true);
 
     setSecret("");
     try {
-      const response = await fetch(
+      const response = await boundedBackendRead(signal => fetch(
         "/api/projects/" + projectId + "/keys/" + keyId + "/delete",
-        { method: "POST" },
-      );
+        { method: "POST", signal },
+      ), async () => true, 10000);
+      if (!response || response.status >= 500) throw new Error("unconfirmed");
       if (!response.ok) {
         toast.error("Could not delete API key.");
         return;
@@ -148,8 +169,10 @@ export function KeyManager({
       setKeys((old) => old.filter((item) => item.id !== keyId));
       toast.success("API key permanently deleted. The action was audited.");
     } catch {
-      toast.error("The API key service is unavailable.");
+      setUnknown(true);
+      toast.error("Key operation could not be confirmed. Reload key history before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -165,6 +188,7 @@ export function KeyManager({
           {keys.filter((k) => k.is_active).length} active
         </span>
       </div>
+      {unknown && <p role="alert" className="workspace-muted">Key operation unconfirmed. Check the key history before retrying. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload keys</button></p>}
       {secret && (
         <OneTimeSecretModal
           secret={secret}
@@ -209,7 +233,7 @@ export function KeyManager({
             Choose a lifetime per key. Active keys can be rotated or deleted at
             any time.
           </p>
-          <button className="action-button" type="submit" disabled={busy}>
+          <button className="action-button" type="submit" disabled={busy || unknown || Boolean(secret)}>
             {busy ? "Generating…" : "Generate API key →"}
           </button>
         </form>
@@ -241,7 +265,7 @@ export function KeyManager({
                     <button
                       type="button"
                       className="workspace-button workspace-button-alt"
-                      disabled={busy}
+                      disabled={busy || unknown || Boolean(secret)}
                       onClick={() => void rotate(key.id)}
                     >
                       Rotate
@@ -249,7 +273,7 @@ export function KeyManager({
                     <button
                       type="button"
                       className="workspace-button workspace-button-alt"
-                      disabled={busy}
+                      disabled={busy || unknown || Boolean(secret)}
                       onClick={() => void revoke(key.id)}
                     >
                       Revoke
@@ -259,7 +283,7 @@ export function KeyManager({
                 <button
                   type="button"
                   className="workspace-button workspace-button-danger"
-                  disabled={busy}
+                  disabled={busy || unknown || Boolean(secret)}
                   onClick={() => void remove(key.id)}
                 >
                   Delete
