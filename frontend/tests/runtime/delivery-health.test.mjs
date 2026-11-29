@@ -74,3 +74,20 @@ test("delivery timing uses only measured stages and supports older API responses
   data.attempts.mean_internal_pre_dispatch_ms = "5";
   assert.match(renderTiming(data), /Detailed timing measurements are not available/);
 });
+
+const { DestinationRecoveryHealth } = load("../../src/components/destination-recovery-health.tsx", {});
+test("destination recovery shows observed data, pause precedence and bounded count", () => {
+  const snapshot = {
+    project: "p", destination: "d", active: false, circuit_state: "open",
+    observed_at: "2026-11-29T00:00:00Z", queued_count: 10000, queued_count_capped: true,
+    consecutive_failures: 5, dispatch_concurrency: 1, circuit_open_until: null,
+    probe_until: null, dispatch_blocked_until: null, earliest_queue_availability_at: null,
+  };
+  const render = value => renderToStaticMarkup(React.createElement(DestinationRecoveryHealth, { snapshot: value }));
+  assert.match(render(snapshot), /Paused/);
+  assert.match(render(snapshot), /More than 10,000/);
+  assert.doesNotMatch(render(snapshot), /Temporarily unavailable/);
+  assert.match(render({...snapshot, active: true}), /Temporarily unavailable/);
+  assert.match(render({...snapshot, active: true, circuit_state: "not_observed"}), /Not yet observed/);
+  assert.match(render(null), /currently unavailable/);
+});

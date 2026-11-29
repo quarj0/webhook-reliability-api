@@ -30,12 +30,14 @@ export function DestinationManager({
   initial,
   canManage,
   reachabilityRequired,
+  recoveryHealthAvailable = false,
   apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
   canManage: boolean;
   reachabilityRequired?: boolean;
+  recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
@@ -266,6 +268,14 @@ export function DestinationManager({
                           >
                             Delivery settings ↗
                           </Link>
+                          {recoveryHealthAvailable && (
+                            <Link
+                              className="destination-action"
+                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
+                            >
+                              Recovery health ↗
+                            </Link>
+                          )}
                           {canManage && (
                             <>
                               {item.is_active && (
