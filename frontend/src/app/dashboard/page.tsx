@@ -12,6 +12,7 @@ import {
   dashboardProjects,
   type DashboardMembership,
 } from "@/lib/dashboard-data";
+import { parseProjectAllowance, projectAllowanceText } from "@/lib/project-allowance";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
@@ -82,7 +83,8 @@ export default async function DashboardPage() {
     ["owner", "admin"].includes(member.role),
   );
   const availableWorkspaces = managedWorkspaces.filter(
-    (member) => member.can_create_project !== false,
+    (member) => member.can_create_project !== false &&
+      parseProjectAllowance(member.project_allowance)?.remaining_project_slots !== 0,
   );
 
   return (
@@ -167,13 +169,24 @@ export default async function DashboardPage() {
               </h2>
             </div>
           </div>
+          {managedWorkspaces.some(member => parseProjectAllowance(member.project_allowance)) && (
+            <div className="workspace-card mb-4" aria-label="Workspace project capacity">
+              <h3>Active project capacity</h3>
+              {managedWorkspaces.map(member => {
+                const allowance = parseProjectAllowance(member.project_allowance);
+                return allowance ? <p key={member.account_id} className="workspace-muted" style={{ overflowWrap: "anywhere" }}>
+                  <strong>{member.account_name}</strong> · {titleCase(allowance.plan, "Workspace")} · {projectAllowanceText(allowance)}
+                </p> : null;
+              })}
+              <p className="workspace-muted text-sm">Inactive projects do not use active slots. If your workspace exceeds its current limit, existing projects remain visible.</p>
+            </div>
+          )}
           {availableWorkspaces.length > 0 ? (
             <CreateProject workspaces={availableWorkspaces} />
           ) : (
             managedWorkspaces.length > 0 && (
               <p>
-                Free workspaces can have one active project. Team and Flex can
-                add more.
+                No project slots are available in the workspaces you administer. Review the workspace plan or deactivate an unused project.
               </p>
             )
           )}
