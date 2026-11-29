@@ -12,7 +12,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
-from apps.alerts.policy import locked_window
+from apps.alerts.policy import locked_window, workspace_budget_snapshot
 from apps.alerts.tasks import (
     MAX_PER_PROJECT_HOUR,
     _safe_message,
@@ -309,9 +309,10 @@ class FailureAlertTests(TestCase):
         )
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
         def failure():
-            return Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed")
+            return Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed", payload={})
 
         with patch("django.utils.timezone.now", return_value=now):
+            self.authenticate(self.owner)
             queue_failure(self.failed_event().pk)
             queue_failure(failure().pk)
             self.assertEqual(
@@ -330,14 +331,12 @@ class FailureAlertTests(TestCase):
             queue_failure(failure().pk)
         with patch("django.utils.timezone.now", return_value=now + timedelta(hours=2)):
             queue_failure(failure().pk)
-            snapshot = self.client.get(self.url(sibling.pk)).data["workspace_notification_budget"]
+            snapshot = workspace_budget_snapshot(self.account.pk)
             self.assertEqual((snapshot["hour_reserved"], snapshot["month_reserved"]), (0, 2))
         with patch("django.utils.timezone.now", return_value=datetime(2026, 12, 1, tzinfo=UTC)):
             queue_failure(failure().pk)
             self.assertEqual(
-                self.client.get(self.url(sibling.pk)).data["workspace_notification_budget"][
-                    "month_reserved"
-                ], 1,
+                workspace_budget_snapshot(self.account.pk)["month_reserved"], 1,
             )
         enqueue.assert_not_called()
 
@@ -352,7 +351,7 @@ class FailureAlertTests(TestCase):
         endpoint = Endpoint.objects.create(
             project=self.foreign, name="Other", url="https://receiver.example.net/hook",
         )
-        event = Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed")
+        event = Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed", payload={})
         queue_failure(event.pk)
         self.assertEqual(
             FailureAlertOutbox.objects.get(event=event).status, FailureAlertOutbox.Status.PENDING,
