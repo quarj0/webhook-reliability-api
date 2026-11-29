@@ -109,7 +109,8 @@ func recordCircuitResult(ctx context.Context, tx pgx.Tx, permit *circuitPermit, 
 	}
 	signal := circuitSignal(result)
 	if permit.probe != "" {
-		_, err := tx.Exec(ctx, `
+		var generation int64
+		err := tx.QueryRow(ctx, `
 			UPDATE hookstride_data.destination_circuits
 			SET generation=generation+1,
 			    failures=CASE WHEN $5::int=1 THEN 0 ELSE failures END,
@@ -118,21 +119,30 @@ func recordCircuitResult(ctx context.Context, tx pgx.Tx, permit *circuitPermit, 
 			        GREATEST($6::interval * (1 << LEAST(recovery_failures+CASE WHEN $5::int=-1 THEN 1 ELSE 0 END,4)), $7::interval) END,
 			    probe_token=NULL, probe_until=NULL
 			WHERE project_id=$1::uuid AND destination_id=$2::uuid AND generation=$3
-			  AND probe_token=$4::uuid`, permit.project, permit.destination, permit.generation,
-			permit.probe, signal, circuitCooldown, result.receiverRetryAfter)
-		return err
+			  AND probe_token=$4::uuid RETURNING generation`, permit.project, permit.destination, permit.generation,
+			permit.probe, signal, circuitCooldown, result.receiverRetryAfter).Scan(&generation)
+		if errors.Is(err,pgx.ErrNoRows) {return nil}
+		if err!=nil || signal!=1 {return err}
+		// A non-retryable 4xx can close the circuit without delivering
+		// the event. Never label that as successful delivery recovery.
+		kind:="circuit_closed"
+		if result.outcome=="delivered" && result.status!=nil && *result.status>=200 && *result.status<300 {kind="delivery_recovered"}
+		return appendRecoveryNotice(ctx,tx,permit,generation,kind)
 	}
 	if signal == 0 {
 		return nil
 	}
-	_, err := tx.Exec(ctx, `
+	var generation int64
+	err := tx.QueryRow(ctx, `
 		UPDATE hookstride_data.destination_circuits
 		SET failures=CASE WHEN $4::int=1 THEN 0 ELSE failures+1 END,
 		    generation=generation+CASE WHEN $4::int=-1 AND failures+1 >= $5 THEN 1 ELSE 0 END,
 		    open_until=CASE WHEN $4::int=-1 AND failures+1 >= $5
 		                   THEN clock_timestamp()+GREATEST($6::interval,$7::interval) ELSE NULL END
 		WHERE project_id=$1::uuid AND destination_id=$2::uuid AND generation=$3
-		  AND open_until IS NULL`, permit.project, permit.destination, permit.generation,
-		signal, circuitFailureThreshold, circuitCooldown, result.receiverRetryAfter)
-	return err
+		  AND open_until IS NULL RETURNING generation`, permit.project, permit.destination, permit.generation,
+		signal, circuitFailureThreshold, circuitCooldown, result.receiverRetryAfter).Scan(&generation)
+	if errors.Is(err,pgx.ErrNoRows) {return nil}
+	if err!=nil || generation==permit.generation {return err}
+	return appendRecoveryNotice(ctx,tx,permit,generation,"circuit_opened")
 }

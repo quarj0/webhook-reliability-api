@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from apps.webhooks.models import UsageMonthly
 
+from .go_escrow_balances import team_escrow
+
 TEAM_DURATION = timedelta(days=30)
 
 
@@ -44,15 +46,17 @@ def period_balances(entitlement, now):
             start, end = bounds
             limit = subscription.project.monthly_event_quota
             used = period_used(subscription, start)
-            result.append((subscription, start, end, limit, used))
+            escrow = team_escrow(subscription.pk, start)
+            result.append((subscription, start, end, limit, used, escrow))
     return sorted(result, key=lambda row: (row[2], row[0].pk))
 
 
 def charge_team_periods(balances, quantity):
     """Caller holds the workspace lock; rollback with the intake transaction."""
     remaining = quantity
-    for subscription, start, _, limit, used in balances:
-        charge = remaining if limit is None else min(remaining, max(0, limit - used))
+    for subscription, start, _, limit, used, escrow in balances:
+        available = remaining if limit is None else limit - used - escrow["spent"] - escrow["held"]
+        charge = min(remaining, max(0, available))
         if charge:
             subscription.metadata = {
                 **subscription.metadata,

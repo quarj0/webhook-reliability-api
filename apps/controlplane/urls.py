@@ -1,6 +1,7 @@
 from django.urls import path
 
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
+from apps.alerts.recovery_api import ProjectRecoveryAlertsView
 from apps.api_keys.api_views import ProjectAPIKeyDeleteView, ProjectAPIKeyRotateView
 from apps.billing.control_api import (
     BillingCheckoutView,
@@ -16,6 +17,7 @@ from apps.destinations.api_views import (
 )
 from apps.destinations.go_test import GoDestinationTestView
 from apps.destinations.reachability import DestinationProbeView
+from apps.destinations.recovery_health import DestinationRecoveryHealthView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
@@ -107,6 +109,10 @@ urlpatterns = [
     path(
         "projects/<uuid:project_id>/local-sessions/<uuid:session_id>/events/<uuid:message_id>/ack/",
         LocalSessionAckView.as_view(),
+    ),
+    path(
+        "projects/<uuid:project_id>/recovery-alerts/",
+        ProjectRecoveryAlertsView.as_view(), name="control-project-recovery-alerts",
     ),
     path(
         "projects/<uuid:project_id>/alerts/",
@@ -283,6 +289,11 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/go-test/",
         GoDestinationTestView.as_view(),
         name="control-destination-go-test",
+    ),
+    path(
+        "projects/<uuid:project_id>/destinations/<uuid:destination_id>/health/",
+        DestinationRecoveryHealthView.as_view(),
+        name="control-destination-recovery-health",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",

@@ -4,12 +4,14 @@ import hashlib
 import hmac
 import json
 import time
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from apps.billing.go_escrow import reserve
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
@@ -171,6 +173,24 @@ class RefundReconciliationTests(TestCase):
         self.assertTrue(refund.entitlement_adjusted)
         self.assertFalse(refund.requires_review)
         self.assertEqual(refund.billing_record_id, self.record.pk)
+
+    @patch("apps.billing.views._paystack")
+    def test_pending_go_allocation_requires_review_before_revoking_flex(self, paystack):
+        paystack.side_effect = self.provider
+        now = datetime(2026, 11, 15, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=now):
+            grant = reserve(
+                allocation_id=uuid4(), workspace_id=self.project.account_id,
+                subscription_id=self.subscription.pk, units=1, expires_at=now + timedelta(days=1),
+            )
+            self.assertEqual(self.reconcile(), "processed")
+            self.assertEqual(self.reconcile(), "already")
+        self.subscription.refresh_from_db()
+        self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        self.assertIsNone(grant.consumed)
+        refund = BillingRefund.objects.get()
+        self.assertTrue(refund.requires_review)
+        self.assertFalse(refund.entitlement_adjusted)
 
     @patch("apps.billing.views._paystack")
     def test_pending_and_failed_refunds_do_not_change_credits(self, paystack):

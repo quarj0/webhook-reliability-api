@@ -326,6 +326,7 @@ class UsageMonthly(models.Model):
     period_start = models.DateField()
     events_ingested = models.PositiveBigIntegerField(default=0)
     monthly_plan_events = models.PositiveBigIntegerField(null=True, editable=False)
+    go_events_ingested = models.PositiveBigIntegerField(default=0, editable=False)
     delivery_attempts = models.PositiveBigIntegerField(default=0)
     events_delivered = models.PositiveBigIntegerField(default=0)
     events_failed = models.PositiveBigIntegerField(default=0)

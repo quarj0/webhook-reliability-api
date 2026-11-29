@@ -62,3 +62,47 @@ class FailureAlertOutbox(models.Model):
                 fields=["status", "next_attempt_at"], name="alert_outbox_due_idx"
             )
         ]
+
+
+class RecoveryAlertPreference(models.Model):
+    project = models.OneToOneField(Project, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    enabled = models.BooleanField(default=False)
+    enabled_at = models.DateTimeField(null=True, blank=True)
+    last_sequence = models.PositiveBigIntegerField(default=0)
+    history_gap = models.BooleanField(default=False)
+
+
+class RecoveryAlertOutbox(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    recipient_email = models.EmailField(max_length=254)
+    sequence = models.PositiveBigIntegerField()
+    destination_id = models.UUIDField()
+    kind = models.CharField(max_length=24)
+    observed_at = models.DateTimeField()
+    status = models.CharField(
+        max_length=16, choices=FailureAlertOutbox.Status.choices,
+        default=FailureAlertOutbox.Status.PENDING,
+    )
+    attempts = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    lease_id = models.UUIDField(null=True, blank=True, editable=False)
+    lease_until = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["project", "sequence"], name="alert_unique_recovery_sequence",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["circuit_opened", "delivery_recovered"]),
+                name="alert_recovery_kind_valid",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["status", "next_attempt_at"], name="alert_recovery_due_idx"),
+        ]

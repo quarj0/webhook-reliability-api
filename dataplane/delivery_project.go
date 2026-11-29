@@ -43,6 +43,8 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	var ready bool
 	if err := pool.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
+		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
+		  AND to_regclass('hookstride_data.recovery_notices') IS NOT NULL
 		  AND EXISTS (
 		    SELECT 1 FROM hookstride_data.projects
 		    WHERE id = $1::uuid AND config_expires_at IS NOT NULL
