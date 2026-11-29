@@ -45,7 +45,7 @@ const providers = [
   {
     value: "shopify",
     label: "Shopify",
-    description: "Receive store events through Go.",
+    description: "Receive signed Shopify store events.",
     Icon: ShoppingBag,
   },
 ] as const;
@@ -379,7 +379,7 @@ export function IncomingManager({
     stripe:
       "Use the webhook endpoint signing secret beginning whsec_. You can create the source first, register its URL with Stripe, then return to set the secret.",
     shopify:
-      "Use your Shopify app signing secret. After saving, allow one minute for Go to sync the connection before sending a webhook.",
+      "Use your Shopify app signing secret. After saving, allow up to one minute for the connection to synchronize, then send a test webhook.",
   };
   return (
     <div className="workspace-panels">
@@ -489,7 +489,7 @@ export function IncomingManager({
                     <strong>{label}</strong>
                     <small>
                       {value === "shopify" && !shopifyIngestOrigin
-                        ? "Requires a public HTTPS ingress URL for Go staging."
+                        ? "Shopify connections are not available for this project yet."
                         : description}
                     </small>
                   </span>
