@@ -60,6 +60,39 @@ func TestOpenLoopSeventeenProjectCapacity(t *testing.T) {
 	runOpenLoopProjects(t,true,8,15)
 }
 
+// Mixed-volume profiles deliberately keep quiet tenants active throughout
+// heavy traffic. Rates are per project, not aggregate or eventual retries.
+// The 200-project fixture is bounded; a separate hosted soak must establish
+// million-event-per-project endurance without storing all results in memory.
+func mixedProjectRates(heavy, medium, quiet int) []int {
+	rates := make([]int, 200)
+	for i := range rates {
+		switch {
+		case i < 100:
+			rates[i] = heavy
+		case i < 150:
+			rates[i] = medium
+		default:
+			rates[i] = quiet
+		}
+	}
+	return rates
+}
+
+func TestOpenLoopMixedTwoHundredProjects(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_MIXED_LOAD") != "1" {
+		t.Skip("requires explicit isolated mixed-load opt-in")
+	}
+	runOpenLoopProfile(t, true, 10, 100, mixedProjectRates(10, 2, 1))
+}
+
+func TestOpenLoopMixedTwoHundredProjectsPeak(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_MIXED_PEAK_LOAD") != "1" {
+		t.Skip("requires explicit isolated mixed peak-load opt-in")
+	}
+	runOpenLoopProfile(t, true, 8, 100, mixedProjectRates(100, 10, 1))
+}
+
 func logOpenLoopPressure(t *testing.T, phase string) {
 	t.Helper()
 	for _,path:=range []string{"/proc/pressure/cpu","/proc/pressure/io","/proc/pressure/memory","/sys/fs/cgroup/cpu.stat","/sys/fs/cgroup/memory.events"} {
@@ -68,6 +101,11 @@ func logOpenLoopPressure(t *testing.T, phase string) {
 }
 
 func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int) {
+	t.Helper()
+	runOpenLoopProfile(t, capacityTest, seconds, highCount, nil)
+}
+
+func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int, rates []int) {
 	t.Helper()
 	if os.Getenv("HOOKSTRIDE_OPEN_LOOP") != "1" {
 		t.Skip("requires the isolated open-loop validation harness")
@@ -81,8 +119,19 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int)
 	reader := openPool(ctx, dsn, 4)
 	defer reader.Close()
 	projectCount:=highCount+2
+	if rates != nil {
+		projectCount = len(rates)
+		for _, rate := range rates {
+			if rate <= 0 || rate > 100 || 100%rate != 0 {
+				t.Fatal("mixed profile requires positive rates dividing 100 ticks/second")
+			}
+		}
+	}
 	tenants:=make([]testTenant,projectCount)
-	for i:=range tenants {tenants[i]=seedTenant(t,ctx,pool,seconds*100+1200)}
+	for i:=range tenants {
+		limit := seconds*100+1200
+		tenants[i]=seedTenant(t,ctx,pool,limit)
+	}
 	admission := newProjectAdmission(4,32,(postgresStore{reader}).resolveAdmissionProject)
 	admission.fair = &fairWriter{capacity:12,maxWaiting:32}
 	admission.enableBoundedLocalWait()
@@ -116,6 +165,14 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int)
 	generatorWorkers,queueSize:=32,64
 	if capacityTest {ticks,interval,offered=seconds*100,10*time.Millisecond,seconds*(highCount*100+20);generatorWorkers,queueSize=128,1024}
 	if highCount>5 {generatorWorkers,queueSize=224,4096}
+	if rates != nil {
+		offered = 0
+		for _, rate := range rates { offered += seconds*rate }
+		// Bounded even for the peak fixture. Missed offers are failures, not
+		// silently dropped or relabelled as server-side backpressure.
+		generatorWorkers, queueSize = 224, 4096
+		t.Logf("mixed profile projects=%d offered=%d rate=%d/s", projectCount, offered, offered/seconds)
+	}
 	queue := make(chan offeredRequest,queueSize)
 	results := make(chan offeredResult,offered)
 	var group sync.WaitGroup
@@ -170,7 +227,17 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int)
 		due:=start.Add(time.Duration(tick)*interval)
 		if delay:=time.Until(due);delay>0 {time.Sleep(delay)}
 		var scheduled []int
-		if capacityTest {
+		if rates != nil {
+			// Rotate the first project to avoid a fixed-order advantage
+			// when the bounded generator queue fills. Spread lower-rate
+			// projects across ticks rather than synchronizing bursts.
+			for offset := range rates {
+				project := (tick + offset) % projectCount
+				if (tick+project)%(100/rates[project]) == 0 {
+					scheduled = append(scheduled, project)
+				}
+			}
+		} else if capacityTest {
 			for project:=0;project<highCount;project++ {scheduled=append(scheduled,project)}
 			if tick%10==0 {scheduled=append(scheduled,highCount,highCount+1)}
 		} else {
@@ -221,6 +288,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int)
 	for i,s:=range totals {
 		want:=seconds*10
 		if i<highCount {want=seconds*100}
+		if rates != nil {want=seconds*rates[i]}
 		if s.accepted+s.throttled+s.busy+s.missed+s.errors!=want {t.Fatalf("offered accounting mismatch: project %d",i)}
 		var used,events,queued,receipts int
 		err:=pool.QueryRow(ctx,`
