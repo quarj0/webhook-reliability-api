@@ -5,7 +5,7 @@ import toast from "react-hot-toast";
 import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-import { parseProjectAllowance, projectAllowanceText } from "@/lib/project-allowance";
+import { parseProjectAllowance, projectAllowanceText, selectedWorkspace } from "@/lib/project-allowance";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
 type Workspace = { account_id: string; account_name: string; role: string; can_create_project?: boolean; project_allowance?: unknown };
@@ -18,7 +18,8 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState(false);
   const pending = useRef(false);
-  const selected = workspaces.find(workspace => workspace.account_id === account);
+  const selected = selectedWorkspace(workspaces, account);
+  const selectedAccount = selected?.account_id ?? "";
   const allowance = parseProjectAllowance(selected?.project_allowance);
   const blocked = !selected || selected.can_create_project === false || allowance?.remaining_project_slots === 0;
   if (!workspaces.length) return null;
@@ -33,7 +34,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
         signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account_id: account, name }),
+        body: JSON.stringify({ account_id: selectedAccount, name }),
       }), response => response.json(), 10000);
       if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) {
         toast.error(response.status === 403 ? "Project creation is not permitted or your workspace has reached its limit." : "Could not create project. Check your workspace and project name.");
@@ -73,7 +74,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
             <select
               required
               disabled={busy || unconfirmed}
-              value={account}
+              value={selectedAccount}
               onChange={(event) => setAccount(event.target.value)}
             >
               {workspaces.map((w) => (
