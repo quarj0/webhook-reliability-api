@@ -29,3 +29,8 @@ export function projectAllowanceText(allowance: ProjectAllowance): string {
   if (active > limit) return active + " of " + limit + " active projects · Above current limit";
   return active + " of " + limit + " active projects · " + allowance.remaining_project_slots + " slots remaining";
 }
+
+/** Use the same effective selection for display and submission after a refresh. */
+export function selectedWorkspace<T extends { account_id: string }>(workspaces: readonly T[], preferred: string): T | undefined {
+  return workspaces.find(workspace => workspace.account_id === preferred) ?? workspaces[0];
+}
