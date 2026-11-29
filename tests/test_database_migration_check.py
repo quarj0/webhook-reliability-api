@@ -78,3 +78,22 @@ def test_active_delivery_claims_refuse_final_comparison():
     connection.execute.return_value.fetchone.return_value = (1,)
     with pytest.raises(check.CheckFailed, match="Delivery claims remain"):
         check.ensure_quiescent(connection)
+
+
+@pytest.mark.parametrize("version", [170012, 180007])
+def test_constraint_comparison_normalizes_postgres_18_not_null_catalog(version):
+    connection = MagicMock()
+    connection.info.server_version = version
+    connection.execute.return_value.fetchone.return_value = (False,)
+    check.integrity_definitions(connection)
+    queries = [call.args[0] for call in connection.execute.call_args_list]
+    assert any("c.contype<>'n'" in query for query in queries)
+    assert any("conenforced" in query for query in queries) == (version >= 180000)
+
+
+def test_unvalidated_or_unenforced_postgres_18_not_null_fails_closed():
+    connection = MagicMock()
+    connection.info.server_version = 180007
+    connection.execute.return_value.fetchone.return_value = (True,)
+    with pytest.raises(check.CheckFailed, match="NOT NULL constraint state"):
+        check.integrity_definitions(connection)

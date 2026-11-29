@@ -137,10 +137,23 @@ def columns(connection):
 
 
 def integrity_definitions(connection):
+    # PostgreSQL 18 represents NOT NULL as catalog constraints, unlike 17.
+    # Column nullability is already compared in columns(). Reject unvalidated
+    # or unenforced NOT NULL on 18 instead of treating it as an equivalent.
+    if connection.info.server_version >= 180000:
+        invalid = connection.execute(
+            "SELECT EXISTS(SELECT 1 FROM pg_constraint c "
+            "JOIN pg_class a ON a.oid=c.conrelid "
+            "JOIN pg_namespace n ON n.oid=a.relnamespace "
+            "WHERE n.nspname='public' AND c.contype='n' "
+            "AND (NOT c.convalidated OR NOT c.conenforced OR c.connoinherit))"
+        ).fetchone()[0]
+        if invalid:
+            raise CheckFailed("Unsupported NOT NULL constraint state.")
     constraints = connection.execute(
         "SELECT a.relname,c.conname,pg_get_constraintdef(c.oid) FROM pg_constraint c "
         "JOIN pg_class a ON a.oid=c.conrelid JOIN pg_namespace n ON n.oid=a.relnamespace "
-        "WHERE n.nspname='public' ORDER BY 1,2"
+        "WHERE n.nspname='public' AND c.contype<>'n' ORDER BY 1,2"
     ).fetchall()
     indexes = connection.execute(
         "SELECT tablename,indexname,indexdef FROM pg_indexes WHERE schemaname='public' "
