@@ -1,9 +1,12 @@
 package main
 
 import (
+ "bufio"
  "bytes"
  "encoding/json"
+ "net/http"
  "net/http/httptest"
+ "time"
  "os"
  "os/exec"
  "path/filepath"
@@ -53,4 +56,44 @@ func TestSyntheticSoakCommandSmoke(t *testing.T) {
  tampered:=filepath.Join(root,"tampered.tsv")
  if err:=os.WriteFile(tampered,[]byte(strings.Join(lines,"\n")+"\n"),0600);err!=nil{t.Fatal(err)}
  if err:=invoke("-verify","-manifest",manifestPath,"-journal",tampered);err==nil{t.Fatal("incorrect acknowledged identity passed database verification")}
+
+ // Run the same receiver command operators will use. It validates raw HMAC
+ // and durably records before responding. No forged journal from DB rows.
+ keysPath:=filepath.Join(root,"signing.json")
+ receiverPath:=filepath.Join(root,"receiver.tsv")
+ const firstSecret="synthetic-first-receiver-secret"
+ const secondSecret="synthetic-second-receiver-secret"
+ keys,err:=json.Marshal(map[string]string{first.endpoints[0]:firstSecret,second.endpoints[0]:secondSecret})
+ if err!=nil{t.Fatal(err)}
+ if err:=os.WriteFile(keysPath,keys,0600);err!=nil{t.Fatal(err)}
+ capture:=exec.CommandContext(ctx,binary,"-receive","-manifest",manifestPath,"-signing-keys",keysPath,"-receiver-journal",receiverPath,"-listen","127.0.0.1:0","-workers","8","-queue","32")
+ capture.Env=append(os.Environ(),"HOOKSTRIDE_SYNTHETIC_SOAK=1")
+ pipe,err:=capture.StdoutPipe();if err!=nil{t.Fatal(err)}
+ if err:=capture.Start();err!=nil{t.Fatal(err)}
+ waited:=false
+ defer func(){if !waited{_ = capture.Process.Kill();_ = capture.Wait()}}()
+ ready:=make(chan string,1)
+ go func(){scanner:=bufio.NewScanner(pipe);if scanner.Scan(){ready<-scanner.Text()}else{ready<-""}}()
+ var receiverURL string
+ select{case receiverURL=<-ready:case <-time.After(5*time.Second):t.Fatal("receiver readiness timeout");case <-ctx.Done():t.Fatal("receiver fixture cancelled")}
+ if !strings.HasPrefix(receiverURL,"http://127.0.0.1:"){t.Fatal("receiver did not start on loopback")}
+ for _,group:=range []struct{project,destination,secret string;count int}{
+  {first.project,first.endpoints[0],firstSecret,10},{second.project,second.endpoints[0],secondSecret,3},
+ }{
+  worker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{group.project,group.destination},receiverURL,[]byte(group.secret)},client:&http.Client{Timeout:5*time.Second}}
+  for i:=0;i<group.count;i++{runClaim(t,ctx,worker,true)}
+  runClaim(t,ctx,worker,false)
+ }
+ if err:=capture.Process.Signal(os.Interrupt);err!=nil{t.Fatal(err)}
+ err=capture.Wait();waited=true
+ if err!=nil{t.Fatalf("receiver did not stop cleanly: %v",err)}
+ if err:=invoke("-verify","-manifest",manifestPath,"-journal",journalPath,"-receiver-journal",receiverPath);err!=nil{t.Fatalf("completed signed delivery reconciliation failed: %v",err)}
+ if err:=invoke("-verify","-manifest",manifestPath,"-journal",journalPath);err==nil{t.Fatal("intake-only verification accepted drained queue")}
+ received,err:=os.ReadFile(receiverPath);if err!=nil{t.Fatal(err)}
+ if bytes.Contains(received,[]byte(firstSecret)) || bytes.Contains(received,[]byte(secondSecret)){t.Fatal("receiver journal leaked signing key")}
+ receiptLines:=strings.Split(strings.TrimSuffix(string(received),"\n"),"\n")
+ if len(receiptLines)!=14{t.Fatalf("receiver journal has %d lines",len(receiptLines))}
+ missingPath:=filepath.Join(root,"missing-receiver.tsv")
+ if err:=os.WriteFile(missingPath,[]byte(strings.Join(receiptLines[:len(receiptLines)-1],"\n")+"\n"),0600);err!=nil{t.Fatal(err)}
+ if err:=invoke("-verify","-manifest",manifestPath,"-journal",journalPath,"-receiver-journal",missingPath);err==nil{t.Fatal("missing signed receiver receipt passed")}
 }
