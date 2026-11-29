@@ -1,6 +1,6 @@
 """Included notification admission, shared by all existing email producers."""
 
-from datetime import timezone as dt_timezone
+from datetime import UTC
 
 from django.utils import timezone
 
@@ -26,7 +26,7 @@ def locked_policy(project_id):
 
 def locked_window(project_id):
     policy = locked_policy(project_id)
-    window_start = timezone.now().astimezone(dt_timezone.utc).replace(
+    window_start = timezone.now().astimezone(UTC).replace(
         minute=0, second=0, microsecond=0,
     )
     counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
