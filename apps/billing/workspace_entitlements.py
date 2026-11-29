@@ -110,19 +110,24 @@ class WorkspaceProjectAllowance:
         }
 
 
-def workspace_project_allowance(account_id):
-    """Read-only advisory snapshot; enforce creation only under workspace lock.
-
-    Team takes precedence over Flex, as in the event entitlement. Multiple
-    purchases do not multiply infrastructure resource slots.
-    """
+def effective_resource_plan(account_id):
+    """Resolve workspace capacity plan without multiplying slots by purchases."""
     plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
     if "team" in plans:
-        plan, limit = "team", settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT
-    elif "flex" in plans:
-        plan, limit = "flex", settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT
-    else:
-        plan, limit = "free", 1
+        return "team"
+    if "flex" in plans:
+        return "flex"
+    return "free"
+
+
+def workspace_project_allowance(account_id):
+    """Read-only advisory snapshot; enforce creation only under workspace lock."""
+    plan = effective_resource_plan(account_id)
+    limit = {
+        "free": 1,
+        "team": settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT,
+        "flex": settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT,
+    }[plan]
     active = Project.objects.filter(account_id=account_id, is_active=True).count()
     return WorkspaceProjectAllowance(plan, active, limit)
 
