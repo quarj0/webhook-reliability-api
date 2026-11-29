@@ -79,6 +79,8 @@ export function IncomingManager({
   initialSources,
   initialSourceCapacity = null,
   initialRouteCapacity = null,
+  initialBindingCapacity = null,
+  initialRegistrationCapacity = null,
   shopifyIngestOrigin,
   goCustomEnabled,
   initialRoutes,
@@ -91,6 +93,8 @@ export function IncomingManager({
   initialSources: IncomingSource[];
   initialSourceCapacity?: IngressCapacity | null;
   initialRouteCapacity?: IngressCapacity | null;
+  initialBindingCapacity?: IngressCapacity | null;
+  initialRegistrationCapacity?: IngressCapacity | null;
   shopifyIngestOrigin?: string;
   goCustomEnabled?: boolean;
   initialRoutes: IncomingRoute[];
@@ -100,6 +104,10 @@ export function IncomingManager({
   const [sources, setSources] = useState(initialSources);
   const [sourceCapacity, setSourceCapacity] = useState(initialSourceCapacity);
   const [routeCapacity, setRouteCapacity] = useState(initialRouteCapacity);
+  const [bindingCapacity, setBindingCapacity] = useState(initialBindingCapacity);
+  const [registrationCapacity, setRegistrationCapacity] = useState(initialRegistrationCapacity);
+  const [bindingCapacityKnown, setBindingCapacityKnown] = useState(initialBindingCapacity !== null);
+  const [registrationCapacityKnown, setRegistrationCapacityKnown] = useState(initialRegistrationCapacity !== null);
   const [sourceCapacityKnown, setSourceCapacityKnown] = useState(initialSourceCapacity !== null);
   const [routeCapacityKnown, setRouteCapacityKnown] = useState(initialRouteCapacity !== null);
   const [capacityLoading, setCapacityLoading] = useState(false);
@@ -148,7 +156,9 @@ export function IncomingManager({
     setCapacityLoading(true);
     setSourceCapacity(null);
     setRouteCapacity(null);
-    async function read(resource: "sources" | "routes") {
+    setBindingCapacity(null);
+    setRegistrationCapacity(null);
+    async function read(resource: "sources" | "routes" | "bindings" | "registration-keys") {
       try {
         const response = await fetch(root + resource, { cache: "no-store", signal: AbortSignal.timeout(5000) });
         return response.ok ? readIngressCapacity(await response.json()) : null;
@@ -156,10 +166,14 @@ export function IncomingManager({
         return null;
       }
     }
-    const [source, route] = await Promise.all([read("sources"), read("routes")]);
+    const [source, route, binding, registration] = await Promise.all([read("sources"), read("routes"), read("bindings"), read("registration-keys")]);
     if (generation !== capacityGeneration.current) return;
     setSourceCapacity(source);
     setRouteCapacity(route);
+    setBindingCapacity(binding);
+    setRegistrationCapacity(registration);
+    if (binding) setBindingCapacityKnown(true);
+    if (registration) setRegistrationCapacityKnown(true);
     if (source) setSourceCapacityKnown(true);
     if (route) setRouteCapacityKnown(true);
     setCapacityLoading(false);
@@ -205,7 +219,7 @@ export function IncomingManager({
     });
     const body = (await response.json()) as Reply;
     if (!response.ok) {
-      if (body.code === "PROJECT_SOURCE_LIMIT" || body.code === "PROJECT_ROUTE_LIMIT")
+      if (["PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT", "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT"].some(code => code === body.code))
         void refreshCapacity();
       throw new Error(responseError(body));
     }
@@ -337,7 +351,7 @@ export function IncomingManager({
         reference,
       });
       if (!result.id) throw new Error("No binding was returned.");
-      setBindings((old) => [
+      setBindings((old) => old.some(item => item.id === result.id) ? old : [
         ...old,
         {
           id: result.id!,
@@ -347,6 +361,7 @@ export function IncomingManager({
         },
       ]);
       setReference("");
+      if (bindingCapacityKnown) void refreshCapacity();
       toast.success("Reference registered for this source.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -387,6 +402,7 @@ export function IncomingManager({
         },
       ]);
       setKeyName("");
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration credential issued.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -406,6 +422,7 @@ export function IncomingManager({
           item.id === key.id ? { ...item, is_active: false } : item,
         ),
       );
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration key revoked.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -430,7 +447,7 @@ export function IncomingManager({
   };
   return (
     <div className="workspace-panels">
-      {(sourceCapacityKnown || routeCapacityKnown) && (
+      {(sourceCapacityKnown || routeCapacityKnown || bindingCapacityKnown || registrationCapacityKnown) && (
         <section className="workspace-card" aria-labelledby="ingress-capacity-heading">
           <div className="workspace-card-head">
             <h2 id="ingress-capacity-heading">Incoming capacity</h2>
@@ -443,6 +460,11 @@ export function IncomingManager({
             {sourceCapacityKnown && <p>Active sources: {capacityLoading ? "Refreshing…" : sourceCapacity ? `${sourceCapacity.active} of ${sourceCapacity.limit} · ${Math.max(0, sourceCapacity.limit - sourceCapacity.active)} remaining` : "Capacity unavailable"}</p>}
             {routeCapacityKnown && <p>Active event routes: {capacityLoading ? "Refreshing…" : routeCapacity ? `${routeCapacity.active} of ${routeCapacity.limit} · ${Math.max(0, routeCapacity.limit - routeCapacity.active)} remaining` : "Capacity unavailable"}</p>}
           </div>
+          <div role="status">
+            {bindingCapacityKnown && <p>Stored reference bindings: {capacityLoading ? "Refreshing…" : bindingCapacity ? `${bindingCapacity.active} of ${bindingCapacity.limit} · ${Math.max(0, bindingCapacity.limit - bindingCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {registrationCapacityKnown && <p>Active unexpired registration keys: {capacityLoading ? "Refreshing…" : registrationCapacity ? `${registrationCapacity.active} of ${registrationCapacity.limit} · ${Math.max(0, registrationCapacity.limit - registrationCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <p>Reference retries do not use another slot. Expired or revoked registration credentials release their slots.</p>
           <p>Creating a connection with a default destination also uses a route slot. An inactive Stripe connection requires an active source slot when you configure its provider secret.</p>
         </section>
       )}
