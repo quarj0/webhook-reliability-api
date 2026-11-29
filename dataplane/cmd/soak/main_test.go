@@ -46,3 +46,30 @@ func TestStrictSoakJournal(t *testing.T){
   })
  }
 }
+
+func TestJournalRejectsDuplicateAndMissingOffers(t *testing.T) {
+ m:=fixture()
+ var b bytes.Buffer
+ w:=csv.NewWriter(&b);w.Comma='\t';_ = w.Write(journalHeader)
+ for i,p:=range m.Projects {
+  for seq:=int64(0);seq<p.Count;seq++ {
+   id:=fmt.Sprintf("00000000-0000-0000-0000-%012d",100+int64(i)*10+seq)
+   _=w.Write([]string{p.Project,p.Destination,fmt.Sprintf("soak-%s-%d",m.Run,seq),"201","accepted",id,"100","50"})
+  }
+ }
+ w.Flush()
+ raw:=b.String();n:=0
+ check:=func(rows []journalRow)error{n+=len(rows);return nil}
+ if _,err:=scanJournal(m,strings.NewReader(raw),check);err!=nil || n!=5{t.Fatalf("valid journal rejected: %v rows=%d",err,n)}
+ lines:=strings.Split(strings.TrimSuffix(raw,"\n"),"\n")
+ for _,bad:=range []string{strings.Join(lines[:len(lines)-1],"\n")+"\n",raw+lines[1]+"\n",strings.Replace(raw,"soak-fixture-123-0","soak-foreign-0",1)} {
+  if _,err:=scanJournal(m,strings.NewReader(bad),check);err==nil{t.Fatal("invalid journal accepted")}
+ }
+}
+func TestLateOfferIsNotSent(t *testing.T) {
+ m:=fixture()
+ s:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){t.Error("late offer must not be submitted")}))
+ defer s.Close()
+ out:=send(context.Background(),s.Client(),s.URL,m,offer{p:0,seq:0,due:time.Now().Add(-2*time.Second)})
+ if out.kind!="generator_missed"{t.Fatalf("late offer outcome %s",out.kind)}
+}

@@ -82,12 +82,15 @@ func send(ctx context.Context,c *http.Client,target string,m manifest,o offer) o
  p:=m.Projects[o.p]
  result:=outcome{offer:o,kind:"transport_error"}
  start:=time.Now()
+ if start.Sub(o.due)>time.Second {result.kind="generator_missed";result.scheduledUS=start.Sub(o.due).Microseconds();return result}
  body,_:=json.Marshal(map[string]any{"endpoint":p.Destination,"event_type":"fixture.soak","payload":map[string]any{"run":m.Run,"sequence":o.seq}})
  req,err:=http.NewRequestWithContext(ctx,http.MethodPost,target,bytes.NewReader(body))
  if err==nil {
   req.Header.Set("Authorization","Bearer "+p.Key)
   req.Header.Set("Content-Type","application/json")
   req.Header.Set("Idempotency-Key",key(m,o))
+  // Disable Transport replay of a body on a reused connection.
+  req.GetBody=nil
   resp,e:=c.Do(req)
   if e==nil {
    result.status=resp.StatusCode
@@ -191,21 +194,27 @@ func run(ctx context.Context,m manifest,target string,workers,queueSize int,outp
 func main(){
  input:=flag.String("manifest","","private synthetic project manifest")
  target:=flag.String("origin","","literal loopback HTTP origin")
- journal:=flag.String("journal","","new outcome TSV path")
+ journal:=flag.String("journal","","new outcome TSV path, or existing journal in verify mode")
+ verify:=flag.Bool("verify",false,"reconcile a completed intake-only journal against a disposable database")
  workers:=flag.Int("workers",256,"bounded concurrent HTTP workers")
  queue:=flag.Int("queue",4096,"bounded generator and result queue")
  flag.Parse()
  if os.Getenv("HOOKSTRIDE_SYNTHETIC_SOAK")!="1" {fmt.Fprintln(os.Stderr,"explicit synthetic soak opt-in required");os.Exit(2)}
- if err:=execute(*input,*target,*journal,*workers,*queue);err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+ var err error
+ if *verify {err=verifyJournal(*input,*journal)} else {err=execute(*input,*target,*journal,*workers,*queue)}
+ if err!=nil {fmt.Fprintln(os.Stderr,err);os.Exit(1)}
+}
+func readManifest(input string)(manifest,error) {
+ var m manifest
+ f,err:=os.Open(input);if err!=nil{return m,errors.New("cannot open manifest")}
+ defer f.Close()
+ info,err:=f.Stat();if err!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077!=0 || info.Size()>2<<20{return m,errors.New("manifest must be a private regular file, at most 2 MiB")}
+ d:=json.NewDecoder(f);d.DisallowUnknownFields()
+ if d.Decode(&m)!=nil || d.Decode(new(any))!=io.EOF{return m,errors.New("invalid manifest JSON")}
+ return m,validate(m)
 }
 func execute(input,target,journal string,workers,queue int)error {
- f,err:=os.Open(input);if err!=nil{return errors.New("cannot open manifest")}
- defer f.Close()
- info,err:=f.Stat();if err!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077!=0 || info.Size()>2<<20{return errors.New("manifest must be a private regular file, at most 2 MiB")}
- var m manifest
- d:=json.NewDecoder(f);d.DisallowUnknownFields()
- if d.Decode(&m)!=nil || d.Decode(new(any))!=io.EOF{return errors.New("invalid manifest JSON")}
- if err:=validate(m);err!=nil{return err}
+ m,err:=readManifest(input);if err!=nil{return err}
  if _,err:=origin(target);err!=nil{return err}
  if workers<1 || workers>2048 || queue<1 || queue>65536{return errors.New("invalid worker/queue bound")}
  out,err:=os.OpenFile(journal,os.O_CREATE|os.O_EXCL|os.O_WRONLY,0600);if err!=nil{return errors.New("cannot create new private journal")}
