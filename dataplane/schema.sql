@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS hookstride_data.projects (
 
 -- A NULL expiry identifies a project managed directly by the Go fixture.
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_expires_at timestamptz;
+ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS config_generation bigint
+    NOT NULL DEFAULT 0 CHECK (config_generation >= 0);
 ALTER TABLE hookstride_data.projects ADD COLUMN IF NOT EXISTS log_retention_days integer NOT NULL DEFAULT 7
     CHECK (log_retention_days > 0);
 

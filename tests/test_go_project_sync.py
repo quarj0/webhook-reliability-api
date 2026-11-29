@@ -9,6 +9,7 @@ import threading
 import time
 from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import StringIO
 from queue import SimpleQueue
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -24,6 +25,7 @@ from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.controlplane.go_history_key import history_key_digest
 from apps.controlplane.go_project_sync import read_configuration
 from apps.controlplane.models import AccountMembership, ControlToken, ProjectSubscription
 from apps.controlplane.serializers import ControlProjectSerializer
@@ -243,6 +245,45 @@ def test_django_configuration_controls_go_intake(staging_project, go_intake, set
         call_command("sync_go_project", project=project.id)
     assert submit(rotated, endpoint, "first").status_code == 401
     assert submit(other_raw, other_endpoint, "first").status_code == 200
+
+
+@pytest.mark.django_db(transaction=True)
+def test_bounded_multi_project_sync_refreshes_independently(
+    staging_project, go_intake, monkeypatch,
+):
+    _, dsn = go_intake
+    first, second = staging_project(), staging_project()
+    first_token, second_token = "whdr_" + "11" * 32, "whdr_" + "22" * 32
+    projects = f"{first.pk},{second.pk}"
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS", json.dumps(
+        {str(first.pk): first_token, str(second.pk): first_token},
+    ))
+    with pytest.raises(CommandError, match="distinct private history token"):
+        call_command("sync_go_project", projects=projects)
+    monkeypatch.setenv("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS", json.dumps(
+        {str(first.pk): first_token, str(second.pk): second_token},
+    ))
+    unknown = uuid4()
+    partial = StringIO()
+    call_command("sync_go_project", projects=f"{projects},{unknown}", stderr=partial)
+    assert "missing or inactive" in partial.getvalue()
+    ProjectSubscription.objects.create(project=first, plan_code="flex", provider="direct")
+    partial = StringIO()
+    call_command("sync_go_project", projects=projects, stderr=partial)
+    assert "paid plan" in partial.getvalue()
+
+    with psycopg.connect(dsn) as target:
+        rows = target.execute(
+            """SELECT id, active, config_generation
+               FROM hookstride_data.projects WHERE id = ANY(%s)""",
+            ([first.pk, second.pk],),
+        )
+        states = {pk: (active, generation) for pk, active, generation in rows}
+        assert states == {first.pk: (False, 2), second.pk: (True, 2)}
+        assert target.execute(
+            """SELECT digest FROM hookstride_data.dashboard_read_keys WHERE project_id = %s""",
+            (second.pk,),
+        ).fetchone() == (history_key_digest(second_token, second.pk),)
 
 
 @pytest.mark.django_db(transaction=True)

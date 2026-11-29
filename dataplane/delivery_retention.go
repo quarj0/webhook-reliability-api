@@ -10,7 +10,7 @@ import (
 
 const historyPruneInterval = time.Hour
 
-func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, project string) {
+func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, projects []string) {
 	// Give the delivery worker first use of its connection pool during startup.
 	timer := time.NewTimer(time.Minute)
 	defer timer.Stop()
@@ -19,13 +19,18 @@ func runDeliveryRetention(ctx context.Context, pool *pgxpool.Pool, project strin
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			events, receipts, err := pruneDeliveryHistory(sweepCtx, pool, project)
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				slog.Warn("delivery retention failed", "project_id", project)
-			} else if events != 0 || receipts != 0 {
-				slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
+			for _, project := range projects {
+				if ctx.Err() != nil {
+					return
+				}
+				sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				events, receipts, err := pruneDeliveryHistory(sweepCtx, pool, project)
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("delivery retention failed", "project_id", project)
+				} else if events != 0 || receipts != 0 {
+					slog.Info("delivery history expired", "events", events, "receipts", receipts, "project_id", project)
+				}
 			}
 			timer.Reset(historyPruneInterval)
 		}
