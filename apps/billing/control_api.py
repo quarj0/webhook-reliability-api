@@ -40,6 +40,8 @@ from apps.webhooks.models import Project
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
     auto_renew = serializers.BooleanField(default=False)
+    expected_quantity = serializers.IntegerField(min_value=1, required=False)
+    expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
 
 class VerifySerializer(serializers.Serializer):
@@ -130,7 +132,9 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]
         if code == PLAN_CODE:
-            return self._notification_checkout(request, project, serializer.validated_data["auto_renew"])
+            return self._notification_checkout(request, project, serializer.validated_data)
+        if "expected_quantity" in serializer.validated_data or "expected_amount_minor" in serializer.validated_data:
+            raise ValidationError({"detail": "Unexpected notification pack quote."})
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
@@ -209,13 +213,15 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             status=status.HTTP_201_CREATED,
         )
 
-    def _notification_checkout(self, request, project, auto_renew):
+    def _notification_checkout(self, request, project, data):
         offer = credit_offer()
         origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
-        if auto_renew:
+        if data["auto_renew"]:
             raise ValidationError({"detail": "Notification packs are one-time purchases."})
         if not offer or urlsplit(origin).scheme != "https" or not urlsplit(origin).hostname:
             return Response({"detail": "Notification credit checkout unavailable."}, status=503)
+        if data.get("expected_quantity") != offer["quantity"] or data.get("expected_amount_minor") != offer["amount_minor"]:
+            return Response({"detail": "Notification pack quote changed. Refresh billing before checkout."}, status=409)
         reference = "whr_alert_" + secrets.token_hex(16)
         with transaction.atomic():
             lock_workspace(project.account_id)
