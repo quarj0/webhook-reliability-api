@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
+import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryStats, Project } from "@/lib/types";
@@ -185,6 +186,7 @@ export default async function AnalyticsPage({
             </p>
           )}
         </section>
+        <DeliveryTiming metrics={metrics} />
       </div>
     </div>
   );
