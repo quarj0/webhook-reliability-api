@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -14,11 +15,22 @@ import (
 // advances scheduled deadlines. Real HTTP, claims, circuits, permits,
 // commits, retention and quota are exercised; no wall-clock multi-day wait.
 func TestDeliveryExtendedOutageBacklogRecovery(t *testing.T) {
-	ctx,pool:=deliveryTestDatabase(t)
+	checkExtendedOutageBacklog(t,48)
+}
+
+func TestDeliveryExtendedOutageStress(t *testing.T) {
+	if os.Getenv("HOOKSTRIDE_OUTAGE_STRESS")!="1" {t.Skip("explicit isolated outage stress opt-in required")}
+	checkExtendedOutageBacklog(t,512)
+}
+
+func checkExtendedOutageBacklog(t *testing.T,backlog int) {
+	t.Helper()
+	_,pool:=deliveryTestDatabase(t)
+	ctx,cancel:=context.WithTimeout(t.Context(),90*time.Second)
+	defer cancel()
 	store:=postgresStore{pool}
-	owner:=seedTenant(t,ctx,pool,48)
+	owner:=seedTenant(t,ctx,pool,backlog)
 	other:=seedTenant(t,ctx,pool,12)
-	const backlog=48
 	ids:=make([]string,backlog)
 	known:=map[string]bool{}
 	for i:=range ids {ids[i]=seedDelivery(t,ctx,store,owner);known[ids[i]]=true}
@@ -64,8 +76,9 @@ func TestDeliveryExtendedOutageBacklogRecovery(t *testing.T) {
 	runClaim(t,ctx,worker,false)
 	runClaim(t,ctx,fast,true)
 	checkAttempt(t,ctx,pool,healthy,1,204,"delivered","delivered")
-	// Retention never removes pending work even if the history window is short.
-	// 	// the explicit retention call must leave all outbox rows intact.
+	// The event cohort is older than the configured history window, but
+	// a retention sweep must never discard pending work.
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.projects SET log_retention_days=1 WHERE id=$1::uuid",owner.project);err!=nil {t.Fatal(err)}
 	if _,_,err:=pruneDeliveryHistory(ctx,pool,owner.project);err!=nil {t.Fatal(err)}
 	var pending int
 	if err:=pool.QueryRow(ctx,"SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid",owner.project).Scan(&pending);err!=nil || pending!=backlog {t.Fatalf("outage lost backlog=%d err=%v",pending,err)}
@@ -84,7 +97,7 @@ func TestDeliveryExtendedOutageBacklogRecovery(t *testing.T) {
 	mu.Lock()
 	for _,id:=range ids {if seen[id]!=1 {t.Errorf("unexpected successful deliveries for %s: %d",id,seen[id])}}
 	mu.Unlock()
-	if peak.Load()>8 {t.Fatalf("receiver concurrency exceeded bound: %d",peak.Load())}
+	if peak.Load()>8 || peak.Load()<1 {t.Fatalf("receiver concurrency exceeded bound: %d",peak.Load())}
 	var usage,events,queued,attempts,permits int
 	err:=pool.QueryRow(ctx,`
 		SELECT (SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id=$1::uuid),

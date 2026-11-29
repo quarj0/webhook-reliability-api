@@ -252,6 +252,11 @@ case "$mode" in
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
         -test.count=1 -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.timeout=90s -test.v
+      if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery ]]; then
+        docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+          -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
+          -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v
+      fi
       # Hard-stop only the disposable, network-isolated fixture container.
       docker -H "$DOCKER_HOST" exec -d -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_POSTGRES_CRASH_PHASE=prepare "$go_load_db" \
