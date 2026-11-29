@@ -161,6 +161,14 @@ def test_operator_report_aggregates_tenants_without_serializing_private_data(
         "active_workspaces": 1,
         "activated_workspaces": 1,
     }
+    assert report["customer_capacity"] == {
+        "enabled_workspaces": 1,
+        "active_projects": 1,
+        "free": 0,
+        "flex": 1,
+        "team": 0,
+        "other_or_unassigned": 0,
+    }
     assert report["delivery"]["accepted"] == 2
     assert report["delivery"]["failed"] == 1
     assert report["delivery"]["recovered"] == 1
