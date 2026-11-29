@@ -21,17 +21,19 @@ if [[ "$target" == go && -n "${COOLIFY_GO_STAGING_READ_TOKEN:-}" ]]; then
 fi
 # Retry read-only requests after transient transport or HTTP failures. Log the
 # operation name without printing API responses or credentials.
-read_api() {
+read_api() (
   local operation="$1"
   shift
-  local result
-  if ! result="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
-    --retry 2 --retry-max-time 65 "$@")"; then
+  local response_file
+  response_file="$(mktemp)" || exit 1
+  trap 'rm -f -- "$response_file"' EXIT
+  if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --retry 2 --retry-max-time 65 --output "$response_file" "$@"; then
     echo "::error::$target staging deployment could not $operation." >&2
-    return 1
+    exit 1
   fi
-  printf '%s\n' "$result"
-}
+  cat -- "$response_file"
+)
 latest="$(read_api "verify the backend-dev revision" --header "Authorization: Bearer $GH_TOKEN" \
   --header "Accept: application/vnd.github+json" \
   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
