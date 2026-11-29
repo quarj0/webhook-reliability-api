@@ -2,13 +2,16 @@ import os
 from datetime import timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import psycopg
 import pytest
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.billing.models import WorkspaceGoAllocation
 from apps.controlplane.base import User
 from apps.controlplane.models import (
     AccountErasure,
@@ -108,10 +111,10 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     ):
         call_command("process_account_erasure")
         journal.assert_called_once()
-        go.assert_called_once_with([str(project.pk)], purge=False)
+        go.assert_called_once_with([str(project.pk)], workspaces=[str(account.pk)], purge=False)
         AccountErasure.objects.filter(pk=job.pk).update(purge_after=timezone.now())
         call_command("process_account_erasure")
-        go.assert_called_with([str(project.pk)], purge=True)
+        go.assert_called_with([str(project.pk)], workspaces=[str(account.pk)], purge=True)
     assert not User.objects.filter(pk=user.pk).exists()
     assert not Account.objects.filter(pk=account.pk).exists()
     assert not Event.objects.filter(pk=event.pk).exists()
@@ -120,6 +123,27 @@ def test_confirmation_and_purge_isolate_account_and_retain_minimum(journal, cust
     retained = RetainedFinancialRecord.objects.get(payment_id=payment.pk)
     assert retained.details["amount_minor"] == 2500
     assert user.email not in str(retained.details)
+
+
+def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
+    user, account, project = customer
+    now = timezone.now()
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct",
+    )
+    allocation = WorkspaceGoAllocation.objects.create(
+        workspace=account, subscription=subscription, source=WorkspaceGoAllocation.Source.FLEX,
+        epoch=1, units=10, month=now.date().replace(day=1), expires_at=now + timedelta(hours=1),
+        project_ids=[str(project.pk)],
+    )
+    client, _ = session(user)
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
+        sender.assert_not_called()
+    assert not AccountErasure.objects.filter(user=user).exists()
+    allocation.consumed = 0
+    allocation.save(update_fields=["consumed"])
+    assert request_link(client)
 
 
 def test_last_owner_must_transfer_shared_workspace(customer):
@@ -164,7 +188,6 @@ def test_expired_token_and_ingress_purge(journal, customer):
 def test_external_journal_go_purge_and_restore_guard(customer, settings):
     from pathlib import Path
     from urllib.parse import urlsplit
-    from uuid import uuid4
 
     from apps.controlplane.account_erasure_stores import journal_entries, journal_scope
 
@@ -178,10 +201,30 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     settings.ACCOUNT_ERASURE_JOURNAL_KEY = "fixture-journal-key" * 3
     user, account, project = customer
     user_id, account_id, project_id = user.pk, account.pk, project.pk
+    other_workspace, other_project = uuid4(), uuid4()
+    allocation, other_allocation = uuid4(), uuid4()
     with psycopg.connect(dsn) as go:
-        for filename in ["schema.sql", "delivery_schema.sql"]:
+        for filename in ["schema.sql", "delivery_schema.sql", "workspace_budget.sql"]:
             go.execute((Path("dataplane") / filename).read_text())
-        go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (project_id,))
+        for workspace, project, grant in (
+            (account_id, project_id, allocation),
+            (other_workspace, other_project, other_allocation),
+        ):
+            go.execute("INSERT INTO hookstride_data.projects(id) VALUES (%s)", (project,))
+            go.execute(
+                """INSERT INTO hookstride_data.workspace_intake_projects (project_id, workspace_id)
+                   VALUES (%s, %s)""", (project, workspace),
+            )
+            go.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grants
+                   (workspace_id, month, allocated, expires_at, allocation_id, allocation_epoch)
+                   VALUES (%s, date_trunc('month', now())::date, 1, now(), %s, 1)""",
+                (workspace, grant),
+            )
+            go.execute(
+                """INSERT INTO hookstride_data.workspace_intake_grant_projects
+                   (allocation_id, project_id) VALUES (%s, %s)""", (grant, project),
+            )
     call_command("process_account_erasure", "--init-journal")
     client, _ = session(user)
     token = request_link(client)
@@ -201,6 +244,31 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             (project_id,),
         ).fetchone() == (False,)
     AccountErasure.objects.filter(user=user).update(purge_after=timezone.now())
+    with pytest.raises(CommandError, match="need attention"):
+        call_command("process_account_erasure")
+    assert User.objects.filter(pk=user_id).exists()
+    with psycopg.connect(dsn) as go:
+        assert go.execute(
+            "SELECT sealed_at FROM hookstride_data.workspace_intake_grants "
+            "WHERE allocation_id = %s",
+            (allocation,),
+        ).fetchone() == (None,)
+        go.execute(
+            "UPDATE hookstride_data.workspace_intake_grants SET sealed_at = now() "
+            "WHERE allocation_id = %s", (allocation,),
+        )
+        go.execute(
+            "UPDATE hookstride_data.workspace_intake_projects SET workspace_id = %s "
+            "WHERE project_id = %s", (account_id, other_project),
+        )
+    with pytest.raises(CommandError, match="need attention"):
+        call_command("process_account_erasure")
+    assert User.objects.filter(pk=user_id).exists()
+    with psycopg.connect(dsn) as go:
+        go.execute(
+            "UPDATE hookstride_data.workspace_intake_projects SET workspace_id = %s "
+            "WHERE project_id = %s", (other_workspace, other_project),
+        )
     call_command("process_account_erasure")
     [entry] = list(journal_entries())
     assert entry[0] == user_id
@@ -214,6 +282,10 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             ).fetchone()
             is None
         )
+        assert go.execute(
+            "SELECT allocation_id FROM hookstride_data.workspace_intake_grants "
+            "WHERE allocation_id = ANY(%s)", ([allocation, other_allocation],),
+        ).fetchall() == [(other_allocation,)]
         # Simulate an older Go-only snapshot being restored.
         go.execute(
             "INSERT INTO hookstride_data.projects(id) VALUES (%s), (%s)",

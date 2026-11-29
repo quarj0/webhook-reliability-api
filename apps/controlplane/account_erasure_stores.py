@@ -5,6 +5,7 @@ import hmac
 
 import psycopg
 from django.conf import settings
+from django.core.management.base import CommandError
 
 
 def identity_digest(email):
@@ -74,12 +75,58 @@ def journal_entries():
         yield from cursor
 
 
-def go_project_erasure(projects, *, purge):
-    if not projects:
+def _purge_workspace_escrow(connection, workspaces, projects):
+    if not connection.execute(
+        "SELECT to_regclass('hookstride_data.workspace_intake_projects') IS NOT NULL"
+    ).fetchone()[0]:
+        return  # Offline restore of a snapshot from before the Go escrow schema.
+    scope_conflict, open_grant = connection.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM hookstride_data.workspace_intake_projects
+            WHERE (workspace_id = ANY(%s::uuid[])) <> (project_id = ANY(%s::uuid[]))
+        ) OR EXISTS (
+            SELECT 1 FROM hookstride_data.workspace_intake_grant_projects gp
+            JOIN hookstride_data.workspace_intake_grants g USING (allocation_id)
+            WHERE (g.workspace_id = ANY(%s::uuid[])) <> (gp.project_id = ANY(%s::uuid[]))
+        ), EXISTS (
+            SELECT 1 FROM hookstride_data.workspace_intake_grants
+            WHERE workspace_id = ANY(%s::uuid[]) AND sealed_at IS NULL
+        )
+        """,
+        (workspaces, projects, workspaces, projects, workspaces),
+    ).fetchone()
+    if scope_conflict or open_grant:
+        raise CommandError("Go escrow scope or settlement needs review before erasure.")
+    connection.execute(
+        """
+        DELETE FROM hookstride_data.workspace_intake_grant_projects gp
+        USING hookstride_data.workspace_intake_grants g
+        WHERE gp.allocation_id = g.allocation_id AND g.workspace_id = ANY(%s::uuid[])
+        """,
+        (workspaces,),
+    )
+    for table in ("workspace_intake_projects", "workspace_intake_grants"):
+        connection.execute(
+            psycopg.sql.SQL(
+                "DELETE FROM hookstride_data.{} WHERE workspace_id = ANY(%s::uuid[])"
+            ).format(psycopg.sql.Identifier(table)),
+            (workspaces,),
+        )
+
+
+def go_project_erasure(projects, *, workspaces, purge):
+    if not projects and not workspaces:
         return
     with psycopg.connect(settings.ACCOUNT_ERASURE_GO_DATABASE_URL, connect_timeout=5) as connection:
         connection.execute("SET LOCAL lock_timeout = '5s'")
         connection.execute("SET LOCAL statement_timeout = '30s'")
+        # Escrow operations take the same workspace lock before Go project/grant rows.
+        for workspace in sorted(map(str, workspaces)):
+            connection.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                (f"hookstride-go-escrow:{workspace}",),
+            )
         for project in sorted(map(str, projects)):
             connection.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
@@ -91,6 +138,7 @@ def go_project_erasure(projects, *, purge):
         )
         if not purge:
             return
+        _purge_workspace_escrow(connection, workspaces, projects)
         connection.execute(
             "DELETE FROM hookstride_data.delivery_outbox WHERE scope_project = ANY(%s::uuid[])",
             (projects,),
