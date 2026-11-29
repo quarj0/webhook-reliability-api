@@ -252,7 +252,8 @@ case "$mode" in
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         -e HOOKSTRIDE_OPEN_LOOP=1 "$go_load_db" /tmp/go-intake.test \
         -test.count=1 -test.run '^TestOpenLoop(ProjectIsolation|SevenProjectCapacity)$' -test.timeout=90s -test.v
-      if [[ "$GITHUB_REF" == refs/heads/feature/go-sustained-intake-hardening || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
+      # Retain candidate capacity gates after merging into backend-dev.
+      if [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/feature/go-sustained-intake-hardening || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
           -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_SUSTAINED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
           -test.count=1 -test.run '^TestOpenLoopSustainedCapacity$' -test.timeout=120s -test.v
@@ -263,7 +264,8 @@ case "$mode" in
           -e HOOKSTRIDE_OPEN_LOOP=1 -e HOOKSTRIDE_EXPANDED_LOAD=1 "$go_load_db" /tmp/go-intake.test \
           -test.count=1 -test.run '^TestOpenLoopSeventeenProjectCapacity$' -test.timeout=120s -test.v
       fi
-      if [[ "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
+      # Retain the extended outage recovery gate on subsequent backend-dev pushes.
+      if [[ "$GITHUB_REF" == refs/heads/backend-dev || "$GITHUB_REF" == refs/heads/feature/go-extended-outage-recovery || "$GITHUB_REF" == refs/heads/feature/go-batched-authorization ]]; then
         docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
           -e HOOKSTRIDE_OUTAGE_STRESS=1 "$go_load_db" /tmp/go-intake.test \
           -test.count=1 -test.run '^TestDeliveryExtendedOutageStress$' -test.timeout=120s -test.v
