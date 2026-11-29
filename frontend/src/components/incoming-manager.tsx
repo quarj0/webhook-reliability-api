@@ -9,7 +9,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { parseRouteConditions, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -64,6 +64,8 @@ type Reply = {
   default_route?: IncomingRoute;
   ingest_origin?: string;
   runtime?: IncomingSource["runtime"];
+  advanced_conditions?: boolean;
+  conditions?: unknown;
 };
 function responseError(body: Reply): string {
   if (typeof body.detail === "string") return body.detail;
@@ -132,7 +134,13 @@ export function IncomingManager({
   const [matchValue, setMatchValue] = useState("");
   const selected = sources.find((item) => item.id === sourceId);
   const routeMode = sourceRouteMode(selected);
-  const ruleFields = routeFields(selected, pattern, matchPath, matchValue);
+  const [advanced, setAdvanced] = useState(false);
+  const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
+  const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
+  const advancedAvailable = routeMode === "conditional" && selected?.advanced_conditions === true;
+  const conditions = advanced && advancedAvailable ? parseRouteConditions(conditionText) : null;
+  const basicFields = routeFields(selected, pattern, advanced ? "" : matchPath, advanced ? "" : matchValue);
+  const ruleFields = advanced ? (conditions && basicFields ? {...basicFields, conditions} : null) : basicFields;
   const [reference, setReference] = useState("");
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
@@ -255,6 +263,7 @@ export function IncomingManager({
         created_at: new Date().toISOString(),
         ingest_origin: response.ingest_origin,
         runtime: response.runtime,
+        advanced_conditions: response.advanced_conditions === true,
       };
       setSources((old) => [connection, ...old]);
       setNewSource(connection);
@@ -266,6 +275,7 @@ export function IncomingManager({
       setPattern("*");
       setMatchPath("");
       setMatchValue("");
+      setAdvanced(false);
       setSourceName("");
       setSecret("");
       setReferencePath("");
@@ -308,7 +318,7 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canManage || !ruleFields || !selectedDestination?.is_active) return;
+    if (busy || routeUnconfirmed || !canManage || !ruleFields || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
@@ -317,7 +327,10 @@ export function IncomingManager({
         endpoint: destinationId,
         ...ruleFields,
       });
-      if (!result.id) throw new Error("No route was returned.");
+      if (!result.id || (advanced && !result.conditions)) {
+        setRouteUnconfirmed(true);
+        throw new Error("Route creation could not be confirmed. Reload before trying again.");
+      }
       setRoutes((old) => [
         ...old,
         {
@@ -330,6 +343,7 @@ export function IncomingManager({
       ]);
       setMatchPath("");
       setMatchValue("");
+      setAdvanced(false);
       toast.success("Event route created.");
       if (routeCapacityKnown) void refreshCapacity();
     } catch (e) {
@@ -819,6 +833,7 @@ export function IncomingManager({
                     setPattern("*");
                     setMatchPath("");
                     setMatchValue("");
+      setAdvanced(false);
                   }}
                 >
                   <option value="">Select a source</option>
@@ -850,7 +865,17 @@ export function IncomingManager({
                       onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
                   )}
                 </label>
-                {routeMode === "conditional" && <>
+                {advancedAvailable && <label className="basis-full flex gap-2 items-center">
+                  <input type="checkbox" checked={advanced} disabled={busy} onChange={e => setAdvanced(e.target.checked)} />
+                  Use advanced conditions
+                </label>}
+                {advanced && advancedAvailable && <label className="basis-full">
+                  <span className="mb-2 block text-sm">Conditions (JSON)</span>
+                  <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy} onChange={e => setConditionText(e.target.value)} />
+                  <span className="workspace-muted text-sm">Combine 1–5 rules using all or any. Operators: eq (typed scalar), exists (field present).</span>
+                  {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
+                </label>}
+                {routeMode === "conditional" && !advanced && <>
                 <label className="min-w-40 flex-1">
                   <span className="mb-2 block text-sm">
                     Match JSON path (optional)
@@ -876,7 +901,7 @@ export function IncomingManager({
                 </>}
                 {routeMode !== "conditional" && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
                 <button
-                  disabled={busy || !destinationId || !ruleFields}
+                  disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}
                   className="workspace-button"
                 >
                   Add event route
@@ -984,7 +1009,7 @@ export function IncomingManager({
                     {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === r.endpoint)?.name ||
                       r.endpoint}
                   </td>
-                  <td>{r.event_pattern}</td>
+                  <td>{r.event_pattern}{r.conditions && typeof r.conditions === "object" && Object.keys(r.conditions).length > 0 ? <details><summary>Advanced conditions</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre></details> : null}</td>
                 </tr>
               ))}
               {routes.length === 0 && (
