@@ -6,6 +6,7 @@ import { FormEvent, useState } from "react";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
+import { routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -107,6 +108,9 @@ export function IncomingManager({
   const [pattern, setPattern] = useState("*");
   const [matchPath, setMatchPath] = useState("");
   const [matchValue, setMatchValue] = useState("");
+  const selected = sources.find((item) => item.id === sourceId);
+  const routeMode = sourceRouteMode(selected);
+  const ruleFields = routeFields(selected, pattern, matchPath, matchValue);
   const [reference, setReference] = useState("");
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
@@ -204,6 +208,9 @@ export function IncomingManager({
       if (response.default_route)
         setRoutes((old) => [response.default_route!, ...old]);
       setSourceId(response.id);
+      setPattern("*");
+      setMatchPath("");
+      setMatchValue("");
       setSourceName("");
       setSecret("");
       setReferencePath("");
@@ -244,15 +251,14 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || !canManage || !ruleFields || !activeDestinations.some(d => d.id === destinationId)) return;
     setBusy(true);
 
     try {
       const result = await act("routes", {
         source: sourceId,
         endpoint: destinationId,
-        event_pattern: pattern,
-        match_path: matchPath,
-        match_value: matchValue,
+        ...ruleFields,
       });
       if (!result.id) throw new Error("No route was returned.");
       setRoutes((old) => [
@@ -261,9 +267,7 @@ export function IncomingManager({
           id: result.id!,
           source: sourceId,
           endpoint: destinationId,
-          event_pattern: pattern,
-          match_path: matchPath,
-          match_value: matchValue,
+          ...ruleFields,
           is_active: true,
         },
       ]);
@@ -364,7 +368,6 @@ export function IncomingManager({
     }
   }
 
-  const selected = sources.find((item) => item.id === sourceId);
   const selectedDestination = activeDestinations.find(
     (item) => item.id === destinationId,
   );
@@ -752,7 +755,13 @@ export function IncomingManager({
                 <select
                   className="field"
                   value={sourceId}
-                  onChange={(e) => setSourceId(e.target.value)}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setSourceId(e.target.value);
+                    setPattern("*");
+                    setMatchPath("");
+                    setMatchValue("");
+                  }}
                 >
                   <option value="">Select a source</option>
                   {sources.map((src) => (
@@ -780,22 +789,24 @@ export function IncomingManager({
                 </select>
               </label>
             </div>
-            {selected?.routing === "rules" && (
+            {routeMode !== "unavailable" && (
               <form
                 onSubmit={createRoute}
                 className="mt-5 flex flex-wrap items-end gap-3"
               >
                 <label className="min-w-56 flex-1">
                   <span className="mb-2 block text-sm">Event pattern</span>
-                  <input
-                    className="field"
-                    required
-                    maxLength={160}
-                    value={pattern}
-                    onChange={(e) => setPattern(e.target.value)}
-                    placeholder="task.* or sensor.*"
-                  />
+                  {routeMode === "shopify" ? (
+                    <select className="field" value={pattern} disabled={busy} onChange={e => setPattern(e.target.value)}>
+                      <option value="*">All verified events</option>
+                      <option value="shopify.event">Shopify events</option>
+                    </select>
+                  ) : (
+                    <input className="field" required maxLength={160} value={pattern} disabled={busy}
+                      onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
+                  )}
                 </label>
+                {routeMode === "conditional" && <>
                 <label className="min-w-40 flex-1">
                   <span className="mb-2 block text-sm">
                     Match JSON path (optional)
@@ -818,12 +829,10 @@ export function IncomingManager({
                     placeholder="confirmed"
                   />
                 </label>
+                </>}
+                {routeMode !== "conditional" && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
                 <button
-                  disabled={
-                    busy ||
-                    !destinationId ||
-                    Boolean(matchPath) !== Boolean(matchValue)
-                  }
+                  disabled={busy || !destinationId || !ruleFields}
                   className="workspace-button"
                 >
                   Add event route
