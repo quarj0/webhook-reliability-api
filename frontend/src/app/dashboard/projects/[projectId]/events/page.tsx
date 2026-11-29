@@ -175,6 +175,7 @@ export default async function EventsPage({
         <ActivityDestinationSetup
           projectId={projectId}
           reachabilityRequired={project.destination_reachability}
+          atomicContractAvailable={project.atomic_destination_contract === true}
         />
       )}
     </div>

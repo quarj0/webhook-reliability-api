@@ -81,6 +81,7 @@ export default async function DestinationsPage({
         initial={destinations.results}
         canManage={canManage}
         reachabilityRequired={project.destination_reachability}
+        atomicContractAvailable={project.atomic_destination_contract === true}
         recoveryHealthAvailable={Boolean(project.event_api_origin)}
         apiOrigin={project.event_api_origin || (await apiOrigin)}
       />

@@ -40,6 +40,6 @@ test("creation and editing cannot strand an evicted destination row", () => {
   const form = readFileSync(new URL("../../src/components/destination-create-form.tsx", import.meta.url), "utf8");
   assert.match(manager, /interactionLocked=\{Boolean\(editingId \|\| busy \|\| secret \|\| testing \|\| configuring\)\}/);
   assert.match(manager, /if \(creating \|\| busy \|\| secret \|\| testing \|\| configuring\) return/);
-  assert.match(manager, /onCreated=\{\(destination, signingSecret\) => \{[\s\S]*?setEditingId\(null\);[\s\S]*?setConfiguring\(destination\)/);
+  assert.match(manager, /onCreated=\{\(destination, signingSecret, contractReady\) => \{[\s\S]*?setEditingId\(null\);[\s\S]*?setConfiguring\(destination\)/);
   assert.match(form, /busy \|\| interactionLocked \|\|/);
 });

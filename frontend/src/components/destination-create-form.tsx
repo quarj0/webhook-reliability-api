@@ -5,11 +5,14 @@ import { CircleCheck, CircleX, Globe, Terminal } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import toast from "react-hot-toast";
 
+import { mappingMatches, parseDeliveryContract } from "@/lib/delivery-contract";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import type { Destination } from "@/lib/types";
 
 type SecretResponse = {
   destination?: Destination;
   signing_secret?: string;
+  delivery_contract?: unknown;
   detail?: string;
 };
 type Feedback = { detail?: string; [key: string]: unknown };
@@ -47,6 +50,7 @@ function errorMessage(body: Feedback, fallback: string) {
 export function DestinationCreateForm({
   projectId,
   reachabilityRequired,
+  atomicContractAvailable = false,
   onCreated,
   onCancel,
   onBusyChange,
@@ -54,7 +58,8 @@ export function DestinationCreateForm({
 }: {
   projectId: string;
   reachabilityRequired?: boolean;
-  onCreated: (destination: Destination, signingSecret: string) => void;
+  atomicContractAvailable?: boolean;
+  onCreated: (destination: Destination, signingSecret: string, contractReady?: boolean) => void;
   onCancel?: () => void;
   onBusyChange?: (busy: boolean) => void;
   interactionLocked?: boolean;
@@ -63,6 +68,14 @@ export function DestinationCreateForm({
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [configureNow, setConfigureNow] = useState(false);
+  const [format, setFormat] = useState("envelope");
+  const [auth, setAuth] = useState("signed");
+  const [mapping, setMapping] = useState("{}");
+  const [credential, setCredential] = useState("");
+  const atomic = atomicContractAvailable && configureNow;
   const [probe, setProbe] = useState<ProbeResult>();
   const [probeAttempt, setProbeAttempt] = useState(0);
   const [port, setPort] = useState("");
@@ -134,7 +147,7 @@ export function DestinationCreateForm({
     event.preventDefault();
     if (
       mode !== "https" ||
-      busy || interactionLocked ||
+      busy || interactionLocked || pending.current || unconfirmed ||
       (reachabilityRequired && !feedback?.reachable)
     )
       return;
@@ -144,26 +157,56 @@ export function DestinationCreateForm({
       );
       return;
     }
+    let contract: { payload_format: string; auth_mode: string; field_map: Record<string, unknown>; credential?: string } | undefined;
+    if (atomic) {
+      try {
+        const fields: unknown = format === "mapped" ? JSON.parse(mapping) : {};
+        if (!fields || typeof fields !== "object" || Array.isArray(fields) ||
+            (format === "mapped" && (Object.keys(fields).length < 1 || Object.keys(fields).length > 24))) throw new Error("mapping");
+        if (auth !== "signed" && !/^[!-~]{1,512}$/.test(credential)) throw new Error("credential");
+        contract = { payload_format: format, auth_mode: auth, field_map: fields as Record<string, unknown>,
+          ...(auth !== "signed" ? { credential } : {}) };
+      } catch {
+        toast.error("Provide a valid field map and receiver credential for the selected settings.");
+        return;
+      }
+    }
+    pending.current = true;
     setBusy(true);
     onBusyChange?.(true);
     try {
-      const response = await fetch(base, {
-        method: "POST",
+      const response = await boundedBackendRead<SecretResponse>(signal => fetch(base, {
+        method: "POST", signal,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), url: receiverURL }),
-      });
-      const data = (await response.json()) as SecretResponse;
-      if (!response.ok || !data.destination) {
-        toast.error(errorMessage(data, "Could not create destination."));
+        body: JSON.stringify({ name: name.trim(), url: receiverURL,
+          ...(contract ? { delivery_contract: contract } : {}) }),
+      }), response => response.json(), 12000);
+      if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) {
+        toast.error("Destination creation rejected. Check the receiver and delivery settings.");
         return;
       }
-      onCreated(data.destination, data.signing_secret ?? "");
+      const data = response?.data;
+      if (!response?.ok || !data?.destination || typeof data.signing_secret !== "string" ||
+          !data.signing_secret || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.destination.id))
+        throw new Error("unconfirmed");
+      const saved = parseDeliveryContract(data.delivery_contract, data.destination.id);
+      // Preserve the one-time secret even if a mixed-version backend omitted
+      // the contract acknowledgement. The parent will read and verify settings.
+      const confirmed = Boolean(contract && saved &&
+        saved.payload_format === contract.payload_format && saved.auth_mode === contract.auth_mode &&
+        saved.credential_configured === (contract.auth_mode !== "signed") &&
+        mappingMatches(saved.field_map, contract.field_map));
+      onCreated(data.destination, data.signing_secret, confirmed);
+      setCredential("");
       setName("");
       setUrl("");
       setProbe(undefined);
     } catch {
-      toast.error("Could not connect to the destination service.");
+      setCredential("");
+      setUnconfirmed(true);
+      toast.error("Creation could not be confirmed. Reload destinations before trying again.");
     } finally {
+      pending.current = false;
       setBusy(false);
       onBusyChange?.(false);
     }
@@ -356,18 +399,43 @@ export function DestinationCreateForm({
               </div>
             )}
           </div>
-          <p className="workspace-muted workspace-full">
-            Next, save your one-time signing secret, configure the delivery format
-            and authentication where supported, then send a signed test. Your
-            destination is created before these settings can be saved; do not
-            send application events to it until setup is complete.
-          </p>
+          {atomicContractAvailable && <label className="workspace-full workspace-field">
+            <span><input type="checkbox" checked={configureNow} disabled={busy || interactionLocked || unconfirmed}
+              onChange={event => { setConfigureNow(event.target.checked); setCredential(""); }} /> Configure delivery before creating</span>
+          </label>}
+          {atomic && <>
+            <fieldset className="workspace-full workspace-form-grid delivery-setup-widget" disabled={busy || interactionLocked || unconfirmed}>
+              <div className="workspace-full"><h3>02 · Delivery format</h3><p className="workspace-muted">Save the payload format with the receiver in one operation.</p></div>
+              <label className="workspace-field"><span>Payload format</span>
+                <select value={format} onChange={event => setFormat(event.target.value)}>
+                  <option value="envelope">Standard envelope</option><option value="raw">Original JSON</option><option value="mapped">Mapped JSON</option>
+                </select>
+              </label>
+              {format === "mapped" && <label className="workspace-full workspace-field"><span>Field map (JSON)</span>
+                <textarea required value={mapping} maxLength={16384} rows={5} spellCheck={false} onChange={event => setMapping(event.target.value)} />
+                <button type="button" className="workspace-button workspace-button-alt" onClick={() => setMapping(JSON.stringify({ id: "event.id", status: "payload.status" }, null, 2))}>Use example mapping</button>
+              </label>}
+            </fieldset>
+            <fieldset className="workspace-full workspace-form-grid delivery-setup-widget" disabled={busy || interactionLocked || unconfirmed}>
+              <div className="workspace-full"><h3>03 · Receiver authentication</h3><p className="workspace-muted">Every delivery remains signed.</p></div>
+              <label className="workspace-field"><span>Destination authorization</span>
+                <select value={auth} onChange={event => { setAuth(event.target.value); setCredential(""); }}>
+                  <option value="signed">HMAC signature only</option><option value="bearer">Bearer token + signature</option><option value="api_key">API key + signature</option>
+                </select>
+              </label>
+              {auth !== "signed" && <label className="workspace-field"><span>Receiver credential</span><input type="password" autoComplete="off" maxLength={512} required value={credential} onChange={event => setCredential(event.target.value)} /></label>}
+            </fieldset>
+          </>}
+          <p className="workspace-muted workspace-full">{atomic
+            ? "The receiver and its delivery settings are created together. Save the signing secret, then send a signed test."
+            : "Save your signing secret, configure delivery where supported, then test. Do not send application events before setup is complete."}</p>
+          {unconfirmed && <p role="alert" className="workspace-full">Creation unconfirmed. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload destinations</button> before trying again.</p>}
           <div className="workspace-actions workspace-full">
             <button
               className="workspace-button"
               type="submit"
               disabled={
-                busy || interactionLocked ||
+                busy || interactionLocked || unconfirmed ||
                 checking ||
                 !hydrated ||
                 (reachabilityRequired && !feedback?.reachable)

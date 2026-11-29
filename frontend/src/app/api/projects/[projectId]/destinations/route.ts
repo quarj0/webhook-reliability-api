@@ -16,13 +16,14 @@ export async function POST(
   const token = await sessionToken();
   if (!token)
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
-  let body: { name?: string; url?: string };
+  let body: { name?: string; url?: string; delivery_contract?: unknown };
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ detail: "Invalid JSON." }, { status: 400 });
   }
   if (
+    !body || typeof body !== "object" || Array.isArray(body) ||
     typeof body.name !== "string" ||
     !body.name.trim() ||
     body.name.length > 120 ||
@@ -35,16 +36,22 @@ export async function POST(
       { status: 400 },
     );
   }
+  if (body.delivery_contract !== undefined && (!body.delivery_contract || typeof body.delivery_contract !== "object" || Array.isArray(body.delivery_contract))) {
+    return NextResponse.json({ detail: "Invalid delivery contract." }, { status: 400 });
+  }
   try {
     const response = await djangoFetch(
       "/control/v1/projects/" + projectId + "/destinations/",
       {
         method: "POST",
-        body: JSON.stringify({ name: body.name.trim(), url: body.url.trim() }),
+        body: JSON.stringify({ name: body.name.trim(), url: body.url.trim(),
+          ...(body.delivery_contract !== undefined ? { delivery_contract: body.delivery_contract } : {}) }),
+        signal: AbortSignal.timeout(10000),
       },
       token,
     );
-    return NextResponse.json(await readResponse(response), {
+    const result = response.ok || body.delivery_contract === undefined ? await readResponse(response) : { detail: "Destination configuration rejected." };
+    return NextResponse.json(result, {
       status: response.status,
       headers: { "Cache-Control": "private, no-store" },
     });

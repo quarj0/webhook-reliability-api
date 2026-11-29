@@ -33,6 +33,7 @@ export function DestinationManager({
   pagination,
   canManage,
   reachabilityRequired,
+  atomicContractAvailable = false,
   recoveryHealthAvailable = false,
   apiOrigin,
 }: {
@@ -41,6 +42,7 @@ export function DestinationManager({
   pagination?: { page: number; count: number };
   canManage: boolean;
   reachabilityRequired?: boolean;
+  atomicContractAvailable?: boolean;
   recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
@@ -214,12 +216,14 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          atomicContractAvailable={atomicContractAvailable}
           interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
           onBusyChange={setCreating}
-          onCreated={(destination, signingSecret) => {
+          onCreated={(destination, signingSecret, contractReady) => {
             // Defensive reset: an inserted row may evict the last edited row.
             setEditingId(null);
-            setConfiguring(destination);
+            if (contractReady) setTesting(destination);
+            else setConfiguring(destination);
             setItems((previous) => {
               const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
               return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
