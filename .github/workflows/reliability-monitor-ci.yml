@@ -60,5 +60,5 @@ jobs:
         run: npx wrangler deploy --config wrangler.canary.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-canary-bundle"
       - name: Check and bundle the operator dashboard without publishing
         run: |
-          node --test ../../operator/worker.test.mjs
+          node --test ../../operator/worker.test.mjs ../../operator/frontend.test.mjs
           npx wrangler deploy --config ../../operator/wrangler.jsonc --dry-run --outdir="${RUNNER_TEMP}/hookstride-operator-bundle"
