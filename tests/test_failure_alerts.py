@@ -165,6 +165,23 @@ class FailureAlertTests(TestCase):
             self.assertEqual(freeze_refunded_pack(charge), (True, True))
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 0)
 
+    def test_notification_activity_is_bounded_and_owner_scoped(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        for i in range(2):
+            queue_failure(self.failed_event(suffix=f".digest.{i}").pk)
+        response = self.client.get(self.url() + "activity/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data["hours"]), 24)
+        self.assertEqual(response.data["totals"]["pending"], 1)
+        self.assertEqual(response.data["totals"]["suppressed"], 1)
+        self.assertEqual(response.data["by_kind"]["failure"]["pending"], 1)
+        self.assertEqual(response.data["by_kind"]["recovery"]["pending"], 0)
+        self.assertNotIn("DO_NOT_EMAIL", str(response.data))
+        self.assertEqual(self.client.get(self.url(self.foreign.pk) + "activity/").status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.get(self.url() + "activity/").status_code, 403)
+
     def test_email_excludes_payload_response_secret_and_endpoint_url(self):
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
