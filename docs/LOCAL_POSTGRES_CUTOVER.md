@@ -59,9 +59,13 @@ is out of scope. No database port should be published.
    Check gateway SQL/TLS, worker isolation and current readiness/pipeline.
    Verify account, usage and an owned authorized delivery.
 5. Switch the backup resource using coolify-backup.local-primary.compose.yml
-   and a dedicated backup reader. Disable any old-provider synchronization
-   before switching (do not overwrite Supabase). Verify encrypted R2 upload,
-   download and independent restore before relying on the schedule.
+   and a dedicated backup reader. Disable the existing Supabase-to-Neon
+   synchronization task before switching (do not overwrite Supabase). Replace
+   the scheduled `database_sync.py daily` command, which requires a Supabase
+   source, with `python scripts/ops/database_archive.py backup /backups`.
+   Keep only the intended daily schedule; do not run both tasks. Verify a
+   manual encrypted R2 upload, download and independent restore against the
+   new primary, then enable the replacement schedule and verify its first run.
 
 Before new writes, restarting the untouched source is possible. After new
 writes, never revert to a stale source: stop and reconcile all new data first.
