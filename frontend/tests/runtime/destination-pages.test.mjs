@@ -56,3 +56,19 @@ test("destination capacity is optional and validates both counts without clampin
     assert.equal(parseDestinationCapacity(headers(...pair)), null);
   }
 });
+
+test("incoming capacity snapshots validate nonnegative safe integers without hiding over-cap state", () => {
+  const input = readFileSync(new URL("../../src/lib/ingress-capacity.ts", import.meta.url), "utf8");
+  const compiled = ts.transpileModule(input, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const m = { exports: {} };
+  vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
+  const { readIngressCapacity } = m.exports;
+  const over = readIngressCapacity({ capacity: { active: 5, limit: 2, ignored: "private" } });
+  assert.equal(over.active, 5);
+  assert.equal(over.limit, 2);
+  assert.equal(Object.hasOwn(over, "ignored"), false);
+  assert.equal(readIngressCapacity({ capacity: { active: 0, limit: 0 } }).limit, 0);
+  for (const invalid of [null, {}, { capacity: null }, { capacity: { active: "1", limit: 2 } }, { capacity: { active: -1, limit: 2 } }, { capacity: { active: 1, limit: Number.MAX_SAFE_INTEGER + 1 } }]) {
+    assert.equal(readIngressCapacity(invalid), null);
+  }
+});
