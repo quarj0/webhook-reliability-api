@@ -2,21 +2,19 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
-
-type Contract = {
-  payload_format: string;
-  field_map: Record<string, unknown>;
-  auth_mode: string;
-  credential_configured: boolean;
-};
+import { FormEvent, useRef, useState } from "react";
+import { needsReceiverCredential, parseDeliveryContract, type DeliveryContract } from "@/lib/delivery-contract";
 
 export function DeliveryContractForm({
   initial,
   projectId,
   destinationId,
+  onSaved,
+  onFinishLater,
 }: {
-  initial: Contract;
+  initial: DeliveryContract;
+  onSaved?: () => void;
+  onFinishLater?: () => void;
   projectId: string;
   destinationId: string;
 }) {
@@ -28,14 +26,20 @@ export function DeliveryContractForm({
   const [credential, setCredential] = useState("");
   const [configured, setConfigured] = useState(initial.credential_configured);
   const [busy, setBusy] = useState(false);
+  const [savedMode, setSavedMode] = useState(initial.auth_mode);
+  const pending = useRef(false);
+  const credentialRequired = needsReceiverCredential(mode, savedMode, configured);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
+    if (pending.current) return;
+    if (credentialRequired && !credential) { toast.error("Provide the receiver credential."); return; }
+    pending.current = true;
     setBusy(true);
     let field_map: unknown = {};
     try {
-      field_map = JSON.parse(mapping);
+      field_map = format === "mapped" ? JSON.parse(mapping) : {};
       if (
         !field_map ||
         typeof field_map !== "object" ||
@@ -45,6 +49,7 @@ export function DeliveryContractForm({
       }
     } catch (e) {
       toast.error((e as Error).message);
+      pending.current = false;
       setBusy(false);
       return;
     }
@@ -62,7 +67,7 @@ export function DeliveryContractForm({
             payload_format: format,
             field_map,
             auth_mode: mode,
-            ...(credential ? { credential } : {}),
+            ...(mode !== "signed" && credential ? { credential } : {}),
           }),
         },
       );
@@ -72,12 +77,18 @@ export function DeliveryContractForm({
       };
       if (!response.ok)
         throw new Error(payload.detail || "Invalid delivery configuration.");
-      setConfigured(Boolean(payload.credential_configured));
+      const confirmed = parseDeliveryContract(payload, destinationId);
+      if (!confirmed || confirmed.payload_format !== format || confirmed.auth_mode !== mode)
+        throw new Error("Delivery settings could not be confirmed. Retry or reopen the saved configuration.");
+      setConfigured(confirmed.credential_configured);
+      setSavedMode(confirmed.auth_mode);
       setCredential("");
       toast.success("Destination delivery contract saved.");
+      onSaved?.();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -88,6 +99,7 @@ export function DeliveryContractForm({
     >
       <div className="workspace-card-head">
         <div>
+          {onSaved && <p className="incoming-section-label">STEP 03–04 · CONFIGURE DELIVERY</p>}
           <h2 id="delivery-contract-heading">
             Delivery format &amp; authentication
           </h2>
@@ -100,21 +112,14 @@ export function DeliveryContractForm({
       </div>
 
       <form onSubmit={save}>
-        <div className="workspace-form-grid">
+        <fieldset disabled={busy} className="workspace-form-grid">
+          <div className="workspace-full"><h3>03 · Payload format</h3><p className="workspace-muted">Choose the JSON body your receiver expects.</p></div>
           <label className="workspace-field">
             <span>Payload format</span>
             <select value={format} onChange={(e) => setFormat(e.target.value)}>
               <option value="envelope">Standard signed envelope</option>
               <option value="raw">Original JSON payload</option>
               <option value="mapped">Mapped JSON payload</option>
-            </select>
-          </label>
-          <label className="workspace-field">
-            <span>Destination authorization</span>
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
-              <option value="signed">Hookstride HMAC signed request</option>
-              <option value="bearer">Bearer token + HMAC signed request</option>
-              <option value="api_key">X-Api-Key + HMAC signed request</option>
             </select>
           </label>
           {format === "mapped" && (
@@ -129,6 +134,15 @@ export function DeliveryContractForm({
               />
             </label>
           )}
+          <div className="workspace-full mt-3"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>
+          <label className="workspace-field">
+            <span>Destination authorization</span>
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="signed">Hookstride HMAC signed request</option>
+              <option value="bearer">Bearer token + HMAC signed request</option>
+              <option value="api_key">X-Api-Key + HMAC signed request</option>
+            </select>
+          </label>
           {mode !== "signed" && (
             <label className="workspace-field workspace-full">
               <span>Receiver credential</span>
@@ -136,8 +150,10 @@ export function DeliveryContractForm({
                 value={credential}
                 type="password"
                 autoComplete="off"
+                required={credentialRequired}
+                maxLength={512}
                 placeholder={
-                  configured
+                  !credentialRequired
                     ? "Already configured — leave blank to keep"
                     : "Paste receiver's token"
                 }
@@ -149,7 +165,7 @@ export function DeliveryContractForm({
               </span>
             </label>
           )}
-        </div>
+        </fieldset>
         <p className="workspace-note workspace-contract-note">
           Hookstride always signs outbound deliveries. If you choose a bearer
           token or API key, your receiver must verify both the credential and
@@ -157,8 +173,9 @@ export function DeliveryContractForm({
         </p>
         <div className="workspace-actions">
           <button className="workspace-button" disabled={busy} type="submit">
-            {busy ? "Saving…" : "Save delivery settings →"}
+            {busy ? "Saving…" : onSaved ? "Save and continue to test →" : "Save delivery settings →"}
           </button>
+          {onFinishLater && <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={onFinishLater}>Finish setup later</button>}
         </div>
       </form>
     </section>

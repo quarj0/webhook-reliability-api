@@ -38,8 +38,8 @@ test("refresh remains reachable when deleting one of 51 destinations from page o
 test("creation and editing cannot strand an evicted destination row", () => {
   const manager = readFileSync(new URL("../../src/components/destination-manager.tsx", import.meta.url), "utf8");
   const form = readFileSync(new URL("../../src/components/destination-create-form.tsx", import.meta.url), "utf8");
-  assert.match(manager, /interactionLocked=\{Boolean\(editingId \|\| busy \|\| secret \|\| testing\)\}/);
-  assert.match(manager, /if \(creating \|\| busy \|\| secret \|\| testing\) return/);
-  assert.match(manager, /onCreated=\{\(destination, signingSecret\) => \{[\s\S]*?setEditingId\(null\);[\s\S]*?setTesting\(destination\)/);
+  assert.match(manager, /interactionLocked=\{Boolean\(editingId \|\| busy \|\| secret \|\| testing \|\| configuring\)\}/);
+  assert.match(manager, /if \(creating \|\| busy \|\| secret \|\| testing \|\| configuring\) return/);
+  assert.match(manager, /onCreated=\{\(destination, signingSecret\) => \{[\s\S]*?setEditingId\(null\);[\s\S]*?setConfiguring\(destination\)/);
   assert.match(form, /busy \|\| interactionLocked \|\|/);
 });
