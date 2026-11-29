@@ -12,7 +12,7 @@ from apps.billing.signatures import verify_paystack_signature
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 from .models import IncomingSource
-from .route_conditions import conditions_match
+from .route_conditions import advanced_route_available, conditions_match
 
 
 class InvalidSignature(Exception):
@@ -186,8 +186,8 @@ def valid_match_path(path: str) -> bool:
 def matches_route(route, data: dict, event_type: str) -> bool:
     if not event_pattern_matches(route.event_pattern, event_type):
         return False
-    if getattr(route, "conditions", {}):
-        return conditions_match(route.conditions, data)
+    if getattr(route, "conditions", {}) != {} or getattr(route, "condition_signature", ""):
+        return bool(route.conditions) and advanced_route_available(route.source) and conditions_match(route.conditions, data)
     if route.match_path:
         value = _path(data, route.match_path)
         return isinstance(value, str) and value == route.match_value
