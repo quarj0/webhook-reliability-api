@@ -16,6 +16,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.ingress_capacity import ingress_capacity, lock_ingress_capacity, require_ingress_slot
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -203,6 +204,7 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
                     for src in IncomingSource.objects.filter(project=project)
                 ],
                 "ingest_path": "/ingest/v1/<source_id>/",
+                "capacity": ingress_capacity(project, "source"),
             }
         )
 
@@ -243,6 +245,11 @@ class IncomingSourcesView(ControlPlaneAuthenticatedView):
             and not serializer.validated_data.get("signing_secret")
         )
         with transaction.atomic():
+            lock_ingress_capacity(project)
+            if active:
+                require_ingress_slot(project, "source")
+            if endpoint:
+                require_ingress_slot(project, "route")
             if data["provider"] == "shopify":
                 _lock_shopify_credentials(project, secret)
             source = IncomingSource.objects.create(
@@ -287,8 +294,13 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
         if source.provider == "stripe" and not secret.startswith("whsec_"):
             raise ValidationError("Stripe secrets must start with whsec_.")
         with transaction.atomic():
+            locked = lock_ingress_capacity(project)
             if source.provider == "shopify":
                 _lock_shopify_credentials(project, secret, exclude=source.pk)
+            if locked:
+                source = get_object_or_404(IncomingSource.objects.select_for_update(), pk=source.pk, project=project)
+                if not source.is_active:
+                    require_ingress_slot(project, "source")
             source.signing_secret = secret
             source.is_active = True
             source.save(update_fields=["signing_secret", "is_active", "updated_at"])
@@ -301,6 +313,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         project = _project(request, project_id)
         return Response(
             {
+                "capacity": ingress_capacity(project, "route"),
                 "routes": [
                     {
                         "id": str(route.pk),
@@ -342,6 +355,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
         )
         try:
             with transaction.atomic():
+                lock_ingress_capacity(project)
+                require_ingress_slot(project, "route")
                 route = EventRoute.objects.create(
                     source=source,
                     endpoint=endpoint,
