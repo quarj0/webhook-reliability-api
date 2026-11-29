@@ -78,7 +78,8 @@ class FailureAlertOutbox(models.Model):
         indexes = [
             models.Index(
                 fields=["status", "next_attempt_at"], name="alert_outbox_due_idx"
-            )
+            ),
+            models.Index(fields=["project", "created_at"], name="alert_failure_proj_time")
         ]
 
 
@@ -123,6 +124,7 @@ class RecoveryAlertOutbox(models.Model):
         ]
         indexes = [
             models.Index(fields=["status", "next_attempt_at"], name="alert_recovery_due_idx"),
+            models.Index(fields=["project", "created_at"], name="alert_recovery_proj_time"),
         ]
 
 
