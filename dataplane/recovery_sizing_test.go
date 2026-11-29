@@ -189,20 +189,30 @@ func TestMixedManagedRecoverySizing(t *testing.T) {
 	if temporary.Load() < 20 || healthyDuringFailure.Load() < 100 {
 		t.Fatal("the mixed run did not exercise both outage and healthy traffic")
 	}
+	crashMarker := os.Getenv("HOOKSTRIDE_MIXED_RECOVERY_CRASH_MARKER")
+	if crashMarker != "" {
+		if err := os.WriteFile(crashMarker, []byte("intake committed\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
 	wait := time.NewTimer(90 * time.Second)
 	defer wait.Stop()
-	var pending, delivered, retries int
+	var pending, delivered, retries, databaseFailures int
 	for {
-		if err := pool.QueryRow(ctx, `SELECT
+		err := pool.QueryRow(ctx, `SELECT
                   (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project = ANY($1::text[]::uuid[])),
                   (SELECT count(*) FROM hookstride_data.events WHERE project_id = ANY($1::text[]::uuid[]) AND status = 'delivered'),
                   (SELECT count(*) FROM hookstride_data.delivery_attempts a JOIN hookstride_data.events e ON e.id = a.event_id
-                   WHERE e.project_id = ANY($1::text[]::uuid[]) AND a.http_status=503 AND a.outcome='retry')`, ids).Scan(&pending, &delivered, &retries); err != nil {
-			t.Fatal(err)
-		}
-		if pending == 0 {
+		           WHERE e.project_id = ANY($1::text[]::uuid[]) AND a.http_status=503 AND a.outcome='retry')`,
+			ids).Scan(&pending, &delivered, &retries)
+		if err != nil {
+			if crashMarker == "" {
+				t.Fatal(err)
+			}
+			databaseFailures++
+		} else if pending == 0 {
 			break
 		}
 		select {
@@ -217,6 +227,9 @@ func TestMixedManagedRecoverySizing(t *testing.T) {
 	if delivered != total || retries < 20 {
 		t.Fatalf("unexpected outcome delivered=%d retries=%d", delivered, retries)
 	}
+	if crashMarker != "" && databaseFailures == 0 {
+		t.Fatal("mixed recovery verifier did not observe the database interruption")
+	}
 	if err := capture.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
@@ -226,5 +239,5 @@ func TestMixedManagedRecoverySizing(t *testing.T) {
 	if data, err := command("-verify", "-manifest", manifest, "-journal", journal, "-receiver-journal", receiverJournal).CombinedOutput(); err != nil {
 		t.Fatalf("completed verification failed: %v\n%s", err, data)
 	}
-	t.Logf("verified %d signed completed deliveries, %d HTTP 503 retries and %d outstanding jobs after %s", delivered, retries, pending, time.Since(start))
+	t.Logf("verified %d signed completed deliveries, %d HTTP 503 retries, %d failed database polls, and %d outstanding jobs after %s", delivered, retries, databaseFailures, pending, time.Since(start))
 }
