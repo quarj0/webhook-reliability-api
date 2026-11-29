@@ -292,6 +292,20 @@ class AtomicDestinationCreationTests(TestCase):
         self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_distinct_go_delivery_project_rejects_atomic_contract(self, validate):
+        with self.settings(
+            GO_DELIVERY_PROJECT_ID=str(self.project.pk),
+            GO_DASHBOARD_PROJECT_ID=str(Account.objects.get(pk=self.project.account_id).pk),
+        ):
+            from apps.destinations.capabilities import atomic_destination_contract_available
+
+            self.assertFalse(atomic_destination_contract_available(self.project))
+            result = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(result.status_code, 400, result.data)
+            self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+            self.assertFalse(EndpointDeliveryContract.objects.filter(endpoint__project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_legacy_create_unchanged_when_contract_not_requested(self, validate):
         data = {key: value for key, value in self.payload.items() if key != "delivery_contract"}
         with self.settings(WEBHOOK_INGRESS_ENABLED=False):
