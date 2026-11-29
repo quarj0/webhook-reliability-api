@@ -51,7 +51,7 @@ API and never receives a database connection string or recovery key.
    private marker only after downloading and comparing the new encrypted
    archive. The Worker reads the marker and checks the archived object is
    still present. The backup tile stays unverified until it sees this marker
-   and flags it overdue after three hours.
+   and flags it overdue after 27 hours (daily schedule plus three hours of grace).
 
 Open the domain in a private browser window to verify it requires Access
 sign-in, then use an allowed operator account to check the report and download
@@ -64,7 +64,9 @@ tracked separately.
 ## Reading the report
 
 - Today, 7 days and 30 days include the current UTC day. Reports load on open
-  and on request. There is no periodic poll or new database job.
+  and on request. There is no periodic poll or new database job. A transient
+  refresh failure preserves the last successful report in memory with a stale
+  warning; an explicit authorization failure clears it from view.
 - Delivery outcomes follow the selected period's accepted events. The success
   rate uses completed events as its denominator. Retention limits historical
   event counts. Queue health includes test workspaces so an internal failure
