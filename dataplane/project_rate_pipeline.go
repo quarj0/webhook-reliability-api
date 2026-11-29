@@ -35,6 +35,12 @@ func newPipelineProjectRate(store postgresStore, spacing time.Duration, burst in
 
 func (g *pipelineProjectRate) take(ctx context.Context, project string)(bool,error) {
 	if err:=ctx.Err();err!=nil {return false,err}
+	// A refill retry has a short deadline. Do not queue it behind an
+	// unrelated one-second reservation. Execute the same authoritative
+	// one-token SQL under its remaining context while holding admission.
+	if deadline,ok:=ctx.Deadline();ok && time.Until(deadline)<=250*time.Millisecond {
+		return reserveSingleGroupedToken(ctx,g.store,project,g.spacing,g.burst)
+	}
 	h:=fnv.New32a()
 	_,_=h.Write([]byte(project))
 	c:=&pipelineRateCall{project:project,ctx:ctx,done:make(chan rateResult,1)}
