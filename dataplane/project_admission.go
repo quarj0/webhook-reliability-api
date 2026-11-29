@@ -226,12 +226,21 @@ func (a *projectAdmission) reserveRate(w http.ResponseWriter,r *http.Request,pro
 	ctx,cancel:=context.WithTimeout(r.Context(),time.Second)
 	defer cancel()
 	deadline:=began.Add(a.rateWait)
-	for {
-		allowed,err:=a.rate(ctx,project)
+	for attempt:=0;;attempt++ {
+		callCtx:=ctx
+		stop:=func(){}
+		if attempt>0 {
+			if !time.Now().Before(deadline) {break}
+			callCtx,stop=context.WithDeadline(ctx,deadline)
+		}
+		allowed,err:=a.rate(callCtx,project)
+		expired:=callCtx.Err()
+		stop()
 		if err!=nil {writeStoreError(w,err);return false}
+		if expired!=nil {writeStoreError(w,expired);return false}
 		if allowed {return true}
-		// Only retry a definitive denial: no token was spent. Never retry
-		// an ambiguous database failure. Wait is bounded by both deadlines.
+		// Only retry a definitive denial. The retry must finish within
+		// the original refill deadline, not a fresh one-second budget.
 		if a.rateWait<=0 || time.Until(deadline)<20*time.Millisecond {break}
 		timer:=time.NewTimer(20*time.Millisecond)
 		select {

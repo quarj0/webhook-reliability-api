@@ -200,3 +200,26 @@ func TestProjectAdmissionEarlyRateReservation(t *testing.T) {
 	if release:=a.enter(w,req,"project");release!=nil || calls!=1 || w.Code!=503 {t.Fatalf("ambiguous rate result retried or accepted: calls=%d status=%d",calls,w.Code)}
 	if a.total!=0 || a.fair.active!=0 {t.Fatal("failed rate reservation leaked admission")}
 }
+
+func TestProjectAdmissionRefillRetryDeadline(t *testing.T) {
+	a:=newProjectAdmission(2,4,nil)
+	a.rateBeforeWriter=true
+	a.rateWait=250*time.Millisecond
+	var calls int
+	var firstStarted time.Time
+	a.rate=func(ctx context.Context,project string)(bool,error){
+		calls++
+		if calls==1 {
+			firstStarted=time.Now()
+			return false,nil
+		}
+		deadline,ok:=ctx.Deadline()
+		if !ok || deadline.After(firstStarted.Add(a.rateWait)) {t.Error("retry exceeded original refill deadline")}
+		<-ctx.Done()
+		return false,ctx.Err()
+	}
+	w:=httptest.NewRecorder()
+	req:=httptest.NewRequest(http.MethodPost,"/",nil)
+	if release:=a.enter(w,req,"fixture");release!=nil {release();t.Fatal("expired retry admitted")}
+	if calls!=2 || w.Code!=503 || a.total!=0 {t.Fatalf("retry result calls=%d status=%d active=%d",calls,w.Code,a.total)}
+}
