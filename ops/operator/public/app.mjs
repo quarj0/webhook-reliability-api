@@ -137,8 +137,8 @@ async function refresh(days) {
   report.setAttribute("aria-busy", "true");
   message.textContent = snapshot ? "Refreshing report; showing the last successful snapshot…" : "Loading report…";
   try {
-    const response = await fetch("/api/overview?include_operations=0&days=" + days, { cache: "no-store", signal: current.signal });
-    if (response.status === 403 || response.status === 401 || response.redirected) throw new Error("access");
+    const response = await fetch("/api/overview?include_operations=0&days=" + days, { cache: "no-store", redirect: "manual", signal: current.signal });
+    if (response.status === 403 || response.status === 401 || response.redirected || response.type === "opaqueredirect") throw new Error("access");
     if (!response.ok) throw new Error("report");
     const data = await response.json();
     if (current.signal.aborted || accessDenied) return;
@@ -227,8 +227,8 @@ async function refreshHealth() {
   healthMessage.removeAttribute("data-error");
   healthMessage.textContent = healthSnapshot ? "Refreshing health; showing previous checks…" : "Checking service health…";
   try {
-    const response = await fetch("/api/health", { cache: "no-store", signal: current.signal });
-    if (response.status === 401 || response.status === 403 || response.redirected) {
+    const response = await fetch("/api/health", { cache: "no-store", redirect: "manual", signal: current.signal });
+    if (response.status === 401 || response.status === 403 || response.redirected || response.type === "opaqueredirect") {
       clearAccess();
       return;
     }
@@ -272,6 +272,7 @@ function download() {
 
 for (const button of periods) button.addEventListener("click", () => {
   if (report.getAttribute("aria-busy") === "true" && button.dataset.days === requestedDays) return;
+  if (snapshot && button.dataset.days === activeDays && report.getAttribute("aria-busy") !== "true" && !message.hasAttribute("data-error")) return;
   refresh(button.dataset.days);
 });
 byId("refresh").addEventListener("click", () => refresh(activeDays));
