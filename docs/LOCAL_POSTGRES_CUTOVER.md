@@ -62,7 +62,12 @@ is out of scope. No database port should be published.
    and a dedicated backup reader. Disable the existing Supabase-to-Neon
    synchronization task before switching (do not overwrite Supabase). Replace
    the scheduled `database_sync.py daily` command, which requires a Supabase
-   source, with `python scripts/ops/database_archive.py backup /backups`.
+   source, with `python scripts/ops/database_sync.py archive-daily`.
+   This standalone mode performs no refresh or target connection. It holds the
+   existing backup lock, creates and verifies the encrypted remote archive,
+   then reuses seven-day local retention: only aged regular archives with
+   independently verified matching remote bytes are removed. Unverified copies
+   are retained; monitor disk capacity and cleanup failures.
    Keep only the intended daily schedule; do not run both tasks. Verify a
    manual encrypted R2 upload, download and independent restore against the
    new primary, then enable the replacement schedule and verify its first run.
