@@ -15,8 +15,8 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
-from apps.destinations.recovery_health import DestinationRecoveryHealthView
 from apps.destinations.reachability import DestinationProbeView
+from apps.destinations.recovery_health import DestinationRecoveryHealthView
 from apps.events.api_views import (
     ProjectDeliveryStatsView,
     ProjectDeliveryWindowMetricsView,
