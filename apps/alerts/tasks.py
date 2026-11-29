@@ -22,6 +22,7 @@ from apps.webhooks.models import DeliveryAttempt, Event
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
+from .credits import reserve_paid_notification
 
 logger = logging.getLogger(__name__)
 MAX_SEND_ATTEMPTS = 5
@@ -76,6 +77,8 @@ def queue_failure(event_id):
         if created and not suppressed:
             counter.reserved_count += 1
             counter.save(update_fields=["reserved_count"])
+        elif created:
+            reserve_paid_notification(counter, outbox)
         return created
 
 
