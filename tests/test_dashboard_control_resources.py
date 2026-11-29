@@ -99,6 +99,38 @@ class DashboardResourceContractTests(TestCase):
     def url(self, suffix, project=None):
         return f"/control/v1/projects/{project or self.production.pk}/{suffix}"
 
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=1,
+                       HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=1)
+    def test_source_and_route_capacity_are_independent_and_project_scoped(self):
+        sources = self.url("incoming/sources/")
+        routes = self.url("incoming/routes/")
+        payload = {"name": "Custom", "provider": "custom", "routing": "rules"}
+        first = self.client.post(sources, payload, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
+        self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
+        stripe = self.client.post(sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json")
+        self.assertEqual(stripe.status_code, 201, stripe.data)
+        secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
+        self.assertEqual(self.client.post(secret_url, {"signing_secret": "whsec_test"}, format="json").status_code, 403)
+        self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
+        route = {"source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*"}
+        self.assertEqual(self.client.post(routes, route, format="json").status_code, 201)
+        self.assertEqual(self.client.get(routes).data["capacity"], {"active": 1, "limit": 1})
+        self.assertEqual(self.client.post(routes, {**route, "event_pattern": "order.created"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(self.url("incoming/sources/", self.staging.pk), payload, format="json").status_code, 201)
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
+                       HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
+    def test_default_route_capacity_rejection_does_not_create_source(self):
+        result = self.client.post(self.url("incoming/sources/"), {
+            "name": "Atomic", "provider": "custom", "routing": "rules",
+            "default_destination": str(self.endpoint.pk),
+        }, format="json")
+        self.assertEqual(result.status_code, 403, result.data)
+        self.assertFalse(IncomingSource.objects.filter(project=self.production).exists())
+        self.assertFalse(EventRoute.objects.filter(source__project=self.production).exists())
+
     def test_workspace_team_permissions_and_invitation_lifecycle(self):
         grant_test_team(self.account, self.production)
         team_url = f"/control/v1/workspaces/{self.account.pk}/team/"
