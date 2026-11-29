@@ -5,11 +5,16 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 const require = createRequire(import.meta.url);
-const source = readFileSync(new URL("../../src/lib/delivery-contract.ts", import.meta.url), "utf8");
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
-const m = { exports: {} };
-vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
-const { parseDeliveryContract, needsReceiverCredential, mappingMatches } = m.exports;
+function load(path, overrides = {}) {
+  const source = readFileSync(new URL(path, import.meta.url), "utf8");
+  const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const m = { exports: {} };
+  vm.runInNewContext(compiled, { exports: m.exports, module: m, require: name => overrides[name] || require(name), AbortController, setTimeout, clearTimeout });
+  return m.exports;
+}
+const { parseDeliveryContract, needsReceiverCredential, mappingMatches } = load("../../src/lib/delivery-contract.ts");
+const bounded = load("../../src/lib/bounded-backend-read.ts");
+const { readTestResponse } = load("../../src/lib/destination-test-response.ts", { "@/lib/bounded-backend-read": bounded });
 const id = "00000000-0000-0000-0000-000000000001";
 const fixture = { endpoint: id, payload_format: "envelope", auth_mode: "signed", field_map: {}, credential_configured: false };
 test("read only known settings for the selected destination", () => {
@@ -31,4 +36,31 @@ test("confirmed field maps must equal the requested mapping independent of key o
   assert.equal(mappingMatches({ ...map, id: "event.type" }, map), false);
   assert.equal(mappingMatches({ ...map, active: { const: false } }, map), false);
   assert.equal(mappingMatches({ ...map, extra: "payload.extra" }, map), false);
+});
+
+test("test response preserves explicit Go fallback without changing ordinary read behavior", async () => {
+  const response = () => Response.json({ code: "GO_DELIVERY_REQUIRED" }, { status: 409 });
+  const result = await readTestResponse(async () => response(), 1000);
+  assert.equal(result.status, 409);
+  assert.equal(result.ok, false);
+  assert.equal(result.data.code, "GO_DELIVERY_REQUIRED");
+  const standard = await bounded.boundedBackendRead(async () => response(), () => { throw Error("must not parse"); });
+  assert.equal(standard.status, 409);
+  assert.equal(standard.data, null);
+});
+test("test response deadlines bound headers and even non-success bodies", async () => {
+  let signal;
+  assert.equal(await readTestResponse(s => { signal = s; return new Promise(() => {}); }, 15), null);
+  assert.equal(signal.aborted, true);
+  assert.equal(await readTestResponse(async s => { signal = s; return { ok: false, status: 503, headers: new Headers(), json: () => new Promise(() => {}) }; }, 15), null);
+  assert.equal(signal.aborted, true);
+});
+test("malformed responses cannot confirm test admission", async () => {
+  for (const value of [null, [], "ok", 42]) {
+    assert.equal(await readTestResponse(async () => Response.json(value), 1000), null);
+  }
+  assert.equal(await readTestResponse(async () => new Response("broken"), 1000), null);
+  const result = await readTestResponse(async () => Response.json({ id }, { status: 202 }), 1000);
+  assert.equal(result.status, 202);
+  assert.equal(result.data.id, id);
 });

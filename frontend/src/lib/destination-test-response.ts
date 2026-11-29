@@ -1,16 +1,11 @@
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
-// Preserve explicit non-success protocol codes (notably GO_DELIVERY_REQUIRED)
-// while applying a single deadline to headers and JSON. No mutation retries.
+// Test submission is a protocol with meaningful error bodies, including the
+// Go-runtime 409. Other bounded reads continue ignoring non-success bodies.
 export async function readTestResponse(fetchResponse: (signal: AbortSignal) => Promise<Response>, timeoutMs: number) {
-  const result = await boundedBackendRead(async signal => {
-    const response = await fetchResponse(signal);
-    // Wrap the original status inside a JSON snapshot. The bounded reader's
-    // usual non-success-body suppression is intentional for ordinary reads.
-    const data: unknown = await response.json();
-    return Response.json({ status: response.status, ok: response.ok, data });
-  }, response => response.json() as Promise<{ status: number; ok: boolean; data: unknown }>, timeoutMs);
-  const value = result?.data;
-  if (!value || !value.data || typeof value.data !== "object" || Array.isArray(value.data)) return null;
-  return value;
+  const result = await boundedBackendRead<unknown>(
+    fetchResponse, response => response.json(), timeoutMs, true,
+  );
+  if (!result || !result.data || typeof result.data !== "object" || Array.isArray(result.data)) return null;
+  return { status: result.status, ok: result.ok, data: result.data };
 }
