@@ -137,6 +137,7 @@ func main() {
 			publicProjectAPI:     os.Getenv("HOOKSTRIDE_GO_PUBLIC_API_ENABLED") == "1",
 			writes:               intake, reads: postgresStore{reader}, metrics: newCachedDeliveryMetrics(postgresStore{metrics}),
 			admission:            admission,
+			destinationHealthReader: postgresStore{metrics},
 			ready: func(ctx context.Context) error {
 				if err := writer.Ping(ctx); err != nil {
 					return err
