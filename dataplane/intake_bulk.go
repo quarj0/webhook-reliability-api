@@ -52,7 +52,7 @@ func (s postgresStore) bulkIntake(ctx context.Context, statement string, count i
 	})
 	if err != nil {
 		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22") {
+		if quotaFailure(err) || (errors.As(err, &pgErr) && strings.HasPrefix(pgErr.Code, "22")) {
 			return nil, errRetrySeparately
 		}
 		return nil, err
