@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { DestinationRecoveryHealth, type RecoverySnapshot } from "@/components/destination-recovery-health";
+import { DestinationRecoveryHealth, parseRecoverySnapshot, type RecoverySnapshot } from "@/components/destination-recovery-health";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
@@ -28,12 +28,7 @@ export default async function DestinationHealthPage({
       const response = await djangoFetch(base + "health/", {}, token);
       if (response.status === 401) redirect("/login");
       if (response.ok) {
-        const value = await response.json() as RecoverySnapshot;
-        if (value.project === projectId && value.destination === destinationId &&
-            typeof value.active === "boolean" && Number.isInteger(value.queued_count) &&
-            value.queued_count >= 0 && value.queued_count <= 10000) {
-          snapshot = value;
-        }
+        snapshot = parseRecoverySnapshot(await response.json(), projectId, destinationId);
       }
     }
   } catch (error) {
