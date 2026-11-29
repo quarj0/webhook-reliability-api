@@ -11,8 +11,8 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.test import APIClient
 
-from apps.controlplane.models import ProjectSubscription
 from apps.billing.workspace_entitlements import can_add_project, workspace_project_allowance
+from apps.controlplane.models import ProjectSubscription
 from apps.projects.creation import create_project
 from apps.security.passwordless import accept_invitation, send_invitation
 from apps.webhooks.allowances import usage_snapshot
@@ -212,7 +212,9 @@ class ActiveProjectLimitTests(TestCase):
             project_for(self.account, "fourth")
         self.assertEqual(caught.exception.detail["code"], "WORKSPACE_PROJECT_LIMIT")
         self.assertEqual(Project.objects.filter(account=self.account).count(), 3)
-        self.assertFalse(ProjectSubscription.objects.filter(project__slug="fourth", project__account=self.account).exists())
+        self.assertFalse(ProjectSubscription.objects.filter(
+            project__slug="fourth", project__account=self.account,
+        ).exists())
         # Removing an active resource frees one slot, without deleting history.
         Project.objects.filter(pk=third.pk).update(is_active=False)
         self.assertTrue(can_add_project(self.account.pk))
@@ -229,7 +231,10 @@ class ActiveProjectLimitTests(TestCase):
         third = project_for(self.account, "third")
         ProjectSubscription.objects.filter(project__account=self.account).update(status="past_due")
         allowance = workspace_project_allowance(self.account.pk)
-        self.assertEqual((allowance.plan, allowance.active, allowance.limit, allowance.remaining), ("free", 3, 1, 0))
+        self.assertEqual(
+            (allowance.plan, allowance.active, allowance.limit, allowance.remaining),
+            ("free", 3, 1, 0),
+        )
         self.assertTrue(Project.objects.get(pk=third.pk).is_active)
         with self.assertRaises(PermissionDenied) as caught:
             project_for(self.account, "blocked")
@@ -258,8 +263,12 @@ class ActiveProjectLimitTests(TestCase):
         from apps.controlplane.models import AccountMembership
         from apps.controlplane.serializers import AccountMembershipSerializer
 
-        user = get_user_model().objects.create_user(username="slot-viewer", email="slot-viewer@example.test")
-        membership = AccountMembership.objects.create(account=self.account, user=user, role=AccountMembership.Role.VIEWER)
+        user = get_user_model().objects.create_user(
+            username="slot-viewer", email="slot-viewer@example.test",
+        )
+        membership = AccountMembership.objects.create(
+            account=self.account, user=user, role=AccountMembership.Role.VIEWER,
+        )
         grant_test_team(self.account, self.first)
         data = AccountMembershipSerializer(membership).data
         self.assertFalse(data["can_create_project"])
