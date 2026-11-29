@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import type { Destination } from "@/lib/types";
@@ -17,6 +18,7 @@ export function ActivityDestinationSetup({
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState("");
   const [created, setCreated] = useState<Destination | null>(null);
+  const [contractReady, setContractReady] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const router = useRouter();
 
@@ -33,7 +35,7 @@ export function ActivityDestinationSetup({
         className="workspace-button"
         aria-expanded={creating}
         onClick={() => setCreating((open) => !open)}
-        disabled={creating || Boolean(secret)}
+        disabled={creating || Boolean(secret || created)}
       >
         Add destination
       </button>
@@ -45,18 +47,25 @@ export function ActivityDestinationSetup({
           onCreated={(destination, signingSecret) => {
             close();
             setCreated(destination);
+            setContractReady(false);
             setSecret(signingSecret);
-            if (!signingSecret) router.refresh();
           }}
         />
       )}
-      {created && !secret && (
+      {created && !secret && !contractReady && (
+        <DestinationSetupContract key={created.id} projectId={projectId} destination={created}
+          onContinue={() => setContractReady(true)}
+          onFinishLater={() => { setCreated(null); router.refresh(); }} />
+      )}
+      {created && !secret && contractReady && (
         <DestinationTestStep
           projectId={projectId}
           destination={created}
           onDone={() => {
             setCreated(null);
-            trigger.current?.focus();
+            setContractReady(false);
+            router.refresh();
+            requestAnimationFrame(() => trigger.current?.focus());
           }}
         />
       )}
@@ -68,7 +77,6 @@ export function ActivityDestinationSetup({
           copyLabel="Copy secret"
           onDone={() => {
             setSecret("");
-            router.refresh();
           }}
         />
       )}
