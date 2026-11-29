@@ -995,6 +995,10 @@ export default async function DocsPage() {
                   attempts. One event can have multiple attempts. A terminal
                   success rate excludes pending events, and attempt timing is
                   not the same as API acceptance latency.
+                  When available, Analytics separates ready-queue wait,
+                  internal pre-dispatch and receiver response measurements.
+                  These are attempt averages, not a service-level latency
+                  promise or a substitute for end-to-end application timing.
                 </p>
                 <Link className="guide-link" href="/docs#endpoint-get-api-v1-delivery-metrics">
                   Metrics API reference →

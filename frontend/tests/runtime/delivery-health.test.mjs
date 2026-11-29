@@ -47,3 +47,30 @@ test("malformed metrics cannot masquerade as healthy queue observations", async 
   assert.equal(await lib.readDeliveryMetrics(new Response("bad")), null);
   assert.equal(await lib.readDeliveryMetrics(null), null);
 });
+
+const { DeliveryTiming } = load("../../src/components/delivery-timing.tsx", {
+  "@/lib/delivery-metrics": lib,
+  "next/link": { __esModule: true, default: props => React.createElement("a", props) },
+});
+const renderTiming = data => renderToStaticMarkup(React.createElement(DeliveryTiming, { metrics: data }));
+test("delivery timing uses only measured stages and supports older API responses", () => {
+  const data = metrics();
+  assert.match(renderTiming(data), /Detailed timing measurements are not available/);
+  assert.match(renderTiming(null), /Detailed timing measurements are not available/);
+  Object.assign(data.attempts, {
+    mean_due_wait_ms: 4.25, with_due_wait: 3,
+    mean_internal_pre_dispatch_ms: 2,
+    mean_receiver_response_ms: 89.5, with_receiver_response: 2,
+  });
+  const result = renderTiming(data);
+  assert.match(result, /4\.25 ms/);
+  assert.match(result, /89\.5 ms/);
+  assert.match(result, /2 measured attempts/);
+  assert.match(result, /Do not add the averages/);
+  data.attempts.with_receiver_response = 0;
+  assert.doesNotMatch(renderTiming(data), /89\.5 ms/);
+  data.attempts.with_due_wait = 4;
+  assert.doesNotMatch(renderTiming(data), /4\.25 ms/);
+  data.attempts.mean_internal_pre_dispatch_ms = "5";
+  assert.match(renderTiming(data), /Detailed timing measurements are not available/);
+});
