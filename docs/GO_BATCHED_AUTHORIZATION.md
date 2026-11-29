@@ -20,3 +20,20 @@ The atomic outbound group correctness tests passed. The next eight-second run ac
 ## Expanded acceptance and combined regression
 
 The bounded authorization revision passed 4,160/4,160 short, 15,600/15,600 sustained (30.094s completion), and 8,160/8,160 twelve-project (11.876s completion for 8s of offers). Sustained worst high-volume p95/p99 were 293.98/469.19ms. Twelve-project acceptance passed but worst p99 reached 3911.11ms; the workload was not serviced at its offered rate. Seventeen-project failed: 8,148 accepted, 3,902 generator misses, 110 other errors, no throttles or busy responses. Rate reservation p99 1089.77ms, HTTP RTT p99 1312.42ms, generator scheduling p99 6311.48ms. No uncertain durable receipts in that run. Increase rate reservation shards from two to four in the candidate only to reduce head-of-line delay between unrelated projects. Each project hashes consistently to one shard; no change to rate, burst, admission caps, writer/reader pool or durability. This can reduce batching efficiency and increase DB contention; compare measured results rather than assuming improvement. Integrate merged extended outage recovery and its 512-event stress regression without dropping prior gates. The combined branch supersedes the older #375 candidate only after successful checks; retarget to backend-dev for an atomic merge of the entire candidate, not a merge into an abandoned feature branch.
+
+## Isolated rate-reservation pool comparison, 2026-11-29
+
+The Actions candidate at `ad1263e1b38392d23abb39f64bf74bafeee030ba` passed 7 short, 7 sustained and 12 projects, and failed 17 projects and both 200-project profiles. In the 200-project baseline, 6,891 of 6,907 writer-pool acquires waited, the median commit contained one event, and shared rate reservation p99 reached 1,617.54 ms. See [Actions run 46248894777](https://github.com/quarj0/webhook-reliability-api/actions/runs/46248894777).
+
+A disposable PostgreSQL 17 fixture on Codex Cloud, with a two-core CPU quota and 8 GiB memory limit, compared the original combined 12-connection writer pool with eight commit connections and four dedicated rate connections. Both used the same workload, transaction semantics and assertions. The shared connection cap stayed at 12. These are one-run observations on this host.
+
+| Gate | Combined pool accepted / offered | Split pool accepted / offered | Worst project p99, combined / split |
+| --- | ---: | ---: | ---: |
+| 7 projects | 4,160 / 4,160 | 4,160 / 4,160 | 661 / 184 ms |
+| 7 sustained | 15,208 / 15,600 | 15,600 / 15,600 | 1,572 / 428 ms |
+| 12 projects | 8,160 / 8,160 | 8,160 / 8,160 | 832 / 296 ms |
+| 17 projects | 12,160 / 12,160 | 12,160 / 12,160 | 97 / 248 ms |
+| 200 baseline | 11,500 / 11,500 | 11,500 / 11,500 | 381 / 676 ms |
+| 200 peak | 17,250 / 84,400 | 18,239 / 84,400 | 3,572 / 3,280 ms |
+
+The split pool still failed the peak gate with 66,069 generator misses and 92 busy responses. Rerun paired samples on a dedicated load host and separate generator before choosing pool sizes. The fixture logs p50, p95, p99 and p99.9 per project and reports acquisition metrics separately for the rate pool. The outage stress and actual signed receiver smoke passed on the original candidate.
