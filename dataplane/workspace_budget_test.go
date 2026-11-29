@@ -74,3 +74,53 @@ func TestWorkspaceIntakeGrantAcrossSiblingProjects(t *testing.T) {
 	if ev,_,err:=store.accept(ctx,sha256.Sum256([]byte(a.key)),input(a,"expired"));err==nil || len(ev)!=0 {t.Fatal("expired workspace grant accepted")}
 	if err:=pool.QueryRow(ctx,"SELECT consumed FROM hookstride_data.workspace_intake_grants WHERE workspace_id=$1::uuid",workspace).Scan(&consumed);err!=nil || consumed!=11 {t.Fatalf("expired grant consumed=%d err=%v",consumed,err)}
 }
+
+func TestWorkspaceIntakeGrantMissingFailsClosed(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 100)
+	// A bound project must not silently fall back to its individual allowance
+	// when the authoritative grant for this period is absent.
+	if _, err := pool.Exec(ctx, `INSERT INTO hookstride_data.workspace_intake_projects
+		(project_id, workspace_id) VALUES ($1::uuid, gen_random_uuid())`, tenant.project); err != nil {
+		t.Fatal(err)
+	}
+	store := postgresStore{pool}
+	digest := sha256.Sum256([]byte(tenant.key))
+	input := func(key string, detail bool) acceptance {
+		return acceptance{
+			Key: key, Scope: tenant.endpoints[0], WithDetail: detail,
+			Fingerprint: sha256.Sum256([]byte(key)),
+			Deliveries: []delivery{{tenant.endpoints[0], "fixture.created", json.RawMessage(`{}`)}},
+		}
+	}
+	for _, detail := range []bool{true, false} {
+		ev, duplicate, err := store.accept(ctx, digest, input(fmt.Sprintf("missing-%t", detail), detail))
+		if err == nil || duplicate || len(ev) != 0 {
+			t.Fatalf("missing grant accepted: detail=%t duplicate=%t events=%d err=%v", detail, duplicate, len(ev), err)
+		}
+	}
+	writer := newGroupedIntake(store)
+	calls := make([]*intakeCall, 0, 2)
+	for i := range 2 {
+		calls = append(calls, &intakeCall{
+			ctx: ctx, input: input(fmt.Sprintf("missing-group-%d", i), true),
+			done: make(chan intakeResult, 1),
+		})
+	}
+	writer.commitOutbound(outboundRoute{digest, tenant.endpoints[0]}, calls)
+	for _, call := range calls {
+		if result := <-call.done; result.err == nil || result.duplicate || len(result.events) != 0 {
+			t.Fatalf("missing grant accepted grouped intake: %+v", result)
+		}
+	}
+	var usage, events, queued, receipts int
+	err := pool.QueryRow(ctx, `
+		SELECT (SELECT coalesce(sum(accepted),0) FROM hookstride_data.monthly_usage WHERE project_id=$1::uuid),
+		       (SELECT count(*) FROM hookstride_data.events WHERE project_id=$1::uuid),
+		       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project=$1::uuid),
+		       (SELECT count(*) FROM hookstride_data.acceptance_receipts WHERE project_id=$1::uuid)`,
+		tenant.project).Scan(&usage, &events, &queued, &receipts)
+	if err != nil || usage != 0 || events != 0 || queued != 0 || receipts != 0 {
+		t.Fatalf("missing grant left durable effects: %d/%d/%d/%d err=%v", usage, events, queued, receipts, err)
+	}
+}
