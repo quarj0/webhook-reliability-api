@@ -29,24 +29,24 @@ def access_keys(issuer: str, time_bucket: int) -> jwt.PyJWKSet | None:
         return None
 
 
-def authorized_operator(assertion: str) -> bool:
+def operator_email(assertion: str) -> str | None:
     issuer = settings.HOOKSTRIDE_OPS_ACCESS_ISSUER
     audience = settings.HOOKSTRIDE_OPS_ACCESS_AUD
     operators = settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS
     if not (_TEAM.fullmatch(issuer) and _AUDIENCE.fullmatch(audience) and operators):
         raise AccessUnavailable
     if len(assertion) > 8192 or not _TOKEN.fullmatch(assertion):
-        return False
+        return None
     try:
         header = jwt.get_unverified_header(assertion)
         if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
-            return False
+            return None
         keys = access_keys(issuer, int(monotonic() // 120))
         if keys is None:
             raise AccessUnavailable
         key = keys[header["kid"]]
         if key.key_type != "RSA" or key.public_key_use not in {None, "sig"}:
-            return False
+            return None
         claims = jwt.decode(
             assertion,
             key.key,
@@ -56,11 +56,17 @@ def authorized_operator(assertion: str) -> bool:
             options={"require": ["exp", "iat", "iss", "aud", "sub"]},
         )
     except jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError:
-        return False
+        return None
     email = claims.get("email")
-    return (
+    if (
         claims.get("type") == "app"
         and bool(claims["sub"])
         and isinstance(email, str)
         and email.casefold() in operators
-    )
+    ):
+        return email.casefold()
+    return None
+
+
+def authorized_operator(assertion: str) -> bool:
+    return operator_email(assertion) is not None
