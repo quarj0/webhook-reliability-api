@@ -57,3 +57,19 @@ test("returns backup verification only for a verified marker and matching archiv
   const missing = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
   assert.deepEqual((await missing.json()).operations.backup, { state: "unavailable", verified_at: null });
 });
+
+test("daily backup verification becomes overdue after 27 hours", async t => {
+  const archive = "20261119T140001Z-" + "a".repeat(32) + ".dump.age";
+  t.mock.method(globalThis, "fetch", async url => url.endsWith("/status/")
+    ? Response.json({ checks: { database: true, cache: true, delivery_pipeline: true } })
+    : Response.json({ days: 7 }));
+  for (const [hours, state] of [[24, "verified"], [28, "overdue"]]) {
+    const verifiedAt = new Date(Date.now() - hours * 3600000).toISOString();
+    const bucket = {
+      async get() { return { size: 200, json: async () => ({ archive, bytes: 100, completed_at: verifiedAt }) }; },
+      async head() { return { size: 100 }; },
+    };
+    const response = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
+    assert.deepEqual((await response.json()).operations.backup, { state, verified_at: verifiedAt });
+  }
+});
