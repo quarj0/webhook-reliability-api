@@ -42,6 +42,7 @@ def _as_minor(value):
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
     from apps.billing.views import _paystack, _plan_catalog
+    from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
 
     charge = BillingRecord.objects.filter(
         provider=BillingRecord.Provider.DIRECT, external_id=reference
@@ -122,7 +123,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
-            if processed and record.status == BillingRecord.Status.SUCCEEDED:
+            if processed and record.plan_code == PLAN_CODE:
+                freeze_refunded_pack(record)
+            elif processed and record.status == BillingRecord.Status.SUCCEEDED:
                 request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
                 BillingRecord.Status.SUCCEEDED,
@@ -189,6 +192,19 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return status
         if refund.reconciled:
             return "already"
+        if record.plan_code == PLAN_CODE:
+            adjusted, spent = freeze_refunded_pack(record)
+            full = amount_minor == record.amount_minor and not BillingRefund.objects.filter(
+                billing_record=record, status=BillingRefund.Status.PROCESSED,
+            ).exclude(pk=refund.pk).exists()
+            if full:
+                record.status = BillingRecord.Status.REFUNDED
+                record.save(update_fields=["status"])
+            refund.entitlement_adjusted = adjusted
+            refund.requires_review = not full or spent or not adjusted
+            refund.reconciled = True
+            refund.save(update_fields=["entitlement_adjusted", "requires_review", "reconciled", "updated_at"])
+            return "processed"
         if record.status == BillingRecord.Status.SUCCEEDED:
             request_refund_seal(workspace_id, record.occurred_at, timezone.now())
         if record.plan_code == "team":
