@@ -144,3 +144,19 @@ class WorkspaceAlertAdmissionLock(models.Model):
     """Serialize included notification reservations across a workspace."""
 
     account = models.OneToOneField(Account, on_delete=models.CASCADE, primary_key=True)
+
+
+class NotificationCreditPack(models.Model):
+    """Immutable purchased quantity with remaining unreserved credits."""
+    record = models.OneToOneField(
+        "controlplane.BillingRecord", on_delete=models.PROTECT, primary_key=True,
+    )
+    quantity = models.PositiveIntegerField()
+    remaining = models.PositiveIntegerField(default=0)
+    frozen = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
+            models.CheckConstraint(condition=models.Q(remaining__lte=models.F("quantity")), name="alert_pack_remaining_bound"),
+        ]
