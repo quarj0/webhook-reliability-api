@@ -19,6 +19,7 @@ const guides: DocsSection[] = [
   ["/docs#provider-credentials", "Optional provider connections"],
   ["/docs#authentication", "Authentication"],
   ["/docs#webhook-security", "Signing & retries"],
+  ["/docs#delivery-recovery", "Recovery & diagnostics"],
   ["/docs#inbound-routing", "Inbound routing"],
 ];
 const apiGroups: DocsSection[] = [

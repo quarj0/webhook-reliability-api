@@ -71,6 +71,15 @@ export default async function DeliverySettingsPage({
         </div>
         <span className="workspace-badge">Secure receiver</span>
       </header>
+      <p className="muted mb-4 text-sm">
+        <Link className="underline underline-offset-4" href="/docs#webhook-security">
+          Signing and retries
+        </Link>
+        {" · "}
+        <Link className="underline underline-offset-4" href="/docs#delivery-recovery">
+          Recovery and diagnostics
+        </Link>
+      </p>
       <DeliveryContractForm
         initial={contract}
         projectId={projectId}

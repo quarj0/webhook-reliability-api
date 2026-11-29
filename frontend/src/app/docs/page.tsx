@@ -951,6 +951,70 @@ export default async function DocsPage() {
               </div>
             </div>
           </section>
+          <section className="doc-section" id="delivery-recovery">
+            <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
+              Know what was accepted, what reached your receiver, and what to do next.
+            </SectionHead>
+            <div className="guide-grid">
+              <article className="info-card">
+                <h3>Accepted is not delivered</h3>
+                <p>
+                  A successful event submission means the event has been stored
+                  and queued. Inspect its status and attempts before assuming
+                  your receiver processed it. Pending events may still be waiting
+                  for delivery or a retry.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Retry a submission safely</h3>
+                <p>
+                  Use a stable <code>Idempotency-Key</code> for each logical
+                  event. After a timeout or uncertain response, retry the same
+                  endpoint, key and payload. Respect temporary backpressure and
+                  any returned <code>Retry-After</code> header. Check your
+                  allowance when a quota error is returned.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Recover a terminal event</h3>
+                <p>
+                  Inspect the receiver response and resolve the underlying
+                  failure first. Replay creates a new event linked to the
+                  original; it is not the same as an automatic delivery retry.
+                  A new replay consumes allowance. Check that your receiver can
+                  safely process repeated business events.
+                </p>
+                <Link className="guide-link" href="/docs#endpoint-post-api-v1-events-id-replay">
+                  Replay API reference →
+                </Link>
+              </article>
+              <article className="info-card">
+                <h3>Understand delivery metrics</h3>
+                <p>
+                  Compare pending, delivered and failed events with delivery
+                  attempts. One event can have multiple attempts. A terminal
+                  success rate excludes pending events, and attempt timing is
+                  not the same as API acceptance latency.
+                </p>
+                <Link className="guide-link" href="/docs#endpoint-get-api-v1-delivery-metrics">
+                  Metrics API reference →
+                </Link>
+              </article>
+            </div>
+            <h3>Recovery workflow</h3>
+            <ol className="space-y-2">
+              <li>Open the relevant project and inspect its deliveries.</li>
+              <li>Check the destination URL, receiver logs and failed attempts.</li>
+              <li>Fix the receiver and allow scheduled retries to run.</li>
+              <li>Replay a retained terminal event if recovery is still needed.</li>
+              <li>Verify the new event outcome and the receiver's business result.</li>
+            </ol>
+            <p className="muted-caption">
+              Never put API keys or signing secrets in browser code. Event and
+              attempt history is subject to retention; record important business
+              identifiers in your own application.
+            </p>
+          </section>
           <ReferenceContent embedded />
           <DocsFooter />
         </div>
