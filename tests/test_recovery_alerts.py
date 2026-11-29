@@ -108,7 +108,9 @@ class RecoveryAlertTests(TestCase):
         self.assertEqual(pref.last_sequence, 4)
         self.assertFalse(pref.history_gap)
         self.assertEqual(
-            list(RecoveryAlertOutbox.objects.order_by("sequence").values_list("sequence", flat=True)),
+            list(RecoveryAlertOutbox.objects.order_by("sequence").values_list(
+                "sequence", flat=True,
+            )),
             [2, 4],
         )
         with patch("apps.alerts.recovery_tasks.send_recovery_email") as send:
@@ -185,7 +187,8 @@ class RecoveryAlertTests(TestCase):
             self.client.put(self.url, {"enabled": False}, format="json").status_code, 200,
         )
         self.assertEqual(
-            RecoveryAlertOutbox.objects.get(sequence=1).status, FailureAlertOutbox.Status.SUPPRESSED,
+            RecoveryAlertOutbox.objects.get(sequence=1).status,
+            FailureAlertOutbox.Status.SUPPRESSED,
         )
         self.enable()
         self.endpoint.is_active = False
