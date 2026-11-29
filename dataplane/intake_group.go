@@ -57,6 +57,7 @@ type groupedIntake struct {
 	postgresStore
 	observeWait func(time.Duration)
 	observeCommit func(time.Duration,int)
+	atomicOutbound bool
 	outbound    intakeQueue[outboundRoute, *intakeCall]
 	incoming    intakeQueue[managedRoute, *inboundCall]
 }
@@ -131,7 +132,14 @@ func (g *groupedIntake) commitOutbound(route outboundRoute, calls []*intakeCall)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	started:=time.Now()
-	records, err := g.bulkIntake(ctx, outboundBulkStatement, len(active), route.key[:], route.endpoint, keys, fingerprints, types, payloads)
+	var records []bulkResult
+	var err error
+	args:=[]any{route.key[:],route.endpoint,keys,fingerprints,types,payloads}
+	if g.atomicOutbound {
+		records,err=g.atomicOutboundGroup(ctx,len(active),args...)
+	} else {
+		records,err=g.bulkIntake(ctx,outboundBulkStatement,len(active),args...)
+	}
 	if g.observeCommit!=nil {g.observeCommit(time.Since(started),len(active))}
 	for i, c := range active {
 		if errors.Is(err, errRetrySeparately) {

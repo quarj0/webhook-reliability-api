@@ -110,6 +110,12 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
+	if os.Getenv("HOOKSTRIDE_GO_ADMISSION_PROFILE")=="capacity-candidate" {
+		var groupReady bool
+		err:=writer.QueryRow(startup, `SELECT to_regprocedure('hookstride_data.accept_outbound_group(bytea,uuid,text[],bytea[],text[],text[])') IS NOT NULL`).Scan(&groupReady)
+		if err!=nil || !groupReady {log.Fatal("candidate outbound group schema unavailable")}
+		intake.atomicOutbound=true
+	}
 	admission, err := configuredProjectAdmission(postgresStore{reader},postgresStore{writer},os.Getenv)
 	if err != nil {log.Fatal(err)}
 	srv := http.Server{

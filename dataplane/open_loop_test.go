@@ -102,6 +102,7 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds,highCount int)
 	}
 	admission.observe=observe
 	intake:=newGroupedIntake(postgresStore{writer})
+	intake.atomicOutbound=capacityTest
 	intake.observeWait=func(elapsed time.Duration){observe("group intake queue",elapsed)}
 	intake.observeCommit=func(elapsed time.Duration,n int){observe("intake database commit",elapsed); timingMu.Lock();timings["database batch size"]=append(timings["database batch size"],float64(n));timingMu.Unlock()}
 	server := httptest.NewServer(api{writes:intake,reads:postgresStore{reader},admission:admission}.routes())
