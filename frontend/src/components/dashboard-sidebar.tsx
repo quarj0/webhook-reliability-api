@@ -70,7 +70,10 @@ export function DashboardSidebar({
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
-      ? [{ label: "Billing", icon: "▦", href: projectBase + "/billing" }]
+      ? [
+          { label: "Alerts", icon: "♧", href: projectBase + "/alerts" },
+          { label: "Billing", icon: "▦", href: projectBase + "/billing" },
+        ]
       : []),
   ];
   // Account-level pages are not scoped to the open project, so they sit in

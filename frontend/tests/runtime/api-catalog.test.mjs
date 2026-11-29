@@ -19,6 +19,9 @@ test("documented destination, alert and ingress operations remain present", () =
   "GET /control/v1/projects/{project_id}/destinations/{destination_id}/health/",
   "GET /control/v1/projects/{project_id}/alerts/",
   "PUT /control/v1/projects/{project_id}/alerts/",
+  "PATCH /control/v1/projects/{project_id}/alerts/",
+  "GET /control/v1/projects/{project_id}/recovery-alerts/",
+  "PUT /control/v1/projects/{project_id}/recovery-alerts/",
   "POST /control/v1/projects/{project_id}/alerts/test/",
   "POST /control/v1/projects/{project_id}/api-keys/{key_id}/rotate/",
   "POST /control/v1/projects/{project_id}/api-keys/{key_id}/delete/",
@@ -70,5 +73,18 @@ test("equivalent control operations are cross-referenced rather than duplicated"
 ]) {
     assert.ok(!byKey.has(method + " " + alternative));
     assert.ok(byKey.get(method + " " + canonical)?.description.includes(method + " " + alternative));
+  }
+});
+
+test("notification limit and recovery documentation use existing contracts, not duplicate delivery cards", () => {
+  const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
+  const limit = byKey.get("PATCH /control/v1/projects/{project_id}/alerts/");
+  assert.deepEqual(limit.body, { alerts_per_hour: 2 });
+  assert.equal(limit.response.max_alerts_per_hour, 5);
+  assert.match(limit.description, /does not reset/);
+  assert.match(byKey.get("GET /control/v1/projects/{project_id}/recovery-alerts/").description, /otherwise 404/);
+  for (const [method, canonical] of [["GET", "GET"], ["POST", "PUT"]]) {
+    assert.ok(!byKey.has(method + " /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/"));
+    assert.ok(byKey.get(canonical + " /api/v1/destinations/{id}/delivery/").description.includes(method + " /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/"));
   }
 });
