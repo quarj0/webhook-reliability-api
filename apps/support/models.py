@@ -83,6 +83,8 @@ class SupportTicket(models.Model):
         settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
         related_name="assigned_support_tickets",
     )
+    in_app = models.BooleanField(default=False)
+    email_required = models.BooleanField(default=False)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -122,6 +124,7 @@ class SupportTicketNote(models.Model):
     author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
     content = models.TextField()
     is_public = models.BooleanField(default=False)
+    is_customer = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
