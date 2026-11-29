@@ -1,3 +1,5 @@
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+
 export type InspectorOption = { value: string; label: string };
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -35,17 +37,6 @@ export async function boundedInspectorJSON<T>(
   fetchResponse: (signal: AbortSignal) => Promise<Response>,
   timeoutMs = 3000,
 ): Promise<T | null> {
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const deadline = new Promise<null>(resolve => {
-      timer = setTimeout(() => { resolve(null); controller.abort(); }, timeoutMs);
-    });
-    const read = Promise.resolve().then(() => fetchResponse(controller.signal))
-      .then(async response => response.ok ? await response.json() as T : null)
-      .catch(() => null);
-    return await Promise.race([deadline, read]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  const result = await boundedBackendRead<T>(fetchResponse, response => response.json(), timeoutMs);
+  return result?.data ?? null;
 }

@@ -10,6 +10,7 @@ import { KeyManager } from "@/components/key-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
 import { DeleteProject } from "@/components/delete-project";
 import { ProjectIdentifier } from "@/components/project-identifier";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type {
@@ -32,21 +33,17 @@ export default async function ProjectPage({
   const token = await sessionToken();
   if (!token) redirect("/login");
   const root = "/control/v1/projects/" + projectId + "/";
-  const response = djangoFetch(root, {}, token);
+  const response = boundedBackendRead<Project>(
+    signal => djangoFetch(root, { signal }, token), result => result.json(), 5000,
+  );
   const optional = async <T,>(
     path: string,
     parse: (result: Response) => Promise<T>,
   ): Promise<T | null> => {
-    try {
-      const result = await djangoFetch(
-        root + path,
-        { signal: AbortSignal.timeout(3000) },
-        token,
-      );
-      return result.ok ? await parse(result) : null;
-    } catch {
-      return null;
-    }
+    const result = await boundedBackendRead(
+      signal => djangoFetch(root + path, { signal }, token), parse,
+    );
+    return result?.data ?? null;
   };
   const usage = optional<Usage>("usage/", (result) => result.json());
   const keys = optional<ApiKey[]>("api-keys/", (result) => result.json());
@@ -56,16 +53,16 @@ export default async function ProjectPage({
   );
   const metrics = optional("delivery-metrics/?days=1", readDeliveryMetrics);
   const projectResponse = await response;
-  if (projectResponse.status === 404) notFound();
-  if (projectResponse.status === 401) redirect("/login");
-  if (!projectResponse.ok) {
+  if (projectResponse?.status === 404) notFound();
+  if (projectResponse?.status === 401) redirect("/login");
+  if (!projectResponse?.ok || !projectResponse.data) {
     return (
       <p role="alert" className="error">
         The project could not be loaded from the backend.
       </p>
     );
   }
-  const project = (await projectResponse.json()) as Project;
+  const project = projectResponse.data;
   const canDelete =
     project.role === "owner" &&
     projectResponse.headers
