@@ -14,7 +14,7 @@
       <div class="brand"><span class="mark" aria-hidden="true">H</span> Hookstride <span class="brand-scope">Operations</span></div>
       <nav aria-label="Operator links">
         <a href="https://hookstride.com/dashboard/support">Support inbox</a>
-        <a href="https://hookstride.com/status">Service status</a>
+        <a href="https://status.hookstride.com">Service status</a>
         <a href="/cdn-cgi/access/logout">Sign out</a>
       </nav>
     </div>
@@ -36,6 +36,11 @@
       </div>
     </div>
 
+    <nav class="section-nav" aria-label="Report sections">
+      <a href="#attention-heading">Overview</a><a href="#health-heading">Infrastructure</a>
+      <a href="#delivery-heading">Delivery</a><a href="#growth-heading">Growth</a>
+      <a href="#billing-heading">Billing</a><a href="#operations-heading">Support &amp; backups</a>
+    </nav>
     <p id="message" role="status" aria-live="polite">Loading the operator report…</p>
     <div id="report" hidden>
       <section class="attention panel" aria-labelledby="attention-heading">
@@ -46,6 +51,11 @@
         <ul id="attention-list"></ul>
       </section>
 
+      <section aria-labelledby="health-heading">
+        <div class="section-heading"><h2 id="health-heading">Infrastructure &amp; queue health</h2><span class="muted">Current snapshot · all workspaces</span></div>
+        <dl id="health-kpis" class="kpis"></dl>
+        <div class="panel"><dl id="queue-kpis" class="rows"></dl></div>
+      </section>
       <section aria-labelledby="delivery-heading">
         <div class="section-heading">
           <h2 id="delivery-heading">Webhook delivery</h2>
@@ -55,7 +65,7 @@
         <div class="panel chart">
           <div class="panel-heading">
             <h3>Delivery by acceptance date</h3>
-            <div class="legend"><span><i></i>Accepted</span><span><i></i>Delivered</span></div>
+            <div class="legend"><span><i></i>Accepted</span><span><i></i>Delivered</span><span><i></i>Failed</span></div>
           </div>
           <p class="muted" id="delivery-note"></p>
           <div id="trend"></div>
@@ -76,7 +86,7 @@
       </div>
 
       <section class="panel" aria-labelledby="operations-heading">
-        <div class="panel-heading"><h2 id="operations-heading">Service and support</h2></div>
+        <div class="panel-heading"><h2 id="operations-heading">Support &amp; backup verification</h2></div>
         <dl id="operations-kpis" class="rows"></dl>
         <p class="muted">Service checks are a snapshot. The status page carries availability history. A verified backup means the encrypted upload matched its download checksum.</p>
       </section>
