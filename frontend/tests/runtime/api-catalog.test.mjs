@@ -88,3 +88,19 @@ test("notification limit and recovery documentation use existing contracts, not 
     assert.ok(byKey.get(canonical + " /api/v1/destinations/{id}/delivery/").description.includes(method + " /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/"));
   }
 });
+
+test("all static documentation fragments resolve to existing sections or unique endpoint cards", () => {
+  const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
+  const sources = [
+    "../../src/app/docs/page.tsx", "../../src/components/docs-reference-content.tsx",
+    "../../src/components/docs-shell.tsx", "../../src/app/integrations/page.tsx",
+  ].map(read);
+  const endpointIds = endpoints.map(e => "endpoint-" + e.method.toLowerCase() + "-" +
+    e.path.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase());
+  assert.equal(new Set(endpointIds).size, endpointIds.length);
+  const ids = new Set([...sources.slice(0,3).flatMap(s =>
+    [...s.matchAll(/\bid="([^"]+)"/g)].map(m => m[1])),
+    ...groups.map(g => g.id), ...endpointIds]);
+  for (const source of sources) for (const match of source.matchAll(/(?:href=|\[)"(?:\/docs)?#([^"]+)"/g))
+    assert.ok(ids.has(match[1]), "Missing documentation fragment: " + match[1]);
+});
