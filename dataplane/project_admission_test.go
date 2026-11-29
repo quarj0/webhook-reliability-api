@@ -223,3 +223,35 @@ func TestProjectAdmissionRefillRetryDeadline(t *testing.T) {
 	if release:=a.enter(w,req,"fixture");release!=nil {release();t.Fatal("expired retry admitted")}
 	if calls!=2 || w.Code!=503 || a.total!=0 {t.Fatalf("retry result calls=%d status=%d active=%d",calls,w.Code,a.total)}
 }
+
+func TestProjectAdmissionCandidateAuthWaitIsBounded(t *testing.T) {
+	a:=newProjectAdmission(4,32,nil)
+	a.authQueue=&fairWriter{capacity:2,perProject:1,maxWaiting:1,maxWaitingPerProject:1}
+	a.authWait=time.Second
+	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	defer cancel()
+	key,quiet:=[32]byte{1},[32]byte{2}
+	first:=a.acquireAuthContext(ctx,key)
+	if first==nil {t.Fatal("first auth unavailable")}
+	defer first()
+	peer,stop:=context.WithCancel(ctx)
+	defer stop()
+	done:=make(chan func(),1)
+	go func(){done<-a.acquireAuthContext(peer,key)}()
+	for {
+		a.authQueue.mu.Lock()
+		n:=len(a.authQueue.waiting)
+		a.authQueue.mu.Unlock()
+		if n==1 {break}
+		select {case <-ctx.Done():t.Fatal("auth waiter did not queue");case <-time.After(time.Millisecond):}
+	}
+	if release:=a.acquireAuthContext(ctx,key);release!=nil {release();t.Fatal("per-key waiting bound exceeded")}
+	if release:=a.acquireAuthContext(ctx,quiet);release==nil {t.Fatal("quiet key blocked by capped key")} else {release()}
+	stop()
+	if release:=<-done;release!=nil {release();t.Fatal("cancelled waiter admitted")}
+	first()
+	if release:=a.acquireAuthContext(ctx,key);release==nil {t.Fatal("slot leaked")} else {release()}
+	a.authQueue.mu.Lock()
+	defer a.authQueue.mu.Unlock()
+	if a.authQueue.active!=0 || len(a.authQueue.waiting)!=0 || len(a.authQueue.projects)!=0 {t.Fatal("auth state leaked")}
+}

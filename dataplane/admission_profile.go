@@ -13,6 +13,8 @@ func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
 	a:=newProjectAdmission(64,224,resolver.resolve)
 	a.auth=make(chan struct{},64)
 	a.authPerKey=16
+	a.authQueue=&fairWriter{capacity:cap(a.auth),perProject:a.authPerKey,maxWaiting:64,maxWaitingPerProject:16}
+	a.authWait=250*time.Millisecond
 	a.writerWait=2*time.Second
 	a.fair=&fairWriter{capacity:64,maxWaiting:160}
 	a.rateRetryAfter="1"

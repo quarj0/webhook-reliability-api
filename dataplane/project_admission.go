@@ -19,6 +19,8 @@ type projectAdmission struct {
 	authActive map[[32]byte]int
 	resolving map[[32]byte]*projectResolution
 	authPerKey int
+	authQueue *fairWriter
+	authWait time.Duration
 	writerWait time.Duration
 	resolve func(context.Context, [32]byte) (string, error)
 	fair *fairWriter
@@ -78,7 +80,7 @@ func (a *projectAdmission) wrap(next http.HandlerFunc) http.HandlerFunc {
 			writeStoreError(w, errAuthorization)
 			return
 		}
-		authRelease := a.acquireAuth(digest)
+		authRelease := a.acquireAuthContext(r.Context(),digest)
 		if authRelease == nil {
 			if a.observe!=nil {a.observe("rejected auth slots",0)}
 			admissionRejected(w, http.StatusServiceUnavailable)
@@ -253,4 +255,16 @@ func (a *projectAdmission) reserveRate(w http.ResponseWriter,r *http.Request,pro
 	w.Header().Set("Retry-After",retry)
 	writeJSON(w,http.StatusTooManyRequests,map[string]string{"code":"PROJECT_RATE_LIMIT","detail":"project request rate exceeded"})
 	return false
+}
+
+ // Candidate authentication waiting is bounded globally and per credential.
+ // No credential is trusted until the resolver and transaction authorize it.
+func (a *projectAdmission) acquireAuthContext(ctx context.Context,digest [32]byte) func() {
+	if a.authQueue==nil {return a.acquireAuth(digest)}
+	wait,cancel:=context.WithTimeout(ctx,a.authWait)
+	defer cancel()
+	started:=time.Now()
+	release:=a.authQueue.acquire(wait,string(digest[:]))
+	if a.observe!=nil {a.observe("auth admission wait",time.Since(started))}
+	return release
 }
