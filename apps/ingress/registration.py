@@ -16,6 +16,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
 from apps.webhooks.models import Endpoint
 
 from .models import (
@@ -83,7 +84,8 @@ class RegistrationKeyListCreateView(IngressEnabledMixin, APIView):
         keys = ReferenceRegistrationKey.objects.filter(
             source__project=request.auth.project
         ).order_by("-created_at")[:100]
-        return Response({"results": KeyListItem(keys, many=True).data})
+        return Response({"results": KeyListItem(keys, many=True).data,
+                         "capacity": reference_capacity(request.auth.project, "registration_key")})
 
     @extend_schema(request=KeyCreateInput, responses={201: KeyCreated})
     def post(self, request):
@@ -163,7 +165,7 @@ class RegisterReferenceView(IngressEnabledMixin, APIView):
 
         # A token can only bind references to its assigned endpoint.
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=key.source,
                 reference=reference,
                 defaults={"endpoint": key.endpoint},
