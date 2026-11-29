@@ -6,6 +6,8 @@ const destination = process.env.HOOKSTRIDE_HOSTED_DEV_DESTINATION ?? "";
 const foreignProject = process.env.HOOKSTRIDE_HOSTED_DEV_FOREIGN_PROJECT ?? "";
 const foreignDestination = process.env.HOOKSTRIDE_HOSTED_DEV_FOREIGN_DESTINATION ?? "";
 const scenario = process.env.HOOKSTRIDE_HOSTED_DEV_RECOVERY_STATE ?? "";
+const fixtureEvent = process.env.HOOKSTRIDE_HOSTED_DEV_EVENT_TYPE ?? "fixture.soak";
+if (!/^[a-zA-Z0-9_.-]{1,120}$/.test(fixtureEvent)) throw new Error("Invalid synthetic event type.");
 const states = {
   paused: "Paused",
   open: "Temporarily unavailable",
@@ -49,12 +51,35 @@ async function open(page: Page, path: string, heading: string) {
 }
 async function responsive(page: Page) {
   for (const colorScheme of ["light", "dark"] as const) {
+    await page.setViewportSize({ width: 1440, height: 768 });
+    const toggle = page.locator("button[data-hs-theme-toggle]:visible").first();
+    await expect(toggle).toBeVisible();
+    const targetLabel = colorScheme === "dark" ? "Switch to dark mode" : "Switch to light mode";
+    // Wait for the hydrated toggle to reflect the actual persisted theme.
+    await expect(toggle).toHaveAttribute("aria-label", /Switch to (dark|light) mode/);
+    if (await toggle.getAttribute("aria-label") === targetLabel) await toggle.click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
     await page.emulateMedia({ colorScheme });
     for (const width of widths) {
       await page.setViewportSize({ width, height: 768 });
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 3);
     }
   }
+}
+
+async function requireAnalytics(page: Page, days: "1" | "7") {
+  await open(page, base + "/analytics?days=" + days, "Analytics");
+  const totals = page.locator('section[aria-labelledby="analytics-totals"]');
+  const performance = page.locator('section[aria-labelledby="analytics-performance"]');
+  const timing = page.locator('section[aria-labelledby="delivery-timing-heading"]');
+  await expect(totals.getByRole("heading", { name: "Project delivery totals" })).toBeVisible();
+  await expect(totals.getByText(/% of retained events were delivered/)).toBeVisible();
+  await expect(performance.getByText("Accepted", { exact: true })).toBeVisible();
+  await expect(performance.getByText("Delivery attempts", { exact: true })).toBeVisible();
+  await expect(performance.getByText(/Terminal success uses completed deliveries/)).toBeVisible();
+  await expect(timing.getByText(/measured attempts?/).first()).toBeVisible();
+  await expect(timing.locator("dd").filter({ hasText: /[0-9] ms$/ }).first()).toBeVisible();
+  await expect(page.getByText(/Delivery totals are temporarily unavailable|Delivery performance is temporarily unavailable|Detailed timing measurements are not available/)).toHaveCount(0);
 }
 
 test("hosted authenticated recovery, logs and analytics remain responsive under synthetic load", async ({ page }) => {
@@ -78,12 +103,15 @@ test("hosted authenticated recovery, logs and analytics remain responsive under 
     }
   }
   await responsive(page);
-  await open(page, base + "/events", "Delivery inspector");
+  await open(page, base + "/events?event_type=" + encodeURIComponent(fixtureEvent), "Delivery inspector");
+  const results = page.getByRole("region", { name: "Delivery results" });
+  await expect(results.getByText(fixtureEvent, { exact: true }).first()).toBeVisible();
+  await expect(results.getByText(/Results unavailable|Delivery history is temporarily unavailable|Live updates are unavailable/)).toHaveCount(0);
   await responsive(page);
-  await open(page, base + "/analytics?days=7", "Analytics");
-  await expect(page.getByRole("heading", { name: "Project delivery totals" })).toBeVisible();
+  await expect(results.getByText(fixtureEvent, { exact: true }).first()).toBeVisible();
+  await requireAnalytics(page, "7");
   await responsive(page);
-  await open(page, base + "/analytics?days=1", "Analytics");
+  await requireAnalytics(page, "1");
   await open(page, recovery, "Destination recovery");
   await expect(health.getByText(expected, { exact: scenario !== "unavailable" })).toBeVisible();
   expect(errors).toEqual([]);
