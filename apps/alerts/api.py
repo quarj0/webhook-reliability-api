@@ -15,7 +15,8 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 
 from .models import FailureAlertOutbox, FailureAlertPreference
-from .tasks import MAX_PER_PROJECT_HOUR, owner_is_verified, send_test_failure_alert
+from .policy import MAX_PER_PROJECT_HOUR, included_limit, locked_policy, locked_window
+from .tasks import owner_is_verified, send_test_failure_alert
 
 
 class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
@@ -43,6 +44,7 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
             "recipient_email": user.email,
             "recipient_policy": "verified_workspace_owner_only",
             "max_alerts_per_hour": MAX_PER_PROJECT_HOUR,
+            "alerts_per_hour": included_limit(project.pk),
             "suppressed_last_24h": summary.filter(
                 status=FailureAlertOutbox.Status.SUPPRESSED
             ).count(),
@@ -91,6 +93,25 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
         return response
 
 
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
+    def patch(self, request, project_id):
+        project = self._owner(request, project_id)
+        if not isinstance(request.data, dict) or set(request.data) != {"alerts_per_hour"}:
+            raise ValidationError({"alerts_per_hour": "Provide only the hourly alert limit."})
+        limit = request.data["alerts_per_hour"]
+        if type(limit) is not int or not 1 <= limit <= MAX_PER_PROJECT_HOUR:
+            raise ValidationError({"alerts_per_hour": "Choose an integer from 1 to 5."})
+        with transaction.atomic():
+            policy = locked_policy(project.pk)
+            policy.included_per_hour = limit
+            policy.save(update_fields=["included_per_hour"])
+        preference = FailureAlertPreference.objects.filter(project=project).first()
+        return Response(
+            self._snapshot(project, preference, request.user),
+            headers={"Cache-Control": "private, no-store"},
+        )
+
+
 class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
     @extend_schema(request=None, responses={202: dict})
     def post(self, request, project_id):
@@ -105,13 +126,23 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM
         ):
             return Response({"detail": "Email delivery is not configured."}, status=503)
-        from django.core.cache import cache
-        if not cache.add(
-            f"alert:test:{project.id}", "1", timeout=3600
-        ):
-            return Response({"detail": "A test notification was requested recently."}, status=429)
-        transaction.on_commit(
-            lambda: send_test_failure_alert.delay(str(project.id), str(request.user.id)),
-            robust=True,
-        )
+        with transaction.atomic():
+            # Recheck opt-in under the same preference lock as failure admission.
+            current = FailureAlertPreference.objects.select_for_update().select_related(
+                "owner", "project__account",
+            ).filter(project=project, enabled=True, owner=request.user).first()
+            if current is None or not owner_is_verified(current):
+                raise ValidationError({"detail": "Enable alerts for your verified email first."})
+            counter, limit = locked_window(project.pk)
+            if counter.test_reserved or counter.reserved_count >= limit:
+                return Response({"detail": "Hourly notification allowance reached."}, status=429)
+            counter.test_reserved = True
+            counter.reserved_count += 1
+            counter.save(update_fields=["test_reserved", "reserved_count"])
+            transaction.on_commit(
+                lambda: send_test_failure_alert.delay(
+                    str(project.id), str(request.user.id), counter.pk,
+                ),
+                robust=True,
+            )
         return Response({"queued": True}, status=status.HTTP_202_ACCEPTED)

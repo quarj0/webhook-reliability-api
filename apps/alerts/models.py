@@ -24,6 +24,7 @@ class FailureAlertRateWindow(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
+    test_reserved = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -121,4 +122,19 @@ class RecoveryAlertOutbox(models.Model):
         ]
         indexes = [
             models.Index(fields=["status", "next_attempt_at"], name="alert_recovery_due_idx"),
+        ]
+
+
+class ProjectAlertPolicy(models.Model):
+    """Shared included-notification admission budget, independent of event credits."""
+
+    project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
+    included_per_hour = models.PositiveSmallIntegerField(default=1)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(included_per_hour__gte=1, included_per_hour__lte=5),
+                name="alert_policy_included_range",
+            ),
         ]

@@ -20,9 +20,10 @@ from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
+from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
+from .policy import locked_window
 
 logger = logging.getLogger(__name__)
-MAX_PER_PROJECT_HOUR = 5
 MAX_SEND_ATTEMPTS = 5
 SEND_LEASE_SECONDS = 60
 MAX_BATCH = 20
@@ -58,13 +59,8 @@ def queue_failure(event_id):
         )
         if preference is None or not owner_is_verified(preference):
             return False
-        now = timezone.now()
-        window_start = now.replace(minute=0, second=0, microsecond=0)
-        counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
-            project_id=event.endpoint.project_id, window_start=window_start,
-            defaults={"reserved_count": 0},
-        )
-        suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+        counter, limit = locked_window(event.endpoint.project_id)
+        suppressed = counter.reserved_count >= limit
         outbox, created = FailureAlertOutbox.objects.get_or_create(
             event=event,
             defaults={
@@ -256,8 +252,8 @@ def reconcile_failure_alerts():
             queue_failure(event_id)
 
 @shared_task(ignore_result=True)
-def send_test_failure_alert(project_id, owner_id):
-    """User-requested test, one per project per hour; never an event failure."""
+def send_test_failure_alert(project_id, owner_id, window_id=None):
+    """Send only a durably admitted test in its reserved UTC hour."""
     preference = (
         FailureAlertPreference.objects.select_related("owner", "project__account")
         .filter(project_id=project_id, owner_id=owner_id, enabled=True)
@@ -267,7 +263,14 @@ def send_test_failure_alert(project_id, owner_id):
         return
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
         return
-    hour = timezone.now().strftime("%Y%m%d%H")
+    window = FailureAlertRateWindow.objects.filter(
+        pk=window_id, project_id=project_id, test_reserved=True,
+    ).first()
+    if window is None or not window.window_start <= timezone.now() < (
+        window.window_start + timedelta(hours=1)
+    ):
+        return
+    hour = window.window_start.strftime("%Y%m%d%H")
     try:
         response = httpx.post(
             "https://api.resend.com/emails",
