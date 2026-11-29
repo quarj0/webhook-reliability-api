@@ -1,4 +1,4 @@
-# Explicit local-primary cutover candidate. Do not select before restore and comparison.
+# Explicit Coolify PostgreSQL 18 cutover candidate. Do not select before restore and comparison.
 # Git-based Docker Compose application for Coolify.
 # In Coolify: choose Docker Compose build pack, this file, and add the public
 # API domain https://api.hookstride.com to 'api' (internal port 8000).
@@ -85,17 +85,17 @@ services:
 
   migrate:
     <<: *app
-    networks: [default, private_database]
+    networks: [default, coolify_database]
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     restart: "no"
     command: ["python", "manage.py", "migrate", "--noinput"]
 
   api:
     <<: *app
-    networks: [default, private_database]
+    networks: [default, coolify_database]
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       POSTGRES_CONN_MAX_AGE: "60"
@@ -142,7 +142,7 @@ services:
   worker:
     <<: *app
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     stop_grace_period: 45s
     environment:
       <<: *app-env
@@ -187,7 +187,7 @@ services:
 
   database-gateway:
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     build:
       context: .
       dockerfile: Dockerfile
@@ -201,7 +201,7 @@ services:
       - no-new-privileges:true
     networks:
       proxy_uplink: {}
-      private_database: {}
+      coolify_database: {}
       egress:
         ipv4_address: 10.240.242.4
     # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
@@ -215,9 +215,9 @@ services:
 
   delivery-recovery:
     <<: *app
-    networks: [default, private_database]
+    networks: [default, coolify_database]
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     environment:
       <<: *app-env
       PGCONNECT_TIMEOUT: "5"
@@ -230,9 +230,9 @@ services:
 
   beat:
     <<: *app
-    networks: [default, private_database]
+    networks: [default, coolify_database]
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
     command:
       [
         "celery",
@@ -272,8 +272,8 @@ services:
       start_period: 30s
 
 networks:
-  private_database:
-    name: hookstride-production-db
+  coolify_database:
+    name: coolify
     external: true
   default:
     driver: bridge

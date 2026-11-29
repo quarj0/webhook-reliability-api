@@ -27,6 +27,7 @@ django.setup()
 
 from django.core.exceptions import ValidationError  # noqa: E402
 
+from apps.controlplane.serializers import ControlProjectSerializer  # noqa: E402
 from apps.security import passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 
@@ -47,8 +48,21 @@ def test_receiver_only(url):
         raise ValidationError("Only the example.test fixture receiver is allowed.")
 
 
+serialize_project = ControlProjectSerializer.to_representation
+
+
+def project_with_fixture_probe(self, project):
+    data = serialize_project(self, project)
+    # Chromium mocks the probe for this disposable project; never contact a receiver.
+    if project.slug == "support-first":
+        data["destination_reachability"] = True
+        data["event_api_origin"] = "https://api-dev.example.test/go"
+    return data
+
+
 passwordless._mail = capture_test_code
 webhook_serializers.validate_public_webhook_url = test_receiver_only
+ControlProjectSerializer.to_representation = project_with_fixture_probe
 
 if __name__ == "__main__":
     from django.core.management import execute_from_command_line

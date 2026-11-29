@@ -1,36 +1,78 @@
 export const DISPLAY_CURRENCIES = ["GHS", "USD", "EUR"] as const;
-export type DisplayCurrency = typeof DISPLAY_CURRENCIES[number];
-export type CurrencyChoice = DisplayCurrency | "auto";
+export type DisplayCurrency = (typeof DISPLAY_CURRENCIES)[number];
+export type CurrencyChoice = DisplayCurrency;
 export type DisplayRates = { USD: number; EUR: number; updatedAt: string };
 
-// Use the euro area, rather than assuming every European country uses EUR.
-const EURO_AREA = new Set("AT BE CY DE EE ES FI FR GR HR IE IT LT LU LV MT NL PT SI SK BG".split(" "));
-export function currencyForCountry(country: unknown): DisplayCurrency {
-  const code = typeof country === "string" ? country.toUpperCase() : "";
-  return code === "GH" ? "GHS" : EURO_AREA.has(code) ? "EUR" : "USD";
-}
-export function validCurrencyChoice(value: unknown): value is CurrencyChoice {
-  return value === "auto" || DISPLAY_CURRENCIES.includes(value as DisplayCurrency);
+/** Plans settle in Ghanaian cedis; USD is the default display estimate.
+ *  Visitors can switch currencies without any location inference. */
+export const DEFAULT_DISPLAY_CURRENCY: DisplayCurrency = "USD";
+export const SETTLEMENT_CURRENCY = "GHS" as const;
+export const CURRENCY_NAMES: Record<DisplayCurrency, string> = {
+  GHS: "Ghanaian cedi",
+  USD: "US dollar",
+  EUR: "Euro",
+};
+export function validCurrencyChoice(value: unknown): value is DisplayCurrency {
+  return DISPLAY_CURRENCIES.includes(value as DisplayCurrency);
 }
 export function formatMoney(currency: string, major: number) {
-  return new Intl.NumberFormat("en", { style: "currency", currency, currencyDisplay: "code",
-    minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(major);
+  return new Intl.NumberFormat("en", {
+    style: "currency",
+    currency,
+    currencyDisplay: "code",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(major);
 }
-export function displayPrice(major: number, settlementCurrency: string, selected: DisplayCurrency, rates: DisplayRates | null) {
+export function displayPrice(
+  major: number,
+  settlementCurrency: string,
+  selected: DisplayCurrency,
+  rates: DisplayRates | null,
+) {
   if (settlementCurrency !== "GHS" || selected === "GHS" || major === 0) {
-    return { amount: major, currency: major === 0 && settlementCurrency === "GHS" ? selected : settlementCurrency, estimated: false };
+    return {
+      amount: major,
+      currency:
+        major === 0 && settlementCurrency === "GHS"
+          ? selected
+          : settlementCurrency,
+      estimated: false,
+    };
   }
   const rate = rates?.[selected];
-  return rate ? { amount: major * rate, currency: selected, estimated: true }
+  return rate
+    ? { amount: major * rate, currency: selected, estimated: true }
     : { amount: major, currency: settlementCurrency, estimated: false };
 }
-export function parseDisplayRates(value: unknown, now = Date.now()): DisplayRates | null {
+export function parseDisplayRates(
+  value: unknown,
+  now = Date.now(),
+): DisplayRates | null {
   if (!value || typeof value !== "object") return null;
   const data = value as Record<string, unknown>;
   const stamp = Number(data.time_last_update_unix) * 1000;
   const rates = data.rates as Record<string, unknown> | undefined;
-  if (data.result !== "success" || data.base_code !== "GHS" || !rates || rates.GHS !== 1 ||
-      !Number.isFinite(stamp) || stamp > now + 3_600_000 || now - stamp > 72 * 3_600_000 ||
-      ![rates.USD, rates.EUR].every(rate => typeof rate === "number" && Number.isFinite(rate) && rate > 0 && rate < 1000)) return null;
-  return { USD: rates.USD as number, EUR: rates.EUR as number, updatedAt: new Date(stamp).toISOString() };
+  if (
+    data.result !== "success" ||
+    data.base_code !== "GHS" ||
+    !rates ||
+    rates.GHS !== 1 ||
+    !Number.isFinite(stamp) ||
+    stamp > now + 3_600_000 ||
+    now - stamp > 72 * 3_600_000 ||
+    ![rates.USD, rates.EUR].every(
+      (rate) =>
+        typeof rate === "number" &&
+        Number.isFinite(rate) &&
+        rate > 0 &&
+        rate < 1000,
+    )
+  )
+    return null;
+  return {
+    USD: rates.USD as number,
+    EUR: rates.EUR as number,
+    updatedAt: new Date(stamp).toISOString(),
+  };
 }

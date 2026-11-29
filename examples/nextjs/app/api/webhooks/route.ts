@@ -19,18 +19,25 @@ async function processBusinessEvent(event: {
 
 export async function POST(request: NextRequest) {
   const secret = process.env.WEBHOOK_DESTINATION_SECRET;
-  if (!secret) return NextResponse.json({ error: "Not configured" }, { status: 503 });
+  if (!secret)
+    return NextResponse.json({ error: "Not configured" }, { status: 503 });
 
   const timestamp = request.headers.get("x-webhook-timestamp") ?? "";
   const supplied = request.headers.get("x-webhook-signature") ?? "";
-  if (!/^\d{1,12}$/.test(timestamp) ||
-      Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) {
+  if (
+    !/^\d{1,12}$/.test(timestamp) ||
+    Math.abs(Date.now() / 1000 - Number(timestamp)) > 300
+  ) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
   const body = Buffer.from(await request.arrayBuffer());
-  const expected = "v1=" + createHmac("sha256", secret)
-    .update(timestamp + ".").update(body).digest("hex");
+  const expected =
+    "v1=" +
+    createHmac("sha256", secret)
+      .update(timestamp + ".")
+      .update(body)
+      .digest("hex");
 
   const a = Buffer.from(supplied, "utf8");
   const b = Buffer.from(expected, "utf8");
@@ -42,11 +49,16 @@ export async function POST(request: NextRequest) {
   try {
     event = JSON.parse(body.toString("utf8"));
     // Delivery headers are unsigned; compare them with verified body fields.
-    if (!event || typeof event.id !== "string" ||
-        typeof event.type !== "string" || typeof event.data !== "object" ||
-        !event.data || Array.isArray(event.data) ||
-        event.id !== request.headers.get("x-webhook-id") ||
-        event.type !== request.headers.get("x-webhook-event")) {
+    if (
+      !event ||
+      typeof event.id !== "string" ||
+      typeof event.type !== "string" ||
+      typeof event.data !== "object" ||
+      !event.data ||
+      Array.isArray(event.data) ||
+      event.id !== request.headers.get("x-webhook-id") ||
+      event.type !== request.headers.get("x-webhook-event")
+    ) {
       throw new Error("Invalid");
     }
   } catch {

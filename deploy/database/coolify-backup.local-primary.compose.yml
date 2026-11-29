@@ -29,9 +29,9 @@ services:
       HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: ${HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY:?}
       HOOKSTRIDE_BACKUP_HEARTBEAT_URL: "${HOOKSTRIDE_BACKUP_HEARTBEAT_URL:-}"
       HOOKSTRIDE_BACKUP_PUBLISH_STATUS: "${HOOKSTRIDE_BACKUP_PUBLISH_STATUS:-0}"
-    networks: [default, private_database]
+    networks: [default, coolify_database]
     volumes:
-      - /etc/hookstride/postgres/ca.crt:/run/hookstride-db/ca.crt:ro
+      - /data/coolify/ssl/coolify-ca.crt:/run/hookstride-db/ca.crt:ro
       - /var/lib/hookstride-backups:/backups
     tmpfs:
       - /tmp:rw,noexec,nosuid,mode=0700,uid=10001,gid=10001,size=64m
@@ -39,6 +39,6 @@ services:
     # keyring or connection to the webhook worker's internal networks.
 
 networks:
-  private_database:
-    name: hookstride-production-db
+  coolify_database:
+    name: coolify
     external: true

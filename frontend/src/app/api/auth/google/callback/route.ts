@@ -29,6 +29,7 @@ type Verified = {
   detail?: string;
   requires_mfa?: boolean;
   enrollment_required?: boolean;
+  can_skip_enrollment?: boolean;
   challenge?: string;
 };
 
@@ -48,7 +49,10 @@ function failure(request: NextRequest, detail: string, next?: string | null) {
 
 export async function GET(request: NextRequest) {
   if (!googleSignInEnabled(process.env.HOOKSTRIDE_PUBLIC_SITE_ORIGIN)) {
-    return failure(request, "Google sign-in is disabled on the development site.");
+    return failure(
+      request,
+      "Google sign-in is disabled on the development site.",
+    );
   }
   const raw = request.cookies.get("hookstride_google_oauth")?.value;
   const payload = raw ? unsealToken(raw) : null;
@@ -70,7 +74,10 @@ export async function GET(request: NextRequest) {
     return failure(request, "Google sign-in expired. Please try again.");
   }
   const params = request.nextUrl.searchParams;
-  const next = typeof state.next === "string" ? supportTicketDestination(state.next) : null;
+  const next =
+    typeof state.next === "string"
+      ? supportTicketDestination(state.next)
+      : null;
   const destination = next ?? "/dashboard";
   const fail = (detail: string) => failure(request, detail, next);
   if (params.get("error"))
@@ -98,14 +105,14 @@ export async function GET(request: NextRequest) {
       }),
       signal: AbortSignal.timeout(12000),
     });
-    if (!response.ok)
-      return fail("Google sign-in could not be completed.");
+    if (!response.ok) return fail("Google sign-in could not be completed.");
     const token = (await response.json()) as { id_token?: string };
     if (typeof token.id_token !== "string")
       return fail("Google did not return an identity token.");
 
     const django = await djangoFetch("/control/v1/auth/google/verify/", {
       method: "POST",
+      headers: { "X-Hookstride-MFA-Flow": "next" },
       body: JSON.stringify({
         id_token: token.id_token,
         nonce: state.nonce,
@@ -131,6 +138,7 @@ export async function GET(request: NextRequest) {
         sealPendingMfaProof({
           challenge: verified.challenge,
           enrollmentRequired: Boolean(verified.enrollment_required),
+          canSkip: verified.can_skip_enrollment === true,
         }),
         cookieOptions(new Date(Date.now() + 600_000).toISOString()),
       );

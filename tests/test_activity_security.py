@@ -209,6 +209,24 @@ class SecureActivityAPITests(TestCase):
         self.assertNotIn("TOPSECRET", str(response.data))
         self.assertEqual(response.data["api_key_identifier"], "whrk_a1b2c3d4_…")
 
+    def test_inspector_page_sizes(self):
+        Event.objects.bulk_create([
+            Event(endpoint=self.endpoint, event_type="invoice.paid", payload={})
+            for _ in range(105)
+        ])
+        for requested, expected in [(5, 5), (10, 10), (20, 20), (50, 50), (100, 100), (101, 100)]:
+            with self.subTest(page_size=requested):
+                params = {"page_size": requested, "event_type": "invoice.paid"}
+                first = self.client.get(self.path(), params).json()
+                second = self.client.get(self.path(), {**params, "page": 2}).json()
+                self.assertEqual(first["count"], 105)
+                self.assertEqual(len(first["results"]), expected)
+                self.assertEqual(len(second["results"]), min(expected, 105 - expected))
+                first_ids = {row["id"] for row in first["results"]}
+                self.assertTrue(first_ids.isdisjoint(row["id"] for row in second["results"]))
+                self.assertIn(f"page_size={requested}", first["next"])
+        self.assertEqual(len(self.client.get(self.path()).json()["results"]), 25)
+
     def test_filters_are_scoped_and_validate_inputs(self):
         self.assertEqual(
             self.client.get(self.path(), {"http_status": "503"}).data["count"], 1

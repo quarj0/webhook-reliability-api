@@ -35,22 +35,29 @@ export async function GET() {
       );
     }
     const projects: Project[] = data
-      .filter((item): item is Record<string, unknown> =>
-        Boolean(item) && typeof item === "object" && !Array.isArray(item))
-      .filter((item) =>
-        typeof item.id === "string" &&
-        /^[0-9a-f-]{36}$/i.test(item.id) &&
-        typeof item.name === "string" &&
-        typeof item.account_name === "string")
+      .filter(
+        (item): item is Record<string, unknown> =>
+          Boolean(item) && typeof item === "object" && !Array.isArray(item),
+      )
+      .filter(
+        (item) =>
+          typeof item.id === "string" &&
+          /^[0-9a-f-]{36}$/i.test(item.id) &&
+          typeof item.name === "string" &&
+          typeof item.account_name === "string",
+      )
       .map((item) => ({
         id: item.id as string,
         name: String(item.name).slice(0, 120),
         account_name: String(item.account_name).slice(0, 120),
         is_active: item.is_active === true,
       }));
-    return NextResponse.json({ projects }, {
-      headers: { "Cache-Control": "private, no-store" },
-    });
+    return NextResponse.json(
+      { projects },
+      {
+        headers: { "Cache-Control": "private, no-store" },
+      },
+    );
   } catch {
     return NextResponse.json(
       { detail: "Project selection is temporarily unavailable." },

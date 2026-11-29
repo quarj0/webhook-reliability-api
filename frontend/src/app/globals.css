@@ -1,20 +1,31 @@
 @import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap");
 @import "tailwindcss";
-@import "../styles/legacy-site.css";
-@import "../styles/legacy-contact.css";
-@import "../styles/legacy-console.css";
-@import "../styles/legacy-workspace-pages.css";
-@import "../styles/legacy-docs.css";
+@import "../styles/site.css";
+@import "../styles/contact.css";
+@import "../styles/console.css";
+@import "../styles/workspace-pages.css";
+@import "../styles/docs.css";
 
-.plan-features {
-  margin: 24px 0;
-  padding: 20px 0;
-  border-block: 1px solid var(--edge);
-  overflow-wrap: anywhere;
+.plan-feature-list {
+  list-style: none;
+  margin: 16px 0;
+  padding: 0;
+  display: grid;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.plan-features h3 { margin: 0 0 10px; }
-.plan-features p { margin: 8px 0; line-height: 1.7; }
-.plan-features p:last-child { color: var(--muted); font-size: 13px; }
+.plan-feature-list li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 9px;
+  align-items: baseline;
+}
+.plan-feature-mark { color: var(--teal); font-weight: 700; }
+.plan-feature-excluded { color: var(--muted); }
+.plan-feature-excluded .plan-feature-mark { color: inherit; }
+.pricing-grid .plan-feature-list { margin-top: 20px; margin-bottom: 20px; }
+.billing-plan-copy .plan-feature-list { margin-bottom: 0; }
 .dashboard-usage-note { margin: 0 0 24px; font-size: 12px; line-height: 1.6; }
 
 /* MFA recovery codes must contrast with their dark surface in either theme.
@@ -27,7 +38,7 @@
   color: #f8fafc;
 }
 
-/* Bridge existing React controls to the production Django visual system. */
+/* Shared frontend controls and design tokens. */
 :root {
   color-scheme: light;
   --bg: #f6f8f7;
@@ -46,9 +57,9 @@ body {
   margin: 0 auto;
   padding: 0 28px;
 }
-/* Brand identity is rendered by the original scoped Django site, docs and console rules. */
+/* Brand identity uses the scoped site, docs and console styles. */
 .muted {
-  color: #6e8390;
+  color: #586973;
 }
 .panel {
   background: white;
@@ -127,7 +138,7 @@ body {
   border-bottom: 1px solid #e2e9ec;
 }
 .table th {
-  color: #6e8390;
+  color: #586973;
   font-weight: 700;
   font-size: 11px;
   text-transform: uppercase;
@@ -276,7 +287,7 @@ body {
   }
 }
 
-/* Django-auth parity for Next.js passwordless login. */
+/* Passwordless login styling. */
 .hs-auth-page {
   min-height: 100vh;
   background:
@@ -358,7 +369,7 @@ body {
   margin: 12px 0;
 }
 .hs-auth-subtext {
-  color: #6e8390;
+  color: #586973;
   margin-bottom: 25px;
   font-size: 13px;
 }
@@ -440,7 +451,7 @@ body {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #6e8390;
+  color: #586973;
   font-size: 11px;
   line-height: 1.6;
   margin: 20px 0;
@@ -481,7 +492,7 @@ body {
   }
 }
 
-/* Documentation layout carries over the Django docs' navy sidebar and airy content area. */
+/* Documentation layout uses a navy sidebar and airy content area. */
 .docs-app {
   --docs-sidebar: 264px;
   min-height: 100vh;
@@ -669,7 +680,7 @@ body {
 }
 
 /* Browser-default heading weights are stripped by Tailwind Preflight.
-   Django renders headings bold; restore that explicit original weight on every surface. */
+   Keep the explicit bold heading weight on every surface. */
 .public-site h1,
 .public-site h2,
 .public-site h3,
@@ -685,7 +696,7 @@ body {
   font-weight: 700;
 }
 
-/* Keep the original Django passwordless card's DOM/CSS contract.
+/* Keep the passwordless card's DOM/CSS contract.
    The generic .field control style above is for dashboard controls, not auth labels. */
 .auth-page .auth-card .field {
   display: flex;
@@ -763,7 +774,7 @@ body {
   cursor: wait;
 }
 
-/* The public contact form uses the exact Django page template's layout/classes. */
+/* The public contact form uses scoped frontend layout/classes. */
 .public-site .contact-main .contact-panel h2 {
   font-weight: 700;
 }
@@ -784,8 +795,8 @@ body {
   }
 }
 
-/* Global light/dark theme. Documentation remains governed by the exact Django
-   palette in legacy-docs.css. Other surfaces keep that palette's ink, coral,
+/* Global light/dark theme. Documentation remains governed by the dedicated
+   palette in docs.css. Other surfaces keep that palette's ink, coral,
    teal, background and panel hierarchy rather than getting redesigned. */
 html[data-theme="dark"] {
   color-scheme: dark;
@@ -815,7 +826,7 @@ html[data-theme="dark"] select {
   color-scheme: dark;
 }
 
-/* Common, keyboard-accessible toggle; docs keep Django's existing icon-btn. */
+/* Common, keyboard-accessible toggle; docs keep the existing icon-btn. */
 :where(.public-site, .auth-page, .console-shell) .theme-toggle,
 .mfa-theme-control .theme-toggle {
   display: grid;
@@ -860,7 +871,7 @@ html[data-theme="dark"] .mfa-theme-control .theme-toggle:hover {
   background: #2d4b59;
 }
 
-/* Django's login/register logo stays present, alongside an unobtrusive toggle. */
+/* The login/register logo stays present, alongside an unobtrusive toggle. */
 .auth-header {
   position: relative;
   z-index: 1;
@@ -1139,7 +1150,7 @@ html[data-theme="dark"]
   border-color: #536b7d;
 }
 
-/* Django main workspace-pages.css is the reference for all account subpages.
+/* Frontend workspace-pages.css defines the layout for all account subpages.
    Preserve the original card scale even where Next.js uses .panel wrappers. */
 .console-shell .workspace-main .panel {
   background: var(--surface);
@@ -1203,7 +1214,7 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
   }
 }
 
-/* Workspace parity additions; the canonical layout lives in legacy-workspace-pages.css. */
+/* Workspace parity additions; the canonical layout lives in workspace-pages.css. */
 .console-shell .workspace-panels {
   display: grid;
   gap: 0;
@@ -1256,7 +1267,7 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
 }
 .console-shell .workspace-filter-link.is-current {
   background: var(--soft);
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   border-color: var(--teal);
 }
 .console-shell .workspace-pagination {
@@ -1317,7 +1328,7 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
     align-items: stretch;
   }
 }
-/* Keep original Django cards readable in global dark mode without changing their geometry. */
+/* Keep workspace cards readable in global dark mode without changing their geometry. */
 html[data-theme="dark"]
   .console-shell
   :is(
@@ -1407,8 +1418,8 @@ html[data-theme="dark"] .console-shell .workspace-contract-json {
 }
 
 /*
- * DARK MODE LEGIBILITY — keep Django's geometry, change colors only.
- * The original light-mode Django CSS uses many fixed navy/grey text values.
+ * DARK MODE LEGIBILITY — preserve layout geometry, change colors only.
+ * The light-mode CSS uses many fixed navy/grey text values.
  * Those values become unreadable once cards and page sections turn navy.
  * Scope corrections to dark mode; never change the production light theme.
  */
@@ -1520,7 +1531,7 @@ html[data-theme="dark"] .public-site .featured-price :is(h3, .pricing-price) {
   color: #f6fbfc;
 }
 
-/* App console: native Django console.css contains fixed light-only helper colors. */
+/* App console: frontend console.css contains fixed light-only helper colors. */
 html[data-theme="dark"]
   .console-shell
   :is(
@@ -2125,7 +2136,7 @@ html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div 
   cursor: pointer;
 }
 .console-shell .activity-table .activity-event-link:hover strong {
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -2221,7 +2232,7 @@ html[data-theme="dark"] .console-shell .activity-explorer .activity-facts > div 
   margin-bottom: 16px;
   font-size: 12px;
 }
-.console-shell .activity-request-line strong { color: var(--teal); }
+.console-shell .activity-request-line strong { color: var(--teal-text, var(--teal)); }
 .console-shell .activity-error { color: #aa4b37; }
 .console-shell .activity-inspect-grid {
   display: grid;
@@ -2826,7 +2837,7 @@ html[data-theme="dark"] .console-shell .destination-list-section {
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   font: inherit;
   font-size: 12px;
   font-weight: 600;
@@ -3150,3 +3161,265 @@ html[data-theme="dark"] .delivery-health-warning { background: #493920; color: #
 
 /* Keep the optional support suggestion from covering first-visit information. */
 body:has([data-cookie-notice]) .hs-support-nudge { display: none; }
+
+/* Dashboard upgrade: sidebar account group, status notes, project health line */
+.console-nav .nav-group-label {
+  display: block;
+  padding: 22px 14px 8px;
+  font: 700 9px ui-monospace, monospace;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: #8199a7;
+}
+.activity-table .activity-status-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.3;
+}
+.setup-step .project-health {
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   Contrast and dark-theme fixes (measured against WCAG 2.1 AA, 4.5:1 text).
+   Light-theme text colours were darkened in the legacy sheets; the rules below
+   fix components that kept light-theme surfaces or colours in dark mode.
+   ========================================================================== */
+html[data-theme="dark"] {
+  --coral-text: #ff9169;
+  --teal-text: #6ed5c0;
+}
+
+/* Delivery status pills: translucent tints that work on dark cards. */
+html[data-theme="dark"] .activity-status { background: rgba(165, 187, 198, 0.16); color: #c4d6df; }
+html[data-theme="dark"] .status-delivered { background: rgba(110, 213, 192, 0.16); color: #7be0cb; }
+html[data-theme="dark"] .status-failed { background: rgba(255, 145, 105, 0.16); color: #ffb199; }
+html[data-theme="dark"] .status-delivering { background: rgba(110, 193, 232, 0.16); color: #92d3f0; }
+
+/* Inline messages and form errors. */
+.console-shell .workspace-card .error,
+.console-shell .workspace-main .error { color: #8f3b25; }
+.console-shell .workspace-card .success,
+.console-shell .workspace-main .success { color: #0e6a52; }
+html[data-theme="dark"] .error,
+html[data-theme="dark"] .console-shell .workspace-card .error,
+html[data-theme="dark"] .console-shell .workspace-main .error {
+  background: rgba(255, 145, 105, 0.14); border-color: rgba(255, 145, 105, 0.4); color: #ffb199;
+}
+html[data-theme="dark"] .success,
+html[data-theme="dark"] .console-shell .workspace-card .success,
+html[data-theme="dark"] .console-shell .workspace-main .success {
+  background: rgba(110, 213, 192, 0.12); border-color: rgba(110, 213, 192, 0.4); color: #8fe4d1;
+}
+html[data-theme="dark"] .field-error { color: #ff9169; }
+
+/* Panels and helper text that kept pale light-theme surfaces. */
+html[data-theme="dark"] .destination-management { background: var(--soft); border-color: var(--line); }
+html[data-theme="dark"] .destination-management > summary { color: var(--teal); }
+html[data-theme="dark"] .setup-explainer { color: var(--muted); }
+html[data-theme="dark"] .setup-explainer strong { color: var(--ink); }
+html[data-theme="dark"] .setup-explainer a { color: var(--teal); }
+html[data-theme="dark"] .setup-explainer a:hover { color: var(--coral); }
+html[data-theme="dark"] :is(.chip, .dismiss-link) { color: var(--teal); }
+html[data-theme="dark"] .project-create,
+html[data-theme="dark"] .project-create input { color: var(--text); }
+html[data-theme="dark"] .project-create summary { color: var(--teal); }
+html[data-theme="dark"] .billing-project-switch > span { color: var(--muted); }
+
+/* Support page. */
+html[data-theme="dark"] .public-site :is(.contact-hero-grid > div > p, .contact-hero-aside p, .contact-hero-note,
+  .contact-topline p, .contact-topic p, .contact-panel > p, .contact-alt) { color: var(--muted); }
+html[data-theme="dark"] .public-site :is(.contact-aside-label, .contact-address, .contact-hero-note > span:first-child,
+  .contact-detail-card > a:not(.contact-address)) { color: var(--teal); }
+
+/* The project health line must read as a warning when anything failed. */
+.setup-step .project-health { margin: 8px 0 0; font-size: 12px; }
+.setup-step .project-health.delivery-health-warning { color: var(--coral-text, #9f4f3a); font-weight: 600; }
+html[data-theme="dark"] .setup-step .project-health.delivery-health-warning { color: #ffb199; }
+
+/* Dark theme: restore readable text where a light-theme colour was darkened for contrast.
+   :where() adds no specificity, so existing, more specific dark rules still win. */
+:where(html[data-theme="dark"]) .eyebrow { color: var(--teal); }
+:where(html[data-theme="dark"]) .hero-points { color: var(--teal); }
+:where(html[data-theme="dark"]) .step-check { color: var(--teal); }
+:where(html[data-theme="dark"]) .step-num { color: var(--coral); }
+:where(html[data-theme="dark"]) .updated { color: var(--teal); }
+:where(html[data-theme="dark"]) .page-aside strong { color: var(--teal); }
+:where(html[data-theme="dark"]) .page-aside a { color: var(--teal); }
+:where(html[data-theme="dark"]) .legal-note { color: var(--teal); }
+:where(html[data-theme="dark"]) .contact-alt { color: var(--teal); }
+:where(html[data-theme="dark"]) .pricing-footnote { color: var(--teal); }
+:where(html[data-theme="dark"]) .pricing-footnote a { color: var(--teal); }
+:where(html[data-theme="dark"]) .explainer-flow small { color: var(--teal); }
+:where(html[data-theme="dark"]) .explainer-flow > b { color: var(--coral); }
+:where(html[data-theme="dark"]) .auth-points { color: var(--teal); }
+:where(html[data-theme="dark"]) .field-error { color: var(--coral); }
+:where(html[data-theme="dark"]) .hero-side label { color: var(--teal); }
+:where(html[data-theme="dark"]) .chip { color: var(--teal); }
+:where(html[data-theme="dark"]) .step-index { color: var(--teal); }
+:where(html[data-theme="dark"]) .step-state { color: var(--teal); }
+:where(html[data-theme="dark"]) .item-main small { color: var(--teal); }
+:where(html[data-theme="dark"]) .attempt p { color: var(--coral); }
+:where(html[data-theme="dark"]) .setup-explainer { color: var(--teal); }
+:where(html[data-theme="dark"]) .setup-explainer a:hover { color: var(--coral); }
+:where(html[data-theme="dark"]) .contact-hero-note > span:first-child { color: var(--teal); }
+:where(html[data-theme="dark"]) .contact-topline p { color: var(--teal); }
+:where(html[data-theme="dark"]) .contact-topic p { color: var(--teal); }
+:where(html[data-theme="dark"]) .contact-panel > p { color: var(--teal); }
+
+/* Pale light-theme surfaces that stayed pale in dark mode. */
+html[data-theme="dark"] .project-create[open] { background: var(--panel); border-color: var(--line); }
+html[data-theme="dark"] .project-create input { background: var(--surface); border-color: var(--line); }
+html[data-theme="dark"] .project-create button { border: 1px solid var(--line); }
+html[data-theme="dark"] .billing-project-switch { background: var(--soft); border-color: var(--line); }
+
+html[data-theme="dark"] .table th { color: var(--muted); }
+html[data-theme="dark"] :is(.hs-auth-subtext, .hs-auth-note) { color: #b9cdc3; }
+
+/* Currency switch: three direct options instead of a location-based dropdown. */
+.currency-controls .currency-label { font-weight: 600; color: var(--ink, #172532); }
+.currency-options { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border: 1px solid var(--line, #e0e9e8); border-radius: 12px; background: var(--surface, #fff); }
+.currency-option { position: relative; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; min-width: 96px; min-height: 48px; padding: 6px 14px; border-radius: 9px; color: var(--muted); line-height: 1.25; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.currency-option input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.currency-code { font-size: 14px; font-weight: 700; letter-spacing: 0.04em; }
+.currency-name { font-size: 11px; }
+.currency-option:hover { background: var(--soft, #eef6f3); color: var(--ink, #172532); }
+.currency-option.is-selected { background: #172532; color: #fff; }
+.currency-option:has(input:focus-visible) { outline: 3px solid var(--teal-text, #127467); outline-offset: 2px; }
+html[data-theme="dark"] .currency-option:hover { background: var(--soft); color: var(--ink); }
+html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); color: #0b1620; }
+@media (max-width: 480px) { .currency-options { width: 100%; } .currency-option { flex: 1 1 0; min-width: 0; padding-inline: 8px; } }
+@media (prefers-reduced-motion: reduce) { .currency-option { transition: none; } }
+
+/* Keyboard focus: a visible ring everywhere. :where() keeps this at zero
+   specificity so any component-level focus style still takes precedence. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid var(--teal-text, #127467);
+  outline-offset: 2px;
+}
+.console-sidebar :where(a, button, summary):focus-visible,
+.docs-app .sidebar :where(a, button):focus-visible { outline-color: #9ee6d8; }
+.console-main:focus { outline: none; }
+
+.workspace-empty .workspace-empty-hint { display: block; margin-top: 6px; font-size: 13px; color: var(--muted); }
+.section-line .section-description { margin: 8px 0 0; max-width: 60ch; font-size: 14px; line-height: 1.6; color: var(--muted); }
+
+/* Touch targets: WCAG 2.2 requires at least 24px; touch screens get 44px. */
+.console-shell :is(.topbar-links a, .topbar-links button, .workspace-back, .step-link, .console-footer a, .workspace-filter-link),
+.public-site :is(.site-nav a, .login-link, .text-link, .site-brand) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+}
+.console-shell .workspace-filter-link { min-height: 36px; }
+:is(.currency-info, .project-create, .destination-management, .routing-advanced) > summary { padding-block: 6px; }
+@media (pointer: coarse) {
+  .console-shell :is(.topbar-links a, .topbar-links button, .workspace-back, .step-link, .console-footer a, .workspace-filter-link),
+  .public-site :is(.site-nav a, .login-link, .text-link, .site-brand, .site-footer a) { min-height: 44px; }
+  :is(.currency-info, .project-create, .destination-management, .routing-advanced) > summary { padding-block: 12px; }
+}
+
+/* Pricing: three plans fill the row (the shared feature grid has four columns),
+   prices keep their unit beside them, and every call to action lines up. */
+.pricing-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.pricing-grid .feature { display: flex; flex-direction: column; }
+.pricing-grid .feature .text-link { margin-top: auto; padding-top: 14px; }
+.pricing-grid .pricing-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.pricing-grid .pricing-price > small { white-space: nowrap; }
+@media (max-width: 980px) { .pricing-grid { grid-template-columns: minmax(0, 1fr); } }
+
+.destination-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: .65rem;
+  border: 0;
+  padding: 0;
+  margin: 0 0 1rem;
+}
+
+.destination-modes legend {
+  font-weight: 600;
+  margin-bottom: .5rem;
+}
+
+.destination-modes label {
+  display: flex;
+  align-items: flex-start;
+  gap: .65rem;
+  padding: .75rem;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  cursor: pointer;
+}
+
+.destination-modes label:has(input:checked) {
+  background: var(--soft);
+  border-color: var(--teal);
+}
+
+.destination-modes input { flex: none; margin-block-start: .2rem; accent-color: var(--teal); }
+.destination-modes small { display: block; color: var(--muted); margin-top: .2rem; }
+.destination-local ol { margin: .65rem 0; padding-inline-start: 1.25rem; list-style: decimal; }
+.destination-local li { margin-bottom: .4rem; }
+
+.destination-url-control { position: relative; display: block; min-width: 0; }
+.workspace-field .destination-url-control:has(.destination-url-icon) input { padding-inline-end: 2.6rem; }
+.destination-url-icon {
+  position: absolute;
+  inset-inline-end: .8rem;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+  pointer-events: none;
+}
+.destination-url-icon[data-reachable="true"] { color: var(--teal-text, var(--teal)); }
+.destination-url-icon[data-reachable="false"] { color: var(--coral); }
+.destination-url-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px dashed currentColor;
+  border-radius: 50%;
+  animation: destination-url-spin 1s linear infinite;
+}
+.destination-url-status { display: flex; align-items: baseline; gap: .2rem .6rem; flex-wrap: wrap; font-size: .8rem; font-weight: 400; }
+.destination-url-status:has([role="status"]:empty) { position: absolute; }
+.destination-url-retry { text-decoration: underline; color: var(--teal-text, var(--teal)); cursor: pointer; }
+@keyframes destination-url-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .destination-url-spinner { animation: none; } }
+
+.destination-modes label > svg { flex: none; color: var(--teal); }
+.destination-test-step { margin-block: 1rem; }
+.destination-test-step h2 svg,
+.destination-test-step p svg { display: inline-block; vertical-align: text-bottom; }
+
+.console-shell .analytics-stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  margin-block: .75rem;
+}
+.destination-local details { margin-block-start: 1rem; }
+.destination-modes label:has(input:disabled) { cursor: default; }
+
+/* Explicit recurring-payment consent; keep the label readable on narrow screens. */
+.billing-renewal-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 14px;
+  max-width: 100%;
+  cursor: pointer;
+}
+.billing-renewal-choice input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.billing-renewal-choice span { min-width: 0; }
+.billing-renewal-choice strong, .billing-renewal-choice small { display: block; }
+.billing-renewal-choice small { margin-top: 4px; line-height: 1.5; color: var(--muted); }
+.billing-periods { overflow-wrap: anywhere; }

@@ -36,7 +36,9 @@ export function OneTimeSecretModal({
       await navigator.clipboard.writeText(secret);
       toast.success("Copied to clipboard.");
     } catch {
-      toast.error("Could not copy automatically. Select the credential to copy it.");
+      toast.error(
+        "Could not copy automatically. Select the credential to copy it.",
+      );
     }
   }
 

@@ -58,5 +58,40 @@ jobs:
           uv venv "$smoke_dir" --python 3.12
           uv pip install --python "$smoke_dir/bin/python" dist/*.whl
           "$smoke_dir/bin/hookstride" --version
-          "$smoke_dir/bin/hookstride" console --help > /dev/null
+          "$smoke_dir/bin/hookstride" console --help
+          for group in auth projects destinations events billing incoming keys config actions; do
+            "$smoke_dir/bin/hookstride" "$group" --help
+          done
+          for command in status stats metrics listen; do
+            "$smoke_dir/bin/hookstride" "$command" --help
+          done
+          while read -r group command; do
+            "$smoke_dir/bin/hookstride" "$group" "$command" --help
+          done <<'COMMANDS'
+          auth status
+          projects list
+          projects use
+          projects create
+          projects update
+          destinations list
+          destinations create
+          destinations update
+          events list
+          events show
+          events send
+          events export
+          billing status
+          billing history
+          incoming sources
+          incoming routes
+          incoming bindings
+          incoming registration-keys
+          keys list
+          config show
+          actions list
+          actions context
+          actions workspaces
+          actions preview
+          actions apply
+          COMMANDS
           rm -rf -- "$smoke_dir"

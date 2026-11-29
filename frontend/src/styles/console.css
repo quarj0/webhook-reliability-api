@@ -1,7 +1,9 @@
 :root {
   --ink: #172532;
   --ink2: #273e4b;
-  --muted: #6e8390;
+  --muted: #586973;
+  --coral-text: #9f4f3a;
+  --teal-text: #127467;
   --line: #e2e9ec;
   --bg: #f6f8f7;
   --surface: #fff;
@@ -135,7 +137,7 @@ code {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.13em;
-  color: var(--coral);
+  color: var(--coral-text, var(--coral));
 }
 .auth-intro h1 {
   font-size: clamp(51px, 5.7vw, 79px);
@@ -145,7 +147,7 @@ code {
 }
 .auth-intro em {
   font-style: normal;
-  color: var(--coral);
+  color: var(--coral-text, var(--coral));
 }
 .auth-intro p {
   font-size: 18px;
@@ -159,7 +161,7 @@ code {
   flex-wrap: wrap;
   margin-top: 35px;
   font-size: 12px;
-  color: #3e7d71;
+  color: #3b776b;
   font-weight: 700;
 }
 .auth-card {
@@ -238,7 +240,7 @@ code {
 }
 .auth-switch a,
 .back-link {
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   font-weight: 700;
 }
 .back-link {
@@ -257,7 +259,7 @@ code {
   margin-bottom: 14px;
 }
 .field-error {
-  color: #b64f3c;
+  color: #b34e3b;
   font-size: 11px;
 }
 .console-shell {
@@ -441,7 +443,7 @@ code {
 .hero-side label {
   display: block;
   font-size: 10px;
-  color: #607a84;
+  color: #587079;
   margin-bottom: 5px;
 }
 .hero-side select {
@@ -485,7 +487,7 @@ code {
   font-size: 12px;
 }
 .chip {
-  color: #16826c;
+  color: #157b66;
   font:
     700 9px ui-monospace,
     monospace;
@@ -547,7 +549,7 @@ code {
   align-items: center;
   gap: 20px;
 }
-.section-line h2 {
+.section-line :is(h1, h2) {
   margin: 6px 0 0;
   font-size: 24px;
 }
@@ -582,11 +584,11 @@ code {
   font:
     700 12px ui-monospace,
     monospace;
-  color: #8e9da5;
+  color: #636e73;
 }
 .step-state {
   float: right;
-  color: #6d8b91;
+  color: #587175;
   font-size: 10px;
 }
 .done-icon {
@@ -594,7 +596,7 @@ code {
   font-weight: 800;
 }
 .todo-icon {
-  color: var(--coral);
+  color: var(--coral-text, var(--coral));
   font-weight: 800;
 }
 .setup-step h3 {
@@ -609,7 +611,7 @@ code {
 .step-link {
   font-size: 11px;
   font-weight: 700;
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
 }
 .dashboard-two-col {
   display: grid;
@@ -728,7 +730,7 @@ code {
 }
 .item-main small {
   display: block;
-  color: #9aaeb5;
+  color: #626e73;
   font-size: 10px;
 }
 .item-main code {
@@ -743,15 +745,15 @@ code {
 }
 .state-active {
   background: #eaf8f1;
-  color: #168a70;
+  color: #147d65;
 }
 .state-muted {
   background: #f0f2f4;
-  color: #81929a;
+  color: #626f75;
 }
 .revoke-form button {
   border: 1px solid #ebd8d5;
-  color: #bb6b60;
+  color: #a96157;
   background: #fff;
   border-radius: 6px;
   padding: 4px 7px;
@@ -773,7 +775,7 @@ code {
 }
 .test-button {
   background: #e9f5f1;
-  color: #197d69;
+  color: #197b67;
   border: 1px solid #d4e7df;
   white-space: nowrap;
 }
@@ -888,19 +890,19 @@ code {
   text-align: center;
   border-radius: 20px;
   background: #eef2f4;
-  color: #68808f;
+  color: #5a6f7c;
 }
 .status-delivered {
   background: #e3f5ed;
-  color: #128364;
+  color: #117b5e;
 }
 .status-failed {
   background: #fff0e9;
-  color: #bf6245;
+  color: #a8563d;
 }
 .status-delivering {
   background: #e6f3f8;
-  color: #3e8198;
+  color: #387489;
 }
 .activity-title {
   flex: 1;
@@ -920,7 +922,7 @@ code {
   color: var(--muted);
 }
 .activity-arrow {
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
 }
 .console-footer {
   border-top: 1px solid var(--line);
@@ -932,7 +934,7 @@ code {
   font-size: 11px;
 }
 .console-footer a {
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   font-weight: 700;
 }
 .event-page {
@@ -943,7 +945,7 @@ code {
 .event-back {
   margin: 28px 0;
   font-size: 12px;
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
 }
 .event-detail-card {
   padding: 34px;
@@ -1012,7 +1014,7 @@ code {
   color: var(--muted);
 }
 .attempt p {
-  color: #ad6547;
+  color: #9d5c41;
   font-size: 11px;
 }
 @media (max-width: 1120px) {
@@ -1110,7 +1112,7 @@ code {
   .section-line .muted {
     display: none;
   }
-  .section-line h2 {
+  .section-line :is(h1, h2) {
     font-size: 22px;
   }
   .integration-head {
@@ -1296,7 +1298,7 @@ code {
 .routing-advanced summary {
   cursor: pointer;
   font-weight: 700;
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
 }
 .routing-advanced[open] summary {
   margin-bottom: 13px;
@@ -1343,7 +1345,7 @@ code {
 .key-rotate-details > summary {
   list-style: none;
   cursor: pointer;
-  color: var(--teal);
+  color: var(--teal-text, var(--teal));
   font-size: 11px;
   font-weight: 700;
   padding: 7px 10px;
@@ -1435,7 +1437,7 @@ code {
 .setup-explainer {
   max-width: 960px;
   margin: 0 0 21px;
-  color: #607780;
+  color: #5a7078;
   font-size: 13px;
   line-height: 1.8;
 }
@@ -1451,7 +1453,7 @@ code {
   margin-left: 7px;
 }
 .setup-explainer a:hover {
-  color: #c86948;
+  color: #a5573b;
 }
 
 /* Usable workspace navigation on phones and compact tablets. */
@@ -1639,7 +1641,7 @@ code {
   .section-line {
     align-items: flex-start;
   }
-  .section-line h2 {
+  .section-line :is(h1, h2) {
     font-size: 21px;
   }
   .card-head {

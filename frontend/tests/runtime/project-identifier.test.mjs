@@ -53,6 +53,6 @@ test("project picker and project overview both render the same identifier contro
   for (const path of pages) {
     const code = readFileSync(new URL(path, import.meta.url), "utf8");
     assert.match(code, /import \{ ProjectIdentifier \}/);
-    assert.match(code, /<ProjectIdentifier id=\{project\.id\}/);
+    assert.match(code, /<ProjectIdentifier\s+id\s*=\s*\{\s*project\.id\s*\}/);
   }
 });

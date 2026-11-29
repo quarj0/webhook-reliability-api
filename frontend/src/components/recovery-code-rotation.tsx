@@ -6,7 +6,6 @@ import { FormEvent, useRef, useState } from "react";
 import { pastedVerification } from "@/lib/pasted-verification";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
-
 type RotationResponse = { recovery_codes?: string[]; detail?: string };
 
 export function RecoveryCodeRotation() {
@@ -15,8 +14,10 @@ export function RecoveryCodeRotation() {
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
 
-
-  async function rotate(event: FormEvent<HTMLFormElement> | null, pastedCode?: string) {
+  async function rotate(
+    event: FormEvent<HTMLFormElement> | null,
+    pastedCode?: string,
+  ) {
     event?.preventDefault();
     if (submitting.current) return;
     submitting.current = true;
@@ -29,8 +30,7 @@ export function RecoveryCodeRotation() {
       return;
     }
     setBusy(true);
-    
-    
+
     try {
       const response = await fetch(
         "/api/control/security/authenticator/recovery-codes/rotate",
@@ -106,9 +106,12 @@ export function RecoveryCodeRotation() {
             required
             disabled={busy}
             value={code}
-            onPaste={event => pastedVerification(event, "mfa", value => {
-              setCode(value); void rotate(null, value);
-            })}
+            onPaste={(event) =>
+              pastedVerification(event, "mfa", (value) => {
+                setCode(value);
+                void rotate(null, value);
+              })
+            }
             onChange={(event) => setCode(event.target.value)}
             placeholder="Enter a current MFA code"
           />
@@ -118,7 +121,7 @@ export function RecoveryCodeRotation() {
             </button>
           </div>
         </form>
-      
+
         <p className="workspace-muted mt-3">
           A fresh MFA code is required. Email verification alone cannot replace
           recovery codes.

@@ -40,12 +40,16 @@ export function SupportContactForm({
       });
       const data = (await response.json()) as { detail?: string };
       if (!response.ok) {
-        toast.error(data.detail || "Could not send the message. Please retry later.");
+        toast.error(
+          data.detail || "Could not send the message. Please retry later.",
+        );
         return;
       }
       form.reset();
       setTopic("integration");
-      toast.success("Your message has been submitted. We'll respond using the address you provided.");
+      toast.success(
+        "Your message has been submitted. We'll respond using the address you provided.",
+      );
     } catch {
       toast.error("Support is temporarily unavailable. Please retry later.");
     } finally {
@@ -61,7 +65,7 @@ export function SupportContactForm({
         billing and privacy requests. Do not include passwords, active API keys
         or sensitive event payloads.
       </p>
-      
+
       <form className="contact-form" onSubmit={send}>
         <div className="contact-grid">
           <label>

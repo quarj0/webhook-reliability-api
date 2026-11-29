@@ -168,7 +168,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/usage/",
       "title": "Project usage history",
-      "description": "Get current usage, up to 12 months of history, and subscription details.",
+      "description": "Return calendar-month project activity and subscription details. On the Django control plane, allowance reports the effective workspace entitlement and current remaining units or Flex credits; Team prepaid periods are reported separately when applicable. Historical rows contain historical activity counters; allowance fields always describe the current live entitlement, not a reconstructed historical balance.",
       "auth": "control",
       "body": null,
       "response": {
@@ -180,6 +180,19 @@
         "subscription": {
           "plan_code": "free",
           "status": "active"
+        },
+        "allowance": {
+          "period_start": "2026-10-01",
+          "events_accepted": 125,
+          "workspace_monthly_events": 125,
+          "allowance_type": "monthly",
+          "event_quota": 1000,
+          "events_remaining": 875,
+          "allowance_window": "calendar_month",
+          "team_periods": [],
+          "flex_credits_remaining": null,
+          "effective_plan": "free",
+          "plan_status": "active"
         }
       },
       "status": 200
@@ -196,6 +209,87 @@
         "provider": "direct",
         "plan_code": "free",
         "status": "active"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/billing/",
+      "title": "Project billing overview",
+      "description": "Owner-only. Read purchase plan, payment and refund records, pricing catalog, access expiry and renewal status. Automatic renewal availability depends on the backend configuration.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "subscription": {
+          "plan_code": "team",
+          "provider": "direct",
+          "status": "active",
+          "current_period_end": "2026-12-20T12:00:00Z",
+          "flex_credits": 0,
+          "auto_renew_available": true,
+          "auto_renew": false,
+          "renewal_pending": false,
+          "renewal_consent_pending": false
+        },
+        "plans": {
+          "team": {
+            "amount_minor": 9900,
+            "amount_major": 99,
+            "currency": "GHS",
+            "billing_kind": "period",
+            "monthly_event_quota": 100000,
+            "description": "100,000 event units per 30-day prepaid period."
+          }
+        },
+        "records": [],
+        "refunds": []
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/billing/checkout/",
+      "title": "Start prepaid checkout",
+      "description": "Owner-only. Use team or flex; auto_renew defaults to false and is accepted only for Team when available. Explicitly obtain consent for the exact settlement amount every 30 days before requesting enrollment. Complete hosted Paystack checkout; no entitlement is granted until verification.",
+      "auth": "control",
+      "body": {
+        "plan_code": "team",
+        "auto_renew": false
+      },
+      "response": {
+        "authorization_url": "https://checkout.paystack.com/EXAMPLE",
+        "reference": "whr_EXAMPLE_REFERENCE"
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/billing/verify/",
+      "title": "Verify project payment",
+      "description": "Owner-only. Verify the original project payment reference. Success is applied idempotently; pending, abandoned or failed payments do not activate access.",
+      "auth": "control",
+      "body": {
+        "reference": "whr_EXAMPLE_REFERENCE"
+      },
+      "response": {
+        "status": "succeeded"
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "DELETE",
+      "path": "/control/v1/projects/{project_id}/billing/renewal/",
+      "title": "Cancel automatic renewal",
+      "description": "Owner-only. Disable future automatic charges and pending enrollment. Existing prepaid access remains; a payment already reserved may still complete.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "auto_renew": false,
+        "renewal_pending": false
       },
       "status": 200
     },
@@ -269,7 +363,7 @@
       "method": "GET",
       "path": "/api/v1/usage/",
       "title": "Usage",
-      "description": "Return this month's event quota and delivery counters.",
+      "description": "Return calendar-month project delivery counters and the current combined spendable workspace balance (including eligible Flex credits). allowance_window identifies calendar_month, prepaid_period or credits; plan_events_remaining and flex_credits_remaining expose the separate balances.",
       "auth": "project",
       "body": null,
       "response": {
@@ -279,7 +373,12 @@
         "events_delivered": 120,
         "events_failed": 3,
         "event_quota": 1000,
-        "events_remaining": 875
+        "events_remaining": 875,
+        "workspace_plan": "free",
+        "workspace_monthly_events": 125,
+        "allowance_window": "calendar_month",
+        "flex_credits_remaining": null,
+        "plan_events_remaining": 875
       },
       "status": 200
     },

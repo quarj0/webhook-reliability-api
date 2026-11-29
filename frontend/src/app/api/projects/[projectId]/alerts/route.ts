@@ -24,20 +24,30 @@ export async function PUT(
     return NextResponse.json({ detail: "Invalid JSON." }, { status: 400 });
   }
   if (
-    !data || typeof data !== "object" || Array.isArray(data) ||
-    Object.keys(data).length !== 1 || typeof (data as { enabled?: unknown }).enabled !== "boolean"
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    Object.keys(data).length !== 1 ||
+    typeof (data as { enabled?: unknown }).enabled !== "boolean"
   )
-    return NextResponse.json({ detail: "Provide an enabled boolean." }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Provide an enabled boolean." },
+      { status: 400 },
+    );
   try {
     const response = await djangoFetch(
       "/control/v1/projects/" + projectId + "/alerts/",
-      { method: "PUT", body: JSON.stringify(data) }, token,
+      { method: "PUT", body: JSON.stringify(data) },
+      token,
     );
     return NextResponse.json(await readResponse(response), {
       status: response.status,
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch {
-    return NextResponse.json({ detail: "Alerts are temporarily unavailable." }, { status: 503 });
+    return NextResponse.json(
+      { detail: "Alerts are temporarily unavailable." },
+      { status: 503 },
+    );
   }
 }

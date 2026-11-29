@@ -23,7 +23,7 @@ export function ReplayButton({
     )
       return;
     setBusy(true);
-    
+
     try {
       const response = await fetch(
         "/api/projects/" + projectId + "/events/" + eventId + "/replay",
@@ -44,7 +44,6 @@ export function ReplayButton({
   }
   return (
     <div>
-      
       <button disabled={busy} onClick={() => void replay()} className="btn">
         {busy ? "Replaying…" : "Replay event"}
       </button>

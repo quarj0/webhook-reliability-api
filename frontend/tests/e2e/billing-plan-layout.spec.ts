@@ -2,7 +2,9 @@ import { expect, test } from "@playwright/test";
 
 // Uses the shipped workspace styles with synthetic pricing content, no login
 // or Paystack network requests.
-test("billing plan rows remain unboxed and readable on phones", async ({ page }) => {
+test("billing plan rows remain unboxed and readable on phones", async ({
+  page,
+}) => {
   await page.goto("/login");
   // Finish app hydration before replacing the body with the isolated CSS fixture.
   await page.waitForLoadState("networkidle");
@@ -37,10 +39,14 @@ test("billing plan rows remain unboxed and readable on phones", async ({ page })
   });
   for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(page.getByRole("button", { name: "Buy credits" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Buy credits" }),
+    ).toBeVisible();
     const computed = await page.evaluate(() => {
       const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
-      const button = document.querySelector<HTMLElement>(".billing-plan-controls .workspace-button")!;
+      const button = document.querySelector<HTMLElement>(
+        ".billing-plan-controls .workspace-button",
+      )!;
       return {
         viewportWidth: document.documentElement.scrollWidth,
         shadow: getComputedStyle(row).boxShadow,
@@ -50,16 +56,22 @@ test("billing plan rows remain unboxed and readable on phones", async ({ page })
         buttonClipped: button.scrollWidth > button.clientWidth + 2,
       };
     });
-    expect(computed.viewportWidth, "Page overflow at " + width).toBeLessThanOrEqual(width + 3);
+    expect(
+      computed.viewportWidth,
+      "Page overflow at " + width,
+    ).toBeLessThanOrEqual(width + 3);
     expect(computed.shadow).toBe("none");
     expect(computed.radius).toBe("0px");
     expect(computed.background).toBe("rgba(0, 0, 0, 0)");
     expect(computed.buttonClipped).toBe(false);
     expect(computed.columns).toBe(width <= 700 ? 1 : 2);
   }
-  await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
-  const background = await page.locator(".billing-plan-row").first().evaluate(
-    (node) => getComputedStyle(node).backgroundColor,
-  );
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = "dark";
+  });
+  const background = await page
+    .locator(".billing-plan-row")
+    .first()
+    .evaluate((node) => getComputedStyle(node).backgroundColor);
   expect(background).toBe("rgba(0, 0, 0, 0)");
 });

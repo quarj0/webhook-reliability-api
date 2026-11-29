@@ -1,7 +1,9 @@
 :root {
   --ink: #172532;
   --text: #263944;
-  --muted: #637b85;
+  --muted: #556a72;
+  --coral-text: #9f4f3a;
+  --teal-text: #127467;
   --line: #e0e9e8;
   --paper: #f7f9f7;
   --coral: #ec7959;
@@ -105,7 +107,7 @@ a:focus-visible {
 .site-nav a:hover,
 .login-link:hover,
 .text-link:hover {
-  color: var(--coral);
+  color: var(--coral-text, var(--coral));
 }
 .header-actions {
   display: flex;
@@ -170,7 +172,7 @@ a:focus-visible {
     Consolas,
     monospace;
   letter-spacing: 0.16em;
-  color: #387f78;
+  color: #357771;
 }
 .signal {
   display: inline-block;
@@ -206,7 +208,7 @@ a:focus-visible {
   display: flex;
   gap: 17px;
   flex-wrap: wrap;
-  color: #367f71;
+  color: #33786b;
   font-size: 11px;
   font-weight: 700;
 }
@@ -288,7 +290,7 @@ a:focus-visible {
   color: var(--muted);
 }
 .step-check {
-  color: #188579;
+  color: #167a6f;
 }
 .preview-connector {
   border-left: 2px dashed #d2dfdb;
@@ -301,7 +303,7 @@ a:focus-visible {
 }
 .status-pill {
   background: #e8f8ef;
-  color: #14865c;
+  color: #137e56;
   padding: 5px 9px;
   border-radius: 30px;
   font-size: 10px;
@@ -380,7 +382,7 @@ a:focus-visible {
   padding-top: 19px;
 }
 .step-num {
-  color: #d66e53;
+  color: #a75641;
   font:
     700 12px ui-monospace,
     monospace;
@@ -464,7 +466,7 @@ a:focus-visible {
 }
 .updated {
   font-size: 11px;
-  color: #80949b;
+  color: #606f74;
 }
 .page-body {
   display: grid;
@@ -483,7 +485,7 @@ a:focus-visible {
     700 10px ui-monospace,
     monospace;
   letter-spacing: 0.13em;
-  color: #93a5ad;
+  color: #626f74;
 }
 .page-aside nav {
   display: flex;
@@ -493,10 +495,10 @@ a:focus-visible {
 }
 .page-aside a {
   font-size: 12px;
-  color: #647c86;
+  color: #5a7079;
 }
 .page-aside a:hover {
-  color: var(--coral);
+  color: var(--coral-text, var(--coral));
 }
 .page-copy section {
   padding-bottom: 30px;
@@ -521,7 +523,7 @@ a:focus-visible {
 }
 .legal-note {
   font-size: 11px;
-  color: #758b92;
+  color: #5e7076;
 }
 @media (max-width: 1050px) {
   .header-inner {
@@ -686,7 +688,7 @@ a:focus-visible {
 }
 .contact-alt {
   font-size: 13px;
-  color: #627780;
+  color: #5c7078;
   margin-top: 20px;
 }
 .contact-honeypot {
@@ -725,11 +727,11 @@ a:focus-visible {
 }
 .pricing-footnote {
   font-size: 12px;
-  color: #657781;
+  color: #5e6f79;
   margin: 21px 0;
 }
 .pricing-footnote a {
-  color: #148575;
+  color: #127a6c;
   text-decoration: underline;
 }
 @media (max-width: 680px) {
@@ -856,7 +858,7 @@ a:focus-visible {
     700 10px ui-monospace,
     monospace;
   letter-spacing: 0.07em;
-  color: #62827b;
+  color: #56726c;
 }
 .explainer-flow strong {
   font:
@@ -871,7 +873,7 @@ a:focus-visible {
 }
 .explainer-flow > b {
   align-self: center;
-  color: #df7655;
+  color: #a5573f;
   font-size: 30px;
 }
 .explainer-note {
