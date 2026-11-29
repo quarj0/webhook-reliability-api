@@ -36,3 +36,9 @@ export function parseDestinationPage(raw: unknown, page: number): PageResult<Des
   return { count, next: page < destinationPageCount(count) ? String(page + 1) : null,
     previous: page > 1 ? String(page - 1) : null, results };
 }
+
+// A local deletion can collapse the last page while leaving its former
+// first row absent from the current snapshot. Keep reconciliation accessible.
+export function showDestinationNavigation(page: number, total: number, shown: number): boolean {
+  return page > 1 || total > DESTINATION_PAGE_SIZE || shown < total;
+}

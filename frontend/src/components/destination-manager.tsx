@@ -7,7 +7,7 @@ import Link from "next/link";
 
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
-import { DESTINATION_PAGE_SIZE, destinationPageCount } from "@/lib/destination-pages";
+import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -413,7 +413,7 @@ export function DestinationManager({
             {total === 0 ? "No destinations yet. Add your first receiving URL to start delivering events." : "No destinations on this page. Refresh the list or return to the previous page."}
           </div>
         )}
-        {pagination && (total > DESTINATION_PAGE_SIZE || currentPage > 1 || (total > 0 && items.length === 0)) && (
+        {pagination && showDestinationNavigation(currentPage, total, items.length) && (
           <nav aria-label="Destination pagination" className="workspace-actions mt-4 flex flex-wrap items-center gap-2">
             <span className="workspace-muted text-sm" aria-live="polite">
               Page {currentPage} of {Math.max(currentPage, pageCount)} · {items.length} shown
