@@ -187,3 +187,19 @@ def test_operator_report_aggregates_tenants_without_serializing_private_data(
     assert client.get(URL + "?days=1", headers=headers).json()["delivery"]["accepted"] == 1
     assert client.get(URL + "?days=90", headers=headers).status_code == 400
     assert client.post(URL, headers=headers).status_code == 405
+
+
+@pytest.mark.django_db
+def test_operator_health_probe_authorizes_without_aggregating(client, access_assertion, monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("health probe must not run report aggregation")
+
+    monkeypatch.setattr("apps.operator_dashboard.views.snapshot", forbidden)
+    url = URL + "?scope=health"
+    assert client.get(url).status_code == 403
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    result = client.get(url, headers=headers)
+    assert result.status_code == 200
+    assert result.json() == {"authorized": True}
+    assert "no-store" in result.headers["Cache-Control"]
+    assert client.get(URL + "?scope=health&scope=overview", headers=headers).status_code == 400
