@@ -38,3 +38,11 @@ For an isolated staging test, use `HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS` to
 The sync loop keeps each project update in its own transaction, binds the snapshot to a durable target generation, and serializes concurrent refreshes before reading Django. An invalid or ineligible project's transaction does not stop other eligible refreshes. A partially successful refresh reports its failures and keeps the staging sync healthy for the eligible projects. The existing paid, sibling, and prior usage checks still apply.
 
 The delivery worker polls the indexed outbox once per interval for due project IDs, rotates across ready projects, and uses one worker pool, one receiver transport and a single bounded retention loop. The existing claim and destination checks remain authoritative. The allowlist controls delivery scheduling only. Moving intake and history between runtimes still requires durable ownership fencing and rollback.
+
+## Sealing allocations after a refund
+
+A provider-confirmed refund of a settled purchase records a seal request for each unsettled workspace allocation whose expiry overlaps the purchase. The request is durable with the refund record. A request blocks provisioning retries for that allocation. A processed refund that requires entitlement review also blocks new reservations from the affected subscription and plan.
+
+For an authorized pilot, point `HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL` at the authoritative Go database and run `python manage.py seal_refunded_go_allocation --workspace WORKSPACE_UUID --allocation ALLOCATION_UUID`. Initialize the Go schema before using the command. An allocation records the target database identity before Go publishes the grant. A different target cannot settle that grant. An older allocation without a recorded target identity adopts the trusted target on its first operation after upgrade.
+
+The command can be retried after Go commits the fence or Django becomes unavailable. It reconciles the final settled intake count and reports a counter mismatch while keeping the Go grant sealed and the Django credits held. Accepted jobs can still deliver. A published Go grant can continue accepting until the fence commits. Refunded purchases that need manual attribution still require billing review. The command is operator-invoked and does not activate paid ingress.

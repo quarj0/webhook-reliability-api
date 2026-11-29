@@ -8,6 +8,7 @@ from django.db.models import Max
 from django.utils import timezone
 from psycopg.pq import TransactionStatus
 
+from apps.controlplane.models import BillingRefund
 from apps.webhooks.models import Project, UsageMonthly
 
 from .go_escrow_balances import outstanding_flex_credits, team_escrow
@@ -57,6 +58,14 @@ def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
     )
     if subscription is None:
         raise GoEscrowConflict("The workspace has no eligible subscription with that identity.")
+    if BillingRefund.objects.filter(
+        billing_record__subscription_id=subscription_id,
+        billing_record__plan_code=subscription.plan_code,
+        status=BillingRefund.Status.PROCESSED,
+        requires_review=True,
+        entitlement_adjusted=False,
+    ).exists():
+        raise GoEscrowConflict("A confirmed refund requires review before reserving more credits.")
     period_start = None
     if subscription.plan_code == WorkspaceGoAllocation.Source.TEAM:
         bounds = period_bounds(subscription, now)
@@ -88,6 +97,36 @@ def reserve(*, allocation_id, workspace_id, subscription_id, units, expires_at):
 
 def _read_allocation(workspace_id, allocation_id):
     return WorkspaceGoAllocation.objects.get(pk=allocation_id, workspace_id=workspace_id)
+
+
+def _target_identity(target):
+    if target.info.transaction_status != TransactionStatus.IDLE:
+        raise GoEscrowConflict("The Go connection must have no open transaction.")
+    with target.transaction():
+        target.execute("SET LOCAL statement_timeout = '5s'")
+        row = target.execute(
+            "SELECT id FROM hookstride_data.workspace_escrow_authority WHERE singleton"
+        ).fetchone()
+    if row is None:
+        raise GoEscrowConflict("The Go database has no escrow identity.")
+    return row[0]
+
+
+@transaction.atomic(durable=True)
+def _bind_target(workspace_id, allocation_id, target_id, *, provisioning=False):
+    lock_workspace(workspace_id)
+    allocation = _read_allocation(workspace_id, allocation_id)
+    if provisioning:
+        if allocation.refund_seal_requested_at is not None:
+            raise GoEscrowConflict("The allocation is awaiting a refund seal.")
+        if allocation.consumed is not None:
+            raise GoEscrowConflict("The allocation has already settled.")
+    if allocation.target_id is None:
+        allocation.target_id = target_id
+        allocation.save(update_fields=["target_id"])
+    elif allocation.target_id != target_id:
+        raise GoEscrowConflict("This allocation belongs to a different Go database.")
+    return allocation
 
 
 def _lock_target_workspace(cursor, workspace_id):
@@ -130,10 +169,7 @@ def provision(target, *, workspace_id, allocation_id):
     """Apply a committed reservation to a separate Go database without activating intake."""
     allocation = _read_allocation(workspace_id, allocation_id)
     workspace_id = allocation.workspace_id
-    if allocation.consumed is not None:
-        raise GoEscrowConflict("The allocation has already settled.")
-    if target.info.transaction_status != TransactionStatus.IDLE:
-        raise GoEscrowConflict("The Go connection must have no open transaction.")
+    target_id = _target_identity(target)
     projects = [UUID(project_id) for project_id in allocation.project_ids]
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
@@ -148,18 +184,25 @@ def provision(target, *, workspace_id, allocation_id):
         rows = cursor.fetchall()
         if len(rows) != len(projects):
             raise GoEscrowConflict("The target is missing required project configuration.")
-        sealed, _, expired = _target_grant(cursor, allocation, seal=False)
-        if sealed is not None or expired:
-            raise GoEscrowConflict("The target grant is sealed or expired.")
+        new_bindings = []
         for project_id, active, managed, binding, usage in rows:
             if binding == workspace_id:
                 continue
             if binding is not None or managed is None or active or usage:
                 raise GoEscrowConflict("New bindings require an inactive, unused managed project.")
-            cursor.execute(
+            new_bindings.append((project_id, workspace_id))
+
+        # Persist the authority before the Go transaction can publish a grant.
+        # Recheck the refund marker after any wait for the target locks.
+        allocation = _bind_target(workspace_id, allocation_id, target_id, provisioning=True)
+        sealed, _, expired = _target_grant(cursor, allocation, seal=False)
+        if sealed is not None or expired:
+            raise GoEscrowConflict("The target grant is sealed or expired.")
+        if new_bindings:
+            cursor.executemany(
                 """INSERT INTO hookstride_data.workspace_intake_projects (project_id, workspace_id)
                    VALUES (%s, %s)""",
-                (project_id, workspace_id),
+                new_bindings,
             )
         cursor.executemany(
             """INSERT INTO hookstride_data.workspace_intake_grant_projects
@@ -174,8 +217,9 @@ def seal_and_reconcile(target, *, workspace_id, allocation_id):
     workspace_id = allocation.workspace_id
     if allocation.consumed is not None:
         return allocation
-    if target.info.transaction_status != TransactionStatus.IDLE:
-        raise GoEscrowConflict("The Go connection must have no open transaction.")
+    allocation = _bind_target(workspace_id, allocation_id, _target_identity(target))
+    if allocation.consumed is not None:
+        return allocation
     with target.transaction(), target.cursor() as cursor:
         _lock_target_workspace(cursor, workspace_id)
         _, consumed, _ = _target_grant(cursor, allocation, seal=True)
@@ -191,8 +235,10 @@ def seal_and_reconcile(target, *, workspace_id, allocation_id):
             (workspace_id, allocation.month),
         )
         usage = {str(project_id): accepted for project_id, accepted in cursor}
-        if sum(usage.values()) != consumed or usage.keys() - set(allocation.project_ids):
-            raise GoEscrowConflict("Target consumption does not match scoped project counters.")
+    # Even if the counters need investigation, leave the target sealed.
+    # The Django reservation stays intact until the exact snapshot can settle.
+    if sum(usage.values()) != consumed or usage.keys() - set(allocation.project_ids):
+        raise GoEscrowConflict("Target is sealed but consumption does not match project counters.")
     return _settle(workspace_id, allocation_id, consumed, usage)
 
 
