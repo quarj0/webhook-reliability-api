@@ -98,6 +98,8 @@ class EventRoute(models.Model):
     event_pattern = models.CharField(max_length=160, default="*")
     match_path = models.CharField(max_length=160, blank=True)
     match_value = models.CharField(max_length=255, blank=True)
+    conditions = models.JSONField(default=dict, blank=True)
+    condition_signature = models.CharField(max_length=64, default="", blank=True, editable=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -111,6 +113,7 @@ class EventRoute(models.Model):
                     "event_pattern",
                     "match_path",
                     "match_value",
+                    "condition_signature",
                 ],
                 name="uniq_ing_route_selector",
             )
@@ -125,6 +128,20 @@ class EventRoute(models.Model):
             raise ValidationError(
                 "Route source and endpoint must belong to the same project."
             )
+
+    def save(self, *args, **kwargs):
+        from .route_conditions import advanced_route_available, condition_signature, validate_conditions
+        try:
+            self.conditions = validate_conditions(self.conditions)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        if self.conditions and (self.match_path or self.match_value or not advanced_route_available(self.source)):
+            raise ValidationError("Advanced conditions require an eligible Django rule source and no legacy selector.")
+        self.condition_signature = condition_signature(self.conditions)
+        fields = kwargs.get("update_fields")
+        if fields is not None and "conditions" in fields:
+            kwargs["update_fields"] = set(fields) | {"condition_signature"}
+        return super().save(*args, **kwargs)
 
 
 class ReferenceBinding(models.Model):
