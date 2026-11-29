@@ -215,6 +215,9 @@ case "$mode" in
     (
       cd dataplane
       CGO_ENABLED=0 go test -c -o "$base/go-intake.test" .
+      if [[ "$mode" == go-reliability-test ]]; then
+        CGO_ENABLED=0 go build -o "$base/hookstride-soak" ./cmd/soak
+      fi
     )
     if [[ "$mode" == go-diagnostics ]]; then
       python3 scripts/ci/go-intake-diagnostics.py "$base/go-intake.test"
@@ -248,6 +251,10 @@ case "$mode" in
     fi
     if [[ "$mode" == go-reliability-test ]]; then
       stress_status=0
+      docker -H "$DOCKER_HOST" cp "$base/hookstride-soak" "$go_load_db:/tmp/hookstride-soak"
+      docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
+        -e HOOKSTRIDE_SOAK_BINARY=/tmp/hookstride-soak "$go_load_db" /tmp/go-intake.test \
+        -test.count=1 -test.run '^TestSyntheticSoakCommandSmoke$' -test.timeout=60s -test.v || stress_status=1
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \
         "$go_load_db" /tmp/go-intake.test -test.count=1 -test.run 'Test(WorkspaceIntakeGrant|DeadLetters|BulkReplay|DestinationCircuit|InboundConditions|InboundConcurrentDelivery|InboundTransform|MultiTenantReconciliationAfterProcessKill|DeliveryLeaseRecoveryAfterUnrecordedSuccess|DeliveryWorkerPollsExpiredLeaseWithoutWakeup|DeliveryProxyOutageLeavesRetryBudgetIntact|DeliveryWakeupAfterCommit|ProjectAdmission|SharedProjectRate|ProjectTokenBucket|FairWriter|DestinationPermit|DeliveryTransportColdWarm|DeliveryHTTPTrace|DestinationAdaptivePermit|DeliveryExtendedOutage|DestinationRecoveryHealth)' -test.timeout=3m -test.v || stress_status=1
       docker -H "$DOCKER_HOST" exec -e HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL \

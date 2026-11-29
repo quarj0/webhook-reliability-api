@@ -68,14 +68,16 @@ func verifyJournal(input,journal string)error {
  m,err:=readManifest(input);if err!=nil{return err}
  f,err:=os.Open(journal);if err!=nil{return errors.New("cannot open outcome journal")};defer f.Close()
  info,err:=f.Stat();if err!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077!=0{return errors.New("journal must be a private regular file")}
- cfg,err:=pgx.ParseConfig(os.Getenv("HOOKSTRIDE_SOAK_DATABASE_URL"))
- if err!=nil || cfg.Database!="hookstride_soak_test" || !loopback(cfg.Host) {return errors.New("explicit loopback hookstride_soak_test database required")}
+ rawDSN:=os.Getenv("HOOKSTRIDE_SOAK_DATABASE_URL")
+ if rawDSN=="" {return errors.New("explicit synthetic database URL required")}
+ cfg,err:=pgx.ParseConfig(rawDSN)
+ if err!=nil || !syntheticDatabase(cfg.Database) || !loopback(cfg.Host) {return errors.New("explicit loopback synthetic database required")}
  for _,fallback:=range cfg.Fallbacks {if !loopback(fallback.Host){return errors.New("non-loopback database fallback refused")}}
  ctx,cancel:=context.WithTimeout(context.Background(),24*time.Hour);defer cancel()
  conn,err:=pgx.ConnectConfig(ctx,cfg);if err!=nil{return errors.New("cannot connect to synthetic database")};defer conn.Close(context.Background())
  tx,err:=conn.BeginTx(ctx,pgx.TxOptions{IsoLevel:pgx.RepeatableRead,AccessMode:pgx.ReadOnly});if err!=nil{return errors.New("cannot open read-only snapshot")};defer tx.Rollback(context.Background())
  var database string
- if err:=tx.QueryRow(ctx,"SELECT current_database()").Scan(&database);err!=nil || database!="hookstride_soak_test"{return errors.New("wrong database")}
+ if err:=tx.QueryRow(ctx,"SELECT current_database()").Scan(&database);err!=nil || database!=cfg.Database || !syntheticDatabase(database){return errors.New("wrong database")}
  reconcile:=func(batch []journalRow)error {
   projects,scopes,keys,ids,kinds:=make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch)),make([]string,0,len(batch))
   for _,r:=range batch {projects=append(projects,r.project);scopes=append(scopes,r.destination);keys=append(keys,r.key);ids=append(ids,r.id);kinds=append(kinds,r.kind)}
@@ -127,3 +129,5 @@ func verifyJournal(input,journal string)error {
  return nil
 }
 func loopback(host string)bool{ip:=net.ParseIP(host);return ip!=nil && ip.IsLoopback()}
+
+func syntheticDatabase(name string)bool{return name=="hookstride_soak_test" || name=="hookstride_data_plane_test"}
