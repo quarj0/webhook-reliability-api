@@ -19,7 +19,20 @@ read_headers=("${headers[@]}")
 if [[ "$target" == go && -n "${COOLIFY_GO_STAGING_READ_TOKEN:-}" ]]; then
   read_headers=(--header "Authorization: Bearer $COOLIFY_GO_STAGING_READ_TOKEN" --header "Accept: application/json")
 fi
-latest="$(curl --fail --silent --show-error --retry 2 --header "Authorization: Bearer $GH_TOKEN" \
+# Retry read-only requests after transient transport or HTTP failures. Log the
+# operation name without printing API responses or credentials.
+read_api() {
+  local operation="$1"
+  shift
+  local result
+  if ! result="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --retry 2 --retry-max-time 65 "$@")"; then
+    echo "::error::$target staging deployment could not $operation." >&2
+    return 1
+  fi
+  printf '%s\n' "$result"
+}
+latest="$(read_api "verify the backend-dev revision" --header "Authorization: Bearer $GH_TOKEN" \
   --header "Accept: application/vnd.github+json" \
   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
 if [[ "$latest" != "$GITHUB_SHA" ]]; then
@@ -31,7 +44,7 @@ if [[ "$target" == django ]]; then
   uuid=axsrfycxktwbug2rufla5wyh
 else
   # Discover Go only within the known Hookstride staging environment.
-  if ! uuid="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+  if ! uuid="$(read_api "discover the staging application" \
     "${headers[@]}" "$api/projects/2dg3czjuhrvuydxhyg74f0qp/staging" |
     jq -er --arg file "$compose_file" '
       select(.name == "staging") |
@@ -49,7 +62,7 @@ if [[ ! "$uuid" =~ ^[A-Za-z0-9_-]+$ ]]; then
   exit 1
 fi
 
-app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${read_headers[@]}" "$api/applications/$uuid")"
+app="$(read_api "read the application configuration" "${read_headers[@]}" "$api/applications/$uuid")"
 if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" '
   .uuid == $uuid and .git_branch == "backend-dev" and
   ((.docker_compose_location // "") | ltrimstr("/")) == $file
@@ -74,11 +87,14 @@ if [[ "$target" == go ]]; then
   body="$(jq -c --arg start "$go_start" '. + {docker_compose_custom_start_command:$start}' <<< "$body")"
 fi
 unset app
-patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
-  "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"
+if ! patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
+  "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"; then
+  echo "::error::Could not confirm the $target staging revision pin."
+  exit 1
+fi
 jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
 if [[ "$target" == go ]]; then
-  app="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+  app="$(read_api "verify the saved application configuration" \
     "${read_headers[@]}" "$api/applications/$uuid")"
   jq -e --arg start "$go_start" '.docker_compose_custom_start_command == $start' <<< "$app" >/dev/null || {
     echo "::error::Coolify did not save the Go worker isolation hook."
@@ -87,7 +103,10 @@ if [[ "$target" == go ]]; then
   unset app
 fi
 
-response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"
+if ! response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"; then
+  echo "::error::Could not confirm the $target staging deployment trigger. Check Coolify before retrying."
+  exit 1
+fi
 deployment="$(jq -er --arg uuid "$uuid" '
   [.deployments[] | select(.resource_uuid == $uuid) | .deployment_uuid] |
   if length == 1 then .[0] else error("Expected one staging deployment") end
@@ -99,7 +118,7 @@ fi
 echo "$target staging deployment queued for $GITHUB_SHA."
 
 for attempt in $(seq 1 100); do
-  result="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 "${headers[@]}" "$api/deployments/$deployment")"
+  result="$(read_api "poll the deployment status" "${headers[@]}" "$api/deployments/$deployment")"
   status="$(jq -er '.status' <<< "$result")"
   case "$status" in
     finished)
