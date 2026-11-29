@@ -50,6 +50,10 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 
+	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
+	if extendedRecovery && (!circuitBreakerEnabled() || os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") != "1") {
+		log.Fatal("extended recovery requires circuit breaking and adaptive destination concurrency")
+	}
 	client := deliveryReceiverClient(proxy, parallelism)
 	defer client.CloseIdleConnections()
 	retentionDone := make(chan struct{})
@@ -65,6 +69,7 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		circuit: circuitBreakerEnabled(),
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
+		extendedRecovery: extendedRecovery,
 		observeHTTP: configuredDeliveryHTTPObserver(),
 	}.run(ctx, parallelism)
 }

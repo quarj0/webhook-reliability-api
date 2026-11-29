@@ -64,3 +64,35 @@ func requestedDelay(value string, now time.Time) time.Duration {
 	}
 	return 0
 }
+
+// Extended recovery is deliberately bounded. It applies only to temporary
+// receiver failures, not policy denials, permanent HTTP errors, or manual
+// replay. A delayed worker may make a final attempt after the scheduling
+// horizon; no further receiver retry is scheduled beyond it.
+const (
+	extendedRecoveryWindow = 7 * 24 * time.Hour
+	extendedRecoveryAttempts = 32
+)
+
+func (r *deliveryResult) classifyExtended(attempt int, retryAfter string, now, createdAt time.Time) {
+	r.classify(attempt,retryAfter,now)
+	if r.outcome=="delivered" || r.outcome=="deferred" || r.failureType=="network_policy" {return}
+	if r.status!=nil && !retryableHTTPStatus(*r.status) {return}
+	if attempt>=extendedRecoveryAttempts {
+		r.outcome="failed"
+		r.retryDelay=0
+		return
+	}
+	if attempt>len(retrySchedule) {
+		base:=retrySchedule[len(retrySchedule)-1]
+		r.retryDelay=max(base+rand.N(base/5),requestedDelay(retryAfter,now))
+	}
+	// Use the original event creation time, not the most recent failure.
+	// Do not shorten Retry-After merely to fit the remaining window.
+	if !now.Add(r.retryDelay).Before(createdAt.Add(extendedRecoveryWindow)) {
+		r.outcome="failed"
+		r.retryDelay=0
+		return
+	}
+	r.outcome="retry"
+}
