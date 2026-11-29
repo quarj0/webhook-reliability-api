@@ -11,6 +11,12 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
+from apps.alerts.models import NotificationCreditPack
+from apps.billing.workspace_entitlements import lock_workspace
+from django.db import transaction
+from django.utils import timezone
+
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.renewal import (
     cancel_renewal,
@@ -84,6 +90,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     for refund in refunds
                 ],
                 "workspace_allowance": usage_snapshot(project),
+                "notification_credits": credit_snapshot(project.account_id),
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
@@ -122,6 +129,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]
+        if code == PLAN_CODE:
+            return self._notification_checkout(request, project, serializer.validated_data["auto_renew"])
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
@@ -199,6 +208,42 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             {"authorization_url": url, "reference": reference},
             status=status.HTTP_201_CREATED,
         )
+
+    def _notification_checkout(self, request, project, auto_renew):
+        offer = credit_offer()
+        origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
+        if auto_renew:
+            raise ValidationError({"detail": "Notification packs are one-time purchases."})
+        if not offer or urlsplit(origin).scheme != "https" or not urlsplit(origin).hostname:
+            return Response({"detail": "Notification credit checkout unavailable."}, status=503)
+        reference = "whr_alert_" + secrets.token_hex(16)
+        with transaction.atomic():
+            lock_workspace(project.account_id)
+            subscription = ProjectSubscription.objects.select_for_update().get(project=project)
+            record = BillingRecord.objects.create(
+                subscription=subscription, provider=BillingRecord.Provider.DIRECT,
+                external_id=reference, plan_code=PLAN_CODE,
+                amount_minor=offer["amount_minor"], currency=offer["currency"],
+                status=BillingRecord.Status.PENDING, occurred_at=timezone.now(),
+            )
+            NotificationCreditPack.objects.create(record=record, quantity=offer["quantity"])
+        try:
+            reply = _paystack("/transaction/initialize", payload={
+                "email": request.user.email, "amount": str(record.amount_minor),
+                "currency": record.currency, "reference": reference,
+                "callback_url": f"{origin}/dashboard/projects/{project.pk}/billing",
+            })
+            url = reply["authorization_url"]
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or not (
+                parsed.hostname == "paystack.com" or parsed.hostname.endswith(".paystack.com")
+            ) or parsed.username or parsed.password:
+                raise ValueError("Invalid payment destination.")
+        except (KeyError, ValueError, TypeError):
+            # Initialization may have succeeded upstream. Preserve the pending
+            # record for later verification; never retry automatically.
+            return Response({"detail": "Checkout not confirmed. Check billing history before retrying."}, status=503)
+        return Response({"authorization_url": url, "reference": reference}, status=201)
 
 
 class BillingRenewalView(ControlPlaneAuthenticatedView):
