@@ -1,0 +1,265 @@
+const $ = id => document.getElementById(id);
+const el = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (className) node.className = className;
+  return node;
+};
+const time = value => value ? new Date(value).toLocaleString("en-GB", {timeZone:"UTC"}) + " UTC" : "—";
+const label = value => String(value ?? "—").replaceAll("_", " ");
+const statusOptions = ["open", "in_progress", "resolved", "closed"];
+const priorityOptions = ["normal", "high", "urgent"];
+const list = $("desk-list"), detail = $("desk-detail"), message = $("desk-message");
+let view = "tickets", page = 1, next = null, filters = new URLSearchParams();
+let listController, detailController, saving = false, denied = false;
+let activeDetail = null;
+
+function notice(text, error = false) {
+  message.textContent = text;
+  message.toggleAttribute("data-error", error);
+}
+function clearAccess() {
+  denied = true;
+  listController?.abort();
+  detailController?.abort();
+  activeDetail = null;
+  list.replaceChildren();
+  detail.replaceChildren();
+  $("desk-content").hidden = true;
+  for (const button of document.querySelectorAll("[data-view]")) button.disabled = true;
+  notice("Staff access required. Sign out and sign in with your authorized operator account.", true);
+}
+async function api(path, options = {}) {
+  if (denied) throw new Error("Access denied.");
+  const response = await fetch("/api/" + path, {cache:"no-store", redirect:"manual", ...options});
+  if (response.status === 401 || response.status === 403 || response.type === "opaqueredirect" || response.redirected) {
+    clearAccess();
+    throw new Error("Staff access required.");
+  }
+  if (!response.ok) {
+    throw new Error(({400:"Invalid request. Check the filters or message; remove any credentials.",404:"Record unavailable.",409:"Ticket changed. Reload before saving.",429:"Too many requests. Try again later."})[response.status] ?? "Request failed. Try again.");
+  }
+  return response.json();
+}
+function action(text, fn) {
+  const button = el("button", text, "secondary");
+  button.type = "button";
+  button.addEventListener("click", () => { if (!saving && !denied) fn(); });
+  return button;
+}
+function pair(name, value) {
+  const row = el("div");
+  row.append(el("dt", name), el("dd", value ?? "—"));
+  return row;
+}
+function rows(parent, entries) {
+  const dl = el("dl", undefined, "rows");
+  dl.append(...entries.map(([name,value]) => pair(name,value)));
+  parent.append(dl);
+}
+function heading(parent, title) { parent.append(el("h3", title, "desk-section-title")); }
+function block(parent, title, body) {
+  const article = el("article", undefined, "desk-note");
+  article.append(el("strong", title), el("p", body || "—"));
+  parent.append(article);
+}
+function empty(parent, text) { parent.append(el("p", text, "muted")); }
+function entry(title, subtitle, fn) {
+  const button = el("button", undefined, "desk-item");
+  button.type = "button";
+  button.append(el("strong", title), el("span", subtitle));
+  button.addEventListener("click", () => { if (!saving && !denied) fn(); });
+  return button;
+}
+function ticketEntry(t) {
+  return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category), () => inspect("tickets/" + t.id, renderTicket));
+}
+function resetDetail() {
+  detailController?.abort();
+  activeDetail = null;
+  detail.replaceChildren(el("p", "Select a record to inspect.", "muted"));
+}
+function setView(newView) {
+  if (saving || denied) return;
+  view = newView;
+  page = 1; next = null; filters = new URLSearchParams();
+  resetDetail();
+  $("ticket-filter").hidden = view !== "tickets";
+  $("customer-filter").hidden = view !== "customers";
+  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity"}[view];
+  for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  $("ticket-filter").reset(); $("customer-filter").reset();
+  loadList();
+}
+async function loadList() {
+  if (denied) return;
+  listController?.abort();
+  const current = new AbortController();
+  listController = current;
+  list.replaceChildren(el("p", "Loading…", "muted"));
+  $("prev-page").disabled = $("next-page").disabled = true;
+  notice("");
+  try {
+    const query = new URLSearchParams(filters);
+    query.set("page", String(page));
+    const data = await api(view + "?" + query, {signal:current.signal});
+    if (current.signal.aborted || denied) return;
+    list.replaceChildren();
+    const items = view === "tickets" ? data.tickets : view === "customers" ? data.customers : data.entries;
+    for (const item of items) {
+      if (view === "tickets") list.append(ticketEntry(item));
+      else if (view === "customers") list.append(entry(item.name, item.slug + " · " + (item.active ? "Enabled" : "Disabled"), () => inspect("customers/" + item.id, renderCustomer)));
+      else block(list, item.change_message, time(item.action_time) + " · Staff ID " + item.user_id + " · Record " + item.object_id);
+    }
+    if (!items.length) empty(list, "No matching records.");
+    next = data.next_page;
+    $("page-number").textContent = "Page " + page;
+    $("prev-page").disabled = page <= 1;
+    $("next-page").disabled = !next;
+  } catch (error) {
+    if (current.signal.aborted || denied) return;
+    list.replaceChildren(el("p", "Unable to load results.", "muted"), action("Retry", loadList));
+    notice(error.message, true);
+  }
+}
+async function inspect(path, render) {
+  if (denied) return;
+  detailController?.abort();
+  const current = new AbortController();
+  detailController = current;
+  activeDetail = null;
+  detail.replaceChildren(el("p", "Loading details…", "muted"));
+  try {
+    const data = await api(path, {signal:current.signal});
+    if (current.signal.aborted || denied) return;
+    activeDetail = path;
+    detail.replaceChildren();
+    render(data);
+    if (window.matchMedia("(max-width: 850px)").matches) detail.scrollIntoView({block:"start"});
+  } catch (error) {
+    if (current.signal.aborted || denied) return;
+    detail.replaceChildren(el("p", error.message), action("Retry", () => inspect(path, render)));
+  }
+}
+function select(name, options, value) {
+  const field = el("select");
+  field.name = name;
+  for (const option of options) {
+    const node = el("option", label(option));
+    node.value = option;
+    field.append(node);
+  }
+  field.value = value;
+  const wrapper = el("label", label(name));
+  wrapper.append(field);
+  return wrapper;
+}
+function renderTicket(t) {
+  detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
+  rows(detail, [["Customer",t.email],["Category",label(t.category)],["Status",label(t.status)],["Priority",label(t.priority)],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
+  const links = el("div", undefined, "desk-actions");
+  if (t.account_id) links.append(action("Open workspace", () => inspect("customers/" + t.account_id, renderCustomer)));
+  if (t.project_id) links.append(action("Investigate project", () => inspect("projects/" + t.project_id, renderProject)));
+  detail.append(links);
+  heading(detail,"Customer issue"); block(detail,"Request",t.description);
+  heading(detail,"Responses & internal notes");
+  if (t.notes_truncated) empty(detail,"Showing the latest 50 notes.");
+  if (!t.notes.length) empty(detail,"No notes yet.");
+  for (const n of t.notes) block(detail,(n.public ? "Customer reply" : "Internal note") + " · " + time(n.created_at),n.content);
+  const history = el("details"); history.append(el("summary","Attached support conversation"));
+  if (t.conversation_truncated) empty(history,"Showing the latest 40 messages.");
+  if (!t.conversation.length) empty(history,"No conversation attached.");
+  for (const m of t.conversation) block(history,label(m.role) + " · " + time(m.created_at),m.content);
+  detail.append(history);
+  heading(detail,"Update ticket");
+  const form = el("form",undefined,"desk-update");
+  form.append(select("status",statusOptions,t.status),select("priority",priorityOptions,t.priority));
+  const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
+  const noteLabel = el("label","Message or internal note"); noteLabel.append(note);
+  const check = el("input"); check.type = "checkbox"; check.name = "reply";
+  const checkLabel = el("label",undefined,"desk-check"); checkLabel.append(check,el("span","Send message to customer by email"));
+  const save = el("button","Save ticket update","primary"); save.type = "submit";
+  const feedback = el("p",undefined,"muted"); feedback.setAttribute("role","status");
+  form.append(noteLabel,checkLabel,save,feedback);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (saving || denied || activeDetail !== "tickets/" + t.id) return;
+    const values = new FormData(form);
+    const body = {version:t.updated_at,status:values.get("status"),priority:values.get("priority"),reply:check.checked};
+    if (note.value.trim()) body.note = note.value.trim();
+    if (body.reply && !body.note) { feedback.textContent = "Enter a customer reply first."; return; }
+    if ((body.reply || body.status !== t.status) && !window.confirm("This update will notify the customer by email. Continue?")) return;
+    saving = true;
+    for (const field of form.elements) field.disabled = true;
+    feedback.textContent = "Saving…";
+    try {
+      await api("tickets/" + t.id,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+      if (denied) return;
+      await inspect("tickets/" + t.id,renderTicket);
+      if (view === "tickets") await loadList();
+      if (!denied) notice("Ticket updated.");
+    } catch (error) {
+      if (!denied) {
+        feedback.textContent = error.message + " If the result is uncertain, reload before retrying.";
+        detail.append(action("Reload ticket",() => inspect("tickets/" + t.id,renderTicket)));
+      }
+    } finally {
+      saving = false;
+      if (!denied) for (const field of form.elements) field.disabled = false;
+    }
+  });
+  detail.append(form);
+}
+function renderCustomer(a) {
+  detail.append(el("h2",a.name));
+  rows(detail,[["Workspace ID",a.id],["Slug",a.slug],["Status",a.active ? "Enabled":"Disabled"],["Created",time(a.created_at)]]);
+  heading(detail,"Members");
+  if (!a.members.length) empty(detail,"No members.");
+  for (const member of a.members) block(detail,member.user__email,label(member.role));
+  if (a.members_truncated) empty(detail,"Showing first 50 members.");
+  heading(detail,"Projects");
+  if (!a.projects.length) empty(detail,"No projects.");
+  for (const p of a.projects) detail.append(entry(p.name,p.active ? "Enabled":"Disabled",() => inspect("projects/" + p.id,renderProject)));
+  if (a.projects_truncated) empty(detail,"Showing latest 50 projects.");
+  heading(detail,"Recent support tickets");
+  if (!a.tickets.length) empty(detail,"No linked tickets.");
+  for (const t of a.tickets) detail.append(ticketEntry(t));
+  if (a.tickets_truncated) empty(detail,"Showing latest 20 tickets.");
+}
+function renderProject(p) {
+  detail.append(el("h2",p.name),action("Open workspace",() => inspect("customers/" + p.account_id,renderCustomer)));
+  rows(detail,[["Project ID",p.id],["Status",p.active ? "Enabled":"Disabled"],["Plan",p.subscription?.plan_code],["Subscription",p.subscription?.status],["Period ends",time(p.subscription?.current_period_end)]]);
+  heading(detail,"Recent deliveries (up to 20)");
+  const lookup = el("form",undefined,"desk-update");
+  const input = el("input"); input.required = true; input.placeholder = "Delivery UUID";
+  input.pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+  const lookupLabel = el("label","Find delivery in this project"); lookupLabel.append(input);
+  lookup.append(lookupLabel,el("button","Inspect delivery","secondary"));
+  lookup.addEventListener("submit",event => {event.preventDefault(); if (!saving && !denied) inspect("projects/" + p.id + "/events/" + input.value.trim().toLowerCase(),e => renderEvent(e,p.id));});
+  detail.append(lookup);
+  if (!p.events.length) empty(detail,"No retained delivery records in this data source.");
+  for (const e of p.events) detail.append(entry(label(e.status) + " · " + e.attempt_count + " attempts",e.id + " · " + time(e.created_at),() => inspect("projects/" + p.id + "/events/" + e.id,x => renderEvent(x,p.id))));
+  heading(detail,"Recent charges (up to 20)");
+  if (!p.charges.length) empty(detail,"No recorded charges.");
+  for (const c of p.charges) block(detail,c.currency + " " + (c.amount_minor/100).toFixed(2) + " · " + label(c.status),c.id + " · " + c.plan_code + " · " + time(c.occurred_at));
+  heading(detail,"Recent refunds (up to 20)");
+  if (!p.refunds.length) empty(detail,"No recorded refunds.");
+  for (const r of p.refunds) block(detail,r.currency + " " + (r.amount_minor/100).toFixed(2) + " · " + label(r.status) + (r.requires_review ? " · Review required":""),r.id + " · " + time(r.updated_at));
+}
+function renderEvent(e, project) {
+  detail.append(el("h2","Delivery investigation"),action("Back to project",() => inspect("projects/" + project,renderProject)));
+  rows(detail,[["Event ID",e.id],["Status",label(e.status)],["Attempts",e.attempt_count],["Accepted",time(e.created_at)],["Next attempt",time(e.next_attempt_at)]]);
+  heading(detail,"Delivery attempts (up to 30)");
+  if (!e.attempts.length) empty(detail,"No attempts recorded.");
+  for (const a of e.attempts) block(detail,"Attempt " + a.attempt_number + " · HTTP " + (a.status_code ?? "—") + " · " + (a.duration_ms ?? "—") + " ms",time(a.created_at) + " · " + (a.reason || "Accepted by receiver."));
+}
+for (const button of document.querySelectorAll("[data-view]")) button.addEventListener("click",() => setView(button.dataset.view));
+for (const id of ["ticket-filter","customer-filter"]) $(id).addEventListener("submit",event => {
+  event.preventDefault(); if (saving || denied) return;
+  filters = new URLSearchParams();
+  for (const [key,value] of new FormData(event.currentTarget)) if (String(value).trim()) filters.set(key,String(value).trim());
+  page = 1; resetDetail(); loadList();
+});
+$("prev-page").addEventListener("click",() => {if (!saving && page > 1) {page--; resetDetail(); loadList();}});
+$("next-page").addEventListener("click",() => {if (!saving && next) {page = next; resetDetail(); loadList();}});
+loadList();
