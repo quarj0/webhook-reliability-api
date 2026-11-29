@@ -984,9 +984,9 @@ export default async function DocsPage() {
                   A new replay consumes allowance. Check that your receiver can
                   safely process repeated business events.
                 </p>
-                <Link className="guide-link" href="/docs#endpoint-post-api-v1-events-id-replay">
+                <a className="guide-link" href="#endpoint-post-api-v1-events-id-replay">
                   Replay API reference →
-                </Link>
+                </a>
               </article>
               <article className="info-card">
                 <h3>Understand delivery metrics</h3>
@@ -1000,9 +1000,9 @@ export default async function DocsPage() {
                   These are attempt averages, not a service-level latency
                   promise or a substitute for end-to-end application timing.
                 </p>
-                <Link className="guide-link" href="/docs#endpoint-get-api-v1-delivery-metrics">
+                <a className="guide-link" href="#endpoint-get-api-v1-delivery-metrics">
                   Metrics API reference →
-                </Link>
+                </a>
               </article>
             </div>
             <h3>Recovery workflow</h3>

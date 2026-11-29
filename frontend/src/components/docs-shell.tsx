@@ -82,6 +82,18 @@ export function DocsShell({
   }, [reference]);
   async function handleCopy(event: React.MouseEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement;
+    const anchor = target.closest<HTMLAnchorElement>("a[href]");
+    if (anchor && event.button === 0 && !event.metaKey && !event.ctrlKey &&
+        !event.shiftKey && !event.altKey && anchor.origin === window.location.origin &&
+        anchor.pathname === window.location.pathname && anchor.search === window.location.search &&
+        anchor.hash) {
+      try {
+        const section = document.getElementById(decodeURIComponent(anchor.hash.slice(1)));
+        if (section instanceof HTMLDetailsElement) section.open = true;
+      } catch {
+        // Ignore malformed fragments; normal navigation still applies.
+      }
+    }
     const tab = target.closest<HTMLButtonElement>("[data-snippet-tab]");
     if (tab) {
       const card = tab.closest(".endpoint-card");

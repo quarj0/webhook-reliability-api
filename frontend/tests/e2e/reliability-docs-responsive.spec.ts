@@ -13,8 +13,12 @@ test("recovery documentation is discoverable and responsive", async ({ page }) =
   }
   const replay = section.getByRole("link", { name: /Replay API reference/ });
   await replay.click();
-  await expect(page.locator("#endpoint-post-api-v1-events-id-replay")).toHaveAttribute("open", "");
+  await expect(page).toHaveURL(/#endpoint-post-api-v1-events-id-replay$/);
+  await expect(page.locator("#endpoint-post-api-v1-events-id-replay")).toHaveJSProperty("open", true);
   await page.goto("/docs#delivery-recovery");
   await section.getByRole("link", { name: /Metrics API reference/ }).click();
-  await expect(page.locator("#endpoint-get-api-v1-delivery-metrics")).toHaveAttribute("open", "");
+  await expect(page).toHaveURL(/#endpoint-get-api-v1-delivery-metrics$/);
+  await expect(page.locator("#endpoint-get-api-v1-delivery-metrics")).toHaveJSProperty("open", true);
+  await page.reload();
+  await expect(page.locator("#endpoint-get-api-v1-delivery-metrics")).toHaveJSProperty("open", true);
 });
