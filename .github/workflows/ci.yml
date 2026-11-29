@@ -93,7 +93,8 @@ jobs:
           DJANGO_ALLOWED_HOSTS: "api.example.com"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
         run: |
-          docker compose -f docker-compose.coolify.yml config --format json | python -c '
+          set -o pipefail
+          docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
           import json, sys
           c = json.load(sys.stdin)
           n = c["networks"]["coolify_database"]
@@ -119,7 +120,8 @@ jobs:
           HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: fixture-secret
         run: |
           bash -n deploy/database/configure_private_env.sh
-          docker compose -f docker-compose.coolify.yml config --format json | python -c '
+          set -o pipefail
+          docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
           import json, sys
           c = json.load(sys.stdin)
           assert c["networks"]["coolify_database"]["external"] is True
