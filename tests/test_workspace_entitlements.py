@@ -6,12 +6,13 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import close_old_connections, connection
-from django.test import TestCase, TransactionTestCase
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import ProjectSubscription
+from apps.billing.workspace_entitlements import can_add_project, workspace_project_allowance
 from apps.projects.creation import create_project
 from apps.security.passwordless import accept_invitation, send_invitation
 from apps.webhooks.allowances import usage_snapshot
@@ -189,3 +190,108 @@ class LogRetentionTests(TestCase):
         conflict = client.post("/api/v1/events/", {**request, "payload": {}}, format="json")
         self.assertEqual(conflict.status_code, 409)
         self.assertFalse(retired.endpoint.project.usage_months.exists())
+
+
+@override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=3, HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT=2)
+class ActiveProjectLimitTests(TestCase):
+    def setUp(self):
+        self.account = Account.objects.create(name="Limited", slug="limited")
+        self.first = project_for(self.account, "first")
+
+    def test_team_limit_is_workspace_wide_and_not_multiplied_by_purchases(self):
+        grant_test_team(self.account, self.first)
+        second = project_for(self.account, "second")
+        grant_test_team(self.account, second)
+        third = project_for(self.account, "third")
+        self.assertEqual(workspace_project_allowance(self.account.pk).as_dict(), {
+            "plan": "team", "active_projects": 3,
+            "active_project_limit": 3, "remaining_project_slots": 0,
+        })
+        self.assertFalse(can_add_project(self.account.pk))
+        with self.assertRaises(PermissionDenied) as caught:
+            project_for(self.account, "fourth")
+        self.assertEqual(caught.exception.detail["code"], "WORKSPACE_PROJECT_LIMIT")
+        self.assertEqual(Project.objects.filter(account=self.account).count(), 3)
+        self.assertFalse(ProjectSubscription.objects.filter(project__slug="fourth", project__account=self.account).exists())
+        # Removing an active resource frees one slot, without deleting history.
+        Project.objects.filter(pk=third.pk).update(is_active=False)
+        self.assertTrue(can_add_project(self.account.pk))
+        project_for(self.account, "replacement")
+        self.assertFalse(can_add_project(self.account.pk))
+
+    def test_flex_and_team_precedence_and_downgrade_do_not_deactivate_existing_projects(self):
+        grant_test_team(self.account, self.first)
+        ProjectSubscription.objects.filter(project=self.first).update(plan_code="flex")
+        second = project_for(self.account, "second")
+        self.assertFalse(can_add_project(self.account.pk))
+        grant_test_team(self.account, second)
+        self.assertEqual(workspace_project_allowance(self.account.pk).limit, 3)
+        third = project_for(self.account, "third")
+        ProjectSubscription.objects.filter(project__account=self.account).update(status="past_due")
+        allowance = workspace_project_allowance(self.account.pk)
+        self.assertEqual((allowance.plan, allowance.active, allowance.limit, allowance.remaining), ("free", 3, 1, 0))
+        self.assertTrue(Project.objects.get(pk=third.pk).is_active)
+        with self.assertRaises(PermissionDenied) as caught:
+            project_for(self.account, "blocked")
+        self.assertEqual(caught.exception.detail["code"], "FREE_PROJECT_LIMIT")
+
+    def test_other_workspace_has_independent_slots(self):
+        grant_test_team(self.account, self.first)
+        project_for(self.account, "second")
+        project_for(self.account, "third")
+        other = Account.objects.create(name="Other", slug="other-limited")
+        self.assertTrue(can_add_project(other.pk))
+        project_for(other, "independent")
+        self.assertEqual(workspace_project_allowance(other.pk).active, 1)
+
+    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=None)
+    def test_unconfigured_paid_limit_preserves_existing_behavior(self):
+        grant_test_team(self.account, self.first)
+        for i in range(5):
+            project_for(self.account, f"extra-{i}")
+        allowance = workspace_project_allowance(self.account.pk)
+        self.assertIsNone(allowance.limit)
+        self.assertIsNone(allowance.remaining)
+        self.assertTrue(allowance.can_create)
+
+    def test_membership_reports_same_allowance_without_granting_viewer_creation(self):
+        from apps.controlplane.models import AccountMembership
+        from apps.controlplane.serializers import AccountMembershipSerializer
+
+        user = get_user_model().objects.create_user(username="slot-viewer", email="slot-viewer@example.test")
+        membership = AccountMembership.objects.create(account=self.account, user=user, role=AccountMembership.Role.VIEWER)
+        grant_test_team(self.account, self.first)
+        data = AccountMembershipSerializer(membership).data
+        self.assertFalse(data["can_create_project"])
+        self.assertEqual(data["project_allowance"], {
+            "plan": "team", "active_projects": 1,
+            "active_project_limit": 3, "remaining_project_slots": 2,
+        })
+
+
+@override_settings(HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT=2)
+class ActiveProjectLimitConcurrencyTests(TransactionTestCase):
+    def test_concurrent_creations_cannot_oversubscribe_last_slot(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("Row-lock verification requires PostgreSQL.")
+        account = Account.objects.create(name="Race slots", slug="race-slots")
+        first = project_for(account, "first")
+        grant_test_team(account, first)
+        barrier = Barrier(2)
+
+        def create(name):
+            close_old_connections()
+            try:
+                barrier.wait(timeout=5)
+                project_for(account, name)
+                return "created"
+            except PermissionDenied as exc:
+                return str(exc.detail["code"])
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(2) as workers:
+            outcomes = list(workers.map(create, ["second-a", "second-b"]))
+        self.assertCountEqual(outcomes, ["created", "WORKSPACE_PROJECT_LIMIT"])
+        self.assertEqual(Project.objects.filter(account=account, is_active=True).count(), 2)
+        self.assertEqual(ProjectSubscription.objects.filter(project__account=account).count(), 2)
