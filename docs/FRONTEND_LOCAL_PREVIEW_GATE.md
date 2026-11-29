@@ -1,6 +1,6 @@
 # Local preview dashboard gate
 
-The incoming dashboard offers a CLI setup guide only when the public API origin is exactly the development API, the project role can manage incoming sources, and GET /control/v1/projects/{project}/local-sessions/ confirms availability. Optional read deadline: 1.5 seconds. Session data is not passed to the browser. A disabled, unavailable or malformed response hides the guide without blocking incoming source management.
+The incoming dashboard offers a CLI setup guide only when the explicitly configured HOOKSTRIDE_PUBLIC_API_ORIGIN is exactly the development API (never an inferred request Host), the project role can manage incoming sources, and GET /control/v1/projects/{project}/local-sessions/ confirms availability. Optional read deadline: 1.5 seconds. Session data is not passed to the browser. A disabled, unavailable or malformed response hides the guide without blocking incoming source management.
 
 Commands use the existing CLI development environment and explicit project/source UUIDs. Paused and Go-managed sources, including Shopify, are excluded. No browser-created forwarding sessions, token transfer, public exposure or release claims. The guide requires a CLI build supporting listen, and its source list reflects the current page load.
 

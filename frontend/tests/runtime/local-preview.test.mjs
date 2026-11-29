@@ -22,7 +22,7 @@ const source = { id: "00000000-0000-0000-0000-000000000002", name: "Preview sour
 test("local preview only uses confirmed development availability", async () => {
   assert.equal(await lib.checkLocalPreview("https://api.hookstride.com", () => { throw new Error("must not fetch"); }), false);
   assert.equal(await lib.checkLocalPreview(dev, async () => Response.json({ sessions: [] })), true);
-  for (const response of [new Response(null, { status: 404 }), new Response(null, { status: 403 }), Response.json({ sessions: [null] }), Response.json({ sessions: {} })]) {
+  for (const response of [new Response(null, { status: 404 }), new Response(null, { status: 403 }), Response.json({ sessions: [null] }), Response.json({ sessions: {} }), Response.json({ sessions: [{ id: [project], source_id: source.id, expires_at: "2026-11-29T00:00:00Z" }] })]) {
     assert.equal(await lib.checkLocalPreview(dev, async () => response), false);
   }
   let signal;
@@ -34,7 +34,7 @@ test("local preview only uses confirmed development availability", async () => {
 });
 test("source-scoped commands reject paused, Go-managed and invalid sources", () => {
   assert.equal(lib.eligiblePreviewSource(source), true);
-  for (const bad of [{ ...source, runtime: "go" }, { ...source, is_active: false }, { ...source, provider: "shopify" }, { ...source, id: "invalid; echo x" }]) {
+  for (const bad of [{ ...source, runtime: "go" }, { ...source, is_active: false }, { ...source, provider: "shopify" }, { ...source, provider: "unknown" }, { ...source, id: [source.id] }, { ...source, id: "invalid; echo x" }]) {
     assert.equal(lib.eligiblePreviewSource(bad), false);
   }
   assert.equal(lib.previewCommand(project, source.id), "hookstride --env dev --project " + project + " listen 8000 --path /webhooks --source " + source.id);

@@ -3,7 +3,6 @@ import { notFound, redirect } from "next/navigation";
 
 import { IncomingManager } from "@/components/incoming-manager";
 import { LocalPreviewGuide } from "@/components/local-preview-guide";
-import { docsApiBaseUrl } from "@/lib/docs-api-base";
 import { checkLocalPreview } from "@/lib/local-preview";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
@@ -108,7 +107,7 @@ export default async function IncomingPage({
   // Do not infer feature availability from a provider or a merged PR.
   // The authenticated control API and explicit dev origin must both agree.
   const localPreview = canManage && await checkLocalPreview(
-    await docsApiBaseUrl().catch(() => ""),
+    process.env.HOOKSTRIDE_PUBLIC_API_ORIGIN?.trim() ?? "",
     signal => djangoFetch(base + "local-sessions/", { signal }, token),
   );
   return (
