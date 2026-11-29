@@ -18,7 +18,7 @@ func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
 	a.rateRetryAfter="1"
 	a.rateBeforeWriter=true
 	a.rateWait=250*time.Millisecond
-	a.rate=newGroupedProjectRate(writer,10*time.Millisecond,100).take
+	a.rate=newPipelineProjectRate(writer,10*time.Millisecond,100).take
 	return a
 }
 
