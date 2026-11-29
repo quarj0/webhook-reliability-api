@@ -23,6 +23,29 @@ export type RecoverySnapshot = {
   earliest_queue_availability_at: string | null;
 };
 
+// Treat the control API response as untrusted at the presentation boundary.
+export function parseRecoverySnapshot(value: unknown, project: string, destination: string): RecoverySnapshot | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const v = value as Record<string, unknown>;
+  if (v.project !== project || v.destination !== destination ||
+      typeof v.active !== "boolean" || typeof v.circuit_state !== "string" ||
+      !Object.prototype.hasOwnProperty.call(labels, v.circuit_state)) return null;
+  const integer = (n: unknown, min: number, max: number) =>
+    typeof n === "number" && Number.isInteger(n) && n >= min && n <= max;
+  if (!integer(v.queued_count, 0, 10000) || typeof v.queued_count_capped !== "boolean" ||
+      (v.queued_count_capped && v.queued_count !== 10000)) return null;
+  const validTime = (raw: unknown) => typeof raw === "string" && raw.length <= 64 &&
+    /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/i.test(raw) && Number.isFinite(Date.parse(raw));
+  if (!validTime(v.observed_at)) return null;
+  for (const field of ["circuit_open_until", "probe_until", "dispatch_blocked_until", "earliest_queue_availability_at"]) {
+    if (v[field] !== null && !validTime(v[field])) return null;
+  }
+  if ((v.queued_count === 0) !== (v.earliest_queue_availability_at === null)) return null;
+  if (v.consecutive_failures !== null && !integer(v.consecutive_failures, 0, 2147483647)) return null;
+  if (v.dispatch_concurrency !== null && !integer(v.dispatch_concurrency, 1, 8)) return null;
+  return v as RecoverySnapshot;
+}
+
 function timeLabel(value: string | null) {
   if (!value) return "—";
   const date = new Date(value);
