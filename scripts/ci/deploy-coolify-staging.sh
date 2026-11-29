@@ -34,9 +34,12 @@ read_api() (
   fi
   cat -- "$response_file"
 )
-latest="$(read_api "verify the backend-dev revision" --header "Authorization: Bearer $GH_TOKEN" \
-  --header "Accept: application/vnd.github+json" \
-  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha')"
+latest_backend_revision() {
+  read_api "verify the backend-dev revision" --header "Authorization: Bearer $GH_TOKEN" \
+    --header "Accept: application/vnd.github+json" \
+    "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/backend-dev" | jq -er '.commit.sha'
+}
+latest="$(latest_backend_revision)"
 if [[ "$latest" != "$GITHUB_SHA" ]]; then
   echo "::notice::Skipping stale $target staging commit."
   exit 0
@@ -89,12 +92,18 @@ if [[ "$target" == go ]]; then
   body="$(jq -c --arg start "$go_start" '. + {docker_compose_custom_start_command:$start}' <<< "$body")"
 fi
 unset app
-if ! patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
+pin_timed_out=false
+if patched="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 --request PATCH \
   "${headers[@]}" --header "Content-Type: application/json" --data "$body" "$api/applications/$uuid")"; then
-  echo "::error::Could not confirm the $target staging revision pin."
-  exit 1
+  jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
+else
+  patch_status=$?
+  if [[ "$target" != go || "$patch_status" != 28 ]]; then
+    echo "::error::Could not confirm the $target staging revision pin."
+    exit 1
+  fi
+  pin_timed_out=true
 fi
-jq -e --arg uuid "$uuid" '.uuid == $uuid' <<< "$patched" >/dev/null
 if [[ "$target" == go ]]; then
   app="$(read_api "verify the saved application configuration" \
     "${read_headers[@]}" "$api/applications/$uuid")"
@@ -102,9 +111,27 @@ if [[ "$target" == go ]]; then
     echo "::error::Coolify did not save the Go worker isolation hook."
     exit 1
   }
+  if [[ "$pin_timed_out" == true ]]; then
+    # The request can have committed even if curl saw no response. Require
+    # the full saved state before proceeding and never replay the mutation.
+    if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" --arg sha "$GITHUB_SHA" '
+      .uuid == $uuid and .git_branch == "backend-dev" and
+      ((.docker_compose_location // "") | ltrimstr("/")) == $file and
+      .git_commit_sha == $sha and .settings.is_auto_deploy_enabled == false
+    ' <<< "$app" >/dev/null; then
+      echo "::error::Could not confirm the Go staging revision after the pin request timed out."
+      exit 1
+    fi
+    echo "::notice::Verified the saved Go staging revision after the pin request timed out."
+  fi
   unset app
 fi
 
+latest="$(latest_backend_revision)"
+if [[ "$latest" != "$GITHUB_SHA" ]]; then
+  echo "::notice::Skipping stale $target staging commit before deployment."
+  exit 0
+fi
 if ! response="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 90 --request POST "${headers[@]}" "$api/deploy?uuid=$uuid")"; then
   echo "::error::Could not confirm the $target staging deployment trigger. Check Coolify before retrying."
   exit 1
