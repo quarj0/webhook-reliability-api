@@ -30,6 +30,7 @@ from apps.ingress.models import (
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
+from apps.ingress.route_conditions import advanced_route_available, validate_conditions
 from apps.webhooks.models import Endpoint, Project
 
 _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
@@ -86,6 +87,8 @@ class RouteInput(serializers.Serializer):
         max_length=255, allow_blank=True, required=False
     )
 
+    conditions = serializers.JSONField(required=False)
+
     def validate(self, attrs):
         if not valid_event_pattern(attrs["event_pattern"]):
             raise ValidationError({"event_pattern": "Invalid event pattern."})
@@ -93,6 +96,14 @@ class RouteInput(serializers.Serializer):
         value = attrs.get("match_value", "")
         if bool(path) != bool(value) or (path and not valid_match_path(path)):
             raise ValidationError({"match_path": "Invalid selector fields."})
+        try:
+            conditions = validate_conditions(attrs.get("conditions", {}))
+        except ValueError as exc:
+            raise ValidationError({"conditions": str(exc)}) from exc
+        if conditions and (path or value):
+            raise ValidationError({"conditions": "Choose advanced or legacy matching, not both."})
+        if "conditions" in attrs:
+            attrs["conditions"] = conditions
         return attrs
 
 
@@ -187,6 +198,7 @@ def _source_dict(source, go_origin=""):
         "reference_path": source.reference_path,
         "is_active": source.is_active,
         "created_at": source.created_at,
+        "advanced_conditions": advanced_route_available(source),
         **({"ingest_origin": go_origin, "runtime": "go"} if source.uses_go else {}),
     }
 
@@ -323,6 +335,7 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                         "event_pattern": route.event_pattern,
                         "match_path": route.match_path,
                         "match_value": route.match_value,
+                        "conditions": route.conditions,
                         "is_active": route.is_active,
                     }
                     for route in EventRoute.objects.filter(source__project=project)
@@ -342,6 +355,8 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             project=project,
             routing="rules",
         )
+        if data.get("conditions") and not advanced_route_available(source):
+            raise ValidationError({"conditions": "Advanced conditions are unavailable for this source."})
         if source.provider == "shopify" and (
             data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
         ):
@@ -364,10 +379,11 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                     event_pattern=data["event_pattern"],
                     match_path=data.get("match_path", ""),
                     match_value=data.get("match_value", ""),
+                    conditions=data.get("conditions", {}),
                 )
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
-        return Response({"id": str(route.pk)}, status=status.HTTP_201_CREATED)
+        return Response({"id": str(route.pk), "conditions": route.conditions}, status=status.HTTP_201_CREATED)
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):
