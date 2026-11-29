@@ -94,6 +94,8 @@ func runOpenLoopProjects(t *testing.T, capacityTest bool, seconds int) {
 	}
 	if capacityTest {
 		admission.rate=newGroupedProjectRate(postgresStore{writer},spacing,burst).take
+        admission.rateBeforeWriter = true
+        admission.rateWait = 250 * time.Millisecond
 	}
 	server := httptest.NewServer(api{writes:newGroupedIntake(postgresStore{writer}),reads:postgresStore{reader},admission:admission}.routes())
 	defer server.Close()

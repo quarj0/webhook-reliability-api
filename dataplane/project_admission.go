@@ -11,27 +11,29 @@ import (
 )
 
 type projectAdmission struct {
-	mu sync.Mutex
-	active map[string]int
-	total int
+	mu                   sync.Mutex
+	active               map[string]int
+	total                int
 	perProject, capacity int
-	auth chan struct{}
-	authActive map[[32]byte]int
-	resolving map[[32]byte]*projectResolution
-	authPerKey int
-	writerWait time.Duration
-	resolve func(context.Context, [32]byte) (string, error)
-	fair *fairWriter
-	localQueue *fairWriter
-	localWait time.Duration
-	rate func(context.Context, string) (bool, error)
-	rateRetryAfter string
+	auth                 chan struct{}
+	authActive           map[[32]byte]int
+	resolving            map[[32]byte]*projectResolution
+	authPerKey           int
+	writerWait           time.Duration
+	resolve              func(context.Context, [32]byte) (string, error)
+	fair                 *fairWriter
+	localQueue           *fairWriter
+	localWait            time.Duration
+	rate                 func(context.Context, string) (bool, error)
+	rateRetryAfter       string
+	rateBeforeWriter     bool
+	rateWait             time.Duration
 }
 
 func newProjectAdmission(perProject, capacity int, resolve func(context.Context, [32]byte) (string, error)) *projectAdmission {
 	return &projectAdmission{
 		active: make(map[string]int), perProject: perProject, capacity: capacity,
-		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), authPerKey: 2, writerWait: 100*time.Millisecond, resolve: resolve,
+		auth: make(chan struct{}, 8), authActive: make(map[[32]byte]int), authPerKey: 2, writerWait: 100 * time.Millisecond, resolve: resolve,
 	}
 }
 
@@ -115,12 +117,20 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 	var local func()
 	status := http.StatusServiceUnavailable
 	if a.localQueue != nil {
-		ctx,cancel:=context.WithTimeout(r.Context(),a.localWait)
-		local=a.localQueue.acquire(ctx,project)
+		ctx, cancel := context.WithTimeout(r.Context(), a.localWait)
+		local = a.localQueue.acquire(ctx, project)
 		cancel()
-	} else { local,status=a.acquire(project) }
+	} else {
+		local, status = a.acquire(project)
+	}
 	if local == nil {
 		admissionRejected(w, status)
+		return nil
+	}
+	// Rate reservations do not need to occupy scarce writer-admission
+	// slots. This mode still holds a bounded local project slot.
+	if a.rateBeforeWriter && !a.reserveRate(w, r, project) {
+		local()
 		return nil
 	}
 	var writer func()
@@ -140,34 +150,16 @@ func (a *projectAdmission) enter(w http.ResponseWriter, r *http.Request, project
 		}
 		local()
 	})
-	if a.rate != nil {
-		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
-		allowed, err := a.rate(ctx, project)
-		cancel()
-		if err != nil {
-			release()
-			writeStoreError(w, err)
-			return nil
-		}
-		if !allowed {
-			release()
-			retry := a.rateRetryAfter
-			if retry == "" {
-				retry = "60"
-			}
-			w.Header().Set("Retry-After", retry)
-			writeJSON(w, http.StatusTooManyRequests, map[string]string{
-				"code": "PROJECT_RATE_LIMIT", "detail": "project request rate exceeded",
-			})
-			return nil
-		}
+	if !a.rateBeforeWriter && !a.reserveRate(w, r, project) {
+		release()
+		return nil
 	}
 	return release
 }
 
- // Limit unauthenticated lookup concurrency per credential as well as globally.
- // Only live lookups occupy map entries; arbitrary invalid keys cannot grow
- // state without bound. Project identity is still resolved by the database.
+// Limit unauthenticated lookup concurrency per credential as well as globally.
+// Only live lookups occupy map entries; arbitrary invalid keys cannot grow
+// state without bound. Project identity is still resolved by the database.
 func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -185,54 +177,109 @@ func (a *projectAdmission) acquireAuth(digest [32]byte) func() {
 		defer a.mu.Unlock()
 		a.authActive[digest]--
 		if a.authActive[digest] == 0 {
-			delete(a.authActive,digest)
+			delete(a.authActive, digest)
 		}
 		<-a.auth
 	})
 }
 
 type projectResolution struct {
-	done chan struct{}
+	done    chan struct{}
 	project string
-	err error
+	err     error
 }
 
 // Only coalesce overlapping lookups. Never cache authorization across
 // requests after the database lookup completes. All writes reauthorize in
 // their transaction. The existing bounded auth slots bound this map.
-func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (string,error) {
+func (a *projectAdmission) resolveShared(ctx context.Context, digest [32]byte) (string, error) {
 	a.mu.Lock()
 	if pending := a.resolving[digest]; pending != nil {
 		a.mu.Unlock()
 		select {
 		case <-pending.done:
-			return pending.project,pending.err
+			return pending.project, pending.err
 		case <-ctx.Done():
-			return "",ctx.Err()
+			return "", ctx.Err()
 		}
 	}
 	if a.resolving == nil {
 		a.resolving = make(map[[32]byte]*projectResolution)
 	}
-	pending:=&projectResolution{done:make(chan struct{})}
-	a.resolving[digest]=pending
+	pending := &projectResolution{done: make(chan struct{})}
+	a.resolving[digest] = pending
 	a.mu.Unlock()
 	// A caller disconnect must not cancel authorization for its peers.
-	lookup,cancel:=context.WithTimeout(context.WithoutCancel(ctx),time.Second)
-	pending.project,pending.err=a.resolve(lookup,digest)
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	pending.project, pending.err = a.resolve(lookup, digest)
 	cancel()
 	a.mu.Lock()
-	delete(a.resolving,digest)
+	delete(a.resolving, digest)
 	close(pending.done)
 	a.mu.Unlock()
-	if err:=ctx.Err();err!=nil {return "",err}
-	return pending.project,pending.err
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return pending.project, pending.err
 }
 
 // Shared admission can absorb short scheduling stalls without permitting a
 // single project to occupy the entire pending queue. Local-only mode retains
 // its existing immediate rejection behavior. Never acknowledge queued work.
 func (a *projectAdmission) enableBoundedLocalWait() {
-	a.localQueue=&fairWriter{capacity:a.capacity,perProject:a.perProject,maxWaiting:32,maxWaitingPerProject:8}
-	a.localWait=500*time.Millisecond
+	a.localQueue = &fairWriter{capacity: a.capacity, perProject: a.perProject, maxWaiting: 32, maxWaitingPerProject: 8}
+	a.localWait = 500 * time.Millisecond
+}
+
+func (a *projectAdmission) reserveRate(w http.ResponseWriter, r *http.Request, project string) bool {
+	if a.rate == nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+	defer cancel()
+	deadline := time.Now().Add(a.rateWait)
+	for attempt := 0; ; attempt++ {
+		callCtx := ctx
+		stop := func() {}
+		if attempt > 0 {
+			if !time.Now().Before(deadline) {
+				break
+			}
+			callCtx, stop = context.WithDeadline(ctx, deadline)
+		}
+		allowed, err := a.rate(callCtx, project)
+		expired := callCtx.Err()
+		stop()
+		if err != nil {
+			writeStoreError(w, err)
+			return false
+		}
+		if expired != nil {
+			writeStoreError(w, expired)
+			return false
+		}
+		if allowed {
+			return true
+		}
+		// Only retry a definitive denial. The retry must finish within
+		// the original refill deadline, not a fresh one-second budget.
+		if a.rateWait <= 0 || time.Until(deadline) < 20*time.Millisecond {
+			break
+		}
+		timer := time.NewTimer(20 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			writeStoreError(w, ctx.Err())
+			return false
+		case <-timer.C:
+		}
+	}
+	retry := a.rateRetryAfter
+	if retry == "" {
+		retry = "60"
+	}
+	w.Header().Set("Retry-After", retry)
+	writeJSON(w, http.StatusTooManyRequests, map[string]string{"code": "PROJECT_RATE_LIMIT", "detail": "project request rate exceeded"})
+	return false
 }

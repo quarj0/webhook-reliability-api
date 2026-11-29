@@ -1,13 +1,14 @@
 package main
 
 import (
-	"time"
-	"sync/atomic"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestProjectAdmissionSharesCapacityAcrossKeys(t *testing.T) {
@@ -96,81 +97,198 @@ func TestProjectAdmissionGlobalOverload(t *testing.T) {
 }
 
 func TestProjectAdmissionAuthLookupIsolation(t *testing.T) {
-	gate := newProjectAdmission(4,32,nil)
+	gate := newProjectAdmission(4, 32, nil)
 	noisy := sha256.Sum256([]byte("noisy"))
 	quiet := sha256.Sum256([]byte("quiet"))
-	first,second := gate.acquireAuth(noisy),gate.acquireAuth(noisy)
-	if first==nil || second==nil {t.Fatal("initial lookup slots unavailable")}
+	first, second := gate.acquireAuth(noisy), gate.acquireAuth(noisy)
+	if first == nil || second == nil {
+		t.Fatal("initial lookup slots unavailable")
+	}
 	defer first()
 	defer second()
-	if gate.acquireAuth(noisy)!=nil {t.Fatal("credential monopolized authorization capacity")}
-	other:=gate.acquireAuth(quiet)
-	if other==nil {t.Fatal("quiet credential blocked")}
+	if gate.acquireAuth(noisy) != nil {
+		t.Fatal("credential monopolized authorization capacity")
+	}
+	other := gate.acquireAuth(quiet)
+	if other == nil {
+		t.Fatal("quiet credential blocked")
+	}
 	other()
 	first()
 	second()
-	if len(gate.authActive)!=0 || len(gate.auth)!=0 {t.Fatal("lookup slot leaked")}
+	if len(gate.authActive) != 0 || len(gate.auth) != 0 {
+		t.Fatal("lookup slot leaked")
+	}
 }
 
 func TestProjectAdmissionCoalescesLiveAuthorizationOnly(t *testing.T) {
-	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	var calls atomic.Int32
-	entered,release:=make(chan struct{}),make(chan struct{})
-	a:=newProjectAdmission(4,32,func(ctx context.Context,key [32]byte)(string,error){
-		if calls.Add(1)==1 {
+	entered, release := make(chan struct{}), make(chan struct{})
+	a := newProjectAdmission(4, 32, func(ctx context.Context, key [32]byte) (string, error) {
+		if calls.Add(1) == 1 {
 			close(entered)
 			select {
 			case <-release:
-			case <-ctx.Done(): return "",ctx.Err()
+			case <-ctx.Done():
+				return "", ctx.Err()
 			}
 		}
-		return "fixture",nil
+		return "fixture", nil
 	})
-	key:=[32]byte{1}
-	done:=make(chan error,1)
-	go func(){_,err:=a.resolveShared(ctx,key);done<-err}()
-	select {case <-entered:case <-ctx.Done():t.Fatal("lookup never entered")}
+	key := [32]byte{1}
+	done := make(chan error, 1)
+	go func() { _, err := a.resolveShared(ctx, key); done <- err }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("lookup never entered")
+	}
 	// A cancelled peer must not trigger a second database lookup or
 	// cancel the active resolver.
-	peer,stop:=context.WithCancel(ctx)
+	peer, stop := context.WithCancel(ctx)
 	stop()
-	if _,err:=a.resolveShared(peer,key);err==nil {t.Fatal("cancelled peer admitted")}
-	if calls.Load()!=1 {t.Fatal("overlapping lookup was not coalesced")}
+	if _, err := a.resolveShared(peer, key); err == nil {
+		t.Fatal("cancelled peer admitted")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("overlapping lookup was not coalesced")
+	}
 	close(release)
-	if err:=<-done;err!=nil {t.Fatal(err)}
-	if project,err:=a.resolveShared(ctx,key);err!=nil || project!="fixture" || calls.Load()!=2 {t.Fatalf("completed authorization was cached: %s %v calls=%d",project,err,calls.Load())}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if project, err := a.resolveShared(ctx, key); err != nil || project != "fixture" || calls.Load() != 2 {
+		t.Fatalf("completed authorization was cached: %s %v calls=%d", project, err, calls.Load())
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if len(a.resolving)!=0 {t.Fatal("lookup state leaked")}
+	if len(a.resolving) != 0 {
+		t.Fatal("lookup state leaked")
+	}
 }
 
 func TestProjectAdmissionBoundedLocalWait(t *testing.T) {
-	ctx,cancel:=context.WithTimeout(t.Context(),2*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	a:=newProjectAdmission(1,2,nil)
+	a := newProjectAdmission(1, 2, nil)
 	a.enableBoundedLocalWait()
-	q:=a.localQueue
-	q.maxWaiting=1 // A full queue must not consume unused active capacity.
-	q.maxWaitingPerProject=1
-	first:=q.acquire(ctx,"noisy")
-	if first==nil {t.Fatal("initial slot unavailable")}
+	q := a.localQueue
+	q.maxWaiting = 1 // A full queue must not consume unused active capacity.
+	q.maxWaitingPerProject = 1
+	first := q.acquire(ctx, "noisy")
+	if first == nil {
+		t.Fatal("initial slot unavailable")
+	}
 	defer first()
-	waiting:=make(chan func(),1)
-	go func(){waiting<-q.acquire(ctx,"noisy")}()
-	deadline:=time.Now().Add(time.Second)
+	waiting := make(chan func(), 1)
+	go func() { waiting <- q.acquire(ctx, "noisy") }()
+	deadline := time.Now().Add(time.Second)
 	for {
-		q.mu.Lock(); n:=len(q.waiting); q.mu.Unlock()
-		if n==1 {break}
-		if time.Now().After(deadline){t.Fatal("request did not queue")}
+		q.mu.Lock()
+		n := len(q.waiting)
+		q.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("request did not queue")
+		}
 		time.Sleep(time.Millisecond)
 	}
-	if extra:=q.acquire(ctx,"noisy");extra!=nil { extra();t.Fatal("per-project waiting bound not enforced") }
-	quiet:=q.acquire(ctx,"quiet")
-	if quiet==nil {t.Fatal("capped noisy project blocked quiet project")}
+	if extra := q.acquire(ctx, "noisy"); extra != nil {
+		extra()
+		t.Fatal("per-project waiting bound not enforced")
+	}
+	quiet := q.acquire(ctx, "quiet")
+	if quiet == nil {
+		t.Fatal("capped noisy project blocked quiet project")
+	}
 	quiet()
 	first()
-	select {case release:=<-waiting:if release==nil {t.Fatal("queued request lost")};release();case <-ctx.Done():t.Fatal("queued request did not progress")}
-	q.mu.Lock();defer q.mu.Unlock()
-	if q.active!=0 || len(q.waiting)!=0 || len(q.projects)!=0 {t.Fatal("admission queue leaked state")}
+	select {
+	case release := <-waiting:
+		if release == nil {
+			t.Fatal("queued request lost")
+		}
+		release()
+	case <-ctx.Done():
+		t.Fatal("queued request did not progress")
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.active != 0 || len(q.waiting) != 0 || len(q.projects) != 0 {
+		t.Fatal("admission queue leaked state")
+	}
+}
+
+func TestProjectAdmissionEarlyRateReservation(t *testing.T) {
+	a := newProjectAdmission(2, 4, nil)
+	a.fair = &fairWriter{capacity: 1, maxWaiting: 4}
+	a.rateBeforeWriter = true
+	a.rateWait = 250 * time.Millisecond
+	var calls int
+	a.rate = func(ctx context.Context, project string) (bool, error) {
+		a.fair.mu.Lock()
+		active := a.fair.active
+		a.fair.mu.Unlock()
+		if active != 0 {
+			t.Error("rate reservation occupied writer slot")
+		}
+		calls++
+		return calls == 2, nil
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	w := httptest.NewRecorder()
+	release := a.enter(w, req, "project")
+	if release == nil || calls != 2 {
+		t.Fatalf("definitive denial did not recover: calls=%d status=%d", calls, w.Code)
+	}
+	release()
+	if a.total != 0 || a.fair.active != 0 {
+		t.Fatal("admission slot leaked")
+	}
+	calls = 0
+	a.rate = func(context.Context, string) (bool, error) {
+		calls++
+		return false, errors.New("uncertain database result")
+	}
+	w = httptest.NewRecorder()
+	if release := a.enter(w, req, "project"); release != nil || calls != 1 || w.Code != 503 {
+		t.Fatalf("ambiguous rate result retried or accepted: calls=%d status=%d", calls, w.Code)
+	}
+	if a.total != 0 || a.fair.active != 0 {
+		t.Fatal("failed rate reservation leaked admission")
+	}
+}
+
+func TestProjectAdmissionRefillRetryDeadline(t *testing.T) {
+	a := newProjectAdmission(2, 4, nil)
+	a.rateBeforeWriter = true
+	a.rateWait = 250 * time.Millisecond
+	var calls int
+	var firstStarted time.Time
+	a.rate = func(ctx context.Context, project string) (bool, error) {
+		calls++
+		if calls == 1 {
+			firstStarted = time.Now()
+			return false, nil
+		}
+		deadline, ok := ctx.Deadline()
+		if !ok || deadline.After(firstStarted.Add(a.rateWait)) {
+			t.Error("retry exceeded original refill deadline")
+		}
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	if release := a.enter(w, req, "fixture"); release != nil {
+		release()
+		t.Fatal("expired retry admitted")
+	}
+	if calls != 2 || w.Code != 503 || a.total != 0 {
+		t.Fatalf("retry result calls=%d status=%d active=%d", calls, w.Code, a.total)
+	}
 }
