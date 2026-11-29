@@ -179,7 +179,7 @@ class RouteSerializer(serializers.ModelSerializer):
             conditions = validate_conditions(attrs.get("conditions", getattr(self.instance, "conditions", {})))
         except ValueError as exc:
             raise serializers.ValidationError({"conditions": str(exc)}) from exc
-        if conditions and (path or value or not source or not advanced_route_available(source)):
+        if conditions and (path or value or not source or (attrs.get("is_active", getattr(self.instance, "is_active", True)) and not advanced_route_available(source))):
             raise serializers.ValidationError({"conditions": "Advanced conditions are not supported for this source or legacy selector."})
         return attrs
 
