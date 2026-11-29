@@ -33,6 +33,7 @@ class ProjectSerializer(serializers.ModelSerializer):
 
 
 class UsageMonthlySerializer(serializers.ModelSerializer):
+    events_ingested = serializers.SerializerMethodField()
     event_quota = serializers.SerializerMethodField()
     events_remaining = serializers.SerializerMethodField()
     workspace_plan = serializers.SerializerMethodField()
@@ -71,6 +72,9 @@ class UsageMonthlySerializer(serializers.ModelSerializer):
         if account not in self._allowances:
             self._allowances[account] = usage_snapshot(obj.project)
         return self._allowances[account]
+
+    def get_events_ingested(self, obj: UsageMonthly) -> int:
+        return obj.events_ingested + obj.go_events_ingested
 
     def get_event_quota(self, obj: UsageMonthly) -> int | None:
         return self._allowance(obj)["event_quota"]

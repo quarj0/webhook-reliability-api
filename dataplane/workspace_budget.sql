@@ -1,5 +1,4 @@
--- Internal foundation only: no Django sync or public provisioning populates
--- these tables. A finite grant is an independently reserved Go intake budget,
+-- A finite grant is an independently reserved Go intake budget,
 -- never a copy of an unreserved commercial balance.
 CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_grants (
     workspace_id uuid NOT NULL,
@@ -8,6 +7,19 @@ CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_grants (
     consumed bigint NOT NULL DEFAULT 0 CHECK (consumed >= 0 AND consumed <= allocated),
     expires_at timestamptz NOT NULL,
     PRIMARY KEY (workspace_id, month)
+);
+
+ALTER TABLE hookstride_data.workspace_intake_grants
+    ADD COLUMN IF NOT EXISTS allocation_id uuid,
+    ADD COLUMN IF NOT EXISTS allocation_epoch bigint CHECK (allocation_epoch > 0),
+    ADD COLUMN IF NOT EXISTS sealed_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS workspace_intake_allocation_id_uniq
+    ON hookstride_data.workspace_intake_grants (allocation_id);
+
+CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_grant_projects (
+    allocation_id uuid NOT NULL REFERENCES hookstride_data.workspace_intake_grants(allocation_id),
+    project_id uuid NOT NULL REFERENCES hookstride_data.projects(id),
+    PRIMARY KEY (allocation_id, project_id)
 );
 
 CREATE TABLE IF NOT EXISTS hookstride_data.workspace_intake_projects (
@@ -23,6 +35,7 @@ CREATE OR REPLACE FUNCTION hookstride_data.reserve_workspace_intake()
 RETURNS trigger LANGUAGE plpgsql SET search_path TO pg_catalog AS $function$
 DECLARE
     owner_id uuid;
+    version_id uuid;
     units bigint;
 BEGIN
     IF TG_OP = 'UPDATE' AND (NEW.project_id <> OLD.project_id OR NEW.month <> OLD.month) THEN
@@ -46,19 +59,25 @@ BEGIN
     END IF;
     -- Check freshness after locking the authoritative budget row. Expiry
     -- or a missing period fails closed rather than minting free credits.
-    PERFORM 1 FROM hookstride_data.workspace_intake_grants
+    SELECT allocation_id INTO version_id FROM hookstride_data.workspace_intake_grants
     WHERE workspace_id = owner_id AND month = NEW.month FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'workspace intake grant unavailable';
     END IF;
+    IF version_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM hookstride_data.workspace_intake_grant_projects
+        WHERE allocation_id = version_id AND project_id = NEW.project_id
+    ) THEN
+        RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'project is outside the current grant';
+    END IF;
     UPDATE hookstride_data.workspace_intake_grants
     SET consumed = consumed + units
     WHERE workspace_id = owner_id AND month = NEW.month
-      AND expires_at > clock_timestamp() AND units <= allocated - consumed;
+      AND sealed_at IS NULL AND expires_at > clock_timestamp() AND units <= allocated - consumed;
     IF NOT FOUND THEN
         IF EXISTS (SELECT 1 FROM hookstride_data.workspace_intake_grants
             WHERE workspace_id = owner_id AND month = NEW.month
-              AND expires_at <= clock_timestamp()) THEN
+              AND (sealed_at IS NOT NULL OR expires_at <= clock_timestamp())) THEN
             RAISE EXCEPTION USING ERRCODE = 'HSB02', MESSAGE = 'workspace intake grant unavailable';
         END IF;
         RAISE EXCEPTION USING ERRCODE = 'HS429', MESSAGE = 'workspace intake grant exhausted';

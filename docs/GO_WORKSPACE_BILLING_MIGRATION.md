@@ -13,3 +13,20 @@ A project can be bound to an internal workspace ledger. All current Go acceptanc
 - Paid correctness: Team/Flex/free, multiple projects, concurrent purchases/refunds, renewal, credit exhaustion, retries/replays, mixed engine races, crash between reservation and provisioning, duplicate reconciliation, stale grants, month boundary, tenant isolation. Test actual Django/Go round trip and hosted dev prior to enabling paid traffic. Billing dashboard must reflect shared usage and reserved balances correctly. Do not remove pilot restrictions until these tests pass.
 
 This is the first internal accounting primitive, not paid-plan or existing-customer migration support, and not deployment authorization. All production settings remain unchanged.
+
+## Django escrow and closed-grant reconciliation
+
+The private reservation service uses Django's workspace row lock and reserves from one finite, dated Team prepaid period or one Flex credit balance. Pending reservations reduce the remaining Django balance. Team grants expire at the earlier of the next UTC month and the prepaid boundary. Unresolved grants and consumed allocations that overlap a refunded purchase use the existing manual-review path. A verified plan switch cannot move a Flex wallet with outstanding reserved credits.
+
+The Go database stores the immutable allocation ID, workspace epoch, amount, expiry and allocation-scoped project list. Provisioning retries verify that identity and can bind an inactive managed project with zero existing usage. Intake and the grant counter still commit atomically through the existing usage trigger. Closing the allocation seals that identity under the same PostgreSQL row lock that meters intake. Closing an unapplied allocation creates a tombstone, so a delayed provision cannot reinstate it. Django reconciles a stable per-project counter snapshot once, including usage for projects archived after reservation. Allocation settlement and usage recording share one Django transaction.
+
+For frontend integration, the project usage response's `allowance` object and the owner billing overview's additive `workspace_allowance` object include these fields:
+
+- `workspace_events_accepted` counts Django and reconciled Go acceptance in the UTC calendar month.
+- `workspace_go_events_reconciled` counts Go acceptance reconciled in that month.
+- `workspace_go_events_reserved` is the sum of unsettled allocations for the month. Some units can already have been used in Go before reconciliation.
+- Plan and Flex remaining balances exclude escrow holds. The usage serializer's `events_ingested` and the allowance's `events_accepted` include reconciled Go counts. Delivery counters keep their current engine-specific meaning.
+
+The service currently supports one immutable allocation per workspace per UTC month from one entitlement source. It has no external endpoint or scheduled caller. Runtime cutover, worker scheduling, versioned multi-project sync, reversible ownership, live usage snapshots, mid-month grant replacement and paid account-erasure handling are required before enabling paid traffic. Existing single-project pilot restrictions apply.
+
+The PostgreSQL tests use a disposable Django source database and an independently connected Go schema initialized with the data-plane binary. Set `HOOKSTRIDE_ESCROW_TEST_DATABASE_URL` to the local throwaway database named `hookstride_data_plane_test` and run `uv run pytest -q tests/test_go_workspace_escrow.py`. The suite exercises actual Go acceptance SQL, cross-database crash recovery, shared spending under the workspace lock, tenant scope, and reconciled archived-project counters.

@@ -10,6 +10,7 @@ from urllib.parse import quote
 from django.conf import settings
 from django.db import transaction
 
+from apps.billing.go_escrow_balances import escrow_requires_refund_review
 from apps.billing.renewal import clear_renewal
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
@@ -223,6 +224,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 or subscription.plan_code != record.plan_code
                 or later_purchase
                 or activity_after_purchase
+                or escrow_requires_refund_review(
+                    subscription.project.account_id, record.occurred_at,
+                )
                 or not catalog
                 or record.amount_minor != catalog["amount_minor"]
                 or record.currency != catalog["currency"]
