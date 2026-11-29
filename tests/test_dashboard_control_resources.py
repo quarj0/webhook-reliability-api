@@ -87,6 +87,26 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
+    @override_settings(HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=7)
+    def test_billing_catalog_reports_only_configured_resource_limits(self):
+        from apps.billing.control_api import _resource_limits_catalog
+
+        catalog = _resource_limits_catalog()
+        self.assertEqual(catalog["free"]["active_projects"], 1)
+        self.assertEqual(catalog["team"]["active_destinations"], 7)
+        response = self.client.get(self.url("billing/"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["resource_limits"], catalog)
+
+    def test_stale_plan_quote_is_rejected_before_checkout(self):
+        from apps.billing.views import _plan_catalog
+        plan = _plan_catalog()["team"]
+        response = self.client.post(self.url("billing/checkout/"), {
+            "plan_code": "team", "expected_plan_amount_minor": plan["amount_minor"] + 1,
+            "expected_plan_currency": plan["currency"],
+        }, format="json")
+        self.assertEqual(response.status_code, 409)
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
