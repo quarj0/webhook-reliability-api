@@ -1,7 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { alertLimitConfirmed, includedAlertLimit } from "@/lib/alert-allowance";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { alertLimitConfirmed, includedAlertLimit, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
 import toast from "react-hot-toast";
 
 export type FailureAlertState = {
@@ -12,6 +13,7 @@ export type FailureAlertState = {
   alerts_per_hour?: number;
   suppressed_last_24h: number;
   pending_last_24h: number;
+  workspace_notification_budget?: unknown;
 };
 
 export function FailureAlertSettings({
@@ -24,10 +26,26 @@ export function FailureAlertSettings({
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [limitUnknown, setLimitUnknown] = useState(false);
+  const [budgetUnknown, setBudgetUnknown] = useState(false);
   const pending = useRef(false);
   const currentLimit = includedAlertLimit(state.alerts_per_hour, state.max_alerts_per_hour);
   const [draftLimit, setDraftLimit] = useState(currentLimit ?? 1);
   const root = "/api/projects/" + projectId + "/alerts";
+  const budget = parseWorkspaceNotificationBudget(state.workspace_notification_budget);
+
+  async function refreshBudget() {
+    const response = await boundedBackendRead<{ workspace_notification_budget: unknown }>(
+      signal => fetch(root, { signal, cache: "no-store" }), result => result.json(), 5000,
+    );
+    if (!response?.ok || !response.data || !Object.hasOwn(response.data, "workspace_notification_budget")) {
+      setBudgetUnknown(true);
+      return;
+    }
+    const raw = response.data.workspace_notification_budget;
+    if (raw !== null && !parseWorkspaceNotificationBudget(raw)) { setBudgetUnknown(true); return; }
+    setState(previous => ({ ...previous, workspace_notification_budget: raw }));
+    setBudgetUnknown(false);
+  }
 
   async function update(enabled: boolean) {
     if (pending.current) return;
@@ -47,6 +65,7 @@ export function FailureAlertSettings({
       setState(result);
       setDraftLimit(includedAlertLimit(result.alerts_per_hour, result.max_alerts_per_hour) ?? 1);
       setLimitUnknown(false);
+      setBudgetUnknown(false);
       toast.success(
         enabled ? "Failure alerts enabled." : "Failure alerts paused.",
       );
@@ -68,6 +87,7 @@ export function FailureAlertSettings({
       if (!response.ok)
         throw new Error(result.detail || "Could not send a test.");
       toast.success("Test notification queued for your account email.");
+      if (budget) await refreshBudget();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
@@ -91,6 +111,7 @@ export function FailureAlertSettings({
       const result: unknown = await response.json();
       if (!alertLimitConfirmed(result, draftLimit)) throw new Error("unconfirmed");
       setState(previous => ({ ...previous, alerts_per_hour: draftLimit }));
+      if (budget) await refreshBudget();
       toast.success("Hourly notification limit saved.");
     } catch {
       setLimitUnknown(true);
@@ -145,6 +166,22 @@ export function FailureAlertSettings({
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </div>
       )}
+      {budget && <section aria-label="Workspace notification budget" className="delivery-setup-widget my-3">
+        <h3>Shared workspace notification budget</h3>
+        <p className="muted text-sm">Applies to included notification reservations across all projects, independent of event credits.</p>
+        <div className="workspace-form-grid my-3">
+          <div><strong>Current UTC hour</strong><p>{budget.hour_reserved.toLocaleString()}{budget.hour_limit === null ? " reserved" : " / " + budget.hour_limit.toLocaleString() + " reserved"}</p>
+            <small>{budget.hour_limit !== null && Math.max(0, budget.hour_limit - budget.hour_reserved).toLocaleString() + " remaining"}</small></div>
+          <div><strong>Current UTC month</strong><p>{budget.month_reserved.toLocaleString()}{budget.month_limit === null ? " reserved" : " / " + budget.month_limit.toLocaleString() + " reserved"}</p>
+            <small>{budget.month_limit !== null && Math.max(0, budget.month_limit - budget.month_reserved).toLocaleString() + " remaining"}</small></div>
+        </div>
+        <p className="muted text-sm" role="status">{budgetUnknown ? "Could not refresh; showing the last known reservations." : "Last loaded reservation snapshot. Actual admission is checked by the backend."}</p>
+        <button type="button" className="workspace-button workspace-button-alt" disabled={busy} onClick={async () => {
+          if (pending.current) return;
+          pending.current = true; setBusy(true);
+          try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
+        }}>Refresh budget</button>
+      </section>}
       <p className="muted">
         Last 24 hours: {state.pending_last_24h} queued,{" "}
         {state.suppressed_last_24h} suppressed by preferences or limits. Inspect
