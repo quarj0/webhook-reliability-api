@@ -2,6 +2,8 @@ const HOST = "ops.hookstride.com";
 const API = "https://api.hookstride.com";
 const MARKER = "ops/last-verified-backup.json";
 const ARCHIVE = /^\d{8}T\d{6}Z-[a-f0-9]{32}\.dump\.age$/;
+// Daily midnight backups plus a three-hour completion grace period.
+const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
 const STATIC = new Set(["/", "/app.mjs", "/styles.css"]);
 const HEADERS = {
@@ -28,7 +30,7 @@ async function readBackup(bucket, now) {
         !Number.isFinite(age) || age < 0) throw new Error("Invalid backup marker");
     const object = await bucket.head("postgres/" + archive);
     if (object?.size !== bytes) throw new Error("Verified archive missing or changed");
-    return { state: age > 3 * 60 * 60 * 1000 ? "overdue" : "verified", verified_at: verifiedAt };
+    return { state: age > BACKUP_OVERDUE_MS ? "overdue" : "verified", verified_at: verifiedAt };
   } catch {
     return { state: "unavailable", verified_at: null };
   }
