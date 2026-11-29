@@ -4,11 +4,24 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func openAdmissionWritePools(ctx context.Context, dsn string, capacity bool) (writer, rate *pgxpool.Pool) {
+	const maxConnections = 12
+	if !capacity {
+		writer = openPool(ctx, dsn, maxConnections)
+		return writer, writer
+	}
+
+	// Keep deadline-sensitive rate reservations off the durable commit pool.
+	return openPool(ctx, dsn, maxConnections-pipelineRateShards), openPool(ctx, dsn, pipelineRateShards)
+}
 
 // This explicitly opt-in profile matches the seven-project acceptance fixture.
 // It is a candidate for dev measurements, not a production service guarantee.
-func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
+func newCapacityAdmission(reader,rateStore postgresStore) *projectAdmission {
 	resolver:=newBatchedProjectResolver(reader)
 	a:=newProjectAdmission(64,224,resolver.resolve)
 	a.auth=make(chan struct{},64)
@@ -20,11 +33,11 @@ func newCapacityAdmission(reader,writer postgresStore) *projectAdmission {
 	a.rateRetryAfter="1"
 	a.rateBeforeWriter=true
 	a.rateWait=250*time.Millisecond
-	a.rate=newPipelineProjectRate(writer,10*time.Millisecond,100).take
+	a.rate=newPipelineProjectRate(rateStore,10*time.Millisecond,100).take
 	return a
 }
 
-func configuredProjectAdmission(reader,writer postgresStore, getenv func(string)string)(*projectAdmission,error) {
+func configuredProjectAdmission(reader,rateStore postgresStore, getenv func(string)string)(*projectAdmission,error) {
 	shared:=getenv("HOOKSTRIDE_GO_SHARED_ADMISSION")=="1"
 	local:=getenv("HOOKSTRIDE_GO_PROJECT_ADMISSION")=="1"
 	token:=getenv("HOOKSTRIDE_GO_TOKEN_BUCKET")=="1"
@@ -34,7 +47,7 @@ func configuredProjectAdmission(reader,writer postgresStore, getenv func(string)
 		if !shared || !token || !grouped {
 			return nil,errors.New("capacity admission profile requires shared admission, token bucket and grouped rate")
 		}
-		return newCapacityAdmission(reader,writer),nil
+		return newCapacityAdmission(reader,rateStore),nil
 	case "", "default":
 	default:
 		return nil,errors.New("unknown Go admission profile")
@@ -46,11 +59,11 @@ func configuredProjectAdmission(reader,writer postgresStore, getenv func(string)
 	a.enableBoundedLocalWait()
 	if token {
 		a.rateRetryAfter="1"
-		if grouped {a.rate=newGroupedProjectRate(writer,100*time.Millisecond,60).take} else {
-			a.rate=func(ctx context.Context,project string)(bool,error){return writer.takeProjectToken(ctx,project,100*time.Millisecond,60)}
+		if grouped {a.rate=newGroupedProjectRate(rateStore,100*time.Millisecond,60).take} else {
+			a.rate=func(ctx context.Context,project string)(bool,error){return rateStore.takeProjectToken(ctx,project,100*time.Millisecond,60)}
 		}
 	} else {
-		a.rate=func(ctx context.Context,project string)(bool,error){return writer.takeProjectRequest(ctx,project,600)}
+		a.rate=func(ctx context.Context,project string)(bool,error){return rateStore.takeProjectRequest(ctx,project,600)}
 	}
 	return a,nil
 }

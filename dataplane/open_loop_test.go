@@ -114,8 +114,11 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 	ctx, cancel := context.WithTimeout(t.Context(), time.Duration(seconds+60)*time.Second)
 	defer cancel()
 	dsn := os.Getenv("HOOKSTRIDE_DATA_PLANE_TEST_DATABASE_URL")
-	writer := openPool(ctx, dsn, 12)
+	writer, rate := openAdmissionWritePools(ctx, dsn, capacityTest)
 	defer writer.Close()
+	if rate != writer {
+		defer rate.Close()
+	}
 	reader := openPool(ctx, dsn, 4)
 	defer reader.Close()
 	projectCount:=highCount+2
@@ -140,7 +143,7 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 		return (postgresStore{writer}).takeProjectToken(ctx,project,100*time.Millisecond,60)
 	}
 	if capacityTest {
-		admission=newCapacityAdmission(postgresStore{reader},postgresStore{writer})
+		admission = newCapacityAdmission(postgresStore{reader}, postgresStore{rate})
 	}
 	var timingMu sync.Mutex
 	timings:=make(map[string][]float64)
@@ -261,7 +264,15 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 		if len(samples)>0 {unit:="ms";if stage=="database batch size" {unit=" events"};t.Logf("intake stage=%s n=%d p50=%.2f%s p95=%.2f%s p99=%.2f%s",stage,len(samples),loadPercentile(samples,.5),unit,loadPercentile(samples,.95),unit,loadPercentile(samples,.99),unit)}
 	}
 	timingMu.Unlock()
-	for name,pool:=range map[string]interface{Stat() *pgxpool.Stat}{"writer":writer,"reader":reader} {stat:=pool.Stat();t.Logf("pool=%s acquires=%d empty_acquires=%d acquire_total=%s cancelled_acquires=%d",name,stat.AcquireCount(),stat.EmptyAcquireCount(),stat.AcquireDuration(),stat.CanceledAcquireCount())}
+	pools := map[string]*pgxpool.Pool{"writer": writer, "reader": reader}
+	if rate != writer {
+		pools["rate"] = rate
+	}
+	for name, pool := range pools {
+		stat := pool.Stat()
+		t.Logf("pool=%s acquires=%d empty_acquires=%d acquire_total=%s cancelled_acquires=%d",
+			name, stat.AcquireCount(), stat.EmptyAcquireCount(), stat.AcquireDuration(), stat.CanceledAcquireCount())
+	}
 	logOpenLoopPressure(t,"after")
 	t.Logf("offered schedule duration=%s, completion elapsed=%s (includes generator queue delay)",time.Duration(ticks)*interval,time.Since(start))
 	close(results)
@@ -329,7 +340,7 @@ func runOpenLoopProfile(t *testing.T, capacityTest bool, seconds, highCount int,
 		} else if s.throttled+s.busy==0 {t.Error("noisy project never encountered backpressure")}
 		if len(s.latencies)>0 {
 			slices.Sort(s.latencies)
-			t.Logf("project=%d offered=%d accepted=%d throttled=%d (rate=%d concurrency=%d) busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms",i,want,s.accepted,s.throttled,s.rateLimited,s.concurrencyLimited,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99))
+			t.Logf("project=%d offered=%d accepted=%d throttled=%d (rate=%d concurrency=%d) busy=%d missed=%d errors=%d scheduled-to-response p50=%.2fms p95=%.2fms p99=%.2fms p99.9=%.2fms",i,want,s.accepted,s.throttled,s.rateLimited,s.concurrencyLimited,s.busy,s.missed,s.errors,loadPercentile(s.latencies,.5),loadPercentile(s.latencies,.95),loadPercentile(s.latencies,.99),loadPercentile(s.latencies,.999))
 		}
 	}
 }

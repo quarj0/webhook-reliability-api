@@ -54,8 +54,13 @@ func main() {
 		return
 	}
 
-	writer := openPool(startup, dsn, 12)
+	candidate := os.Args[1] != "init-schema" &&
+		os.Getenv("HOOKSTRIDE_GO_ADMISSION_PROFILE") == "capacity-candidate"
+	writer, rate := openAdmissionWritePools(startup, dsn, candidate)
 	defer writer.Close()
+	if rate != writer {
+		defer rate.Close()
+	}
 	if os.Args[1] == "init-schema" {
 		if err := initializeSchema(startup, writer); err != nil {
 			log.Fatal("could not initialize the data-plane schema")
@@ -110,13 +115,13 @@ func main() {
 		log.Fatal("choose either managed inbound configuration or the private pilot file")
 	}
 	intake := newGroupedIntake(postgresStore{writer})
-	if os.Getenv("HOOKSTRIDE_GO_ADMISSION_PROFILE")=="capacity-candidate" {
+	if candidate {
 		var groupReady bool
 		err:=writer.QueryRow(startup, `SELECT to_regprocedure('hookstride_data.accept_outbound_group(bytea,uuid,text[],bytea[],text[],text[])') IS NOT NULL`).Scan(&groupReady)
 		if err!=nil || !groupReady {log.Fatal("candidate outbound group schema unavailable")}
 		intake.atomicOutbound=true
 	}
-	admission, err := configuredProjectAdmission(postgresStore{reader},postgresStore{writer},os.Getenv)
+	admission, err := configuredProjectAdmission(postgresStore{reader},postgresStore{rate},os.Getenv)
 	if err != nil {log.Fatal(err)}
 	srv := http.Server{
 		Addr: listen,
