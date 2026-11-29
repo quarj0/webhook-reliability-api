@@ -55,10 +55,18 @@ async function responsive(page: Page) {
     const toggle = page.locator("button[data-hs-theme-toggle]:visible").first();
     await expect(toggle).toBeVisible();
     const targetLabel = colorScheme === "dark" ? "Switch to dark mode" : "Switch to light mode";
-    // Wait for the hydrated toggle to reflect the actual persisted theme.
-    await expect(toggle).toHaveAttribute("aria-label", /Switch to (dark|light) mode/);
-    if (await toggle.getAttribute("aria-label") === targetLabel) await toggle.click();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    // A full navigation renders light first, even with a saved dark theme.
+    // Wait for the document and toggle to agree with the saved preference.
+    await expect.poll(() => toggle.evaluate((button) => {
+      const theme = document.documentElement.dataset.theme;
+      const saved = localStorage.getItem("webhook-docs-theme");
+      return (!saved || saved === theme) &&
+        button.getAttribute("aria-pressed") === String(theme === "dark");
+    })).toBe(true);
+    await expect(async () => {
+      if (await toggle.getAttribute("aria-label") === targetLabel) await toggle.click();
+      await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme, { timeout: 1_000 });
+    }).toPass({ timeout: 5_000 });
     await page.emulateMedia({ colorScheme });
     for (const width of widths) {
       await page.setViewportSize({ width, height: 768 });
@@ -69,6 +77,9 @@ async function responsive(page: Page) {
 
 async function requireAnalytics(page: Page, days: "1" | "7") {
   await open(page, base + "/analytics?days=" + days, "Analytics");
+  await expect(page.getByRole("navigation", { name: "Reporting window" })
+    .getByRole("link", { name: days === "1" ? "1 day" : "7 days", exact: true }))
+    .toHaveAttribute("aria-current", "page");
   const totals = page.locator('section[aria-labelledby="analytics-totals"]');
   const performance = page.locator('section[aria-labelledby="analytics-performance"]');
   const timing = page.locator('section[aria-labelledby="delivery-timing-heading"]');
@@ -105,13 +116,15 @@ test("hosted authenticated recovery, logs and analytics remain responsive under 
   await responsive(page);
   await open(page, base + "/events?event_type=" + encodeURIComponent(fixtureEvent), "Delivery inspector");
   const results = page.getByRole("region", { name: "Delivery results" });
-  await expect(results.getByText(fixtureEvent, { exact: true }).first()).toBeVisible();
+  const fixtureRow = results.getByRole("table").getByText(fixtureEvent, { exact: true }).first();
+  await expect(fixtureRow).toBeVisible();
   await expect(results.getByText(/Results unavailable|Delivery history is temporarily unavailable|Live updates are unavailable/)).toHaveCount(0);
   await responsive(page);
-  await expect(results.getByText(fixtureEvent, { exact: true }).first()).toBeVisible();
+  await expect(fixtureRow).toBeVisible();
   await requireAnalytics(page, "7");
   await responsive(page);
   await requireAnalytics(page, "1");
+  await responsive(page);
   await open(page, recovery, "Destination recovery");
   await expect(health.getByText(expected, { exact: scenario !== "unavailable" })).toBeVisible();
   expect(errors).toEqual([]);
