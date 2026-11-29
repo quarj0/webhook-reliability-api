@@ -108,3 +108,55 @@ func checkExtendedOutageBacklog(t *testing.T,backlog int) {
 	if err!=nil || usage!=backlog || events!=backlog || queued!=0 || attempts!=backlog+9 || permits!=0 {t.Fatalf("outage reconciliation usage=%d events=%d queue=%d attempts=%d permits=%d err=%v",usage,events,queued,attempts,permits,err)}
 	t.Logf("recovered %d aged events automatically after nine temporary failures; unrelated project delivered during outage; exact usage=%d attempts=%d peak receiver concurrency=%d",events,usage,attempts,peak.Load())
 }
+
+func TestDeliveryExtendedOutagePauseAndExpiry(t *testing.T) {
+	ctx,pool:=deliveryTestDatabase(t)
+	store:=postgresStore{pool}
+	paused:=seedTenant(t,ctx,pool,10)
+	expired:=seedTenant(t,ctx,pool,10)
+	pauseID:=seedDelivery(t,ctx,store,paused)
+	expiredID:=seedDelivery(t,ctx,store,expired)
+	var online atomic.Bool
+	var pausedCalls,expiredCalls atomic.Int32
+	receiver:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		if r.URL.Path=="/paused" {
+			verifyReceiverSignature(t,r,"pause-secret",pauseID,paused.endpoints[0])
+			pausedCalls.Add(1)
+		} else {
+			verifyReceiverSignature(t,r,"expiry-secret",expiredID,expired.endpoints[0])
+			expiredCalls.Add(1)
+		}
+		if online.Load() {w.WriteHeader(204)} else {w.WriteHeader(503)}
+	}))
+	defer receiver.Close()
+	pauseWorker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{paused.project,paused.endpoints[0]},receiver.URL+"/paused",[]byte("pause-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	expiryWorker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{expired.project,expired.endpoints[0]},receiver.URL+"/expired",[]byte("expiry-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	// An event accepted over seven days ago fails its next temporary
+	// receiver attempt; it must not be silently replayed or purged.
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.events SET created_at=clock_timestamp()-interval '8 days' WHERE id=$1::uuid",expiredID);err!=nil {t.Fatal(err)}
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.projects SET log_retention_days=1 WHERE id=$1::uuid",expired.project);err!=nil {t.Fatal(err)}
+	runClaim(t,ctx,expiryWorker,true)
+	checkAttempt(t,ctx,pool,expiredID,1,503,"failed","failed")
+	runClaim(t,ctx,pauseWorker,true)
+	checkAttempt(t,ctx,pool,pauseID,1,503,"retry","pending")
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.destinations SET active=false WHERE project_id=$1::uuid AND id=$2::uuid",paused.project,paused.endpoints[0]);err!=nil {t.Fatal(err)}
+	online.Store(true)
+	makeDue(t,ctx,pool,pauseID)
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.destination_dispatch_limits SET blocked_until=clock_timestamp()-interval '1 second' WHERE project_id IN ($1::uuid,$2::uuid)",paused.project,expired.project);err!=nil {t.Fatal(err)}
+	runClaim(t,ctx,pauseWorker,false)
+	runClaim(t,ctx,expiryWorker,false)
+	if pausedCalls.Load()!=1 || expiredCalls.Load()!=1 {t.Fatal("automatic recovery bypassed pause or terminal failure")}
+	if _,_,err:=pruneDeliveryHistory(ctx,pool,expired.project);err!=nil {t.Fatal(err)}
+	checkAttempt(t,ctx,pool,expiredID,1,503,"failed","failed")
+	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.destinations SET active=true WHERE project_id=$1::uuid AND id=$2::uuid",paused.project,paused.endpoints[0]);err!=nil {t.Fatal(err)}
+	runClaim(t,ctx,pauseWorker,true)
+	checkAttempt(t,ctx,pool,pauseID,2,204,"delivered","delivered")
+	runClaim(t,ctx,pauseWorker,false)
+	runClaim(t,ctx,expiryWorker,false)
+	var accepted,events,queued int
+	err:=pool.QueryRow(ctx,`
+		SELECT (SELECT sum(accepted) FROM hookstride_data.monthly_usage WHERE project_id IN ($1::uuid,$2::uuid)),
+		       (SELECT count(*) FROM hookstride_data.events WHERE project_id IN ($1::uuid,$2::uuid)),
+		       (SELECT count(*) FROM hookstride_data.delivery_outbox WHERE scope_project IN ($1::uuid,$2::uuid))`,paused.project,expired.project).Scan(&accepted,&events,&queued)
+	if err!=nil || accepted!=2 || events!=2 || queued!=0 || pausedCalls.Load()!=2 || expiredCalls.Load()!=1 {t.Fatalf("pause/expiry reconciliation: usage=%d events=%d queued=%d err=%v",accepted,events,queued,err)}
+}
