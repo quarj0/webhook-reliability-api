@@ -1,0 +1,16 @@
+# Go capabilities: dashboard and documentation integration gates
+
+Use the existing project navigation and compact responsive dashboard. Public documentation must describe released features only. Do not expose test-only candidate throughput, an unverified SLA, or backend feature flags as customer controls. Before any new surface is enabled, verify the dev control-plane API contract, project roles, tenant isolation, configuration version and synchronization, schema migration and mixed-version behavior.
+
+| Surface | Required integration and acceptance |
+| --- | --- |
+| Destinations | Read actual circuit state, retry/backpressure and adaptive concurrency from project-authorized APIs. Distinguish paused configuration from runtime circuit state; show unknown/unavailable rather than fabricated healthy values. Do not offer per-destination settings unless backend supports them. |
+| Connections | Versioned conditional rule and nested projection configuration; server-side preview using the real Go semantics; validate missing/null paths and supported operators. Signature verification before routing; preserve original receipt fingerprint. No arbitrary code editor. |
+| Deliveries | Terminal failed filter and project-scoped bulk replay, max 25 per request; explicit allowance impact, confirmation, stable idempotency key for uncertain results, per-item results and link to new event. No unsafe automatic retry of the entire batch with new keys. |
+| Analytics | Distinguish acceptance latency, due queue wait, pre-dispatch, receiver timing and attempt outcome; show units, sample count, time window and missing values. Never sum percentiles or imply a measured production SLA from CI. |
+| Docs | Quickstarts, API schemas with error examples, actual supported providers, retry vs replay, idempotent receiver examples, rate vs quota, limits/retention, signed payload and troubleshooting. Update API catalog, snippets and public metadata only after dev contract verification. |
+| UX | Keyboard navigation, focus management, clear loading/error/empty/permission states, 320/390/768/1024/1366/1440px responsive checks, dark/light, long UUIDs/URLs, real authenticated dev browser tests; no synthetic static fixture as sole evidence. |
+
+Public research references for internal design quality: Hookdeck's documentation organizes configuration, inspection and monitoring (https://hookdeck.com/docs); its filter preview and recovery flow (https://hookdeck.com/docs/filters and https://hookdeck.com/docs/retries); Svix's receiver and endpoint recovery documentation (https://docs.svix.com/receiving/using-app-portal/replaying-messages), event catalog (https://docs.svix.com/event-types), and source/destination workflow (https://docs.svix.com/ingest/receiving-with-ingest). Use these as usability benchmarks, not copied content or competitor advertisements. Hookstride should have its own terminology and design. No unsupported feature claims.
+
+The initial recovery guide documents currently exposed concepts and links existing replay/metrics reference entries. New Go circuit controls, conditional routing preview, bulk replay and runtime metrics require separate backend contract and authenticated dev integration before release.
