@@ -154,11 +154,33 @@ def _target_grant(cursor, allocation, *, seal):
         (allocation.workspace_id, allocation.month),
     )
     identity, epoch, units, expiry, sealed, consumed, expired = cursor.fetchone()
-    if (identity, epoch, units, expiry) != (
+    _validate_grant_identity(allocation, (identity, epoch, units, expiry))
+    return sealed, consumed, expired
+
+
+def _validate_grant_identity(allocation, identity):
+    if identity != (
         allocation.pk, allocation.epoch, allocation.units, allocation.expires_at,
     ):
         raise GoEscrowConflict("The target already has a different grant for the month.")
-    return sealed, consumed, expired
+
+
+def _target_usage(cursor, workspace_id, month):
+    cursor.execute(
+        """SELECT p.project_id, u.accepted FROM hookstride_data.workspace_intake_projects p
+           JOIN hookstride_data.monthly_usage u ON u.project_id = p.project_id
+           WHERE p.workspace_id = %s AND u.month = %s AND u.accepted > 0""",
+        (workspace_id, month),
+    )
+    return {str(project_id): accepted for project_id, accepted in cursor}
+
+
+def _usage_matches_grant(allocation, consumed, usage):
+    return (
+        0 <= consumed <= allocation.units
+        and sum(usage.values()) == consumed
+        and not (usage.keys() - set(allocation.project_ids))
+    )
 
 
 def provision(target, *, workspace_id, allocation_id):
@@ -224,28 +246,90 @@ def seal_and_reconcile(target, *, workspace_id, allocation_id):
                WHERE allocation_id = %s AND allocation_epoch = %s AND sealed_at IS NULL""",
             (allocation.pk, allocation.epoch),
         )
-        cursor.execute(
-            """SELECT p.project_id, u.accepted FROM hookstride_data.workspace_intake_projects p
-               JOIN hookstride_data.monthly_usage u ON u.project_id = p.project_id
-               WHERE p.workspace_id = %s AND u.month = %s AND u.accepted > 0""",
-            (workspace_id, allocation.month),
-        )
-        usage = {str(project_id): accepted for project_id, accepted in cursor}
+        usage = _target_usage(cursor, workspace_id, allocation.month)
+        observed_at = cursor.execute("SELECT statement_timestamp()").fetchone()[0]
     # Even if the counters need investigation, leave the target sealed.
     # The Django reservation stays intact until the exact snapshot can settle.
-    if sum(usage.values()) != consumed or usage.keys() - set(allocation.project_ids):
+    if not _usage_matches_grant(allocation, consumed, usage):
         raise GoEscrowConflict("Target is sealed but consumption does not match project counters.")
-    return _settle(workspace_id, allocation_id, consumed, usage)
+    return _settle(workspace_id, allocation_id, consumed, usage, observed_at=observed_at)
+
+
+def reconcile_open_usage(target, *, workspace_id, allocation_id):
+    """Publish a committed Go usage snapshot while keeping the full reservation held."""
+    allocation = _read_allocation(workspace_id, allocation_id)
+    if allocation.consumed is not None:
+        return allocation
+    if allocation.target_id is None or allocation.target_id != _target_identity(target):
+        raise GoEscrowConflict("The allocation has no matching provisioned Go database.")
+    with target.transaction(), target.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        cursor.execute("SET LOCAL statement_timeout = '5s'")
+        row = cursor.execute(
+            """SELECT allocation_id, allocation_epoch, allocated, expires_at, sealed_at, consumed,
+                      statement_timestamp()
+               FROM hookstride_data.workspace_intake_grants
+               WHERE workspace_id = %s AND month = %s""",
+            (allocation.workspace_id, allocation.month),
+        ).fetchone()
+        if row is None or row[4] is not None:
+            raise GoEscrowConflict("The target grant must exist and be unsealed to observe usage.")
+        _validate_grant_identity(allocation, row[:4])
+        consumed, observed_at = row[5:]
+        usage = _target_usage(cursor, allocation.workspace_id, allocation.month)
+    if not _usage_matches_grant(allocation, consumed, usage):
+        raise GoEscrowConflict("Target consumption does not match project counters.")
+    return _publish_open_usage(allocation.workspace_id, allocation_id, consumed, usage, observed_at)
 
 
 @transaction.atomic(durable=True)
-def _settle(workspace_id, allocation_id, consumed, usage):
+def _publish_open_usage(workspace_id, allocation_id, consumed, usage, observed_at):
+    lock_workspace(workspace_id)
+    allocation = _read_allocation(workspace_id, allocation_id)
+    if allocation.consumed is not None:
+        return allocation
+    prior_usage = allocation.project_usage or {}
+    if any(usage.get(project_id, 0) < count for project_id, count in prior_usage.items()):
+        if (
+            observed_at < allocation.usage_observed_at
+            and consumed < allocation.observed_consumed
+            and all(count <= prior_usage.get(project_id, 0) for project_id, count in usage.items())
+        ):
+            return allocation
+        raise GoEscrowConflict("Target project consumption moved backwards.")
+    _record_project_usage(allocation, usage)
+    allocation.observed_consumed = consumed
+    allocation.usage_observed_at = max(observed_at, allocation.usage_observed_at or observed_at)
+    allocation.project_usage = usage
+    allocation.save(update_fields=["observed_consumed", "usage_observed_at", "project_usage"])
+    return allocation
+
+
+def _record_project_usage(allocation, usage):
+    projects = Project.objects.filter(pk__in=usage, account_id=allocation.workspace_id)
+    if projects.count() != len(usage):
+        raise GoEscrowConflict("A metered project no longer belongs to the workspace.")
+    for project_id, accepted in usage.items():
+        if accepted == (allocation.project_usage or {}).get(project_id):
+            continue
+        row, _ = UsageMonthly.objects.get_or_create(
+            project_id=project_id, period_start=allocation.month,
+        )
+        row.go_events_ingested = accepted
+        row.save(update_fields=["go_events_ingested", "updated_at"])
+
+
+@transaction.atomic(durable=True)
+def _settle(workspace_id, allocation_id, consumed, usage, *, observed_at=None):
     lock_workspace(workspace_id)
     allocation = _read_allocation(workspace_id, allocation_id)
     if allocation.consumed is not None:
         if (allocation.consumed, allocation.project_usage) != (consumed, usage):
             raise GoEscrowConflict("The final consumption differs from the previous settlement.")
         return allocation
+    prior_usage = allocation.project_usage or {}
+    if any(usage.get(project_id, 0) < count for project_id, count in prior_usage.items()):
+        raise GoEscrowConflict("Final target consumption is below the published snapshot.")
     if allocation.source == WorkspaceGoAllocation.Source.FLEX and consumed:
         subscription = allocation.subscription
         credits = flex_credits(subscription)
@@ -253,15 +337,13 @@ def _settle(workspace_id, allocation_id, consumed, usage):
             raise GoEscrowConflict("Flex credits changed below the reserved amount.")
         subscription.metadata = {**subscription.metadata, "flex_credits": credits - consumed}
         subscription.save(update_fields=["metadata", "updated_at"])
-    for project_id, accepted in usage.items():
-        if not Project.objects.filter(pk=project_id, account_id=workspace_id).exists():
-            raise GoEscrowConflict("A metered project no longer belongs to the workspace.")
-        row, _ = UsageMonthly.objects.get_or_create(
-            project_id=project_id, period_start=allocation.month,
-        )
-        row.go_events_ingested = accepted
-        row.save(update_fields=["go_events_ingested", "updated_at"])
+    _record_project_usage(allocation, usage)
     allocation.consumed = consumed
+    allocation.observed_consumed = None
+    observed_at = observed_at or timezone.now()
+    allocation.usage_observed_at = max(observed_at, allocation.usage_observed_at or observed_at)
     allocation.project_usage = usage
-    allocation.save(update_fields=["consumed", "project_usage"])
+    allocation.save(
+        update_fields=["consumed", "observed_consumed", "usage_observed_at", "project_usage"],
+    )
     return allocation

@@ -1,6 +1,6 @@
 """Read-only plan and balance facts shared by the dashboard and Support."""
 
-from django.db.models import Sum
+from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
@@ -35,19 +35,24 @@ def usage_snapshot(project, *, current=None):
             )
             if undated:
                 remaining += max(0, sum(undated) - monthly_used)
+    go_usage = WorkspaceGoAllocation.objects.filter(
+        workspace_id=project.account_id, month=period,
+    ).aggregate(
+        reserved=Sum("units", filter=Q(consumed__isnull=True), default=0),
+        observed_at=Max("usage_observed_at"),
+    )
+    observed_at = go_usage["observed_at"]
     workspace_usage = UsageMonthly.objects.filter(
         project__account_id=project.account_id, period_start=period,
     ).aggregate(django=Sum("events_ingested", default=0), go=Sum("go_events_ingested", default=0))
-    reserved = WorkspaceGoAllocation.objects.filter(
-        workspace_id=project.account_id, month=period, consumed__isnull=True,
-    ).aggregate(units=Sum("units", default=0))["units"]
     subscription = getattr(project, "subscription", None)
     return {
         "period_start": period.isoformat(),
         "events_accepted": usage.events_ingested + usage.go_events_ingested if usage else 0,
         "workspace_events_accepted": workspace_usage["django"] + workspace_usage["go"],
         "workspace_go_events_reconciled": workspace_usage["go"],
-        "workspace_go_events_reserved": reserved,
+        "workspace_go_events_reserved": go_usage["reserved"],
+        "workspace_go_usage_observed_at": observed_at.isoformat() if observed_at else None,
         "workspace_monthly_events": monthly_used,
         "allowance_type": "credits" if credits_only else "monthly",
         "event_quota": None if credits_only else limit,

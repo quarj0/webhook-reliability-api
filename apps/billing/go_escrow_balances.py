@@ -1,6 +1,7 @@
 """Read allocation balances while holding the workspace lock for mutations."""
 
 from django.db.models import BigIntegerField, Case, Exists, F, OuterRef, Q, Sum, When
+from django.db.models.functions import Coalesce
 
 from apps.controlplane.models import BillingRefund
 
@@ -38,12 +39,13 @@ def outstanding_flex_credits(subscription_id):
 
 
 def team_escrow(subscription_id, start):
+    observed = Coalesce("observed_consumed", 0, output_field=BigIntegerField())
     return WorkspaceGoAllocation.objects.filter(
         subscription_id=subscription_id, source=WorkspaceGoAllocation.Source.TEAM,
         period_start=start,
     ).aggregate(
-        held=Sum(_held_units(), default=0),
-        spent=Sum("consumed", default=0),
+        held=Sum(_held_units() - observed, default=0),
+        spent=Sum(Coalesce("consumed", "observed_consumed"), default=0),
     )
 
 
