@@ -37,9 +37,32 @@ from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 
 
+def _resource_limits_catalog():
+    """Expose only configured enforcement limits; null is not a promise of unlimited usage."""
+    suffixes = {
+        "active_projects": "ACTIVE_PROJECT_LIMIT",
+        "active_api_keys": "ACTIVE_API_KEY_LIMIT",
+        "active_destinations": "ACTIVE_DESTINATION_LIMIT",
+        "active_sources": "ACTIVE_SOURCE_LIMIT",
+        "active_routes": "ACTIVE_ROUTE_LIMIT",
+        "reference_bindings": "REFERENCE_BINDING_LIMIT",
+        "registration_keys": "REGISTRATION_KEY_LIMIT",
+    }
+    return {
+        plan: {
+            name: (1 if plan == "free" and name == "active_projects" else
+                   getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{suffix}", None))
+            for name, suffix in suffixes.items()
+        }
+        for plan in ("free", "team", "flex")
+    }
+
+
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
     auto_renew = serializers.BooleanField(default=False)
+    expected_plan_amount_minor = serializers.IntegerField(min_value=0, required=False)
+    expected_plan_currency = serializers.CharField(min_length=3, max_length=3, required=False)
     expected_quantity = serializers.IntegerField(min_value=1, required=False)
     expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
@@ -109,6 +132,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": _plan_catalog(),
+                "resource_limits": _resource_limits_catalog(),
                 "records": [
                     {
                         "reference": record.external_id,
@@ -132,12 +156,19 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]
         if code == PLAN_CODE:
+            if "expected_plan_amount_minor" in serializer.validated_data or "expected_plan_currency" in serializer.validated_data:
+                raise ValidationError({"detail": "Unexpected subscription quote."})
             return self._notification_checkout(request, project, serializer.validated_data)
         if "expected_quantity" in serializer.validated_data or "expected_amount_minor" in serializer.validated_data:
             raise ValidationError({"detail": "Unexpected notification pack quote."})
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
+        quote = serializer.validated_data
+        if "expected_plan_amount_minor" in quote or "expected_plan_currency" in quote:
+            if (quote.get("expected_plan_amount_minor") != plan["amount_minor"] or
+                    quote.get("expected_plan_currency") != plan["currency"]):
+                return Response({"detail": "Plan quote changed. Refresh billing before purchasing."}, status=409)
         subscription = project.subscription
         if subscription.provider not in (
             ProjectSubscription.Provider.DIRECT,
