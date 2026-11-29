@@ -64,6 +64,7 @@ export type BillingResponse = {
 };
 
 export type IncomingSource = {
+  advanced_conditions?: boolean;
   runtime?: "go";
   ingest_origin?: string;
   id: string;
@@ -75,6 +76,7 @@ export type IncomingSource = {
   created_at: string;
 };
 export type IncomingRoute = {
+  conditions?: unknown;
   id: string;
   source: string;
   endpoint: string;
