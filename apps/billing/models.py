@@ -23,6 +23,8 @@ class WorkspaceGoAllocation(models.Model):
     project_ids = models.JSONField()
     refund_seal_requested_at = models.DateTimeField(null=True)
     consumed = models.PositiveBigIntegerField(null=True)
+    observed_consumed = models.PositiveBigIntegerField(null=True)
+    usage_observed_at = models.DateTimeField(null=True)
     project_usage = models.JSONField(null=True)
 
     class Meta:
@@ -38,5 +40,13 @@ class WorkspaceGoAllocation(models.Model):
                     models.Q(consumed__isnull=True) | models.Q(consumed__lte=models.F("units"))
                 ),
                 name="go_escrow_consumed",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(observed_consumed__isnull=True)
+                    | models.Q(observed_consumed__lte=models.F("units"), consumed__isnull=True,
+                               usage_observed_at__isnull=False)
+                ),
+                name="go_escrow_observed_consumed",
             ),
         ]

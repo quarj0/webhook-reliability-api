@@ -8,17 +8,25 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg
+from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import close_old_connections, connection
 from django.test import TransactionTestCase
 from django.utils import timezone
 from psycopg import DatabaseError
+from rest_framework.test import APIClient
 
 from apps.billing import go_escrow
-from apps.billing.go_escrow import GoEscrowConflict, provision, reserve, seal_and_reconcile
+from apps.billing.go_escrow import (
+    GoEscrowConflict,
+    provision,
+    reconcile_open_usage,
+    reserve,
+    seal_and_reconcile,
+)
 from apps.billing.go_escrow_balances import request_refund_seal
-from apps.controlplane.models import ProjectSubscription
+from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Account, Project, UsageMonthly
 from apps.webhooks.usage import EventCreditsExhausted, EventQuotaExceeded, consume_event_quota
@@ -92,6 +100,13 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
             consume_event_quota(self.project)
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 3)
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 0)
+        go_escrow._publish_open_usage(
+            self.owner.pk, grant.pk, 2, {str(self.project.pk): 2}, timezone.now(),
+        )
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 5)
+        self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 0)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.project)
         go_escrow._settle(self.owner.pk, grant.pk, 2, {str(self.project.pk): 2})
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 5)
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 5)
@@ -209,6 +224,86 @@ class GoWorkspaceEscrowIntegrationTests(WorkspaceEscrowCase):
                    WHERE allocation_id = %s AND allocation_epoch = %s""",
                 (grant.pk, grant.epoch),
             ).fetchone()[0])
+
+    def test_observed_usage_preserves_flex_hold_until_final_settlement(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        with self.assertRaisesMessage(GoEscrowConflict, "no matching provisioned"):
+            reconcile_open_usage(self.target, **args)
+        provision(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                "UPDATE hookstride_data.projects SET active = true WHERE id = ANY(%s)",
+                ([self.project.pk, self.sibling.pk],),
+            )
+        self.charge_go(self.project, 2)
+        first = reconcile_open_usage(self.target, **args)
+        self.assertEqual(first.observed_consumed, 2)
+        self.charge_go(self.sibling, 4)
+        self.sibling.is_active = False
+        self.sibling.save(update_fields=["is_active"])
+        test_dsn = os.environ["HOOKSTRIDE_ESCROW_TEST_DATABASE_URL"]
+        with patch.dict(os.environ, {"HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL": test_dsn}):
+            output = StringIO()
+            call_command("reconcile_go_allocation_usage", workspace=self.owner.pk,
+                         allocation=grant.pk, stdout=output)
+        self.assertIn("6 reconciled events", output.getvalue())
+        stale = go_escrow._publish_open_usage(
+            self.owner.pk, grant.pk, 2, first.project_usage, first.usage_observed_at,
+        )
+        self.assertEqual(stale.observed_consumed, 6)
+        self.assertIsNone(stale.consumed)
+        self.assertEqual(UsageMonthly.objects.get(project=self.sibling).go_events_ingested, 4)
+
+        user = get_user_model().objects.create_user(username="escrow-owner")
+        AccountMembership.objects.create(account=self.owner, user=user, role="owner")
+        client = APIClient()
+        client.force_authenticate(user=user)
+        response = client.get(f"/control/v1/projects/{self.project.pk}/usage/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["current"]["events_ingested"], 2)
+        allowance = response.json()["allowance"]
+        self.assertEqual(allowance["workspace_events_accepted"], 6)
+        self.assertEqual(allowance["workspace_go_events_reconciled"], 6)
+        self.assertEqual(allowance["workspace_go_events_reserved"], 7)
+        self.assertEqual(
+            allowance["workspace_go_usage_observed_at"], stale.usage_observed_at.isoformat(),
+        )
+        self.assertEqual(allowance["flex_credits_remaining"], 3)
+        self.assertEqual(usage_snapshot(self.foreign)["workspace_go_events_reconciled"], 0)
+        self.assertIsNone(usage_snapshot(self.foreign)["workspace_go_usage_observed_at"])
+        consume_event_quota(self.project, quantity=3)
+        with self.assertRaises(EventCreditsExhausted):
+            consume_event_quota(self.project)
+
+        settled = seal_and_reconcile(self.target, **args)
+        self.assertEqual(settled.consumed, 6)
+        self.assertIsNone(settled.observed_consumed)
+        self.assertEqual(reconcile_open_usage(self.target, **args).consumed, 6)
+        self.assertEqual(seal_and_reconcile(self.target, **args).consumed, 6)
+        self.assertEqual(usage_snapshot(self.project)["flex_credits_remaining"], 1)
+        self.assertEqual(usage_snapshot(self.project)["workspace_go_events_reserved"], 0)
+
+    def test_open_usage_rejects_wrong_authority_and_mismatched_counters(self):
+        grant = self.reserve()
+        args = {"workspace_id": self.owner.pk, "allocation_id": grant.pk}
+        provision(self.target, **args)
+        with (
+            patch.object(go_escrow, "_target_identity", return_value=uuid4()),
+            self.assertRaisesMessage(GoEscrowConflict, "no matching provisioned"),
+        ):
+            reconcile_open_usage(self.target, **args)
+        with self.target.transaction():
+            self.target.execute(
+                """UPDATE hookstride_data.workspace_intake_grants SET consumed = 1
+                   WHERE allocation_id = %s""",
+                (grant.pk,),
+            )
+        with self.assertRaisesMessage(GoEscrowConflict, "does not match project counters"):
+            reconcile_open_usage(self.target, **args)
+        grant.refresh_from_db()
+        self.assertIsNone(grant.observed_consumed)
+        self.assertIsNone(grant.usage_observed_at)
 
     def test_mismatched_target_workspace_and_epoch_fail_closed(self):
         grant = self.reserve()
