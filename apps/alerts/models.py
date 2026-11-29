@@ -162,3 +162,11 @@ class NotificationCreditPack(models.Model):
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
             models.CheckConstraint(condition=models.Q(remaining__lte=models.F("quantity")), name="alert_pack_remaining_bound"),
         ]
+
+
+class NotificationCreditReservation(models.Model):
+    """One immutable paid reservation per durable outbox identity."""
+    outbox_id = models.UUIDField(primary_key=True)
+    pack = models.ForeignKey(NotificationCreditPack, on_delete=models.PROTECT)
+    project_id = models.UUIDField()
+    reserved_at = models.DateTimeField(auto_now_add=True)
