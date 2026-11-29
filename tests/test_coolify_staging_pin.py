@@ -40,10 +40,12 @@ elif url.endswith('/applications/' + uuid):
     value = app | dict(docker_compose_custom_start_command=None)
     if 'PATCH' in previous:
         value.update(git_commit_sha='b' * 40 if mode == 'wrong_sha' else sha,
-                     is_auto_deploy_enabled=mode == 'auto_deploy',
+                     settings=dict(is_auto_deploy_enabled=mode == 'auto_deploy'),
                      docker_compose_custom_start_command=(
                          f'docker compose --project-name {uuid} up -d && '
                          f'sh deploy/egress/enforce_worker_isolation.sh {uuid} --repair go'))
+        if mode == 'missing_settings':
+            del value['settings']
 elif url.endswith('/deployments/mock-deploy'):
     value = dict(status='finished', commit=sha)
 else:
@@ -63,6 +65,7 @@ else:
     ("stale", 0, "Skipping stale go staging commit before deployment", 0),
     ("wrong_sha", 1, "Could not confirm the Go staging revision", 0),
     ("auto_deploy", 1, "Could not confirm the Go staging revision", 0),
+    ("missing_settings", 1, "Could not confirm the Go staging revision", 0),
     ("http_failure", 1, "Could not confirm the go staging revision pin", 0),
 ])
 def test_go_staging_pin_with_unconfirmed_patch(tmp_path, mode, status, expected, deploys):

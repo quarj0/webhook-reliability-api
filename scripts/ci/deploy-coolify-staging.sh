@@ -117,7 +117,7 @@ if [[ "$target" == go ]]; then
     if ! jq -e --arg uuid "$uuid" --arg file "$compose_file" --arg sha "$GITHUB_SHA" '
       .uuid == $uuid and .git_branch == "backend-dev" and
       ((.docker_compose_location // "") | ltrimstr("/")) == $file and
-      .git_commit_sha == $sha and .is_auto_deploy_enabled == false
+      .git_commit_sha == $sha and .settings.is_auto_deploy_enabled == false
     ' <<< "$app" >/dev/null; then
       echo "::error::Could not confirm the Go staging revision after the pin request timed out."
       exit 1
