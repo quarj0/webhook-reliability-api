@@ -66,9 +66,27 @@ export default {
     const assertion = request.headers.get("Cf-Access-Jwt-Assertion");
     if (!assertion) return reply({ error: "operator_access_required" }, 403);
 
+    if (url.pathname === "/api/health") {
+      try {
+        const result = await fetch(API + "/internal/operator/overview/?scope=health", {
+          headers: { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" },
+          redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(5000),
+        });
+        if (result.status === 403) return reply({ error: "operator_access_required" }, 403);
+        if (!result.ok || (await result.json())?.authorized !== true) {
+          return reply({ error: "health_unavailable" }, 503);
+        }
+        const [service, backup] = await Promise.all([readService(), readBackup(env.BACKUPS, Date.now())]);
+        return reply({ as_of: new Date().toISOString(), service, backup });
+      } catch {
+        return reply({ error: "health_unavailable" }, 503);
+      }
+    }
+
     if (url.pathname === "/api/overview") {
       const days = url.searchParams.get("days") ?? "7";
-      if (!DAYS.has(days) || url.searchParams.getAll("days").length > 1) {
+      const includeOperations = url.searchParams.get("include_operations") ?? "1";
+      if (!DAYS.has(days) || url.searchParams.getAll("days").length > 1 || !["0", "1"].includes(includeOperations) || url.searchParams.getAll("include_operations").length > 1) {
         return reply({ error: "invalid_period" }, 400);
       }
       try {
@@ -83,6 +101,7 @@ export default {
             reply({ error: "report_unavailable" }, 503);
         }
         const overview = await result.json();
+        if (includeOperations === "0") return reply(overview);
         const [service, backup] = await Promise.all([
           readService(),
           readBackup(env.BACKUPS, Date.now()),
