@@ -11,7 +11,8 @@ from uuid import uuid4
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from apps.billing.go_escrow import reserve
+from apps.billing.go_escrow import GoEscrowConflict, _settle, reserve
+from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.refunds import reconcile_paystack_refund
 from apps.billing.signatures import verify_paystack_signature
 from apps.controlplane.models import BillingRecord, BillingRefund
@@ -178,19 +179,41 @@ class RefundReconciliationTests(TestCase):
     def test_pending_go_allocation_requires_review_before_revoking_flex(self, paystack):
         paystack.side_effect = self.provider
         now = datetime(2026, 11, 15, tzinfo=UTC)
+        self.record.occurred_at = now
+        self.record.save(update_fields=["occurred_at"])
         with patch("django.utils.timezone.now", return_value=now):
             grant = reserve(
                 allocation_id=uuid4(), workspace_id=self.project.account_id,
                 subscription_id=self.subscription.pk, units=1, expires_at=now + timedelta(days=1),
             )
+            self.provider_status = "pending"
+            self.assertEqual(self.reconcile(), "pending")
+            grant.refresh_from_db()
+            self.assertIsNone(grant.refund_seal_requested_at)
+            self.provider_status = "processed"
             self.assertEqual(self.reconcile(), "processed")
             self.assertEqual(self.reconcile(), "already")
         self.subscription.refresh_from_db()
         self.assertEqual(self.subscription.metadata["flex_credits"], 10000)
+        grant.refresh_from_db()
+        self.assertEqual(grant.refund_seal_requested_at, now)
         self.assertIsNone(grant.consumed)
+        _settle(self.project.account_id, grant.pk, 0, {})
+        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 1)
+        with (
+            patch("django.utils.timezone.now", return_value=now + timedelta(days=20)),
+            self.assertRaisesMessage(GoEscrowConflict, "confirmed refund requires review"),
+        ):
+            reserve(
+                allocation_id=uuid4(), workspace_id=self.project.account_id,
+                subscription_id=self.subscription.pk, units=1, expires_at=now + timedelta(days=21),
+            )
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.requires_review)
         self.assertFalse(refund.entitlement_adjusted)
+        refund.requires_review = False
+        refund.save(update_fields=["requires_review"])
+        self.assertEqual(outstanding_flex_credits(self.subscription.pk), 0)
 
     @patch("apps.billing.views._paystack")
     def test_pending_and_failed_refunds_do_not_change_credits(self, paystack):

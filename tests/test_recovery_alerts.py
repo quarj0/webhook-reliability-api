@@ -1,5 +1,6 @@
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -8,16 +9,18 @@ from rest_framework.test import APIClient
 
 from apps.alerts.models import (
     FailureAlertOutbox,
+    FailureAlertPreference,
     FailureAlertRateWindow,
     RecoveryAlertOutbox,
     RecoveryAlertPreference,
 )
 from apps.alerts.recovery_tasks import (
     deliver_recovery_alerts,
+    reconcile_go_terminal_failures,
     reconcile_recovery_alerts,
     safe_recovery_message,
 )
-from apps.alerts.tasks import MAX_PER_PROJECT_HOUR
+from apps.alerts.tasks import MAX_PER_PROJECT_HOUR, _safe_message, deliver_failure_alerts
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.webhooks.models import Account, Endpoint, Project
 
@@ -92,6 +95,8 @@ class RecoveryAlertTests(TestCase):
 
     def test_cursor_outbox_opt_in_and_distinct_recovery_semantics(self):
         pref = self.enable()
+        self.client.patch(self.url.replace('recovery-alerts/', 'alerts/'),
+                          {"alerts_per_hour": 2}, format="json")
         page = self.feed(
             self.row(1, when=pref.enabled_at-timedelta(seconds=1)),
             self.row(2),
@@ -145,6 +150,8 @@ class RecoveryAlertTests(TestCase):
 
     def test_shared_limit_gap_and_revoked_owner(self):
         pref = self.enable()
+        self.client.patch(self.url.replace('recovery-alerts/', 'alerts/'),
+                          {"alerts_per_hour": MAX_PER_PROJECT_HOUR}, format="json")
         FailureAlertRateWindow.objects.create(
             project=self.project,
             window_start=timezone.now().replace(minute=0, second=0, microsecond=0),
@@ -219,3 +226,60 @@ class RecoveryAlertTests(TestCase):
             reconcile_recovery_alerts()
         pref.refresh_from_db()
         self.assertEqual(pref.last_sequence, 12)
+
+    def test_terminal_failure_uses_existing_owner_outbox(self):
+        self.enable()
+        terminal = FailureAlertPreference.objects.create(
+            project=self.project, owner=self.owner, enabled=True,
+        )
+        event_id = uuid4()
+        page = self.feed(
+            {**self.row(1, "terminal_failure", terminal.updated_at - timedelta(seconds=1)),
+             "event_id": str(uuid4())},
+            self.row(2, "delivery_recovered"),
+            {**self.row(3, "terminal_failure"), "event_id": str(event_id)},
+            {**self.row(4, "terminal_failure"), "event_id": str(event_id)},
+        )
+        with (
+            self.settings(GO_TERMINAL_ALERTS_ENABLED=True),
+            patch(
+                "apps.alerts.recovery_tasks.go_history._read",
+                side_effect=[page, self.feed(high_water=4), page],
+            ),
+            patch("apps.alerts.tasks._send_email") as send,
+        ):
+            reconcile_go_terminal_failures()
+            reconcile_go_terminal_failures()
+            reconcile_recovery_alerts()
+            deliver_failure_alerts()
+            deliver_failure_alerts()
+            send.assert_called_once()
+        terminal.refresh_from_db()
+        self.assertEqual(terminal.go_last_sequence, 4)
+        outbox = FailureAlertOutbox.objects.get()
+        self.assertEqual(outbox.go_event_id, event_id)
+        self.assertEqual(outbox.status, FailureAlertOutbox.Status.SENT)
+        message = _safe_message(outbox)
+        self.assertIn(str(event_id), message["text"])
+        self.assertNotIn(self.endpoint.url, message["text"])
+        self.assertEqual(RecoveryAlertOutbox.objects.get().sequence, 2)
+
+    def test_terminal_failure_toggle_and_foreign_feed_fail_closed(self):
+        preference = FailureAlertPreference.objects.create(
+            project=self.project, owner=self.owner, enabled=True,
+        )
+        with patch("apps.alerts.recovery_tasks.go_history._read") as read:
+            reconcile_go_terminal_failures()
+            read.assert_not_called()
+        for page in (
+            {**self.feed(self.row(1)), "project": str(uuid4())},
+            self.feed({**self.row(1, "terminal_failure"), "event_id": "invalid"}),
+        ):
+            with (
+                self.settings(GO_TERMINAL_ALERTS_ENABLED=True),
+                patch("apps.alerts.recovery_tasks.go_history._read", return_value=page),
+            ):
+                reconcile_go_terminal_failures()
+            preference.refresh_from_db()
+            self.assertEqual(preference.go_last_sequence, 0)
+            self.assertFalse(FailureAlertOutbox.objects.exists())

@@ -16,12 +16,14 @@ from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.controlplane.models import AccountMembership
+from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
+from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
+from .policy import locked_window
 
 logger = logging.getLogger(__name__)
-MAX_PER_PROJECT_HOUR = 5
 MAX_SEND_ATTEMPTS = 5
 SEND_LEASE_SECONDS = 60
 MAX_BATCH = 20
@@ -57,13 +59,8 @@ def queue_failure(event_id):
         )
         if preference is None or not owner_is_verified(preference):
             return False
-        now = timezone.now()
-        window_start = now.replace(minute=0, second=0, microsecond=0)
-        counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
-            project_id=event.endpoint.project_id, window_start=window_start,
-            defaults={"reserved_count": 0},
-        )
-        suppressed = counter.reserved_count >= MAX_PER_PROJECT_HOUR
+        counter, limit = locked_window(event.endpoint.project_id)
+        suppressed = counter.reserved_count >= limit
         outbox, created = FailureAlertOutbox.objects.get_or_create(
             event=event,
             defaults={
@@ -90,18 +87,23 @@ def enqueue_terminal_failure(event_id):
         return
 
 
+def go_terminal_alerts_enabled(project):
+    return settings.GO_TERMINAL_ALERTS_ENABLED and go_history.uses_go_history(project)
+
+
 def _safe_message(outbox):
+    event_id = outbox.event_id or outbox.go_event_id
     origin = getattr(settings, "HOOKSTRIDE_FRONTEND_ORIGIN", "").rstrip("/")
     if not origin.startswith("https://") or "@" in origin or "?" in origin:
         origin = "https://hookstride.com"
-    url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{outbox.event_id}"
+    url = f"{origin}/dashboard/projects/{outbox.project_id}/events/{event_id}"
     return {
         "from": settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM,
         "to": [outbox.recipient_email],
         "subject": "Hookstride: a webhook delivery failed",
         "text": (
             "A webhook event reached terminal failed status in your Hookstride project.\n\n"
-            f"Event ID: {outbox.event_id}\n"
+            f"Event ID: {event_id}\n"
             f"Review the delivery attempts: {url}\n\n"
             "This notification does not include webhook contents or receiver responses.\n"
             f"To pause alerts, open: {origin}/dashboard/projects/{outbox.project_id}/alerts\n"
@@ -165,6 +167,7 @@ def deliver_failure_alerts():
             if (
                 pref is None or not owner_is_verified(pref)
                 or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
+                or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
                 outbox.lease_id = None
@@ -249,8 +252,8 @@ def reconcile_failure_alerts():
             queue_failure(event_id)
 
 @shared_task(ignore_result=True)
-def send_test_failure_alert(project_id, owner_id):
-    """User-requested test, one per project per hour; never an event failure."""
+def send_test_failure_alert(project_id, owner_id, window_id=None):
+    """Send only a durably admitted test in its reserved UTC hour."""
     preference = (
         FailureAlertPreference.objects.select_related("owner", "project__account")
         .filter(project_id=project_id, owner_id=owner_id, enabled=True)
@@ -260,7 +263,14 @@ def send_test_failure_alert(project_id, owner_id):
         return
     if not settings.RESEND_API_KEY or not (settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM):
         return
-    hour = timezone.now().strftime("%Y%m%d%H")
+    window = FailureAlertRateWindow.objects.filter(
+        pk=window_id, project_id=project_id, test_reserved=True,
+    ).first()
+    if window is None or not window.window_start <= timezone.now() < (
+        window.window_start + timedelta(hours=1)
+    ):
+        return
+    hour = window.window_start.strftime("%Y%m%d%H")
     try:
         response = httpx.post(
             "https://api.resend.com/emails",

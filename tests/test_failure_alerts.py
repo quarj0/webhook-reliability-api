@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference
+from apps.alerts.models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from apps.alerts.tasks import (
     MAX_PER_PROJECT_HOUR,
     _safe_message,
@@ -102,6 +102,9 @@ class FailureAlertTests(TestCase):
     def test_hourly_limit_suppresses_excess_without_double_counting(self):
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
+        self.assertEqual(self.client.patch(
+            self.url(), {"alerts_per_hour": MAX_PER_PROJECT_HOUR}, format="json",
+        ).status_code, 200)
         for i in range(MAX_PER_PROJECT_HOUR + 2):
             self.assertTrue(queue_failure(self.failed_event(suffix=f".{i}").pk))
         self.assertEqual(FailureAlertOutbox.objects.filter(
@@ -234,6 +237,58 @@ class FailureAlertTests(TestCase):
             ).status_code, 429)
         enqueue.assert_called_once()
 
+
+    def test_configurable_limit_is_shared_and_never_resets_current_hour(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        self.assertEqual(self.client.get(self.url()).data["alerts_per_hour"], 1)
+        queue_failure(self.failed_event(suffix=".one").pk)
+        queue_failure(self.failed_event(suffix=".two").pk)
+        self.assertEqual(FailureAlertOutbox.objects.filter(
+            status=FailureAlertOutbox.Status.PENDING,
+        ).count(), 1)
+        for value in (0, 6, True, 1.5, "3", None):
+            self.assertEqual(self.client.patch(
+                self.url(), {"alerts_per_hour": value}, format="json",
+            ).status_code, 400)
+        for limit in (2, 1, 2):
+            self.assertEqual(self.client.patch(
+                self.url(), {"alerts_per_hour": limit}, format="json",
+            ).data["alerts_per_hour"], limit)
+        queue_failure(self.failed_event(suffix=".three").pk)
+        queue_failure(self.failed_event(suffix=".four").pk)
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 2)
+        self.assertEqual(FailureAlertOutbox.objects.filter(
+            status=FailureAlertOutbox.Status.PENDING,
+        ).count(), 2)
+        self.preference.refresh_from_db()
+        self.assertTrue(self.preference.enabled)
+        self.assertEqual(self.client.patch(
+            self.url(self.foreign.pk), {"alerts_per_hour": 2}, format="json",
+        ).status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.patch(
+            self.url(), {"alerts_per_hour": 2}, format="json",
+        ).status_code, 403)
+
+    @patch("apps.alerts.api.send_test_failure_alert.delay")
+    def test_test_email_consumes_shared_budget(self, enqueue):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        with self.settings(RESEND_API_KEY="test", SUPPORT_EMAIL_FROM="support@example.net"):
+            self.assertEqual(self.client.post(
+                self.url() + "test/", {}, format="json",
+            ).status_code, 429)
+            self.client.patch(self.url(), {"alerts_per_hour": 2}, format="json")
+            with self.captureOnCommitCallbacks(execute=True):
+                self.assertEqual(self.client.post(
+                    self.url() + "test/", {}, format="json",
+                ).status_code, 202)
+        enqueue.assert_called_once()
+        counter = FailureAlertRateWindow.objects.get(project=self.project)
+        self.assertEqual(counter.reserved_count, 2)
+        self.assertTrue(counter.test_reserved)
 
 if __name__ == "__main__":
     import unittest

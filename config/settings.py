@@ -585,13 +585,19 @@ GO_INBOUND_ORIGIN = env_optional_text("HOOKSTRIDE_GO_INBOUND_ORIGIN", "")
 GO_DASHBOARD_READ_TOKEN = env_optional_text("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN", "")
 # Separate, disabled-by-default pilot; requires verified private feed and migration.
 GO_RECOVERY_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED", False)
-if GO_RECOVERY_ALERTS_ENABLED:
+GO_TERMINAL_ALERTS_ENABLED = env_bool("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED", False)
+if GO_RECOVERY_ALERTS_ENABLED or GO_TERMINAL_ALERTS_ENABLED:
     CELERY_IMPORTS = (*globals().get("CELERY_IMPORTS", ()), "apps.alerts.recovery_tasks")
+if GO_RECOVERY_ALERTS_ENABLED:
     CELERY_BEAT_SCHEDULE["reconcile-go-recovery-alerts"] = {
         "task": "apps.alerts.recovery_tasks.reconcile_recovery_alerts", "schedule": 60.0,
     }
     CELERY_BEAT_SCHEDULE["deliver-go-recovery-alerts"] = {
         "task": "apps.alerts.recovery_tasks.deliver_recovery_alerts", "schedule": 60.0,
+    }
+if GO_TERMINAL_ALERTS_ENABLED:
+    CELERY_BEAT_SCHEDULE["reconcile-go-terminal-failures"] = {
+        "task": "apps.alerts.recovery_tasks.reconcile_go_terminal_failures", "schedule": 60.0,
     }
 DASHBOARD_OPTIONAL_MFA = env_bool("HOOKSTRIDE_DASHBOARD_OPTIONAL_MFA", default=False)
 

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log"
 	"os"
-	"strings"
 )
 
 func runProjectWorker(ctx, startup context.Context, dsn string) {
@@ -18,17 +17,16 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 			log.Fatal(err)
 		}
 	}
-	project := strings.ToLower(os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"))
-	if !uuidPattern.MatchString(project) {
-		log.Fatal("set HOOKSTRIDE_GO_DELIVERY_PROJECT_ID to the staging project ID")
+	projects, err := managedDeliveryProjects(
+		os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"),
+		os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS"),
+	)
+	if err != nil {
+		log.Fatal(err)
 	}
 	key, err := base64.StdEncoding.Strict().DecodeString(os.Getenv("HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY"))
 	if err != nil || len(key) != 32 {
 		log.Fatal("set HOOKSTRIDE_GO_DELIVERY_CONFIG_KEY to a base64-encoded 32-byte key")
-	}
-	resolver, err := newProjectDeliveryResolver(project, key)
-	if err != nil {
-		log.Fatal("could not initialize the delivery configuration cipher")
 	}
 	proxy, err := parseDeliveryProxy(os.Getenv("HOOKSTRIDE_GO_DELIVERY_EGRESS_PROXY"))
 	if err != nil {
@@ -44,11 +42,15 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	if err := pool.QueryRow(startup, `
 		SELECT to_regclass('hookstride_data.destination_delivery') IS NOT NULL
 		  AND to_regclass('hookstride_data.recovery_notice_sequences') IS NOT NULL
-		  AND to_regclass('hookstride_data.recovery_notices') IS NOT NULL
+		  AND EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'recovery_notices'
+		      AND column_name = 'event_id'
+		  )
 		  AND EXISTS (
 		    SELECT 1 FROM hookstride_data.projects
-		    WHERE id = $1::uuid AND config_expires_at IS NOT NULL
-		  )`, project).Scan(&ready); err != nil || !ready {
+		    WHERE id = ANY($1::text[]::uuid[]) AND config_expires_at IS NOT NULL
+		  )`, projects).Scan(&ready); err != nil || !ready {
 		log.Fatal("delivery schema or synced project is unavailable")
 	}
 
@@ -61,19 +63,45 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	retentionDone := make(chan struct{})
 	go func() {
 		defer close(retentionDone)
-		runDeliveryRetention(ctx, pool, project)
+		runDeliveryRetention(ctx, pool, projects)
 	}()
 	defer func() { <-retentionDone }()
-	log.Print("Go staging project delivery worker started")
-	deliveryWorker{
-		store: postgresStore{pool}, target: deliveryTarget{scope: destinationScope{project: project}},
-		client: client, resolveTarget: resolver, notify: deliveryNotificationsEnabled(),
+	log.Printf("Go staging delivery worker started for %d project(s)", len(projects))
+	worker := deliveryWorker{
+		store: postgresStore{pool},
+		client: client, notify: deliveryNotificationsEnabled(),
 		circuit: circuitBreakerEnabled(),
 		limitDestination: os.Getenv("HOOKSTRIDE_GO_DESTINATION_CONCURRENCY") == "1",
 		adaptiveDestination: os.Getenv("HOOKSTRIDE_GO_ADAPTIVE_DESTINATION") == "1",
 		extendedRecovery: extendedRecovery,
+		terminalNotices: os.Getenv("HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED") == "1",
 		observeHTTP: configuredDeliveryHTTPObserver(),
-	}.run(ctx, parallelism)
+	}
+	workers := make([]deliveryWorker, len(projects))
+	for i, project := range projects {
+		resolver, err := newProjectDeliveryResolver(project, key)
+		if err != nil {
+			log.Fatal("could not initialize the delivery configuration cipher")
+		}
+		workers[i] = worker
+		workers[i].target.scope.project = project
+		workers[i].resolveTarget = resolver
+	}
+	if len(workers) == 1 {
+		workers[0].run(ctx, parallelism)
+		return
+	}
+
+	scheduler := deliverySchedule{workers: workers, ready: make([]bool, len(workers))}
+	pollCtx, cancel := context.WithCancel(ctx)
+	pollDone := make(chan struct{})
+	go func() {
+		defer close(pollDone)
+		scheduler.poll(pollCtx, projects)
+	}()
+	worker.runClaims(ctx, parallelism, scheduler.runNext)
+	cancel()
+	<-pollDone
 }
 
 func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (deliveryTarget, error), error) {

@@ -28,11 +28,16 @@ type deliveryWorker struct {
 	limitDestination bool
 	adaptiveDestination bool
 	extendedRecovery bool
+	terminalNotices bool
 	observe       func(deliveryObservation)
 	observeHTTP   func(deliveryHTTPObservation)
 }
 
 func (w deliveryWorker) run(ctx context.Context, concurrency int) {
+	w.runClaims(ctx, concurrency, w.runOne)
+}
+
+func (w deliveryWorker) runClaims(ctx context.Context, concurrency int, claim func(context.Context) (bool, error)) {
 	var slots sync.WaitGroup
 	wake := newDeliveryWakeups()
 	if w.notify {
@@ -46,7 +51,7 @@ func (w deliveryWorker) run(ctx context.Context, concurrency int) {
 		slots.Go(func() {
 			for ctx.Err() == nil {
 				signal := wake.next() // Capture before claiming to avoid a missed wake-up.
-				worked, err := w.runOne(ctx)
+				worked, err := claim(ctx)
 				if worked && err == nil {
 					continue
 				}
@@ -119,6 +124,7 @@ func (w deliveryWorker) runOne(ctx context.Context) (bool, error) {
 	}
 	result.destinationPermit = w.limitDestination && allowed
 	result.adaptivePermit = w.adaptiveDestination && allowed
+	result.terminalNotice = w.terminalNotices
 	cancelRequest()
 	if err != nil {
 		slog.Error("delivery request preparation failed", "event_id", job.id)

@@ -1,0 +1,21 @@
+# Optional staging overlay. Use only after explicit release approval.
+# Notifications default off, including when this overlay is rendered.
+x-go-alerts-env: &go-alerts-env
+  HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED: "${HOOKSTRIDE_GO_RECOVERY_ALERTS_ENABLED:-0}"
+  HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED: "${HOOKSTRIDE_GO_TERMINAL_ALERTS_ENABLED:-0}"
+
+services:
+  api:
+    environment: *go-alerts-env
+
+  worker:
+    environment:
+      <<: *go-alerts-env
+      HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID: "${HOOKSTRIDE_GO_DASHBOARD_PROJECT_ID:-}"
+      HOOKSTRIDE_GO_DASHBOARD_ORIGIN: "${HOOKSTRIDE_GO_DASHBOARD_ORIGIN:-http://hookstride-go-dashboard:8088}"
+      HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN: "${HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN:-}"
+    networks:
+      dashboard: {}
+
+  beat:
+    environment: *go-alerts-env

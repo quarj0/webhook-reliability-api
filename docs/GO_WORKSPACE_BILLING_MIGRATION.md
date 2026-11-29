@@ -32,3 +32,25 @@ For frontend integration, the project usage response's `allowance` object and th
 The service currently supports one immutable allocation per workspace per UTC month from one entitlement source. It has no external endpoint or scheduled caller. Runtime cutover, worker scheduling, versioned multi-project sync, reversible ownership, live usage snapshots, mid-month grant replacement and paid account-erasure handling are required before enabling paid traffic. Existing single-project pilot restrictions apply.
 
 The PostgreSQL tests use a disposable Django source database and an independently connected Go schema initialized with the data-plane binary. Set `HOOKSTRIDE_ESCROW_TEST_DATABASE_URL` to the local throwaway database named `hookstride_data_plane_test` and run `uv run pytest -q tests/test_go_workspace_escrow.py`. The suite exercises actual Go acceptance SQL, cross-database crash recovery, shared spending under the workspace lock, tenant scope, and reconciled archived-project counters.
+
+## Bounded project sync and delivery workers
+
+For an isolated staging test, use `HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS` to explicitly select up to 200 managed project UUIDs. The staging config sync and worker use the same list. Single-project startup continues using `HOOKSTRIDE_GO_DELIVERY_PROJECT_ID`. Use a JSON mapping in `HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS` for distinct project-scoped read tokens. The existing single pilot token is scoped only to its explicitly configured project. Neither this list nor the worker grows a connection pool per project.
+
+The sync loop keeps each project update in its own transaction, binds the snapshot to a durable target generation, and serializes concurrent refreshes before reading Django. An invalid or ineligible project's transaction does not stop other eligible refreshes. A partially successful refresh reports its failures and keeps the staging sync healthy for the eligible projects. The existing paid, sibling, and prior usage checks still apply.
+
+The delivery worker polls the indexed outbox once per interval for due project IDs, rotates across ready projects, and uses one worker pool, one receiver transport and a single bounded retention loop. The existing claim and destination checks remain authoritative. The allowlist controls delivery scheduling only. Moving intake and history between runtimes still requires durable ownership fencing and rollback.
+
+## Sealing allocations after a refund
+
+A provider-confirmed refund of a settled purchase records a seal request for each unsettled workspace allocation whose expiry overlaps the purchase. The request is durable with the refund record. A request blocks provisioning retries for that allocation. A processed refund that requires entitlement review also blocks new reservations from the affected subscription and plan.
+
+For an authorized pilot, point `HOOKSTRIDE_DATA_PLANE_SYNC_DATABASE_URL` at the authoritative Go database and run `python manage.py seal_refunded_go_allocation --workspace WORKSPACE_UUID --allocation ALLOCATION_UUID`. Initialize the Go schema before using the command. An allocation records the target database identity before Go publishes the grant. A different target cannot settle that grant. An older allocation without a recorded target identity adopts the trusted target on its first operation after upgrade.
+
+The command can be retried after Go commits the fence or Django becomes unavailable. It reconciles the final settled intake count and reports a counter mismatch while keeping the Go grant sealed and the Django credits held. Accepted jobs can still deliver. A published Go grant can continue accepting until the fence commits. Unused units from a sealed grant stay held while an overlapping confirmed refund needs entitlement review. The hold prevents unresolved units from returning to the Django spendable balance. The command is operator-invoked and does not activate paid ingress.
+
+## Account erasure and escrow
+
+Account deletion requires pending Go allocations to settle before the workspace is frozen, using the same authoritative Go fence and Django reconciliation used for normal closure. Refund-driven closures can use the refund seal command. Offline restore also requires any restored open source allocation to be reconciled before erasing its Go records.
+
+The Go erasure transaction verifies any recorded database authority, checks workspace and project scope against the existing bindings and grants and requires the workspace grants to be sealed. It then removes those grants and bindings before deleting the captured projects. Any scope or settlement mismatch holds the erasure for review. Existing payment and refund retention continues alongside this check.

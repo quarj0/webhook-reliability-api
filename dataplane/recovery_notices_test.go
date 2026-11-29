@@ -88,3 +88,46 @@ func TestRecoveryNoticeScopeTransitionsAndRollback(t *testing.T) {
  var kind string
  if err:=pool.QueryRow(ctx,"SELECT kind FROM hookstride_data.recovery_notices WHERE project_id=$1::uuid AND sequence=2",foreign.project).Scan(&kind);err!=nil || kind!="delivery_recovered"{t.Fatalf("successful probe not recorded: %s %v",kind,err)}
 }
+
+func TestRecoveryNoticeTerminalFailureOnce(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	tenant := seedTenant(t, ctx, pool, 20)
+	store := postgresStore{pool}
+	digest := sha256.Sum256([]byte(tenant.project))
+	if _, err := pool.Exec(ctx, "INSERT INTO hookstride_data.dashboard_read_keys(project_id,digest) VALUES($1::uuid,$2)", tenant.project, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	scope := destinationScope{tenant.project, tenant.endpoints[0]}
+	id := seedDelivery(t, ctx, store, tenant)
+	job, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("initial claim: %v", err)
+	}
+	if ok, err := store.finishDelivery(ctx, *job, deliveryResult{outcome: "retry", terminalNotice: true}); err != nil || !ok {
+		t.Fatalf("retry result: %v", err)
+	}
+	page, err := store.recoveryNotices(ctx, digest, 0)
+	if err != nil || page.HighWater != 0 {
+		t.Fatalf("a retry published a terminal notice: %+v %v", page, err)
+	}
+	makeDue(t, ctx, pool, id)
+	newJob, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || newJob == nil {
+		t.Fatalf("replacement claim: %v", err)
+	}
+	result := deliveryResult{outcome: "failed", terminalNotice: true}
+	if ok, err := store.finishDelivery(ctx, *job, result); err != nil || ok {
+		t.Fatalf("superseded lease recorded a terminal failure: %v", err)
+	}
+	if ok, err := store.finishDelivery(ctx, *newJob, result); err != nil || !ok {
+		t.Fatalf("terminal result: %v", err)
+	}
+	page, err = store.recoveryNotices(ctx, digest, 0)
+	if err != nil || page.HighWater != 1 || len(page.Results) != 1 {
+		t.Fatalf("unexpected terminal notice page: %+v %v", page, err)
+	}
+	notice := page.Results[0]
+	if notice.Kind != "terminal_failure" || notice.EventID == nil || *notice.EventID != id {
+		t.Fatalf("wrong terminal event identity: %+v", notice)
+	}
+}

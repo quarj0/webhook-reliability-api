@@ -9,8 +9,9 @@ from urllib.parse import quote
 
 from django.conf import settings
 from django.db import transaction
+from django.utils import timezone
 
-from apps.billing.go_escrow_balances import escrow_requires_refund_review
+from apps.billing.go_escrow_balances import escrow_requires_refund_review, request_refund_seal
 from apps.billing.renewal import clear_renewal
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import (
@@ -92,6 +93,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return "mismatch"
         with transaction.atomic():
             record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
+            workspace_id = record.subscription.project.account_id
+            lock_workspace(workspace_id)
+            processed = False
             for item in matches:
                 refund, _ = BillingRefund.objects.select_for_update().get_or_create(
                     provider_refund_id=str(item["id"]),
@@ -110,6 +114,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                     return "mismatch"
                 if refund.status != BillingRefund.Status.PROCESSED:
                     refund.status = item["status"]
+                processed |= refund.status == BillingRefund.Status.PROCESSED
                 refund.requires_review = True
                 refund.reconciled = refund.reconciled or (
                     item["status"] == BillingRefund.Status.PROCESSED
@@ -117,6 +122,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 refund.save(
                     update_fields=["status", "requires_review", "reconciled", "updated_at"]
                 )
+            if processed and record.status == BillingRecord.Status.SUCCEEDED:
+                request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
                 BillingRecord.Status.SUCCEEDED,
                 BillingRecord.Status.PENDING,
@@ -143,7 +150,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
     with transaction.atomic():
         # Lock charge then subscription, as successful payment settlement does.
         record = BillingRecord.objects.select_for_update().get(pk=charge.pk)
-        lock_workspace(record.subscription.project.account_id)
+        workspace_id = record.subscription.project.account_id
+        lock_workspace(workspace_id)
         subscription = ProjectSubscription.objects.select_for_update().get(
             pk=charge.subscription_id
         )
@@ -181,6 +189,8 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             return status
         if refund.reconciled:
             return "already"
+        if record.status == BillingRecord.Status.SUCCEEDED:
+            request_refund_seal(workspace_id, record.occurred_at, timezone.now())
         if record.plan_code == "team":
             clear_renewal(subscription)
             subscription.save(update_fields=["metadata", "updated_at"])
