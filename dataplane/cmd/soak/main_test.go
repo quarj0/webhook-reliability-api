@@ -73,3 +73,11 @@ func TestLateOfferIsNotSent(t *testing.T) {
  out:=send(context.Background(),s.Client(),s.URL,m,offer{p:0,seq:0,due:time.Now().Add(-2*time.Second)})
  if out.kind!="generator_missed"{t.Fatalf("late offer outcome %s",out.kind)}
 }
+
+func TestJournalRecordBound(t *testing.T) {
+ m:=fixture()
+ header:=strings.Join(journalHeader,"\t")+"\n"
+ for _,bad:=range []string{strings.Repeat("x",2048),"\"unterminated\n"+strings.Repeat("x\n",2048)} {
+  if _,err:=scanJournal(m,strings.NewReader(header+bad),func([]journalRow)error{return nil});err==nil{t.Fatal("unbounded or quoted record accepted")}
+ }
+}

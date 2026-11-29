@@ -2,7 +2,7 @@ package main
 
 import (
  "context"
- "encoding/csv"
+ "bufio"
  "errors"
  "fmt"
  "io"
@@ -27,13 +27,17 @@ func scanJournal(m manifest, input io.Reader, reconcile func([]journalRow)error)
  if err:=validate(m);err!=nil{return nil,err}
  projects:=make(map[string]*auditProject,len(m.Projects))
  for _,p:=range m.Projects {projects[p.Project]=&auditProject{tenant:p,seen:make([]uint64,(p.Count+63)/64)}}
- r:=csv.NewReader(input);r.Comma='\t';r.FieldsPerRecord=len(journalHeader)
- header,err:=r.Read();if err!=nil || !slices.Equal(header,journalHeader){return nil,errors.New("invalid journal header")}
+ // Generated journal fields never need quoting or embedded newlines.
+ // Bound physical records before parsing so corrupt input cannot cause
+ // a CSV parser to buffer the rest of a multi-gigabyte journal.
+ r:=bufio.NewScanner(input);r.Buffer(make([]byte,1024),1024)
+ if !r.Scan() || !slices.Equal(strings.Split(r.Text(),"\t"),journalHeader){return nil,errors.New("invalid journal header")}
  prefix:="soak-"+m.Run+"-"
  batch:=make([]journalRow,0,512)
  strict:=true
- for {
-  row,e:=r.Read();if e==io.EOF{break};if e!=nil{return nil,errors.New("invalid or incomplete journal")}
+ for r.Scan() {
+  row:=strings.Split(r.Text(),"\t")
+  if len(row)!=len(journalHeader) || strings.Contains(r.Text(),"\""){return nil,errors.New("invalid journal record")}
   p:=projects[row[0]]
   if p==nil || row[1]!=p.tenant.Destination || !strings.HasPrefix(row[2],prefix){return nil,errors.New("foreign journal scope or run")}
   seq,e:=strconv.ParseInt(strings.TrimPrefix(row[2],prefix),10,64)
@@ -58,6 +62,7 @@ func scanJournal(m manifest, input io.Reader, reconcile func([]journalRow)error)
   batch=append(batch,journalRow{row[0],row[1],row[2],row[5],row[4]})
   if len(batch)==cap(batch) {if err:=reconcile(batch);err!=nil{return nil,err};batch=batch[:0]}
  }
+ if r.Err()!=nil{return nil,errors.New("oversized or unreadable journal record")}
  if len(batch)>0 {if err:=reconcile(batch);err!=nil{return nil,err}}
  for _,p:=range projects {if p.totals.rows!=p.tenant.Count{strict=false}}
  if !strict{return projects,errors.New("journal is not a complete strict first-pass acceptance run; do not retry uncertain requests blindly")}
