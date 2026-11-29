@@ -61,10 +61,14 @@ the production settings in place. Verify the dashboard shows a recent
 verification time after the backup task succeeds. Restore verification is
 tracked separately.
 
+## Deployment order for independent health
+
+Deploy the production API revision with the authenticated `scope=health` probe before the Worker revision. Older API revisions do not implement the probe and the independent health widget will report unavailable. The Worker keeps the original combined report contract for existing clients. The new UI requests historical analytics and health independently, without persisting operator data in browser storage. Explicit authorization rejection clears both widgets.
+
 ## Reading the report
 
 - Today, 7 days and 30 days include the current UTC day. Reports load on open
-  and on request. There is no periodic poll or new database job. A transient
+  and on request. Historical analytics do not poll or start new database jobs. The independent health feed can optionally refresh every 60 seconds while the page is visible; it revalidates operator authorization without running report aggregation. A transient
   refresh failure preserves the last successful report in memory with a stale
   warning; an explicit authorization failure clears it from view.
 - Delivery outcomes follow the selected period's accepted events. The success
@@ -84,3 +88,6 @@ tracked separately.
 - All displayed values and CSV rows are aggregates. The dashboard exposes no
   tenant names, customer payloads, signing credentials, ticket text or backup
   object keys. Both API and Worker responses are private and non-cacheable.
+
+- Customer capacity counts enabled workspaces/projects and fixed active subscription plan categories, excluding configured test workspaces. Other/unassigned includes projects without an active free, flex or team subscription. These are current counts, not usage history.
+- Host resource utilization, Go delivery metrics, alert usage, incident history, audit logs and restore evidence are not present in the inspected production aggregate contract. Integrate only with authenticated, bounded telemetry sources; never substitute synthetic production metrics.
