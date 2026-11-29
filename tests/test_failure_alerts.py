@@ -309,7 +309,9 @@ class FailureAlertTests(TestCase):
         )
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
         def failure():
-            return Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed", payload={})
+            return Event.objects.create(
+                endpoint=endpoint, event_type="fixture", status="failed", payload={},
+            )
 
         with patch("django.utils.timezone.now", return_value=now):
             self.authenticate(self.owner)
@@ -351,7 +353,9 @@ class FailureAlertTests(TestCase):
         endpoint = Endpoint.objects.create(
             project=self.foreign, name="Other", url="https://receiver.example.net/hook",
         )
-        event = Event.objects.create(endpoint=endpoint, event_type="fixture", status="failed", payload={})
+        event = Event.objects.create(
+            endpoint=endpoint, event_type="fixture", status="failed", payload={},
+        )
         queue_failure(event.pk)
         self.assertEqual(
             FailureAlertOutbox.objects.get(event=event).status, FailureAlertOutbox.Status.PENDING,
