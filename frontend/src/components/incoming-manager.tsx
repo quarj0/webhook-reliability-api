@@ -2,7 +2,8 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { readIngressCapacity, type IngressCapacity } from "@/lib/ingress-capacity";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
@@ -55,6 +56,7 @@ const providers = [
 type Provider = (typeof providers)[number]["value"];
 type Reply = {
   detail?: unknown;
+  code?: string;
   id?: string;
   signing_secret?: string;
   key?: string;
@@ -75,6 +77,8 @@ export function IncomingManager({
   canManage,
   destinationPage,
   initialSources,
+  initialSourceCapacity = null,
+  initialRouteCapacity = null,
   shopifyIngestOrigin,
   goCustomEnabled,
   initialRoutes,
@@ -85,6 +89,8 @@ export function IncomingManager({
   canManage: boolean;
   destinationPage: PageResult<Destination>;
   initialSources: IncomingSource[];
+  initialSourceCapacity?: IngressCapacity | null;
+  initialRouteCapacity?: IngressCapacity | null;
   shopifyIngestOrigin?: string;
   goCustomEnabled?: boolean;
   initialRoutes: IncomingRoute[];
@@ -92,6 +98,12 @@ export function IncomingManager({
   initialKeys: IncomingRegistrationKey[];
 }) {
   const [sources, setSources] = useState(initialSources);
+  const [sourceCapacity, setSourceCapacity] = useState(initialSourceCapacity);
+  const [routeCapacity, setRouteCapacity] = useState(initialRouteCapacity);
+  const [sourceCapacityKnown, setSourceCapacityKnown] = useState(initialSourceCapacity !== null);
+  const [routeCapacityKnown, setRouteCapacityKnown] = useState(initialRouteCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
   const [routes, setRoutes] = useState(initialRoutes);
   const [bindings, setBindings] = useState(initialBindings);
   const [keys, setKeys] = useState(initialKeys);
@@ -130,6 +142,28 @@ export function IncomingManager({
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
   const goRuleOnly =
     provider === "shopify" || (goCustomEnabled && provider === "custom");
+
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacityLoading(true);
+    setSourceCapacity(null);
+    setRouteCapacity(null);
+    async function read(resource: "sources" | "routes") {
+      try {
+        const response = await fetch(root + resource, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+        return response.ok ? readIngressCapacity(await response.json()) : null;
+      } catch {
+        return null;
+      }
+    }
+    const [source, route] = await Promise.all([read("sources"), read("routes")]);
+    if (generation !== capacityGeneration.current) return;
+    setSourceCapacity(source);
+    setRouteCapacity(route);
+    if (source) setSourceCapacityKnown(true);
+    if (route) setRouteCapacityKnown(true);
+    setCapacityLoading(false);
+  }
 
   async function copySourceId(id: string) {
     try {
@@ -170,7 +204,11 @@ export function IncomingManager({
       body: JSON.stringify(payload),
     });
     const body = (await response.json()) as Reply;
-    if (!response.ok) throw new Error(responseError(body));
+    if (!response.ok) {
+      if (body.code === "PROJECT_SOURCE_LIMIT" || body.code === "PROJECT_ROUTE_LIMIT")
+        void refreshCapacity();
+      throw new Error(responseError(body));
+    }
     return body;
   }
 
@@ -217,6 +255,7 @@ export function IncomingManager({
       setSourceName("");
       setSecret("");
       setReferencePath("");
+      if (sourceCapacityKnown || routeCapacityKnown) void refreshCapacity();
       toast.success(
         provider === "stripe" && !secret
           ? "Source created inactive. Set the provider secret after registering its ingest URL."
@@ -243,6 +282,7 @@ export function IncomingManager({
         ),
       );
       toast.success("Provider verification secret saved and source activated.");
+      if (sourceCapacityKnown) void refreshCapacity();
       setNewProviderSecret("");
       setEditingSource(null);
     } catch (e) {
@@ -277,6 +317,7 @@ export function IncomingManager({
       setMatchPath("");
       setMatchValue("");
       toast.success("Event route created.");
+      if (routeCapacityKnown) void refreshCapacity();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -389,6 +430,22 @@ export function IncomingManager({
   };
   return (
     <div className="workspace-panels">
+      {(sourceCapacityKnown || routeCapacityKnown) && (
+        <section className="workspace-card" aria-labelledby="ingress-capacity-heading">
+          <div className="workspace-card-head">
+            <h2 id="ingress-capacity-heading">Incoming capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || busy || Boolean(newCredential)} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
+          </div>
+          <div role="status">
+            {sourceCapacityKnown && <p>Active sources: {capacityLoading ? "Refreshing…" : sourceCapacity ? `${sourceCapacity.active} of ${sourceCapacity.limit} · ${Math.max(0, sourceCapacity.limit - sourceCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {routeCapacityKnown && <p>Active event routes: {capacityLoading ? "Refreshing…" : routeCapacity ? `${routeCapacity.active} of ${routeCapacity.limit} · ${Math.max(0, routeCapacity.limit - routeCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <p>Creating a connection with a default destination also uses a route slot. An inactive Stripe connection requires an active source slot when you configure its provider secret.</p>
+        </section>
+      )}
       <nav aria-label="Set up a connection" className="incoming-setup-flow">
         <a href="#incoming-source">
           <span className="incoming-flow-index">01</span>
