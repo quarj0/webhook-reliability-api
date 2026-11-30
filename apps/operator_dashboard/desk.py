@@ -75,7 +75,7 @@ def ticket_row(ticket, actor=None):
         "account_id": ticket.account_id, "project_id": ticket.project_id,
         "assigned_to": ticket.assigned_to_id, "in_app": ticket.in_app, "email_required": ticket.email_required,
         "assigned_to_me": actor is not None and ticket.assigned_to_id == actor.pk,
-        "created_at": ticket.created_at, "updated_at": ticket.updated_at,
+        "created_at": ticket.created_at, "updated_at": ticket.updated_at, "satisfaction": ticket.satisfaction,
     }
 
 
@@ -173,6 +173,9 @@ class TicketView(StaffOpsView):
                 if field in data and getattr(ticket, field) != data[field]:
                     setattr(ticket, field, data[field])
                     changes.append(field)
+            if "status" in changes and ticket.status in (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS) and ticket.satisfaction is not None:
+                ticket.satisfaction = None
+                changes.append("satisfaction")
             if "status" in changes:
                 new_notification(ticket, "status", ticket.email, "Hookstride support " + ticket.reference,
                                  "Your support ticket " + ticket.reference + " is now " + ticket.get_status_display() + ".")
