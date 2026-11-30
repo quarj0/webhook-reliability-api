@@ -104,3 +104,16 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(pricing).toContain("<PlanFeatures");
   expect(pricing).toContain("<UsageMeteringNote");
 });
+
+test("billing allowance stays concise and preserves authoritative balances", () => {
+  const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
+  expect(billing).not.toContain("WorkspaceAccountingNote");
+  expect(billing).toContain("event units remaining");
+  expect(billing).toContain("Resets monthly (UTC).");
+  expect(billing).toContain('(allowance.workspace_go_events_reserved ?? 0) > 0');
+  expect(billing).toContain("already excluded from the remaining balance");
+  expect(billing).toContain("period.remaining");
+  expect(billing).toContain("period.end");
+  expect(billing).toContain("allowance.flex_credits_remaining");
+  expect(billing).toContain('aria-label="Remaining event allowance"');
+});

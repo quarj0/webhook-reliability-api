@@ -13,7 +13,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
-import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -241,32 +240,53 @@ function BillingManagerContent({
       )}
       <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
         <div className="workspace-card-head">
-          <div>
-            <h2 id="workspace-allowance-heading">Workspace allowance</h2>
-            {allowance ? (
+          <h2 id="workspace-allowance-heading">Workspace allowance</h2>
+          {allowance && <span className="workspace-badge">{title(allowance.effective_plan)}</span>}
+        </div>
+        {allowance ? (
+          <>
+            {allowance.allowance_type === "monthly" && (
               <>
-                <p>Effective plan: {title(allowance.effective_plan)}</p>
-                {allowance.allowance_type === "monthly" && (
-                  <p>{allowance.events_remaining != null ? `${allowance.events_remaining.toLocaleString()} event units remaining` : allowance.event_quota === null ? "No event cap" : "Balance unavailable"}{allowance.event_quota != null && ` of ${allowance.event_quota.toLocaleString()}`}.</p>
+                <p>
+                  <strong>{allowance.events_remaining != null
+                    ? allowance.events_remaining.toLocaleString()
+                    : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
+                  {allowance.events_remaining != null && (
+                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}event units remaining</>
+                  )}
+                </p>
+                {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
+                  <meter
+                    className="billing-allowance-meter"
+                    aria-label="Remaining event allowance"
+                    min={0}
+                    max={allowance.event_quota}
+                    value={Math.min(allowance.events_remaining, allowance.event_quota)}
+                  />
+                )}
+                {!prepaid && (allowance.allowance_window === "calendar_month" || (!allowance.allowance_window && allowance.effective_plan === "free")) && (
+                  <p className="workspace-muted">Resets monthly (UTC).</p>
                 )}
                 {prepaid && (
                   <div className="billing-periods">
-                    <p>Team allowance is measured per paid 30-day period.</p>
                     {(allowance.team_periods ?? []).map((period, index) => (
-                      <p key={period.start + ":" + index}>
-                        {new Date(period.start).toLocaleString("en-GB", { timeZone: "UTC" })} – {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC: {period.used.toLocaleString()} used, {period.remaining == null ? "no cap" : period.remaining.toLocaleString() + " remaining"}.
+                      <p className="workspace-muted" key={period.start + ":" + index}>
+                        {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} until{" "}
+                        {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC
                       </p>
                     ))}
                   </div>
                 )}
-                {allowance.flex_credits_remaining != null && (
-                  <p>{allowance.flex_credits_remaining.toLocaleString()} Flex credits remaining across the workspace.</p>
-                )}
               </>
-            ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
-            <WorkspaceAccountingNote allowance={allowance} />
-          </div>
-        </div>
+            )}
+            {allowance.flex_credits_remaining != null && (
+              <p><strong>{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
+            )}
+            {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
+              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} units reserved (already excluded from the remaining balance).</p>
+            )}
+          </>
+        ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
       </section>
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">

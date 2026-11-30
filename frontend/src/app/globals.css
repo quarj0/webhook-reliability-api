@@ -3487,3 +3487,12 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
     margin-block-start: 14px;
   }
 }
+
+/* Billing allowance: the bar represents available units, not confirmed usage. */
+.console-shell .billing-allowance-meter {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 10px 0;
+  accent-color: var(--teal);
+}
