@@ -24,6 +24,8 @@ class Migration(migrations.Migration):
                 ("quantity", models.PositiveIntegerField()),
                 ("remaining", models.PositiveIntegerField(default=0)),
                 ("frozen", models.BooleanField(default=False)),
+                ("checkout_issued", models.BooleanField(default=False)),
+                ("provider_key_fingerprint", models.CharField(max_length=64, blank=True, default="")),
             ],
             options={"constraints": [
                 models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
