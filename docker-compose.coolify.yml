@@ -17,6 +17,10 @@ x-app-env: &app-env
   DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?}
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
+  # Use a unique alias on private networks, not a shared Coolify service name.
+  CELERY_BROKER_URL: "redis://hookstride-production-redis:6379/0"
+  CELERY_RESULT_BACKEND: "redis://hookstride-production-redis:6379/1"
+  CACHE_URL: "redis://hookstride-production-redis:6379/2"
   HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
@@ -82,8 +86,10 @@ services:
       retries: 10
     restart: unless-stopped
     networks:
-      default: {}
-      backend: {}
+      default:
+        aliases: [hookstride-production-redis]
+      backend:
+        aliases: [hookstride-production-redis]
 
   migrate:
     <<: *app

@@ -21,6 +21,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/release/production-dependency-gate &&
+      "$GITHUB_REF" != refs/heads/fix/production-redis-dns &&
       "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
       "$GITHUB_REF" != refs/heads/fix/rootless-ci-socket-path &&
       "$GITHUB_REF" != refs/heads/ops/neon-primary-migration &&

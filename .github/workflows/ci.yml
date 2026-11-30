@@ -195,6 +195,7 @@ jobs:
       (github.ref == 'refs/heads/main' ||
        github.ref == 'refs/heads/release/production-dependency-gate' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
+       github.ref == 'refs/heads/fix/production-redis-dns' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
        github.ref == 'refs/heads/fix/rootless-ci-socket-path' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
