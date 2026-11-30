@@ -3,6 +3,7 @@ import "server-only";
 import { cache } from "react";
 
 import { djangoFetch } from "@/lib/backend";
+import { retryDashboardRead } from "@/lib/dashboard-read-retry";
 import type { Project } from "@/lib/types";
 
 export type DashboardMembership = {
@@ -19,7 +20,7 @@ type DashboardProfile = {
 };
 
 async function read<T>(path: string, token: string) {
-  const response = await djangoFetch(path, {}, token);
+  const response = await retryDashboardRead((signal) => djangoFetch(path, { signal }, token));
   return {
     status: response.status,
     data: response.ok ? ((await response.json()) as T) : null,
