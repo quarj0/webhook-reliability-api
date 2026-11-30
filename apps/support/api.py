@@ -277,7 +277,14 @@ class SupportChatView(APIView):
                 "references": [] if unsafe else approved_references(message.references),
                 "feedback": message.feedback,
             })
-        response = Response({"messages": history, "conversation": token})
+        active_ticket = None
+        if request.user.is_authenticated:
+            active_ticket = SupportTicket.objects.filter(
+                user=request.user, conversation=conv, in_app=True,
+                status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
+            ).order_by("-created_at").first()
+        response = Response({"messages": history, "conversation": token,
+                             "human_ticket_id": str(active_ticket.pk) if active_ticket else None})
         response["Cache-Control"] = "no-store"
         return response
 
@@ -327,6 +334,11 @@ class SupportChatView(APIView):
             conv = get_conversation(request, token, project=project)
             if conv.project_id and project is None:
                 raise PermissionDenied("Select the conversation\x27s project to continue.")
+            if request.user.is_authenticated and SupportTicket.objects.filter(
+                user=request.user, conversation=conv, in_app=True,
+                status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
+            ).exists():
+                return Response({"detail": "Human support is handling this conversation. Open your support tickets."}, status=409)
             limit = 40 if request.user.is_authenticated else 24
             if conv.messages.count() >= limit:
                 return Response(
@@ -455,10 +467,20 @@ class SupportChatView(APIView):
                     result = generated if is_safe_answer(generated) else PRIVATE_REPLY
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
-                message = SupportMessage.objects.create(
-                    conversation=conv, role=SupportMessage.Role.ASSISTANT,
-                    content=result, references=refs if result != PRIVATE_REPLY else [],
-                )
+                with transaction.atomic():
+                    SupportConversation.objects.select_for_update().get(pk=conv.pk)
+                    handed_over = SupportTicket.objects.filter(
+                        conversation=conv, in_app=True,
+                        status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
+                    ).exists()
+                    if not handed_over:
+                        message = SupportMessage.objects.create(
+                            conversation=conv, role=SupportMessage.Role.ASSISTANT,
+                            content=result, references=refs if result != PRIVATE_REPLY else [],
+                        )
+                if handed_over:
+                    yield sse("error", {"detail": "Human support is handling this conversation."})
+                    return
                 SupportConversation.objects.filter(pk=conv.pk).update(
                     prompt_tokens=F("prompt_tokens") + usage["prompt"],
                     completion_tokens=F("completion_tokens") + usage["completion"],
