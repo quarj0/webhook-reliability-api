@@ -87,8 +87,51 @@ def can_invite(account_id):
     return active_paid_subscriptions(account_id).exists()
 
 
+@dataclass(frozen=True)
+class WorkspaceProjectAllowance:
+    plan: str
+    active: int
+    limit: int | None
+
+    @property
+    def remaining(self):
+        return None if self.limit is None else max(0, self.limit - self.active)
+
+    @property
+    def can_create(self):
+        return self.limit is None or self.active < self.limit
+
+    def as_dict(self):
+        return {
+            "plan": self.plan,
+            "active_projects": self.active,
+            "active_project_limit": self.limit,
+            "remaining_project_slots": self.remaining,
+        }
+
+
+def effective_resource_plan(account_id):
+    """Resolve workspace capacity plan without multiplying slots by purchases."""
+    plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
+    if "team" in plans:
+        return "team"
+    if "flex" in plans:
+        return "flex"
+    return "free"
+
+
+def workspace_project_allowance(account_id):
+    """Read-only advisory snapshot; enforce creation only under workspace lock."""
+    plan = effective_resource_plan(account_id)
+    limit = {
+        "free": 1,
+        "team": settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT,
+        "flex": settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT,
+    }[plan]
+    active = Project.objects.filter(account_id=account_id, is_active=True).count()
+    return WorkspaceProjectAllowance(plan, active, limit)
+
+
 def can_add_project(account_id):
-    return not Project.objects.filter(account_id=account_id, is_active=True).exists() or (
-        active_paid_subscriptions(account_id).exists()
-    )
+    return workspace_project_allowance(account_id).can_create
 

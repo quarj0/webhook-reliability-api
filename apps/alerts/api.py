@@ -14,8 +14,15 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 
-from .models import FailureAlertOutbox, FailureAlertPreference
-from .policy import MAX_PER_PROJECT_HOUR, included_limit, locked_policy, locked_window
+from .credits import credit_snapshot, paid_admission_available
+from .models import FailureAlertOutbox, FailureAlertPreference, ProjectAlertPolicy
+from .policy import (
+    MAX_PER_PROJECT_HOUR,
+    included_limit,
+    locked_policy,
+    locked_window,
+    workspace_budget_snapshot,
+)
 from .tasks import owner_is_verified, send_test_failure_alert
 
 
@@ -45,6 +52,11 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
             "recipient_policy": "verified_workspace_owner_only",
             "max_alerts_per_hour": MAX_PER_PROJECT_HOUR,
             "alerts_per_hour": included_limit(project.pk),
+            "workspace_notification_budget": workspace_budget_snapshot(project.account_id),
+            "notification_credits": credit_snapshot(project.account_id),
+            "paid_alerts_enabled": ProjectAlertPolicy.objects.filter(
+                project=project, paid_alerts_enabled=True,
+            ).exists(),
             "suppressed_last_24h": summary.filter(
                 status=FailureAlertOutbox.Status.SUPPRESSED
             ).count(),
@@ -96,6 +108,19 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
     @extend_schema(request={"application/json": dict}, responses={200: dict})
     def patch(self, request, project_id):
         project = self._owner(request, project_id)
+        if isinstance(request.data, dict) and set(request.data) == {"paid_alerts_enabled"}:
+            enabled = request.data["paid_alerts_enabled"]
+            if type(enabled) is not bool or (enabled and not paid_admission_available()):
+                raise ValidationError({
+                    "detail": "Paid notifications are not available or the setting is invalid.",
+                })
+            with transaction.atomic():
+                policy = locked_policy(project.pk)
+                policy.paid_alerts_enabled = enabled
+                policy.save(update_fields=["paid_alerts_enabled"])
+            preference = FailureAlertPreference.objects.filter(project=project).first()
+            return Response(self._snapshot(project, preference, request.user),
+                            headers={"Cache-Control": "private, no-store"})
         if not isinstance(request.data, dict) or set(request.data) != {"alerts_per_hour"}:
             raise ValidationError({"alerts_per_hour": "Provide only the hourly alert limit."})
         limit = request.data["alerts_per_hour"]

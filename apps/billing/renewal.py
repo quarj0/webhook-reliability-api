@@ -161,7 +161,9 @@ def reserve_renewal(subscription_id):
             sub.save(update_fields=["metadata", "updated_at"])
             return None
         # Do not race an existing manual checkout or uncertain prior charge.
-        if sub.billing_records.filter(status=BillingRecord.Status.PENDING).exists():
+        if sub.billing_records.filter(status=BillingRecord.Status.PENDING).exclude(
+            plan_code="notification_credits",
+        ).exists():
             return None
         reference = PREFIX + hashlib.sha256(f"{sub.pk}:{end.isoformat()}".encode()).hexdigest()[:40]
         if sub.billing_records.filter(external_id=reference).exists():
