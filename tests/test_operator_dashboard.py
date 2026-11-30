@@ -637,6 +637,16 @@ def test_recovery_triage_never_changes_credentials(client, access_assertion):
     ticket.refresh_from_db()
     control.refresh_from_db()
     assert ticket.recovery_state == "review_required"
+    SupportTicket.objects.create(
+        category="technical", email="customer@example.test", subject="Other ticket",
+        description="Not a recovery request",
+    )
+    queue = "/internal/operator/tickets/?recovery="
+    for state, expected in (("review_required", [str(ticket.pk)]), ("not_started", [])):
+        response = client.get(queue + state, headers=headers)
+        assert response.status_code == 200
+        assert [row["id"] for row in response.json()["tickets"]] == expected
+    assert client.get(queue + "approved", headers=headers).status_code == 400
     assert control.is_active
     assert ticket.notes.filter(is_public=True).count() == 0
     assert ticket.notifications.count() == 0

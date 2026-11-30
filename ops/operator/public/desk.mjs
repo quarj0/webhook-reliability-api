@@ -72,7 +72,7 @@ function entry(title, subtitle, fn) {
   return button;
 }
 function ticketEntry(t) {
-  return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category) + " · " + (t.assigned_to_me ? "Mine" : t.assigned_to ? "Assigned" : "Unassigned"), () => inspect("tickets/" + t.id, renderTicket));
+  return entry(t.subject, t.reference + " · " + label(t.status) + " · " + label(t.priority) + " · " + label(t.category) + " · " + (t.assigned_to_me ? "Mine" : t.assigned_to ? "Assigned" : "Unassigned") + (t.recovery_state ? " · Recovery: " + label(t.recovery_state) : ""), () => inspect("tickets/" + t.id, renderTicket));
 }
 function resetDetail() {
   detailController?.abort();
@@ -191,11 +191,17 @@ function renderTicket(t) {
     rows(detail,[["Recovery stage",label(t.recovery_state || "not started")]]);
     if (t.assigned_to_me || t.can_review_recovery) form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
   }
-  if (t.in_app) form.append(select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app"));
+  const channel = t.in_app ? select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app") : null;
+  if (channel) form.append(channel);
   const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
   const noteLabel = el("label","Message or internal note"); noteLabel.append(note);
   const check = el("input"); check.type = "checkbox"; check.name = "reply";
-  const checkLabel = el("label",undefined,"desk-check"); checkLabel.append(check,el("span",t.in_app ? "Send public reply to customer (in-app; email notification)" : "Send reply by email"));
+  const checkLabel = el("label",undefined,"desk-check");
+  const replyLabel = el("span",!t.in_app || t.email_required ? "Send reply by email" : "Send public reply (in-app; email notification)");
+  checkLabel.append(check,replyLabel);
+  if (channel) channel.querySelector("select").addEventListener("change",event => {
+    replyLabel.textContent = event.target.value === "email_required" ? "Send reply by email" : "Send public reply (in-app; email notification)";
+  });
   const save = el("button","Save ticket update","primary"); save.type = "submit";
   const feedback = el("p",undefined,"muted"); feedback.setAttribute("role","status");
   form.append(noteLabel,checkLabel,save,feedback);
@@ -284,7 +290,11 @@ async function saveAnnouncement(body) {
 }
 function renderReport(data) {
   const controls = el("div",undefined,"desk-actions");
-  for (const days of [1,7,30]) controls.append(action(days + " days",() => {filters.set("days",String(days)); loadList();}));
+  for (const days of [1,7,30]) {
+    const button = action(days + " days",() => {filters.set("days",String(days)); loadList();});
+    button.setAttribute("aria-pressed",String(days === data.days)); controls.append(button);
+  }
+  controls.append(action("Refresh report",loadList));
   list.append(controls);
   heading(list,"Tickets opened in the last " + data.days + " days");
   rows(list,[["Opened",data.opened],["Outstanding",data.outstanding],["Resolved or closed",data.resolved],["Received a staff reply",data.responded],["Average first response",data.avg_response == null ? "Not available" : Math.round(data.avg_response/60)+" min"],["Average time to resolution",data.avg_resolution == null ? "Not available" : Math.round(data.avg_resolution/60)+" min"],["Timed resolutions",data.timed_resolutions],["Customer satisfaction",data.satisfaction == null ? "Not rated" : data.satisfaction+"/5"],["Ratings",data.rated]]);

@@ -125,6 +125,14 @@ class TicketsView(StaffOpsView):
             value = choice(request, name, values)
             if value:
                 tickets = tickets.filter(**{name: value})
+        recovery = choice(
+            request, "recovery", {"not_started", "awaiting_evidence", "review_required", "declined"}
+        )
+        if recovery:
+            tickets = tickets.filter(
+                category__in=("account", "security"),
+                recovery_state="" if recovery == "not_started" else recovery,
+            )
         assignment = choice(request, "assignment", {"mine", "unassigned"})
         if assignment == "mine":
             tickets = tickets.filter(assigned_to=request.user)
