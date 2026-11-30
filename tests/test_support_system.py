@@ -63,6 +63,63 @@ class SupportAPITests(TestCase):
     def auth(self):
         return {"HTTP_AUTHORIZATION": "Bearer " + self.token}
 
+    def test_human_support_thread_keeps_private_notes_and_other_customers_out(self):
+        from apps.support.models import SupportTicketNote
+
+        chat = SupportConversation.objects.create(
+            user=self.user, account=self.account, project=self.project
+        )
+        SupportMessage.objects.create(conversation=chat, role="user", content="Delivery failed.")
+        staff = get_user_model().objects.create_user(username="support-staff", is_staff=True)
+        ticket = SupportTicket.objects.create(
+            user=self.user, account=self.account, project=self.project, conversation=chat,
+            email="member@example.test", subject="Delivery issue", description="Please investigate.",
+            category="technical", in_app=True,
+        )
+        SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Internal only")
+        SupportTicketNote.objects.create(ticket=ticket, author=staff, content="We are investigating.", is_public=True)
+        url = f"/control/v1/support/human/{ticket.pk}/"
+        response = self.client.get(url, **self.auth())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["transcript"][0]["content"], "Delivery failed.")
+        self.assertEqual(len(response.data["messages"]), 1)
+        self.assertEqual(response.data["messages"][0]["role"], "human")
+        self.assertNotContains(response, "Internal only")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        other = get_user_model().objects.create_user(username="other-human-customer")
+        _, other_token = ControlToken.issue(user=other, name="Other", expires_at=timezone.now() + timedelta(hours=1))
+        self.assertEqual(self.client.get(url, HTTP_AUTHORIZATION="Bearer " + other_token).status_code, 404)
+        version = response.json()["updated_at"]
+        payload = {"message": "Thank you for checking.", "version": version}
+        result = self.client.post(url, payload, content_type="application/json", **self.auth())
+        self.assertEqual(result.status_code, 201)
+        self.assertEqual(ticket.notes.filter(is_customer=True).count(), 1)
+        self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 409)
+        ticket.email_required = True
+        ticket.save(update_fields=["email_required", "updated_at"])
+        self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 409)
+
+    def test_active_human_ticket_suppresses_ai_and_restores_handover(self):
+        chat = SupportConversation.objects.create(user=self.user, account=self.account, project=self.project)
+        ticket = SupportTicket.objects.create(
+            user=self.user, account=self.account, project=self.project, conversation=chat,
+            email="member@example.test", subject="Delivery issue", description="Please investigate.",
+            category="technical", in_app=True,
+        )
+        token = conversation_token(chat)
+        result = self.client.get("/control/v1/support/ai/", {"conversation": token}, **self.auth())
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.data["human_ticket_id"], str(ticket.pk))
+        with patch("apps.support.api.stream_answer") as model:
+            response = self.client.post(
+                "/control/v1/support/ai/",
+                {"message": "Any update?", "conversation": token, "project_id": str(self.project.pk)},
+                content_type="application/json", **self.auth(),
+            )
+            self.assertEqual(response.status_code, 409)
+            model.assert_not_called()
+        self.assertEqual(chat.messages.count(), 0)
+
     def delete_history(self, body, *, authenticated=True):
         return self.client.delete(
             "/control/v1/support/ai/", body, content_type="application/json",
