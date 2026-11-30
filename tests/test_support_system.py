@@ -157,6 +157,132 @@ class SupportAPITests(TestCase):
         self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
         self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 0)
 
+    def test_unscoped_human_ticket_reauthorizes_every_project_and_action(self):
+        from apps.support.models import SupportTicketNote
+
+        other_account = Account.objects.create(name="Other team", slug="other-human-team")
+        other_project = Project.objects.create(account=other_account, name="Other", slug="other")
+        membership = AccountMembership.objects.create(
+            user=self.user, account=other_account, role=AccountMembership.Role.VIEWER
+        )
+        chat = SupportConversation.objects.create(
+            user=self.user, lookup_context={"authorized_project_ids": [str(self.project.pk), str(other_project.pk)]}
+        )
+        SupportMessage.objects.create(conversation=chat, role="assistant",
+                                      content="Project ID: " + str(other_project.pk))
+        created = self.client.post(
+            "/control/v1/support/tickets/",
+            {"conversation": conversation_token(chat), "subject": "Project assistance",
+             "description": "Please investigate both projects.", "category": "technical"},
+            content_type="application/json", **self.auth(),
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        ticket = SupportTicket.objects.get(pk=created.json()["ticket_id"])
+        staff = get_user_model().objects.create_user(username="scope-staff", is_staff=True)
+        reply = SupportTicketNote.objects.create(ticket=ticket, author=staff, is_public=True,
+                                                 content="A project investigation update.")
+        url = f"/control/v1/support/human/{ticket.pk}/"
+        inbox = "/control/v1/support/human/"
+        response = self.client.get(url, **self.auth())
+        self.assertEqual(response.status_code, 200, response.content)
+        version = response.json()["updated_at"]
+        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()["unread_count"], 1)
+        membership.is_active = False
+        membership.save(update_fields=["is_active"])
+        self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
+        self.assertEqual(self.client.get(url + "?page=2", **self.auth()).status_code, 404)
+        self.assertEqual(self.client.get(inbox, **self.auth()).json()["tickets"], [])
+        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()["unread_count"], 0)
+        for payload in (
+            {"message": "Continue the investigation.", "version": version},
+            {"action": "read", "message_id": reply.pk},
+            {"action": "reopen", "version": version},
+            {"action": "rate", "version": version, "rating": 5},
+        ):
+            self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 404)
+        self.assertEqual(ticket.notes.count(), 1)
+        # Clearing history removes the transcript, not the authorization provenance.
+        result = self.delete_history({"clear_history": True})
+        self.assertEqual(result.status_code, 200, result.content)
+        ticket.refresh_from_db()
+        self.assertIsNone(ticket.conversation_id)
+        self.assertIn(str(other_project.pk), ticket.attached_project_ids)
+        self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
+        membership.is_active = True
+        membership.save(update_fields=["is_active"])
+        self.assertEqual(self.client.get(url, **self.auth()).status_code, 200)
+
+    def test_human_ticket_rejects_unverifiable_attachment_provenance(self):
+        for scope in ({"authorized_project_ids": ["not-a-uuid"]},
+                      {"authorized_project_ids": {"invalid": True}}, {}):
+            chat = SupportConversation.objects.create(user=self.user, lookup_context=scope)
+            SupportMessage.objects.create(conversation=chat, role="assistant", content="Project ID: restricted")
+            ticket = SupportTicket.objects.create(
+                user=self.user, in_app=True, conversation=chat,
+                email="member@example.test", subject="Hidden ticket", description="Restricted details",
+                category="technical",
+            )
+            self.assertEqual(self.client.get(f"/control/v1/support/human/{ticket.pk}/", **self.auth()).status_code, 404)
+        self.assertEqual(self.client.get("/control/v1/support/human/", **self.auth()).json()["tickets"], [])
+
+    def test_legacy_staff_reply_uses_current_ticket_channel(self):
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        for in_app, email_required, expected_content in [(True, True, True), (True, False, False), (False, False, True)]:
+            ticket = SupportTicket.objects.create(
+                user=self.user, in_app=in_app, email_required=email_required,
+                email="member@example.test", subject="Channel test", description="Support request",
+                category="technical",
+            )
+            response = self.client.post(
+                f"/control/v1/support/admin/tickets/{ticket.pk}/",
+                {"note": "Follow the verified recovery instructions.", "reply": True},
+                content_type="application/json", **self.auth(),
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            notice = ticket.notifications.get(kind="reply")
+            self.assertEqual("Follow the verified recovery instructions." in notice.body, expected_content)
+            self.assertIn(ticket.reference, notice.body)
+
+    def test_human_queue_stress_filters_before_pagination_and_counts(self):
+        from apps.support.models import SupportTicketNote
+
+        staff = get_user_model().objects.create_user(username="queue-stress-staff", is_staff=True)
+        foreign = Account.objects.create(name="Foreign", slug="foreign-human-stress")
+        foreign_project = Project.objects.create(account=foreign, name="Hidden", slug="hidden")
+        hidden_chat = SupportConversation.objects.create(
+            user=self.user, lookup_context={"authorized_project_ids": [str(foreign_project.pk)]}
+        )
+        valid = SupportTicket.objects.bulk_create([
+            SupportTicket(user=self.user, in_app=True, email="member@example.test",
+                          subject=f"Visible {i}", description="Public details", category="technical")
+            for i in range(125)
+        ])
+        hidden = SupportTicket.objects.bulk_create([
+            SupportTicket(user=self.user, in_app=True, conversation=hidden_chat,
+                          email="member@example.test", subject=f"Hidden {i}",
+                          description="Restricted details", category="technical")
+            for i in range(250)
+        ])
+        SupportTicketNote.objects.bulk_create([
+            SupportTicketNote(ticket=t, author=staff, content="Agent response", is_public=True)
+            for t in [*valid, *hidden]
+        ])
+        url = "/control/v1/support/human/"
+        self.assertEqual(self.client.get(url + "?unread=1", **self.auth()).json()["unread_count"], 125)
+        seen = set()
+        page = 1
+        while page:
+            result = self.client.get(url, {"page": page}, **self.auth())
+            self.assertEqual(result.status_code, 200, result.content)
+            payload = result.json()
+            for item in payload["tickets"]:
+                self.assertNotIn(item["id"], seen)
+                self.assertTrue(item["subject"].startswith("Visible"))
+                seen.add(item["id"])
+            page = payload["next_page"]
+        self.assertEqual(seen, {str(ticket.pk) for ticket in valid})
+
     def delete_history(self, body, *, authenticated=True):
         return self.client.delete(
             "/control/v1/support/ai/", body, content_type="application/json",
