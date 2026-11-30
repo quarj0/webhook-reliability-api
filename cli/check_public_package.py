@@ -3,6 +3,7 @@
 import re
 import sys
 import tarfile
+import tomllib
 import zipfile
 from email import policy
 from email.parser import BytesParser
@@ -82,6 +83,12 @@ def main() -> None:
         info = next(member for member in archive.getmembers() if member.name.endswith("/PKG-INFO"))
         sdist_metadata = BytesParser(policy=policy.default).parsebytes(archive.extractfile(info).read())
         print("Public source distribution contents:", ", ".join(archive.getnames()))
+    project = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text(encoding="utf-8"))["project"]
+    for item in (metadata, sdist_metadata):
+        for field, expected in (("Name", project["name"]), ("Version", project["version"]),
+                                ("Requires-Python", project["requires-python"])):
+            if item[field] != expected:
+                raise SystemExit(f"Package metadata mismatch: {field}")
     if description != sdist_metadata.get_payload():
         raise SystemExit("Wheel and source distribution descriptions differ")
     if description.strip() != Path(__file__).with_name("README.md").read_text(encoding="utf-8").strip():

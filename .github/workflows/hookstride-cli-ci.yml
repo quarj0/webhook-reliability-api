@@ -51,13 +51,16 @@ jobs:
           uv run --project cli hookstride --json config show
       - name: Build and validate distributable CLI package
         run: |
+          rm -rf dist
           uv build cli --out-dir dist
           uvx --from twine twine check dist/*
           python cli/check_public_package.py dist
           smoke_dir="$RUNNER_TEMP/hookstride-cli-install-$GITHUB_RUN_ID"
           uv venv "$smoke_dir" --python 3.12
           uv pip install --python "$smoke_dir/bin/python" dist/*.whl
-          "$smoke_dir/bin/hookstride" --version
+          expected="$(python -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
+          test "$("$smoke_dir/bin/hookstride" --version)" = "hookstride $expected"
+          "$smoke_dir/bin/python" -c 'from importlib.metadata import version; from hookstride_cli import __version__; assert version("hookstride-cli") == __version__'
           "$smoke_dir/bin/hookstride" console --help
           for group in auth projects destinations events billing incoming keys config actions; do
             "$smoke_dir/bin/hookstride" "$group" --help
@@ -95,3 +98,29 @@ jobs:
           actions apply
           COMMANDS
           rm -rf -- "$smoke_dir"
+      - name: Verify source distribution installation
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d "$RUNNER_TEMP/hookstride-sdist-XXXXXX")"
+          trap 'rm -rf -- "$smoke_dir"' EXIT
+          uv venv "$smoke_dir" --python 3.12
+          uv pip install --python "$smoke_dir/bin/python" dist/*.tar.gz
+          expected="$(python -c 'import tomllib; print(tomllib.load(open("cli/pyproject.toml", "rb"))["project"]["version"])')"
+          test "$("$smoke_dir/bin/hookstride" --version)" = "hookstride $expected"
+          "$smoke_dir/bin/python" -c 'from importlib.metadata import version; from hookstride_cli import __version__; assert version("hookstride-cli") == __version__'
+          "$smoke_dir/bin/hookstride" --help >/dev/null
+      - name: Test supported Python versions
+        run: |
+          set -euo pipefail
+          for version in 3.11 3.13 3.14; do
+            uv python install "$version"
+            uv sync --locked --project cli --python "$version" --group dev
+            uv run --locked --project cli --python "$version" pytest -c cli/pyproject.toml -q cli/tests
+          done
+      - name: Audit locked CLI dependencies
+        run: |
+          set -euo pipefail
+          report="$(mktemp "$RUNNER_TEMP/hookstride-cli-audit-XXXXXX")"
+          trap 'rm -f -- "$report"' EXIT
+          uv export --locked --project cli --all-groups --format requirements-txt --no-emit-project --no-hashes -o "$report"
+          uvx --python 3.12 pip-audit --no-deps --disable-pip --strict -r "$report"

@@ -1,6 +1,8 @@
 # Hookstride CLI
 
-Manage webhook delivery from your terminal. Hookstride CLI connects to your [Hookstride](https://hookstride.com) account so you can manage projects and destinations, submit events, inspect delivery attempts, and automate common workflows.
+The official command-line interface for [Hookstride](https://hookstride.com), a webhook delivery service. Use the CLI to manage projects and destinations, send events, inspect delivery attempts, and automate supported account operations.
+
+Hookstride CLI requires a Hookstride account for authenticated commands. It connects to the production API by default. You can check service connectivity without signing in.
 
 ## Installation
 
@@ -10,7 +12,7 @@ Requires Python 3.11 or later.
 uv tool install hookstride-cli
 ```
 
-Prefer pipx?
+Alternatively, install with pipx:
 
 ```bash
 pipx install hookstride-cli
@@ -23,7 +25,7 @@ hookstride --version
 hookstride status
 ```
 
-To upgrade, use `uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`.
+To upgrade an existing installation, use `uv tool upgrade hookstride-cli` or `pipx upgrade hookstride-cli`. To remove the CLI, use `uv tool uninstall hookstride-cli` or `pipx uninstall hookstride-cli`.
 
 ## Getting started
 
@@ -43,7 +45,7 @@ show destinations
 show events
 ```
 
-Enter your token at the hidden prompt. Use `help` to discover commands, Tab for completion, and `exit` to close the console. Tokens entered in the console are kept in memory only.
+Enter your token at the hidden prompt. Use `help` to discover commands, Tab for completion, `auth logout` to clear the console token, and `exit` to close the console. Tokens entered in the console are kept in memory only. The console maintains its own session; signing in there does not authenticate separate terminal commands.
 
 For standalone commands and scripts, provide your Control API token through the `HOOKSTRIDE_CONTROL_TOKEN` environment variable using your shell's secure input or secret manager. For example, in Bash:
 
@@ -152,7 +154,7 @@ API key listings show masked credentials. Billing history retains recorded curre
 
 ## Incoming webhooks and local forwarding
 
-Incoming source, route, binding and registration-key inspection commands are available only where incoming webhooks are enabled for your account. Local forwarding (`hookstride listen`) is a restricted preview and is not generally available. Run `hookstride incoming --help` or `hookstride listen --help` for command options.
+Incoming source, route, binding and registration-key inspection commands require access to incoming webhooks. Run `hookstride incoming --help` for available commands. Local forwarding (`hookstride listen`) is a restricted preview, not a generally available feature of the stable release.
 
 ## Scripting and configuration
 
@@ -167,6 +169,15 @@ hookstride --no-color destinations list
 JSON output is designed for automation; unsuccessful commands return a nonzero exit code. Project selection is saved locally, separately for each environment. Control tokens and delivery keys are not written to the settings file.
 
 Run `hookstride --help` for all commands or append `--help` to a command for its options.
+
+## Troubleshooting
+
+- If `hookstride` is not found, ensure the installer’s executable directory is on your PATH and reopen your terminal.
+- If authentication fails, confirm that you are using a Control API token for management commands and a project delivery API key for event submission.
+- If the API is unavailable, check `hookstride status` and the service status page. Avoid blindly repeating a submission if its outcome is uncertain.
+- If a command is denied, check your workspace role, project selection and feature availability.
+
+Never include tokens, signing secrets or private event payloads in a support request.
 
 ## Resources
 
