@@ -51,42 +51,5 @@ jobs:
           uv run python manage.py makemigrations --check --dry-run
       - name: Exercise real slow-header receivers in both worker pools
         run: uv run pytest -vv tests/test_notification_transport.py
-      - name: Start disposable private PostgreSQL cluster
-        run: |
-          set -euo pipefail
-          bindir="$(pg_config --bindir)"
-          test -x "$bindir/initdb"
-          test -x "$bindir/pg_ctl"
-          root="$(mktemp -d "$RUNNER_TEMP/hs-alert-pg.XXXXXXXX")"
-          chmod 700 "$root"
-          printf '%s\n' "$root" > "$RUNNER_TEMP/hs-alert-pg-path"
-          mkdir "$root/socket"
-          "$bindir/initdb" -D "$root/data" -U hookstride_test --auth-local=trust --auth-host=reject --no-locale -E UTF8
-          "$bindir/pg_ctl" -D "$root/data" -l "$root/postgres.log" -o "-c listen_addresses='' -c unix_socket_directories='$root/socket' -c max_connections=40" -w start
-          "$bindir/createdb" -h "$root/socket" -U hookstride_test hookstride_test
-          {
-            echo "POSTGRES_HOST=$root/socket"
-            echo "POSTGRES_DB=hookstride_test"
-            echo "POSTGRES_USER=hookstride_test"
-            echo "POSTGRES_PASSWORD="
-            echo "POSTGRES_PORT=5432"
-          } >> "$GITHUB_ENV"
-      - name: Require actual PostgreSQL and run admission stress tests
-        run: |
-          set -euo pipefail
-          uv run python manage.py shell -c 'from django.db import connection; assert connection.vendor == "postgresql"; connection.ensure_connection(); assert connection.settings_dict["HOST"].startswith("'"$RUNNER_TEMP"'/hs-alert-pg.")'
-          uv run pytest -vv tests/test_failure_alerts.py::WorkspaceAlertConcurrencyTests
-      - name: Stop disposable cluster
-        if: always()
-        run: |
-          set -euo pipefail
-          marker="$RUNNER_TEMP/hs-alert-pg-path"
-          if test -f "$marker"; then
-            root="$(cat "$marker")"
-            case "$root" in "$RUNNER_TEMP"/hs-alert-pg.*) ;; *) exit 1;; esac
-            if test -f "$root/data/postmaster.pid"; then
-              "$(pg_config --bindir)/pg_ctl" -D "$root/data" -m fast -w stop
-            fi
-            rm -rf -- "$root"
-            rm -f -- "$marker"
-          fi
+      - name: Verify concurrent admission using isolated rootless PostgreSQL 18
+        run: bash scripts/ci/rootless-docker.sh notification-stress
