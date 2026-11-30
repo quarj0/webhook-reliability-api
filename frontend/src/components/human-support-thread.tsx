@@ -26,13 +26,14 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   const [page, setPage] = useState(1);
   const [next, setNext] = useState<number | null>(null);
   const [older, setOlder] = useState<Message[]>([]);
-  const [olderPage, setOlderPage] = useState<number | null>(null);
+  const [olderPage, setOlderPage] = useState<number | null | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const sending = useRef(false);
   const generation = useRef(0);
+  const latestRead = useRef<AbortController | null>(null);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -44,12 +45,13 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
         return;
       }
       controller = new AbortController();
+      latestRead.current = controller;
       try {
         if (selected) {
           const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
           if (!cancelled && version === generation.current) {
             setThread(data);
-            setOlderPage(current => current === null ? data.next_page : current);
+            setOlderPage(current => current === undefined ? data.next_page : current);
           }
         } else {
           const data = await load<{ tickets: Ticket[]; next_page: number | null }>("page=" + page, controller.signal);
@@ -69,19 +71,20 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
 
   function select(id: string) {
     generation.current++;
-    setSelected(id); setThread(null); setOlder([]); setOlderPage(null); setDraft(""); setError("");
+    setSelected(id); setThread(null); setOlder([]); setOlderPage(undefined); setDraft(""); setError("");
   }
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!thread || sending.current || !draft.trim()) return;
     const version = generation.current;
     sending.current = true;
+    latestRead.current?.abort();
     setBusy(true); setError("");
     try {
       await load<Ticket>("ticket=" + encodeURIComponent(thread.id), undefined, { message: draft.trim(), version: thread.updated_at });
       if (version === generation.current) { setDraft(""); setRefresh(x => x + 1); }
     } catch (e) {
-      if (version === generation.current) { setError(e instanceof Error ? e.message : "Could not send message."); setRefresh(x => x + 1); }
+      if (version === generation.current) { setError((e instanceof Error ? e.message : "Could not send message.") + " Refresh before trying again."); }
     } finally { sending.current = false; setBusy(false); }
   }
   async function loadOlder() {
