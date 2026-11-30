@@ -86,8 +86,8 @@ export default async function AlertsPage({
         </div>
       </header>
       <div className="workspace-panels">
-        {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
         <FailureAlertSettings projectId={projectId} initial={alerts} />
+        {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
         {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
         {recovery.kind !== "unsupported" && (
           <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
