@@ -79,10 +79,8 @@ for (const interruptedLookup of [false, true]) {
       await remove.click();
       await expect.poll(() => deletes).toBe(1);
       await expect(page.getByText("Private saved response")).toHaveCount(0);
-      expect(
-        await page.evaluate(() =>
-          sessionStorage.getItem("hookstride:support:public"),
-        ),
+      await expect.poll(() =>
+        page.evaluate(() => sessionStorage.getItem("hookstride:support:public")),
       ).toBeNull();
       await page.reload();
       await page
@@ -1787,31 +1785,32 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   });
   await page.goto("/support");
   await page.getByRole("button",{name:"Open Hookstride Support"}).click();
-  await expect(page.getByText("My delivery failed.")).toBeVisible();
-  await page.getByRole("button",{name:/Need a person.*Request human support/}).click();
-  await expect(page.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
-  await page.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
-  await page.getByRole("button",{name:"Create ticket"}).click();
-  await expect(page.getByText(reference,{exact:true})).toBeVisible();
-  await expect(page.getByText("We are investigating your issue.")).toBeVisible();
+  const widget = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(widget.getByText("My delivery failed.")).toBeVisible();
+  await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
+  await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
+  await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
+  await widget.getByRole("button",{name:"Create ticket"}).click();
+  await expect(widget.getByText(reference,{exact:true})).toBeVisible();
+  await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
   await expect.poll(() => unread).toBe(false);
   for (const width of [320, 390, 768, 1366]) {
     await page.setViewportSize({width,height:768});
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
-  await page.getByRole("textbox",{name:"Message to your support agent"}).fill("Thank you for checking.");
-  await page.getByRole("button",{name:"Send message"}).click();
-  await expect(page.getByText("Thank you for checking.")).toBeVisible();
+  await widget.getByRole("textbox",{name:"Message to your support agent"}).fill("Thank you for checking.");
+  await widget.getByRole("button",{name:"Send message",exact:true}).click();
+  await expect(widget.getByText("Thank you for checking.")).toBeVisible();
   expect(posted).toBe(1);
   status = "resolved";
-  await page.getByRole("button",{name:"Refresh",exact:true}).click();
-  await page.getByRole("button",{name:"Rate 5 out of 5"}).click();
-  await expect(page.getByText("Thank you for rating support: 5/5.")).toBeVisible();
+  await widget.getByRole("button",{name:"Refresh",exact:true}).click();
+  await widget.getByRole("button",{name:"Rate 5 out of 5"}).click();
+  await expect(widget.getByText("Thank you for rating support: 5/5.")).toBeVisible();
   page.once("dialog",dialog => dialog.accept());
-  await page.getByRole("button",{name:"Reopen ticket"}).click();
-  await expect(page.getByRole("textbox",{name:"Message to your support agent"})).toBeVisible();
+  await widget.getByRole("button",{name:"Reopen ticket"}).click();
+  await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toBeVisible();
   emailRequired = true;
-  await page.getByRole("button",{name:"Refresh",exact:true}).click();
-  await expect(page.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
-  await expect(page.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
+  await widget.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
+  await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
 });
