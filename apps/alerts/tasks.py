@@ -76,7 +76,10 @@ def queue_failure(event_id):
                 ),
             },
         )
-        if created and not suppressed:
+        if created and not active_channel(outbox):
+            outbox.status = FailureAlertOutbox.Status.SUPPRESSED
+            outbox.save(update_fields=["status"])
+        elif created and not suppressed:
             counter.reserved_count += 1
             counter.save(update_fields=["reserved_count"])
         elif created:
