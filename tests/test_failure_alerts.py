@@ -138,7 +138,10 @@ class FailureAlertTests(TestCase):
             status="pending", occurred_at=timezone.now(),
         )
         pack = NotificationCreditPack.objects.create(record=charge, quantity=3)
-        payment = {"reference": charge.external_id, "amount": 100, "currency": "GHS", "status": "success"}
+        payment = {
+            "reference": charge.external_id, "amount": 100, "currency": "GHS",
+            "status": "success",
+        }
         with patch("apps.billing.views._paystack", return_value=payment):
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "already")
@@ -151,7 +154,9 @@ class FailureAlertTests(TestCase):
         for i in range(2):
             queue_failure(self.failed_event(suffix=f".before.{i}").pk)
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 3)
-        self.assertEqual(self.client.patch(self.url(), {"paid_alerts_enabled": True}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.url(), {"paid_alerts_enabled": True}, format="json",
+        ).status_code, 200)
         for i in range(3):
             event = self.failed_event(suffix=f".paid.{i}")
             queue_failure(event.pk)
@@ -160,7 +165,9 @@ class FailureAlertTests(TestCase):
         self.assertEqual(pack.remaining, 1)
         self.assertEqual(NotificationCreditReservation.objects.count(), 2)
         self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
-        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).paid_reserved_count, 2)
+        self.assertEqual(
+            FailureAlertRateWindow.objects.get(project=self.project).paid_reserved_count, 2,
+        )
         with transaction.atomic():
             self.assertEqual(freeze_refunded_pack(charge), (True, True))
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 0)
@@ -168,9 +175,10 @@ class FailureAlertTests(TestCase):
     @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
     def test_only_aged_unissued_missing_checkout_can_be_abandoned(self):
         from hashlib import sha256
+
         from apps.alerts.models import NotificationCreditPack
-        from apps.controlplane.models import BillingRecord, ProjectSubscription
         from apps.billing.views import PaymentReferenceNotFound, _reconcile_verified_payment
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
 
         sub, _ = ProjectSubscription.objects.get_or_create(
             project=self.project, defaults={"provider": "direct", "plan_code": "free"},
@@ -182,7 +190,9 @@ class FailureAlertTests(TestCase):
                 status="pending", occurred_at=timezone.now(),
             )
             if old:
-                BillingRecord.objects.filter(pk=charge.pk).update(created_at=timezone.now() - timedelta(hours=25))
+                BillingRecord.objects.filter(pk=charge.pk).update(
+                    created_at=timezone.now() - timedelta(hours=25),
+                )
             NotificationCreditPack.objects.create(record=charge, quantity=10,
                 checkout_issued=issued, provider_key_fingerprint=sha256(key.encode()).hexdigest())
             return charge
@@ -489,10 +499,12 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
             finally:
                 close_old_connections()
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
-        with patch("django.utils.timezone.now", return_value=now):
-            with ThreadPoolExecutor(2) as workers:
-                outcomes = list(workers.map(reserve, [first.pk, second.pk]))
-                self.assertCountEqual(outcomes, [True, False])
+        with (
+            patch("django.utils.timezone.now", return_value=now),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            outcomes = list(workers.map(reserve, [first.pk, second.pk]))
+            self.assertCountEqual(outcomes, [True, False])
         self.assertEqual(
             sum(FailureAlertRateWindow.objects.values_list("reserved_count", flat=True)), 1,
         )

@@ -133,13 +133,19 @@ def _paystack(path, *, payload=None):
     except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
         raise PaymentConnectionNotEstablished("Payment provider connection unavailable.") from None
     except httpx.HTTPStatusError as exc:
-        if payload is None and path.startswith("/transaction/verify/") and exc.response.status_code in (400, 404):
+        if (
+            payload is None and path.startswith("/transaction/verify/")
+            and exc.response.status_code in (400, 404)
+        ):
             try:
                 error = exc.response.json()
             except ValueError:
                 error = None
-            if isinstance(error, dict) and error.get("status") is False and error.get("message") in (
-                "Transaction reference not found", "Transaction not found",
+            if (
+                isinstance(error, dict) and error.get("status") is False
+                and error.get("message") in (
+                    "Transaction reference not found", "Transaction not found",
+                )
             ):
                 raise PaymentReferenceNotFound("Payment reference not found.") from None
         # Never record the provider response body or Authorization header.
