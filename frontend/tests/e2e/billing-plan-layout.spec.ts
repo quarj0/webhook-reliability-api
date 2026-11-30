@@ -87,10 +87,15 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   const pricing = readFileSync(new URL("../../src/components/pricing-plans.tsx", import.meta.url), "utf8");
   expect(billing).toContain('id="plan-heading">Upgrade</h2>');
   expect(billing).not.toContain("<PlanFeatures");
+  expect(billing).not.toContain("UsageMeteringNote");
+  expect(billing).not.toContain("Payment records are project-specific; allowances are workspace-wide.");
+  expect(billing).toContain('href="/billing-policy"');
+  expect(billing).toContain('href="/terms"');
   expect(billing).not.toContain("plan.description");
   expect(billing).toContain('code !== "free"');
   expect(billing).toContain("Buy credits");
   expect(billing).toContain("Renew Team");
   expect(billing).toContain("onClick={() => void checkout(code)}");
   expect(pricing).toContain("<PlanFeatures");
+  expect(pricing).toContain("<UsageMeteringNote");
 });

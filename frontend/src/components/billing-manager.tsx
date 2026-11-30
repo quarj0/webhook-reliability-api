@@ -14,7 +14,6 @@ import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
-import { UsageMeteringNote } from "@/components/plan-features";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -343,13 +342,6 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
-        <p className="workspace-note workspace-metering-note">
-          <UsageMeteringNote />{" "}
-          Payment records are project-specific; allowances are workspace-wide.
-          See the{" "}
-          <Link href="/billing-policy">Billing and Refund Policy</Link> and{" "}
-          <Link href="/terms">Terms</Link>.
-        </p>
       </section>
       {(initial.refunds ?? []).length > 0 && (
         <section className="workspace-card" aria-labelledby="refund-heading">
