@@ -1,0 +1,3 @@
+# Delivery timing promotion
+
+The two nullable timing measurements from backend-dev are adapted to the production worker without replacing its lease, durable retry, deadline, proxy isolation or recovery logic. The additive migration follows production's `0008_event_delivery_publish_after`; old attempts have null measurements. Internal preparation covers worker entry through URL validation and excludes queue wait. Receiver response measures request start through response headers, including connection and TLS, not the full response body or receiver-only processing. Aggregates are read-only, scoped to the event cohort and exclude null measurements. Existing clients and old backend responses remain compatible. No new Go activation, billing or deployment configuration.
