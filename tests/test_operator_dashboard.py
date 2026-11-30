@@ -298,3 +298,66 @@ def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(clien
         assert secret not in response.content.decode()
         assert secret not in project_detail.content.decode()
     assert client.get(f"/internal/operator/projects/{wrong.pk}/events/{event.pk}/", headers=headers).status_code == 404
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_assertion, monkeypatch):
+    """Real row-lock contention; run only against an isolated PostgreSQL test DB."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.core.cache import cache
+    from django.db import close_old_connections, connection
+    from django.test import Client
+
+    from apps.controlplane.models import ControlToken
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL required for actual row-lock contention")
+
+    cache.clear()
+    monkeypatch.setattr("apps.support.human.enqueue_notifications", lambda: None)
+    monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
+    customer = get_user_model().objects.create_user(username="race-customer", email="customer@example.test")
+    get_user_model().objects.create_user(username="race-operator", email=EMAIL, is_staff=True)
+    _, token = ControlToken.issue(
+        user=customer, name="race", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    assertion = access_assertion()
+    ticket = SupportTicket.objects.create(
+        user=customer, in_app=True, subject="Concurrent issue", category="technical",
+        email=customer.email, description="Investigate concurrent replies.",
+    )
+    version = ticket.updated_at.isoformat()
+    contenders = 16
+    barrier = Barrier(contenders, timeout=20)
+
+    def attempt(index):
+        close_old_connections()
+        try:
+            browser = Client()
+            barrier.wait()
+            if index % 2:
+                response = browser.post(
+                    f"/internal/operator/tickets/{ticket.pk}/",
+                    {"version": version, "note": f"Staff reply {index}", "reply": True},
+                    content_type="application/json",
+                    headers={"X-Hookstride-Operator-Assertion": assertion},
+                )
+            else:
+                response = browser.post(
+                    f"/control/v1/support/human/{ticket.pk}/",
+                    {"version": version, "message": f"Customer reply {index}"},
+                    content_type="application/json",
+                    headers={"Authorization": "Bearer " + token},
+                )
+            return response.status_code
+        finally:
+            close_old_connections()
+
+    with ThreadPoolExecutor(max_workers=contenders) as pool:
+        results = list(pool.map(attempt, range(contenders)))
+    assert sum(code in (200, 201) for code in results) == 1, results
+    assert results.count(409) == contenders - 1, results
+    assert ticket.notes.count() == 1
+    assert ticket.notifications.count() <= 1
