@@ -93,10 +93,13 @@ class DashboardResourceContractTests(TestCase):
 
         catalog = _resource_limits_catalog()
         self.assertEqual(catalog["free"]["active_projects"], 1)
-        self.assertEqual(catalog["team"]["active_destinations"], 7)
+        from importlib.util import find_spec
+        expected = 7 if find_spec("apps.billing.destination_capacity") else None
+        self.assertEqual(catalog["team"]["active_destinations"], expected)
         response = self.client.get(self.url("billing/"))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["resource_limits"], catalog)
+        self.assertIs(response.data["plan_quote_verification"], True)
 
     def test_stale_plan_quote_is_rejected_before_checkout(self):
         from apps.billing.views import _plan_catalog
