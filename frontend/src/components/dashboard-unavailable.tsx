@@ -10,22 +10,20 @@ export function DashboardUnavailable({ transient }: { transient: boolean }) {
 
   useEffect(() => {
     if (!transient || pending || attempts >= 6) return;
-    const timer = window.setTimeout(() => {
-      if (document.visibilityState !== "visible") return;
-      setAttempts((count) => count + 1);
-      startTransition(() => router.refresh());
-    }, 5000);
-    // A hidden tab should not send recovery requests. Resume on return.
-    function onVisible() {
-      if (document.visibilityState !== "visible") return;
+    let started = false;
+    function reconnect() {
+      if (started || document.visibilityState !== "visible") return;
+      started = true;
       window.clearTimeout(timer);
       setAttempts((count) => count + 1);
       startTransition(() => router.refresh());
     }
-    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setTimeout(reconnect, 5000 + Math.floor(Math.random() * 2000));
+    // Hidden tabs do not send recovery traffic; resume once when visible.
+    document.addEventListener("visibilitychange", reconnect);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      document.removeEventListener("visibilitychange", reconnect);
     };
   }, [transient, pending, attempts, router]);
 
