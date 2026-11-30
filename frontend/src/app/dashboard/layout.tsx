@@ -37,8 +37,8 @@ export default async function DashboardLayout({
   if (response.status === 401 || response.status === 403) redirect("/login");
   if (!response.data)
     return <DashboardUnavailable transient={isTransientDashboardStatus(response.status)} />;
-  if (!projectResponse || !projectResponse.data)
-    return <DashboardUnavailable transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
+  if (!projectResponse || isTransientDashboardStatus(projectResponse.status))
+    return <DashboardUnavailable transient />;
   const me = response.data;
   const projects = projectResponse?.data ?? [];
   return (
