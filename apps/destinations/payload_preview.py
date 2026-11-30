@@ -16,7 +16,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
-from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
+from apps.ingress.delivery_contracts import render_body
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 PREVIEW_REQUEST_BYTES = 24 * 1024
@@ -69,24 +69,40 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
             data = request.data
         except (RecursionError, ValueError):
             raise ValidationError({"detail": "Invalid or excessively nested preview JSON."}) from None
-        if not isinstance(data, dict) or set(data) != {"payload_format", "field_map", "event_type", "payload"}:
-            raise ValidationError({"detail": "Provide only format, field map, sample event type and sample payload."})
+        if not isinstance(data, dict) or set(data) != {
+            "payload_format", "field_map", "event_type", "payload",
+        }:
+            raise ValidationError({
+                "detail": "Provide only format, field map, sample event type and sample payload.",
+            })
         mode, mapping = data["payload_format"], data["field_map"]
-        if mode not in ("envelope", "raw", "mapped") or not isinstance(mapping, dict) or (mode != "mapped" and mapping):
-            raise ValidationError({"detail": "Choose a valid payload format and matching field map."})
+        if (
+            mode not in ("envelope", "raw", "mapped")
+            or not isinstance(mapping, dict)
+            or (mode != "mapped" and mapping)
+        ):
+            raise ValidationError({
+                "detail": "Choose a valid payload format and matching field map.",
+            })
         try:
             validate_event_type(data["event_type"])
             _bounded_tree(data["payload"])
             _bounded_tree(mapping)
-            if len(encode_json_payload(data["payload"])) > min(PREVIEW_PAYLOAD_BYTES, settings.WEBHOOK_MAX_PAYLOAD_BYTES):
+            if len(encode_json_payload(data["payload"])) > min(
+                PREVIEW_PAYLOAD_BYTES, settings.WEBHOOK_MAX_PAYLOAD_BYTES,
+            ):
                 raise ValueError("Sample payload is too large.")
-            event = SimpleNamespace(id=PREVIEW_ID, event_type=data["event_type"],
-                                    created_at=PREVIEW_TIME, payload=data["payload"])
+            event = SimpleNamespace(
+                id=PREVIEW_ID, event_type=data["event_type"],
+                created_at=PREVIEW_TIME, payload=data["payload"],
+            )
             body = render_body(event, mode, mapping)
             if len(body) > PREVIEW_OUTPUT_BYTES:
                 raise ValueError("Preview output exceeds 64 KiB.")
-        except (InvalidDeliveryContract, DjangoValidationError, TypeError, ValueError, RecursionError, UnicodeError):
-            raise ValidationError({"detail": "Invalid or oversized sample payload or field map."}) from None
+        except (DjangoValidationError, TypeError, ValueError, RecursionError):
+            raise ValidationError({
+                "detail": "Invalid or oversized sample payload or field map.",
+            }) from None
         return Response({
             "body": body.decode("utf-8"), "bytes": len(body), "payload_format": mode,
             "sample_event_id": str(PREVIEW_ID), "sample_created_at": PREVIEW_TIME.isoformat(),
