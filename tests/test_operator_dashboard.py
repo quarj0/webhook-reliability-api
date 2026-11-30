@@ -674,7 +674,7 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
         ]
         barrier = Barrier(2, timeout=15)
 
-        def reopen(ticket):
+        def reopen(ticket, barrier=barrier):
             close_old_connections()
             try:
                 barrier.wait()
