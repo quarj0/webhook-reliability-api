@@ -847,6 +847,70 @@ def test_announcement_publish_rejects_registration_credentials(client, access_as
 
 
 
+@pytest.mark.parametrize("sample", [
+    '{"Authorization": "Basic Zml4dHVyZTpmaXh0dXJl"}',
+    '{"Cookie": "sessionid=synthetic-session"}',
+    '{"Proxy-Authorization": "Digest synthetic-credential"}',
+    '{"Set-Cookie": "sessionid=synthetic-session; Secure"}',
+    "{'authorization': 'Basic fixture'}",
+    r'{\"Cookie\": \"sessionid=synthetic-session\"}',
+    "Authorization: Basic fixture",
+    "Cookie: sessionid=synthetic-session",
+    "%22Authorization%22%3A%20%22Basic%20fixture%22",
+])
+@pytest.mark.django_db
+def test_announcement_auth_headers_rejected_and_redacted(client, access_assertion, sample):
+    from uuid import uuid4
+
+    from django.contrib.admin.models import LogEntry
+
+    from apps.controlplane.models import ControlToken
+    from apps.support.models import SupportAnnouncement
+
+    staff = get_user_model().objects.create_user(
+        username="header-notice-staff", email=EMAIL, is_staff=True, is_superuser=True,
+    )
+    customer = get_user_model().objects.create_user(username="header-notice-customer")
+    _, token = ControlToken.issue(
+        user=customer, name="Customer", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    auth = {"Authorization": "Bearer " + token}
+    url = "/internal/operator/announcements/"
+    for field in ("title", "message"):
+        payload = {
+            "action": "publish", "announcement_id": str(uuid4()),
+            "title": "Product notice", "message": "A feature is available.",
+            "duration_days": 7, field: sample,
+        }
+        response = client.post(url, payload, headers=headers, content_type="application/json")
+        assert response.status_code == 400
+        assert sample not in response.content.decode()
+    assert SupportAnnouncement.objects.count() == 0
+    assert not LogEntry.objects.filter(change_message="ops:announcement.publish").exists()
+    now = timezone.now()
+    SupportAnnouncement.objects.create(
+        title=sample, message=sample, published_by=staff, published_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    for path, credentials in (
+        (url, headers), ("/control/v1/support/announcements/", auth),
+    ):
+        response = client.get(path, headers=credentials)
+        assert response.status_code == 200
+        row = response.json()["announcements"][0]
+        assert row["title"] == row["message"] == "[Redacted: credential material]"
+    safe = {
+        "action": "publish", "announcement_id": str(uuid4()),
+        "title": "Authorization settings update",
+        "message": "Review your authentication settings. Never share credentials.",
+        "duration_days": 1,
+    }
+    response = client.post(url, safe, headers=headers, content_type="application/json")
+    assert response.status_code == 200
+    assert response.json()["message"] == safe["message"]
+
+
 @pytest.mark.django_db
 def test_ops_desk_key_service_unavailable_is_retryable(client, access_assertion, monkeypatch):
     get_user_model().objects.create_user(username="outage-staff", email=EMAIL, is_staff=True)

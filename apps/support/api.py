@@ -79,8 +79,10 @@ SECRET_RE = re.compile(
 # support input validation. Normalize only for detection; never echo a match.
 _LEGACY_CREDENTIAL_RE = re.compile(
     r"(?i)(?:-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
-    r"\b(?:authorization|proxy-authorization)\s*:\s*basic\s+[^\s]+|"
-    r"\b(?:cookie|set-cookie)\s*:\s*[^\r\n]+|"
+    # Header dumps may be plain text, JSON or JSON embedded in a log string.
+    # Treat any non-empty authentication header value as credential material.
+    r"(?<![a-z0-9_-])(?:authorization|proxy-authorization|cookie|set-cookie)"
+    r"(?:\\?[\"'])?\s*[:=]\s*(?:\\?[\"'])?[^\s\\\"',;}\]]+|"
     r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|"
     r"\b(?:https?|postgres(?:ql)?|redis|amqp)://[^\s/@]+:[^\s/@]+@|"
     r"(?<![a-z0-9_])[\"']?(?:otp|password|passwd|passphrase|pin|"

@@ -1530,6 +1530,10 @@ class SupportAPITests(TestCase):
             '{"signing_secret": "privateDestinationSecret12345"}',
             '{"api_key": "privateApiCredential12345"}',
             '{"token": "privateTokenCredential12345"}',
+            '{"Authorization": "Basic Zml4dHVyZTpmaXh0dXJl"}',
+            '{"Cookie": "sessionid=synthetic-session"}',
+            '{"Proxy-Authorization": "Digest synthetic-credential"}',
+            '{"Set-Cookie": "sessionid=synthetic-session; Secure"}',
             "signing_secret = privateDestinationSecret12345",
         )
         for value in samples:
