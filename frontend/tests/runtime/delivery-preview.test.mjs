@@ -23,3 +23,14 @@ test("preview validates byte length and fixed synthetic metadata",()=>{
  assert.equal(parseDeliveryPreview({...result,sample_event_id:"real"}),null);
  assert.equal(parseDeliveryPreview({...result,payload_format:["raw"]}),null);
 });
+
+test("stress printable event types and reject controls, unicode and oversized input",()=>{
+ for(let i=0;i<10000;i++){
+   const type="order.completed."+i;
+   const request=previewRequest("raw","",type,'{"status":"paid"}');
+   assert.equal(JSON.parse(request).event_type,type);
+ }
+ for(let i=0;i<32;i++)assert.equal(previewRequest("raw","","order."+String.fromCharCode(i),"{}"),null);
+ for(const type of ["","order."+String.fromCharCode(127),"order.é","x".repeat(161)])assert.equal(previewRequest("raw","",type,"{}"),null);
+ assert.ok(previewRequest("raw","","x".repeat(160),"{}"));
+});
