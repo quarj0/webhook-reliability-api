@@ -156,7 +156,7 @@ function select(name, options, value) {
 }
 function renderTicket(t) {
   detail.append(el("p", t.reference, "muted"), el("h2", t.subject));
-  rows(detail, [["Customer",t.email],["Channel",t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],["Category",label(t.category)],["Status",label(t.status)],["Priority",label(t.priority)],["Assignment",t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
+  rows(detail, [["Customer",t.email],["Channel",t.email_required ? "Email follow-up required" : t.in_app ? "In-app support" : "Email"],["Category",label(t.category)],["Status",label(t.status)],["Satisfaction",t.satisfaction == null ? "Not rated" : t.satisfaction + "/5"],["Priority",label(t.priority)],["Assignment",t.assigned_to_me ? "Assigned to you" : t.assigned_to ? "Staff ID " + t.assigned_to : "Unassigned"],["Opened",time(t.created_at)],["Updated",time(t.updated_at)]]);
   const links = el("div", undefined, "desk-actions");
   if (t.account_id) links.append(action("Open workspace", () => inspect("customers/" + t.account_id, renderCustomer)));
   if (t.project_id) links.append(action("Investigate project", () => inspect("projects/" + t.project_id, renderProject)));
