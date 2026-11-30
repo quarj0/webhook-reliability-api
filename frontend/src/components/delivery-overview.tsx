@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
+import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
 import { DeliveryHealth } from "@/components/delivery-health";
 import type { DeliveryMetrics } from "@/lib/delivery-metrics";
 import type { DeliveryEvent, Usage } from "@/lib/types";
@@ -103,17 +105,18 @@ export function DeliveryOverview({
   const total = Number(current.events_ingested ?? 0);
   const delivered = Number(current.events_delivered ?? 0);
   const failed = Number(current.events_failed ?? 0);
-  const allowance = snapshot.usage.allowance;
+  const allowance = parseWorkspaceAllowance(snapshot.usage.allowance);
+  const invalidAllowance = snapshot.usage.allowance !== undefined && !allowance;
   const prepaid = allowance?.allowance_window === "prepaid_period";
   const isFlex = allowance
     ? allowance.allowance_type === "credits"
     : (snapshot.usage.subscription?.plan_code ?? planCode) === "flex";
   const quota = allowance
     ? allowance.event_quota
-    : typeof current.event_quota === "number"
+    : invalidAllowance ? null : typeof current.event_quota === "number"
       ? current.event_quota
       : monthlyEventQuota;
-  const remaining = allowance
+  const remaining = invalidAllowance ? null : allowance
     ? isFlex
       ? allowance.flex_credits_remaining
       : allowance.events_remaining
@@ -186,6 +189,7 @@ export function DeliveryOverview({
           <> Flex credits available after plan units: {allowance.flex_credits_remaining.toLocaleString()}.</>
         )}
       </p>
+      <WorkspaceAccountingNote allowance={allowance} />
       <DeliveryHealth
         metrics={snapshot.metrics ?? null}
         projectId={projectId}

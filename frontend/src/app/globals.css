@@ -1217,8 +1217,12 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
 /* Workspace parity additions; the canonical layout lives in workspace-pages.css. */
 .console-shell .workspace-panels {
   display: grid;
-  gap: 0;
+  gap: 18px;
   min-width: 0;
+}
+/* Grid owns spacing between its cards; avoid doubled legacy card margins. */
+.console-shell .workspace-panels > .workspace-card {
+  margin-block: 0;
 }
 .console-shell .workspace-main {
   max-width: 1220px;
@@ -1246,6 +1250,9 @@ html[data-theme="dark"] .console-shell .workspace-main .workspace-badge {
 }
 .console-shell .dashboard-destinations .workspace-card {
   margin: 0 0 20px;
+}
+.console-shell .dashboard-destinations .workspace-panels > .workspace-card {
+  margin-block: 0;
 }
 .console-shell .hs-project-keys {
   align-self: start;
@@ -3423,3 +3430,30 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .billing-renewal-choice strong, .billing-renewal-choice small { display: block; }
 .billing-renewal-choice small { margin-top: 4px; line-height: 1.5; color: var(--muted); }
 .billing-periods { overflow-wrap: anywhere; }
+
+/* Standalone documentation panels should never share touching borders.
+   Grid children already have their own gap, so only direct siblings apply. */
+.docs-app .doc-section > :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap)
+  + :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap) {
+  margin-block-start: 16px;
+}
+@media (max-width: 650px) {
+  .console-shell .workspace-panels { gap: 14px; }
+  .docs-app .doc-section > :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap)
+    + :is(.info-card, .steps, .guide-grid, .auth-grid, .security-grid, .error-table-wrap) {
+    margin-block-start: 12px;
+  }
+}
+
+/* Overview renders its cards as siblings across Suspense boundaries, not inside
+   workspace-panels. Keep the compact usage/health layout and separate only cards. */
+.console-shell .project-overview > :is(.content-card, .workspace-card)
+  + :is(.content-card, .workspace-card) {
+  margin-block-start: 18px;
+}
+@media (max-width: 650px) {
+  .console-shell .project-overview > :is(.content-card, .workspace-card)
+    + :is(.content-card, .workspace-card) {
+    margin-block-start: 14px;
+  }
+}

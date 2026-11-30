@@ -1,0 +1,5 @@
+# Destination list pagination
+
+The existing Django destination list uses fixed 50-row page-number pagination. The dashboard now requests only the chosen page, constructs links from the current project and validated page number (never the backend's absolute URLs), validates response shape, and redirects an expired page to the first page only after project access is confirmed. New destinations are created on page one; the secret modal and receiver test remain intact. Deletion updates the displayed count and page size locally; reload to obtain a fresh server snapshot. Pagination is unavailable during an active edit, create, one-time-secret modal, or receiver test.
+
+This branch is stacked on #385 to preserve recovery health links. Verify 0/1/50/51/101 destinations, foreign project access, invalid pages, add/delete/rotate/pause, one-time-secret preservation, and 320/390/768/1366/1440px in both application themes. Page numbers use the existing backend order, not a cursor; concurrent writes can shift boundaries. Hosted execution remains required. No backend changes or production rollout.
