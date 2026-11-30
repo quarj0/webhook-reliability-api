@@ -13,6 +13,7 @@ test("preview uses sample data only, not credentials",()=>{
  assert.deepEqual(Object.keys(input).sort(),["event_type","field_map","payload","payload_format"]);
  assert.equal(previewRequest("raw","","order.paid","x".repeat(17000)),null);
  assert.equal(previewRequest("mapped","not json","order.paid","{}"),null);
+ assert.match(previewRequest("raw","","order.paid",'{"amount":9007199254740993}'),/9007199254740993/);
 });
 test("preview validates byte length and fixed synthetic metadata",()=>{
  const body='{"value":"é"}';
@@ -20,4 +21,5 @@ test("preview validates byte length and fixed synthetic metadata",()=>{
  assert.equal(parseDeliveryPreview(result).body,body);
  assert.equal(parseDeliveryPreview({...result,bytes:body.length}),null);
  assert.equal(parseDeliveryPreview({...result,sample_event_id:"real"}),null);
+ assert.equal(parseDeliveryPreview({...result,payload_format:["raw"]}),null);
 });
