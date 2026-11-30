@@ -7,8 +7,12 @@ from apps.controlplane.models import BillingRecord
 from apps.webhooks.models import Project
 
 from .models import (
-    FailureAlertOutbox, FailureAlertRateWindow, NotificationCreditPack,
-    NotificationCreditReservation, ProjectAlertPolicy, WorkspaceAlertAdmissionLock,
+    FailureAlertOutbox,
+    FailureAlertRateWindow,
+    NotificationCreditPack,
+    NotificationCreditReservation,
+    ProjectAlertPolicy,
+    WorkspaceAlertAdmissionLock,
 )
 
 PLAN_CODE = "notification_credits"
@@ -31,7 +35,9 @@ def credit_offer():
 
 
 def lock_credit_workspace(account_id):
-    return WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(account_id=account_id)[0]
+    return WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(
+        account_id=account_id,
+    )[0]
 
 
 def available_packs(account_id):
@@ -43,11 +49,18 @@ def available_packs(account_id):
 
 def credit_snapshot(account_id):
     return {
-        "balance": available_packs(account_id).aggregate(total=Sum("remaining", default=0))["total"],
+        "balance": available_packs(account_id).aggregate(
+            total=Sum("remaining", default=0),
+        )["total"],
         "offer": credit_offer(),
         "paid_admission_available": paid_admission_available(),
-        "project_hour_limit": settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR if paid_admission_available() else None,
-        "workspace_hour_limit": settings.HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR if paid_admission_available() else None,
+        "project_hour_limit": (
+            settings.HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR if paid_admission_available() else None
+        ),
+        "workspace_hour_limit": (
+            settings.HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR
+            if paid_admission_available() else None
+        ),
     }
 
 

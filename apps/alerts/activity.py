@@ -17,7 +17,10 @@ STATUSES = tuple(FailureAlertOutbox.Status.values)
 
 
 def notification_activity(project_id):
-    end = timezone.now().astimezone(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    end = (
+        timezone.now().astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        + timedelta(hours=1)
+    )
     start = end - timedelta(hours=24)
     totals = {status: 0 for status in STATUSES}
     buckets = {
@@ -42,7 +45,9 @@ def notification_activity(project_id):
         "end": end.isoformat(),
         "totals": totals,
         "by_kind": kinds,
-        "hours": [{"start": hour.isoformat(), "counts": counts} for hour, counts in buckets.items()],
+        "hours": [
+            {"start": hour.isoformat(), "counts": counts} for hour, counts in buckets.items()
+        ],
     }
 
 
@@ -51,4 +56,6 @@ class ProjectNotificationActivityView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.OWNER)
-        return Response(notification_activity(project.pk), headers={"Cache-Control": "private, no-store"})
+        return Response(
+            notification_activity(project.pk), headers={"Cache-Control": "private, no-store"},
+        )

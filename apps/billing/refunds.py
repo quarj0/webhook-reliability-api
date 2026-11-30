@@ -41,8 +41,8 @@ def _as_minor(value):
 
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
-    from apps.billing.views import _paystack, _plan_catalog
     from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
+    from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
         provider=BillingRecord.Provider.DIRECT, external_id=reference
@@ -203,7 +203,9 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
             refund.entitlement_adjusted = adjusted
             refund.requires_review = not full or spent or not adjusted
             refund.reconciled = True
-            refund.save(update_fields=["entitlement_adjusted", "requires_review", "reconciled", "updated_at"])
+            refund.save(update_fields=[
+                "entitlement_adjusted", "requires_review", "reconciled", "updated_at",
+            ])
             return "processed"
         if record.status == BillingRecord.Status.SUCCEEDED:
             request_refund_seal(workspace_id, record.occurred_at, timezone.now())

@@ -25,11 +25,18 @@ class Migration(migrations.Migration):
                 ("remaining", models.PositiveIntegerField(default=0)),
                 ("frozen", models.BooleanField(default=False)),
                 ("checkout_issued", models.BooleanField(default=False)),
-                ("provider_key_fingerprint", models.CharField(max_length=64, blank=True, default="")),
+                ("provider_key_fingerprint", models.CharField(
+                    max_length=64, blank=True, default="",
+                )),
             ],
             options={"constraints": [
-                models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
-                models.CheckConstraint(condition=models.Q(remaining__lte=models.F("quantity")), name="alert_pack_remaining_bound"),
+                models.CheckConstraint(
+                    condition=models.Q(quantity__gt=0), name="alert_pack_positive",
+                ),
+                models.CheckConstraint(
+                    condition=models.Q(remaining__lte=models.F("quantity")),
+                    name="alert_pack_remaining_bound",
+                ),
             ]},
         ),
         migrations.CreateModel(

@@ -164,7 +164,10 @@ class NotificationCreditPack(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
-            models.CheckConstraint(condition=models.Q(remaining__lte=models.F("quantity")), name="alert_pack_remaining_bound"),
+            models.CheckConstraint(
+                condition=models.Q(remaining__lte=models.F("quantity")),
+                name="alert_pack_remaining_bound",
+            ),
         ]
 
 
