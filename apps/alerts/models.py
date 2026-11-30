@@ -51,7 +51,7 @@ class FailureAlertOutbox(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
-    channel_kind = models.CharField(max_length=16, default="email")
+    channel_kind = models.CharField(max_length=16, default="email", db_default="email")
     channel_revision = models.UUIDField(null=True, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
@@ -99,7 +99,7 @@ class RecoveryAlertOutbox(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
-    channel_kind = models.CharField(max_length=16, default="email")
+    channel_kind = models.CharField(max_length=16, default="email", db_default="email")
     channel_revision = models.UUIDField(null=True, blank=True)
     sequence = models.PositiveBigIntegerField()
     destination_id = models.UUIDField()
