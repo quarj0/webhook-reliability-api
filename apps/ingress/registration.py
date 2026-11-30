@@ -21,7 +21,6 @@ from apps.webhooks.models import Endpoint
 
 from .models import (
     IncomingSource,
-    ReferenceBinding,
     ReferenceRegistrationKey,
 )
 from .views import IngressEnabledMixin, IngressIPThrottle

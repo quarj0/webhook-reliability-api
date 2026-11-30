@@ -40,6 +40,9 @@ def require_destination_slot(project):
     capacity = destination_capacity(project)
     if capacity is not None and capacity[0] >= capacity[1]:
         raise PermissionDenied({
-            "detail": "This project has reached its active destination limit. Pause another destination before activating a new one.",
+            "detail": (
+                "This project has reached its active destination limit. "
+                "Pause another destination before activating a new one."
+            ),
             "code": "PROJECT_DESTINATION_LIMIT",
         })

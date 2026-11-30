@@ -67,9 +67,13 @@ class IncomingSource(models.Model):
         self._check_advanced_routes()
 
     def _check_advanced_routes(self):
-        if not self._state.adding and (self.uses_go or self.routing != self.Routing.RULES):
-            if self.routes.exclude(conditions={}, condition_signature="").exists():
-                raise ValidationError("Remove or convert advanced routes before changing source runtime or routing mode.")
+        if (
+            not self._state.adding and (self.uses_go or self.routing != self.Routing.RULES)
+            and self.routes.exclude(conditions={}, condition_signature="").exists()
+        ):
+            raise ValidationError(
+                "Remove or convert advanced routes before changing source runtime or routing mode."
+            )
 
     @transaction.atomic
     def save(self, *args, **kwargs):
@@ -144,15 +148,24 @@ class EventRoute(models.Model):
 
     @transaction.atomic
     def save(self, *args, **kwargs):
-        from .route_conditions import advanced_route_available, condition_signature, validate_conditions
+        from .route_conditions import (
+            advanced_route_available,
+            condition_signature,
+            validate_conditions,
+        )
         try:
             self.conditions = validate_conditions(self.conditions)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         if self.conditions:
             self.source = IncomingSource.objects.select_for_update().get(pk=self.source_id)
-        if self.conditions and (self.match_path or self.match_value or (self.is_active and not advanced_route_available(self.source))):
-            raise ValidationError("Advanced conditions require an eligible Django rule source and no legacy selector.")
+        if self.conditions and (
+            self.match_path or self.match_value
+            or (self.is_active and not advanced_route_available(self.source))
+        ):
+            raise ValidationError(
+                "Advanced conditions require an eligible Django rule source and no legacy selector."
+            )
         self.condition_signature = condition_signature(self.conditions)
         fields = kwargs.get("update_fields")
         if fields is not None and "conditions" in fields:

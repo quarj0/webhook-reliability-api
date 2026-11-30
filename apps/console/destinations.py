@@ -12,7 +12,6 @@ from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
-
 from rest_framework.exceptions import PermissionDenied
 
 from apps.console.common import _console_action, _incoming_uuid, _render_console
@@ -43,7 +42,9 @@ def create_endpoint(request):
         try:
             endpoint = serializer.save(project=project)
         except PermissionDenied as exc:
-            return _render_console(request, project, membership, projects, error=str(exc.detail["detail"]))
+            return _render_console(
+                request, project, membership, projects, error=str(exc.detail["detail"]),
+            )
         return _render_console(
             request,
             project,
@@ -113,7 +114,9 @@ def set_endpoint_status(request):
             pk=_incoming_uuid(request.POST.get("endpoint_id")),
             project=project,
         )
-        serializer = EndpointSerializer(endpoint, data={"is_active": state == "active"}, partial=True)
+        serializer = EndpointSerializer(
+            endpoint, data={"is_active": state == "active"}, partial=True,
+        )
         serializer.is_valid(raise_exception=True)
         try:
             endpoint = serializer.save()

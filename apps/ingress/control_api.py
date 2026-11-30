@@ -16,8 +16,12 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.ingress_capacity import (
+    ingress_capacity,
+    lock_ingress_capacity,
+    require_ingress_slot,
+)
 from apps.billing.reference_capacity import get_or_create_binding, reference_capacity
-from apps.billing.ingress_capacity import ingress_capacity, lock_ingress_capacity, require_ingress_slot
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -311,7 +315,9 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
             if source.provider == "shopify":
                 _lock_shopify_credentials(project, secret, exclude=source.pk)
             if locked:
-                source = get_object_or_404(IncomingSource.objects.select_for_update(), pk=source.pk, project=project)
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+                )
                 if not source.is_active:
                     require_ingress_slot(project, "source")
             source.signing_secret = secret
@@ -356,7 +362,9 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
             routing="rules",
         )
         if data.get("conditions") and not advanced_route_available(source):
-            raise ValidationError({"conditions": "Advanced conditions are unavailable for this source."})
+            raise ValidationError({
+                "conditions": "Advanced conditions are unavailable for this source.",
+            })
         if source.provider == "shopify" and (
             data.get("match_path") or data["event_pattern"] not in ("*", "shopify.event")
         ):
@@ -383,7 +391,10 @@ class IncomingRoutesView(ControlPlaneAuthenticatedView):
                 )
         except IntegrityError:
             raise ValidationError("This route already exists.") from None
-        return Response({"id": str(route.pk), "conditions": route.conditions}, status=status.HTTP_201_CREATED)
+        return Response(
+            {"id": str(route.pk), "conditions": route.conditions},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class IncomingBindingsView(ControlPlaneAuthenticatedView):
