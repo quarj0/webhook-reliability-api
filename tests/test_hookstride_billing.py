@@ -180,8 +180,9 @@ class PricingAndMeteringTests(TestCase):
         self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.FAILED,
+            BillingRecord.Status.PENDING,
         )
+        self.assertEqual(BillingRecord.objects.get().customer_status, "unverified")
         self.assertContains(
             self.client.get(url, secure=True),
             "Paystack checkout. No paid plan was activated",

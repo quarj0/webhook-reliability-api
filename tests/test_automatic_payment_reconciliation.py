@@ -1,0 +1,72 @@
+from datetime import timedelta
+from unittest.mock import patch
+
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from apps.billing.tasks import reconcile_unresolved_payments
+from apps.controlplane.models import BillingRecord, ProjectSubscription
+from apps.projects.creation import create_project
+from apps.webhooks.models import Account
+
+
+@override_settings(PAYSTACK_SECRET_KEY="sk_test_synthetic")
+class AutomaticPaymentReconciliationTests(TestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Billing", slug="billing-reconcile")
+        self.project = create_project(account_id=account.pk, name="Primary", slug="primary")
+        self.record = BillingRecord.objects.create(
+            subscription=self.project.subscription, provider="direct",
+            external_id="whr_synthetic_automatic", plan_code="flex",
+            amount_minor=3000, currency="GHS", status="pending", occurred_at=timezone.now(),
+        )
+
+    def payment(self, status):
+        return {
+            "reference": self.record.external_id, "amount": 3000,
+            "currency": "GHS", "status": status,
+        }
+
+    def due(self):
+        BillingRecord.objects.filter(pk=self.record.pk).update(
+            next_verification_at=timezone.now() - timedelta(seconds=1),
+        )
+
+    @patch("apps.billing.views._paystack")
+    def test_automatic_verification_and_exactly_once_credit(self, provider):
+        self.assertEqual(self.record.customer_status, "unverified")
+        provider.side_effect = ValueError("Unavailable")
+        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.customer_status, "unverified")
+        self.assertEqual(reconcile_unresolved_payments(), 0)
+        self.due()
+        provider.side_effect = None
+        provider.return_value = self.payment("processing")
+        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.customer_status, "pending")
+        self.due()
+        provider.return_value = self.payment("success")
+        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.customer_status, "succeeded")
+        self.due()
+        self.assertEqual(reconcile_unresolved_payments(), 0)
+        subscription = ProjectSubscription.objects.get(project=self.project)
+        self.assertEqual(subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(provider.call_count, 3)
+        for call in provider.call_args_list:
+            self.assertEqual(call.args, ("/transaction/verify/" + self.record.external_id,))
+            self.assertEqual(call.kwargs, {})
+
+    @patch("apps.billing.views._paystack")
+    def test_failed_provider_payment_never_grants_credits(self, provider):
+        provider.return_value = self.payment("failed")
+        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.customer_status, "failed")
+        self.due()
+        self.assertEqual(reconcile_unresolved_payments(), 0)
+        self.project.subscription.refresh_from_db()
+        self.assertEqual(self.project.subscription.plan_code, "free")

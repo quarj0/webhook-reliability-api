@@ -295,12 +295,26 @@ class BillingRecord(models.Model):
     currency = models.CharField(max_length=3)
     # Unmarked historical checkout records retain their original calendar-month terms.
     team_allowance_window = models.CharField(max_length=20, default="calendar_month")
+    provider_status = models.CharField(max_length=20, blank=True, default="")
+    next_verification_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices)
     occurred_at = models.DateTimeField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def customer_status(self):
+        if self.status in (self.Status.SUCCEEDED, self.Status.REFUNDED):
+            return self.status
+        if self.provider_status in ("failed", "abandoned"):
+            return self.provider_status
+        if self.provider_status in ("pending", "ongoing", "processing", "queued"):
+            return "pending"
+        if self.provider_status == "success":
+            return "review_required"
+        return "unverified"
 
     class Meta:
         constraints = [

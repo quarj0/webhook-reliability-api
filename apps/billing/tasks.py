@@ -1,12 +1,15 @@
 """Periodic reconciliation for first-party prepaid billing periods."""
 
+from datetime import timedelta
+
 from celery import shared_task
 from django.conf import settings
 from django.db import OperationalError, transaction
+from django.db.models import F, Q
 from django.utils import timezone
 
 from apps.billing.workspace_entitlements import lock_workspace
-from apps.controlplane.models import ProjectSubscription
+from apps.controlplane.models import BillingRecord, ProjectSubscription
 
 
 @shared_task(name="apps.controlplane.tasks.expire_direct_billing_periods")
@@ -68,3 +71,38 @@ def renew_team_periods():
     from apps.billing.renewal import run_renewals
 
     return run_renewals()
+
+
+@shared_task(name="apps.billing.tasks.reconcile_unresolved_payments", time_limit=180)
+def reconcile_unresolved_payments():
+    """Verify reserved manual references without ever initiating a charge."""
+    from apps.billing.renewal import PREFIX
+    from apps.billing.views import _reconcile_verified_payment
+
+    if not settings.PAYSTACK_SECRET_KEY:
+        return 0
+    now = timezone.now()
+    unresolved = BillingRecord.objects.filter(
+        provider=BillingRecord.Provider.DIRECT,
+    ).exclude(external_id__startswith=PREFIX).filter(
+        Q(status=BillingRecord.Status.PENDING)
+        | Q(status=BillingRecord.Status.FAILED, provider_status=""),
+    ).filter(Q(next_verification_at__isnull=True) | Q(next_verification_at__lte=now))
+    # Rotate through references, even during an outage; no row lock is held
+    # across provider I/O. Conditional claims prevent concurrent sweep duplication.
+    rows = list(unresolved.order_by(
+        F("next_verification_at").asc(nulls_first=True), "created_at", "pk",
+    ).values_list("pk", "external_id")[:10])
+    checked = 0
+    for pk, reference in rows:
+        if not unresolved.filter(pk=pk).update(
+            next_verification_at=timezone.now() + timedelta(minutes=5),
+        ):
+            continue
+        try:
+            _reconcile_verified_payment(reference)
+        except ValueError:
+            # Transport/verification uncertainty is not a payment failure.
+            pass
+        checked += 1
+    return checked

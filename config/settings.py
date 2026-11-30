@@ -522,6 +522,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
     },
+    "reconcile-unresolved-payments": {
+        "task": "apps.billing.tasks.reconcile_unresolved_payments",
+        "schedule": 60.0,
+    },
     "renew-team-periods": {
         "task": "apps.billing.tasks.renew_team_periods",
         "schedule": 300.0,

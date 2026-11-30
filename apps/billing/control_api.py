@@ -106,7 +106,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                         "plan_code": record.plan_code,
                         "amount_minor": record.amount_minor,
                         "currency": record.currency,
-                        "status": record.status,
+                        "status": record.customer_status,
                         "created_at": record.created_at,
                     }
                     for record in records
@@ -189,8 +189,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             ):
                 raise ValueError("Invalid Paystack checkout URL.")
         except KeyError, ValueError, TypeError:
-            record.status = BillingRecord.Status.FAILED
-            record.save(update_fields=["status"])
+            # The checkout request may have reached Paystack. Reconcile its
+            # existing reference; never manufacture a provider failure.
             return Response(
                 {"detail": "Payment provider is unavailable. Try again later."},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -230,15 +230,13 @@ class BillingVerifyView(ControlPlaneAuthenticatedView):
             )
         if record.status == BillingRecord.Status.SUCCEEDED:
             return Response({"status": "already"})
-        if record.status in (
-            BillingRecord.Status.FAILED,
-            BillingRecord.Status.ABANDONED,
-            BillingRecord.Status.REFUNDED,
-        ):
+        if record.status == BillingRecord.Status.REFUNDED:
             return Response({"status": record.status})
+        if record.provider_status in ("failed", "abandoned"):
+            return Response({"status": record.provider_status})
         lock = f"hookstride:billing:verify:{record.pk}"
         if not cache.add(lock, 1, timeout=15):
-            return Response({"status": "pending"})
+            return Response({"status": "unverified"})
         try:
             result = _reconcile_verified_payment(reference)
         except ValueError:

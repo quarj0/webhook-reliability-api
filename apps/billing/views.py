@@ -253,8 +253,8 @@ def paystack_checkout(request, project_id):
             logger.error("Paystack returned an invalid checkout destination.")
             raise ValueError("Unexpected checkout destination.")
     except ValueError, KeyError:
-        record.status = BillingRecord.Status.FAILED
-        record.save(update_fields=["status"])
+        # A transport error does not establish a provider-side failure.
+        # Keep the reserved reference available for read-only reconciliation.
         messages.error(
             request,
             "We couldn't start the Paystack checkout. No paid plan was activated. "
@@ -312,6 +312,13 @@ def _reconcile_verified_payment(reference):
             )
             return "mismatch"
         provider_status = payment.get("status")
+        if provider_status in ("success", "abandoned", "failed", "pending",
+                               "ongoing", "processing", "queued"):
+            if (record.provider_status in ("failed", "abandoned")
+                    and provider_status in ("pending", "ongoing", "processing", "queued")):
+                return record.provider_status
+            record.provider_status = provider_status
+            record.save(update_fields=["provider_status"])
         if provider_status in ("abandoned", "failed"):
             local_status = (
                 BillingRecord.Status.ABANDONED
@@ -336,8 +343,10 @@ def _reconcile_verified_payment(reference):
                 subscription.save(update_fields=["metadata", "updated_at"])
             return provider_status
         if provider_status != "success":
-            # pending, ongoing and processing are not final payment outcomes.
-            return "unpaid"
+            # Only Paystack may establish a pending transaction.
+            return "unpaid" if provider_status in (
+                "pending", "ongoing", "processing", "queued",
+            ) else "unverified"
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
@@ -461,7 +470,7 @@ def _verify_project_payment(request, project, reference):
     cache_key = f"hookstride:billing:verify:{record.pk}"
     if not cache.add(cache_key, 1, timeout=15):
         messages.info(
-            request, "Verification is already in progress. Try again shortly."
+            request, "Verification is already in progress. It will update automatically."
         )
         return
     try:
@@ -469,7 +478,7 @@ def _verify_project_payment(request, project, reference):
     except ValueError:
         cache.delete(cache_key)
         messages.error(
-            request, "Paystack verification is temporarily unavailable. Retry later."
+            request, "Paystack verification is temporarily unavailable. We will check again automatically."
         )
         return
 
@@ -478,7 +487,7 @@ def _verify_project_payment(request, project, reference):
     elif result == "unpaid":
         messages.warning(
             request,
-            "Paystack has not confirmed this transaction yet. Try again shortly.",
+            "Paystack has not confirmed this transaction yet. We will check again automatically.",
         )
     elif result == "abandoned":
         messages.info(request, "Checkout was abandoned. No plan or credits were added.")
