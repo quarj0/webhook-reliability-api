@@ -107,20 +107,28 @@ class DashboardResourceContractTests(TestCase):
         self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
         self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
         with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
-            self.assertFalse(matches_route(route, {"order": {"paid": True, "id": "a"}}, "order.paid"))
+            self.assertFalse(matches_route(
+                route, {"order": {"paid": True, "id": "a"}}, "order.paid",
+            ))
             route.is_active = False
             route.save(update_fields=["is_active"])
         data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
-        self.assertEqual(self.client.post(self.url("incoming/routes/"), data, format="json").status_code, 400)
+        self.assertEqual(self.client.post(
+            self.url("incoming/routes/"), data, format="json",
+        ).status_code, 400)
 
     @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
     def test_advanced_routes_block_go_transition_and_schema_rollback(self):
         import importlib
+        import json
+
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         from django.apps import apps
         from django.core.exceptions import ValidationError
         from django.db import connection
-        from apps.ingress.models import EventRoute
+
         from apps.controlplane.go_inbound_sync import seal_managed_sources
+        from apps.ingress.models import EventRoute
 
         source = IncomingSource.objects.create(
             project=self.production, name="Conditional", provider="custom",
@@ -128,7 +136,9 @@ class DashboardResourceContractTests(TestCase):
         )
         rule = EventRoute.objects.create(
             source=source, endpoint=self.endpoint,
-            conditions={"mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}]},
+            conditions={
+                "mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}],
+            },
         )
         source.go_managed = True
         with self.assertRaises(ValidationError):
@@ -141,8 +151,6 @@ class DashboardResourceContractTests(TestCase):
             migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
         # A bulk write bypasses model guards; Go projection must still exclude the rule.
         IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
-        import json
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         key = b"k" * 32
         configs = dict(seal_managed_sources(self.production.pk, key))
         sealed = configs[source.pk]
@@ -174,16 +182,26 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
         self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
-        stripe = self.client.post(sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json")
+        stripe = self.client.post(
+            sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json",
+        )
         self.assertEqual(stripe.status_code, 201, stripe.data)
         secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
-        self.assertEqual(self.client.post(secret_url, {"signing_secret": "whsec_test"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(
+            secret_url, {"signing_secret": "whsec_test"}, format="json",
+        ).status_code, 403)
         self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
-        route = {"source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*"}
+        route = {
+            "source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*",
+        }
         self.assertEqual(self.client.post(routes, route, format="json").status_code, 201)
         self.assertEqual(self.client.get(routes).data["capacity"], {"active": 1, "limit": 1})
-        self.assertEqual(self.client.post(routes, {**route, "event_pattern": "order.created"}, format="json").status_code, 403)
-        self.assertEqual(self.client.post(self.url("incoming/sources/", self.staging.pk), payload, format="json").status_code, 201)
+        self.assertEqual(self.client.post(
+            routes, {**route, "event_pattern": "order.created"}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            self.url("incoming/sources/", self.staging.pk), payload, format="json",
+        ).status_code, 201)
 
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
                        HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
@@ -415,24 +433,36 @@ class DashboardResourceContractTests(TestCase):
         )
         bindings = self.url("incoming/bindings/")
         keys = self.url("incoming/registration-keys/")
-        binding = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1"}
+        binding = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1",
+        }
         self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 201)
         self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 200)
         denied = self.client.post(bindings, {**binding, "reference": "order-2"}, format="json")
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.client.get(bindings).data["capacity"], {"active": 1, "limit": 1})
-        payload = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "name": "app", "expires_days": 7}
+        payload = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk),
+            "name": "app", "expires_days": 7,
+        }
         first = self.client.post(keys, payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.client.post(keys, payload, format="json").status_code, 403)
         self.assertEqual(self.client.get(keys).data["capacity"], {"active": 1, "limit": 1})
-        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(expires_at=timezone.now() - timedelta(seconds=1))
+        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
         second = self.client.post(keys, payload, format="json")
         self.assertEqual(second.status_code, 201, second.data)
-        revoke = self.client.post(self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json")
+        revoke = self.client.post(
+            self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json",
+        )
         self.assertEqual(revoke.status_code, 200)
         self.assertEqual(self.client.get(keys).data["capacity"], {"active": 0, "limit": 1})
-        self.assertEqual(self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"], {"active": 0, "limit": 1})
+        self.assertEqual(
+            self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"],
+            {"active": 0, "limit": 1},
+        )
 
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(

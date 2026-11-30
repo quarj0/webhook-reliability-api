@@ -28,7 +28,10 @@ def validate_conditions(value):
         return {}
     if not isinstance(value, dict) or set(value) != {"mode", "rules"}:
         raise ValueError("Use a condition mode and a list of rules.")
-    if value["mode"] not in ("all", "any") or not isinstance(value["rules"], list) or not 1 <= len(value["rules"]) <= 5:
+    if (
+        value["mode"] not in ("all", "any") or not isinstance(value["rules"], list)
+        or not 1 <= len(value["rules"]) <= 5
+    ):
         raise ValueError("Choose all or any and provide 1 to 5 rules.")
     rules = []
     for rule in value["rules"]:
@@ -98,5 +101,7 @@ def conditions_match(conditions, payload):
     matches = []
     for rule in checked["rules"]:
         actual = _get(payload, rule["path"])
-        matches.append(actual is not _MISSING if rule["op"] == "exists" else _equal(actual, rule["value"]))
+        matches.append(
+            actual is not _MISSING if rule["op"] == "exists" else _equal(actual, rule["value"])
+        )
     return all(matches) if checked["mode"] == "all" else any(matches)

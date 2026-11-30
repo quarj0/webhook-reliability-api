@@ -120,7 +120,9 @@ class DestinationManagementAPITests(TestCase):
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=1)
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     @patch("apps.destinations.api_views.require_reachable_destination")
-    def test_active_capacity_rejects_creation_and_resume_but_allows_pause(self, reachable, validate):
+    def test_active_capacity_rejects_creation_and_resume_but_allows_pause(
+        self, reachable, validate,
+    ):
         url = f"/control/v1/projects/{self.project.pk}/destinations/"
         payload = {"name": "Second", "url": "https://receiver.example.org/hook"}
         listing = self.client.get(url)
@@ -130,10 +132,18 @@ class DestinationManagementAPITests(TestCase):
         paused = self.client.post(url, {**payload, "is_active": False}, format="json")
         self.assertEqual(paused.status_code, 201, paused.data)
         second = paused.data["destination"]["id"]
-        self.assertEqual(self.client.patch(self.endpoint_url(endpoint=second), {"is_active": True}, format="json").status_code, 403)
-        self.assertEqual(self.client.patch(self.endpoint_url(), {"name": "Still editable"}, format="json").status_code, 200)
-        self.assertEqual(self.client.patch(self.endpoint_url(), {"is_active": False}, format="json").status_code, 200)
-        self.assertEqual(self.client.patch(self.endpoint_url(endpoint=second), {"is_active": True}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"name": "Still editable"}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"is_active": False}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 200)
         self.assertEqual(self.client.get(url)["X-Hookstride-Active-Destination-Count"], "1")
         other_url = f"/control/v1/projects/{self.staging.pk}/destinations/"
         self.assertEqual(self.client.post(other_url, payload, format="json").status_code, 201)

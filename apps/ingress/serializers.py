@@ -18,8 +18,8 @@ from .models import (
     ReferenceBinding,
     new_source_secret,
 )
-from .verification import valid_event_pattern, valid_match_path
 from .route_conditions import advanced_route_available, validate_conditions
+from .verification import valid_event_pattern, valid_match_path
 
 
 class IncomingSourceSerializer(serializers.ModelSerializer):
@@ -49,7 +49,9 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         project = instance.project
         if lock_ingress_capacity(project):
-            instance = get_object_or_404(IncomingSource.objects.select_for_update(), pk=instance.pk, project=project)
+            instance = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=instance.pk, project=project,
+            )
             if not instance.is_active and validated_data.get("is_active", False):
                 require_ingress_slot(project, "source")
         return super().update(instance, validated_data)
@@ -176,11 +178,19 @@ class RouteSerializer(serializers.ModelSerializer):
                 {"match_path": "Use simple dotted JSON field names."}
             )
         try:
-            conditions = validate_conditions(attrs.get("conditions", getattr(self.instance, "conditions", {})))
+            conditions = validate_conditions(
+                attrs.get("conditions", getattr(self.instance, "conditions", {}))
+            )
         except ValueError as exc:
             raise serializers.ValidationError({"conditions": str(exc)}) from exc
-        if conditions and (path or value or not source or (attrs.get("is_active", getattr(self.instance, "is_active", True)) and not advanced_route_available(source))):
-            raise serializers.ValidationError({"conditions": "Advanced conditions are not supported for this source or legacy selector."})
+        if conditions and (
+            path or value or not source
+            or (attrs.get("is_active", getattr(self.instance, "is_active", True))
+                and not advanced_route_available(source))
+        ):
+            raise serializers.ValidationError({
+                "conditions": "Advanced conditions are not supported for this source or legacy selector.",
+            })
         return attrs
 
 
@@ -196,7 +206,9 @@ class RouteSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         project = instance.source.project
         if lock_ingress_capacity(project):
-            instance = get_object_or_404(EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project)
+            instance = get_object_or_404(
+                EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project,
+            )
             if not instance.is_active and validated_data.get("is_active", False):
                 require_ingress_slot(project, "route")
         return super().update(instance, validated_data)
