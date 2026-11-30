@@ -189,7 +189,7 @@ function renderTicket(t) {
     heading(detail,"Account recovery triage");
     empty(detail,"Never request passwords, OTPs or recovery codes. Verify independent ownership evidence through established contacts; email alone is insufficient. This workflow cannot reset MFA.");
     rows(detail,[["Recovery stage",label(t.recovery_state || "not started")]]);
-    form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
+    if (t.assigned_to_me || t.can_review_recovery) form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
   }
   if (t.in_app) form.append(select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app"));
   const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
@@ -264,10 +264,11 @@ function renderAnnouncements(data) {
     const wrapper = el("label",name); wrapper.append(field); form.append(wrapper);
   }
   form.append(el("button","Publish announcement","primary"));
+  const publicationId = crypto.randomUUID();
   form.addEventListener("submit",event => {
     event.preventDefault();
     if (!saving && !denied && window.confirm("Publish this notice to all signed-in customers?")) {
-      void saveAnnouncement({action:"publish",title:title.value.trim(),message:message.value.trim(),duration_days:Number(duration.value)});
+      void saveAnnouncement({action:"publish",announcement_id:publicationId,title:title.value.trim(),message:message.value.trim(),duration_days:Number(duration.value)});
     }
   });
   detail.append(form);

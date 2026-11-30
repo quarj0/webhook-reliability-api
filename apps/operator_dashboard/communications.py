@@ -24,7 +24,7 @@ class AnnouncementInput(serializers.Serializer):
 
     def validate(self, data):
         required = (
-            {"title", "message", "duration_days"} if data["action"] == "publish"
+            {"title", "message", "duration_days", "announcement_id"} if data["action"] == "publish"
             else {"announcement_id"}
         )
         if not required.issubset(data):
@@ -53,12 +53,22 @@ class AnnouncementsView(StaffOpsView):
         now = timezone.now()
         with transaction.atomic():
             if data["action"] == "publish":
-                item = SupportAnnouncement.objects.create(
-                    title=safe_text(data["title"]), message=safe_text(data["message"]),
-                    published_by=request.user, published_at=now,
-                    expires_at=now + timedelta(days=data["duration_days"]),
+                title, message = safe_text(data["title"]), safe_text(data["message"])
+                duration = timedelta(days=data["duration_days"])
+                item, created = SupportAnnouncement.objects.get_or_create(
+                    pk=data["announcement_id"],
+                    defaults={
+                        "title": title, "message": message, "published_by": request.user,
+                        "published_at": now, "expires_at": now + duration,
+                    },
                 )
-                audit(request.user, item, "announcement.publish")
+                if not created and (
+                    item.published_by_id != request.user.pk or item.title != title
+                    or item.message != message or item.expires_at - item.published_at != duration
+                ):
+                    return Response({"detail": "Publication identifier already used."}, status=409)
+                if created:
+                    audit(request.user, item, "announcement.publish")
             else:
                 item = SupportAnnouncement.objects.select_for_update().filter(
                     pk=data["announcement_id"],

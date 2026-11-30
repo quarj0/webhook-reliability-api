@@ -765,10 +765,13 @@ class StaffTicketDetailView(APIView):
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:
+                previous_status = ticket.status
                 ticket.status = data["status"]
                 fields = ["status", "updated_at"]
                 if ticket.status in (SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED):
-                    if ticket.resolution_at is None:
+                    if previous_status not in (
+                        SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
+                    ):
                         ticket.resolution_at = timezone.now()
                         fields.append("resolution_at")
                 else:

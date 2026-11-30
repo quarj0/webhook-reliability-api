@@ -1,4 +1,5 @@
 """Serialize staff transitions against new handovers and history deletion."""
+
 from .models import SupportConversation, SupportTicket
 
 ACTIVE = (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS)

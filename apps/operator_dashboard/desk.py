@@ -201,6 +201,7 @@ class TicketView(StaffOpsView):
             if conflicting_handover(ticket, data.get("status")):
                 return Response({"detail": "Another active ticket handles this chat."}, status=409)
             changes = []
+            previous_status = ticket.status
             if "email_required" in data and data["email_required"] != ticket.email_required:
                 if not ticket.in_app or not note or not data["reply"]:
                     raise serializers.ValidationError(
@@ -233,6 +234,7 @@ class TicketView(StaffOpsView):
                     raise PermissionDenied("Recovery decisions require a supervisor.")
                 ticket.recovery_state = data["recovery_state"]
                 changes.append("recovery_state")
+                audit(request.user, ticket, "recovery.triage:" + ticket.recovery_state)
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
                 return Response({"detail": "Ticket is already assigned."}, status=409)
             if assignment == "release" and ticket.assigned_to_id != request.user.pk:
@@ -258,7 +260,9 @@ class TicketView(StaffOpsView):
                 terminal = ticket.status in (
                     SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
                 )
-                if terminal and ticket.resolution_at is None:
+                if terminal and previous_status not in (
+                    SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
+                ):
                     ticket.resolution_at = timezone.now()
                     changes.append("resolution_at")
                 elif not terminal and ticket.resolution_at is not None:

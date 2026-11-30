@@ -27,9 +27,10 @@ export function CustomerAnnouncements() {
     void refresh();
     return () => {stopped=true; clearTimeout(timer); controller?.abort();};
   },[]);
-  if (!notices.length) return null;
+  const visible = notices.filter(notice => Date.parse(notice.expires_at) > Date.now());
+  if (!visible.length) return null;
   return <section aria-label="Customer announcements" className="hs-customer-announcements">
-    {notices.map(notice => <article key={notice.id} className="hs-customer-announcement">
+    {visible.map(notice => <article key={notice.id} className="hs-customer-announcement">
       <strong>{notice.title}</strong><p>{notice.message}</p>
     </article>)}
   </section>;
