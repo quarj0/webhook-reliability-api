@@ -8,6 +8,8 @@ import { WorkspaceTitle } from "@/components/workspace-title";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { dashboardProfile, dashboardProjects } from "@/lib/dashboard-data";
 import { sessionToken } from "@/lib/session";
+import { DashboardUnavailable } from "@/components/dashboard-unavailable";
+import { isTransientDashboardStatus } from "@/lib/dashboard-read-retry";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
@@ -30,19 +32,13 @@ export default async function DashboardLayout({
       dashboardProjects(token).catch(() => null),
     ]);
   } catch {
-    return (
-      <main className="wrap py-24">
-        <p className="error">The backend is unavailable.</p>
-      </main>
-    );
+    return <DashboardUnavailable transient />;
   }
   if (response.status === 401 || response.status === 403) redirect("/login");
   if (!response.data)
-    return (
-      <main className="wrap py-24">
-        <p className="error">Could not load the developer console.</p>
-      </main>
-    );
+    return <DashboardUnavailable transient={isTransientDashboardStatus(response.status)} />;
+  if (!projectResponse || !projectResponse.data)
+    return <DashboardUnavailable transient={!projectResponse || isTransientDashboardStatus(projectResponse.status)} />;
   const me = response.data;
   const projects = projectResponse?.data ?? [];
   return (
