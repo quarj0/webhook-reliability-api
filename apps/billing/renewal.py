@@ -61,7 +61,8 @@ def cancel_renewal(project):
 
 def pending_renewal(subscription):
     return subscription.billing_records.filter(
-        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+        external_id__startswith=PREFIX,
+        status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     ).exists()
 
 
@@ -79,7 +80,7 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         record = BillingRecord.objects.create(
             subscription=sub, provider=BillingRecord.Provider.DIRECT,
             external_id=reference, plan_code=plan_code, amount_minor=plan["amount_minor"],
-            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
             team_allowance_window=(
                 "calendar_month" if sub.plan_code == "team"
@@ -169,7 +170,9 @@ def reserve_renewal(subscription_id):
             sub.save(update_fields=["metadata", "updated_at"])
             return None
         # Do not race an existing manual checkout or uncertain prior charge.
-        if sub.billing_records.filter(status=BillingRecord.Status.PENDING).exists():
+        if sub.billing_records.filter(
+            status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
+        ).exists():
             return None
         reference = PREFIX + hashlib.sha256(f"{sub.pk}:{end.isoformat()}".encode()).hexdigest()[:40]
         if sub.billing_records.filter(external_id=reference).exists():
@@ -177,7 +180,7 @@ def reserve_renewal(subscription_id):
         BillingRecord.objects.create(
             subscription=sub, provider=BillingRecord.Provider.DIRECT,
             external_id=reference, plan_code="team", amount_minor=plan["amount_minor"],
-            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
             team_allowance_window=(
                 "prepaid_period" if (sub.metadata or {}).get("team_period_start")
@@ -198,7 +201,8 @@ def run_renewals():
     if not renewal_available():
         return 0
     pending = list(BillingRecord.objects.filter(
-        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+        external_id__startswith=PREFIX,
+        status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     ).order_by("created_at").values_list("external_id", flat=True)[:100])
     for reference in pending:
         try:

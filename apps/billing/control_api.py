@@ -61,7 +61,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
         # New checkouts are confirmed through their return flow or webhook.
         records = BillingRecord.objects.filter(
             subscription=subscription,
-        ).order_by(
+        ).exclude(status=BillingRecord.Status.UNVERIFIED).order_by(
             "-created_at"
         )[:50]
         refunds = BillingRefund.objects.filter(
@@ -238,7 +238,7 @@ class BillingVerifyView(ControlPlaneAuthenticatedView):
             return Response({"status": record.status})
         lock = f"hookstride:billing:verify:{record.pk}"
         if not cache.add(lock, 1, timeout=15):
-            return Response({"status": "pending"})
+            return Response({"status": "verifying"})
         try:
             result = _reconcile_verified_payment(reference)
         except ValueError:

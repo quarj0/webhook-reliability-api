@@ -205,7 +205,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.PENDING,
+            BillingRecord.Status.UNVERIFIED,
         )
 
     def _create_direct_charge(self, project, *, status="pending"):
@@ -633,7 +633,7 @@ class PricingAndMeteringTests(TestCase):
     @patch("apps.controlplane.billing._paystack")
     def test_unpaid_transaction_remains_pending_on_callback(self, verify):
         project = self._setup_paid_checkout_user()
-        record = self._create_direct_charge(project)
+        record = self._create_direct_charge(project, status=BillingRecord.Status.UNVERIFIED)
         verify.return_value = {
             "status": "pending",
             "reference": record.external_id,

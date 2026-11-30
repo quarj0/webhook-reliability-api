@@ -151,9 +151,9 @@ def billing_page(request, project_id):
     if callback_reference:
         _verify_project_payment(request, project, callback_reference)
         return redirect("console-billing", project_id=project.pk)
-    records = BillingRecord.objects.filter(subscription__project=project).order_by(
-        "-created_at"
-    )[:30]
+    records = BillingRecord.objects.filter(subscription__project=project).exclude(
+        status=BillingRecord.Status.UNVERIFIED,
+    ).order_by("-created_at")[:30]
     from apps.webhooks.usage import get_current_usage
 
     subscription = project.subscription
@@ -335,8 +335,13 @@ def _reconcile_verified_payment(reference):
                 subscription.metadata = metadata
                 subscription.save(update_fields=["metadata", "updated_at"])
             return provider_status
+        if provider_status in ("pending", "ongoing", "processing", "queued"):
+            if record.status in (BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING):
+                record.status = BillingRecord.Status.PENDING
+                record.save(update_fields=["status"])
+            return "unpaid"
         if provider_status != "success":
-            # pending, ongoing and processing are not final payment outcomes.
+            # Unknown or reversed provider states must never grant entitlement.
             return "unpaid"
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (

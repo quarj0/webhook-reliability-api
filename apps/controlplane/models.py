@@ -278,7 +278,8 @@ class BillingRecord(models.Model):
         DIRECT = "direct", "Direct"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
+        UNVERIFIED = "unverified", "Awaiting provider verification"
+        PENDING = "pending", "Paystack pending"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
         ABANDONED = "abandoned", "Abandoned"
@@ -295,6 +296,7 @@ class BillingRecord(models.Model):
     currency = models.CharField(max_length=3)
     # Unmarked historical checkout records retain their original calendar-month terms.
     team_allowance_window = models.CharField(max_length=20, default="calendar_month")
+    last_verified_at = models.DateTimeField(null=True, blank=True, db_index=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)

@@ -112,7 +112,8 @@ function BillingManagerContent({
         succeeded: "Payment confirmed. Your billing has been updated.",
         already: "Payment was already applied.",
         unpaid: "Paystack has not completed this transaction.",
-        pending: "Verification is in progress. Please retry shortly.",
+        pending: "Paystack reports that this payment is pending.",
+        verifying: "Payment verification is in progress.",
       };
       const message = messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown");
       if (["succeeded", "already"].includes(reply.status || "")) toast.success(message);

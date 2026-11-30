@@ -3,10 +3,11 @@
 from celery import shared_task
 from django.conf import settings
 from django.db import OperationalError, transaction
+from django.db.models import F
 from django.utils import timezone
 
 from apps.billing.workspace_entitlements import lock_workspace
-from apps.controlplane.models import ProjectSubscription
+from apps.controlplane.models import BillingRecord, ProjectSubscription
 
 
 @shared_task(name="apps.controlplane.tasks.expire_direct_billing_periods")
@@ -68,3 +69,33 @@ def renew_team_periods():
     from apps.billing.renewal import run_renewals
 
     return run_renewals()
+
+
+@shared_task(name="apps.billing.tasks.reconcile_open_payments")
+def reconcile_open_payments():
+    """Verify old local reservations and provider-pending payments without charging."""
+    from datetime import timedelta
+
+    from apps.billing.views import _reconcile_verified_payment
+
+    if not settings.PAYSTACK_SECRET_KEY:
+        return 0
+    now = timezone.now()
+    references = list(
+        BillingRecord.objects.filter(
+            provider=BillingRecord.Provider.DIRECT,
+            status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
+            created_at__lte=now - timedelta(minutes=2),
+        ).order_by(F("last_verified_at").asc(nulls_first=True), "created_at")
+        .values_list("external_id", flat=True)[:20]
+    )
+    for reference in references:
+        BillingRecord.objects.filter(external_id=reference, provider="direct").update(
+            last_verified_at=now,
+        )
+        try:
+            _reconcile_verified_payment(reference)
+        except ValueError:
+            # An unavailable provider is not proof of a failed transaction.
+            continue
+    return len(references)
