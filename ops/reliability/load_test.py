@@ -7,6 +7,7 @@ server-side queue latency. Uses an isolated test project and receiver.
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -24,8 +25,22 @@ def percentile(values, percent):
     if not values:
         return None
     ordered = sorted(values)
-    index = max(0, ((len(ordered) * percent + 99) // 100) - 1)
+    index = max(0, math.ceil(len(ordered) * percent / 100) - 1)
     return round(ordered[index], 2)
+
+
+def strict_stage_passed(report, expected):
+    """Fail closed on incomplete evidence, including recovered lost acknowledgements."""
+    if type(expected) is not int or expected < 1:
+        return False
+    counts = {"total": expected, "accepted": expected, "delivered_confirmed": expected,
+              "failed": 0, "admission_request_failures": 0, "ambiguous_acceptance": 0,
+              "unknown_or_pending": 0, "receipts_recovering_lost_acceptance": 0}
+    return all(type(report.get(key)) is int and report[key] == value
+               for key, value in counts.items()) and all(
+        type(report.get(key)) is dict and not report[key]
+        for key in ("acceptance_http_failures", "acceptance_error_reasons")
+    )
 
 
 def validate_target(api_origin, receiver_origin, total, concurrency, rate):
@@ -90,6 +105,7 @@ def measure(
         "http_status": result.get("http_status"),
         "http_error_reason": result.get("http_error_reason"),
         "acceptance_confirmed": result.get("acceptance_confirmed"),
+        "acceptance_elapsed_ms": result.get("acceptance_elapsed_ms"),
         "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
     }
 
@@ -135,6 +151,8 @@ def execute(
         x.get("acceptance_confirmed") is True or x["result"] == "delivered" for x in samples
     )
     delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
+    acceptance_samples = [x["acceptance_elapsed_ms"] for x in samples
+                          if x.get("acceptance_confirmed") is True and x.get("acceptance_elapsed_ms") is not None]
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),
@@ -169,9 +187,18 @@ def execute(
                 {x["http_error_reason"] for x in samples if x.get("http_error_reason")}
             )
         },
+        "acceptance_elapsed_ms": {
+            "sample_count": len(acceptance_samples),
+            "p50": percentile(acceptance_samples, 50),
+            "p95": percentile(acceptance_samples, 95),
+            "p99": percentile(acceptance_samples, 99),
+            "p99_9": percentile(acceptance_samples, 99.9),
+        },
         "external_delivery_elapsed_ms": {
             "p50": percentile(delivered_samples, 50),
             "p95": percentile(delivered_samples, 95),
+            "p99": percentile(delivered_samples, 99),
+            "p99_9": percentile(delivered_samples, 99.9),
         },
         "notes": "End-to-end result includes receiver polling; pending is not terminal failure. "
         "These measurements do not establish maximum service capacity or an SLA.",
@@ -223,7 +250,7 @@ def main(argv=None):
     if args.output:
         Path(args.output).write_text(report + "\n", encoding="utf-8")
     print(report)
-    return 0 if output["delivered_confirmed"] == args.total else 1
+    return 0 if strict_stage_passed(output, args.total) else 1
 
 
 if __name__ == "__main__":
