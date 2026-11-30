@@ -50,6 +50,7 @@ def with_unread(tickets):
 class CustomerHumanView(APIView):
     authentication_classes = [ControlPlaneTokenAuthentication]
     permission_classes = [IsAuthenticated]
+    schema = None  # First-party support UI, not the public integration API.
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
@@ -100,11 +101,14 @@ class CustomerHumanView(APIView):
     def post(self, request, ticket_id=None):
         if ticket_id is None:
             return Response({"detail": "Select a ticket."}, status=405)
-        bucket(request, purpose="human-message", limit=30)
         form = HumanMessageInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
         action = data["action"]
+        if action == "read":
+            bucket(request, purpose="human-receipt", limit=180, window=60)
+        else:
+            bucket(request, purpose="human-message", limit=30)
         content = safe_text(data["message"]) if action == "message" else ""
         with transaction.atomic():
             if action == "reopen":
@@ -167,7 +171,7 @@ class HumanMessageInput(serializers.Serializer):
     action = serializers.ChoiceField(choices=["message", "read", "reopen", "rate"], default="message")
     message = serializers.CharField(min_length=1, max_length=4000, required=False)
     version = serializers.DateTimeField(required=False)
-    message_id = serializers.IntegerField(min_value=1, required=False)
+    message_id = serializers.IntegerField(min_value=1, max_value=9223372036854775807, required=False)
     rating = serializers.IntegerField(min_value=1, max_value=5, required=False)
 
     def validate(self, data):
