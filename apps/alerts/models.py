@@ -156,6 +156,8 @@ class NotificationCreditPack(models.Model):
     quantity = models.PositiveIntegerField()
     remaining = models.PositiveIntegerField(default=0)
     frozen = models.BooleanField(default=False)
+    checkout_issued = models.BooleanField(default=False)
+    provider_key_fingerprint = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         constraints = [
