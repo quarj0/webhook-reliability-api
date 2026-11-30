@@ -79,14 +79,14 @@ SECRET_RE = re.compile(
 # support input validation. Normalize only for detection; never echo a match.
 _LEGACY_CREDENTIAL_RE = re.compile(
     r"(?i)(?:-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
-    r"\\b(?:authorization|proxy-authorization)\\s*:\\s*basic\\s+[^\\s]+|"
-    r"\\b(?:cookie|set-cookie)\\s*:\\s*[^\\r\\n]+|"
-    r"\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|"
-    r"\\b(?:https?|postgres(?:ql)?|redis|amqp)://[^\\s/@]+:[^\\s/@]+@|"
+    r"\b(?:authorization|proxy-authorization)\s*:\s*basic\s+[^\s]+|"
+    r"\b(?:cookie|set-cookie)\s*:\s*[^\r\n]+|"
+    r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|"
+    r"\b(?:https?|postgres(?:ql)?|redis|amqp)://[^\s/@]+:[^\s/@]+@|"
     r"(?<![a-z0-9_])[\"']?(?:otp|password|passwd|passphrase|pin|"
     r"recovery[_ -]?codes?|secret|token|(?:api|client|signing|webhook|access|"
     r"refresh|control|session|auth|private|origin)[_ -]?(?:secret|key|token))"
-    r"[\"']?\\s*[:=]\\s*[\"']?[^\\s\"',;}]+)"
+    r"[\"']?\s*[:=]\s*[\"']?[^\s\"',;}]+)"
 )
 
 
@@ -114,7 +114,7 @@ def redact_transcript_message(message):
 
 
 def safe_text(value):
-    if not isinstance(value, str) or SECRET_RE.search(normalize(value)):
+    if stored_text_has_credentials(value):
         raise serializers.ValidationError(
             "Please remove credentials, verification codes and other secrets."
         )

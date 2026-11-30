@@ -691,3 +691,81 @@ def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monke
             results = list(pool.map(reopen, tickets))
         assert sorted(results) == [200, 409]
         assert SupportTicket.objects.filter(conversation=chat, status="open").count() == 1
+
+
+
+@pytest.mark.django_db
+def test_historical_credentials_redacted_from_all_support_reads(client, access_assertion):
+    from apps.controlplane.models import ControlToken
+    from apps.support.api import conversation_token
+    from apps.support.models import SupportConversation, SupportMessage, SupportTicketNote
+
+    staff = get_user_model().objects.create_user(username="redaction-staff", email=EMAIL,
+                                                 is_staff=True)
+    customer = get_user_model().objects.create_user(username="redaction-customer")
+    chat = SupportConversation.objects.create(user=customer)
+    samples = [
+        "whrctl_" + "a" * 24,
+        "password: historical-secret",
+        "otp: 123456",
+        "password: short",
+        "Cookie: sessionid=historical-cookie",
+        "Authorization: Basic dGVzdDp0ZXN0",
+        "https://test:historical-url-password@example.test",
+        "pass%77ord%3A%20encoded-secret",
+        "pass\u200bword: disguised-secret",
+        "-----BEGIN PRIVATE KEY-----",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",
+    ]
+    for index, sample in enumerate(samples):
+        SupportMessage.objects.create(
+            conversation=chat, role="user" if index % 2 == 0 else "assistant", content=sample,
+        )
+    SupportMessage.objects.create(
+        conversation=chat, role="user", content="Delivery failed with HTTP 500."
+    )
+    ticket = SupportTicket.objects.create(
+        user=customer, conversation=chat, in_app=True, category="technical",
+        email="customer@example.test", subject=samples[1], description=samples[2],
+    )
+    SupportTicketNote.objects.create(
+        ticket=ticket, author=staff, content=samples[4], is_public=True
+    )
+    SupportTicketNote.objects.create(
+        ticket=ticket, author=staff, content=samples[5], is_public=False
+    )
+    _, staff_token = ControlToken.issue(
+        user=staff, name="Staff", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    _, customer_token = ControlToken.issue(
+        user=customer, name="Customer", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    ops = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    legacy = {"Authorization": "Bearer " + staff_token}
+    auth = {"Authorization": "Bearer " + customer_token}
+    reads = [
+        (f"/internal/operator/tickets/{ticket.pk}/", ops),
+        ("/internal/operator/tickets/", ops),
+        (f"/control/v1/support/admin/tickets/{ticket.pk}/", legacy),
+        ("/control/v1/support/admin/tickets/", legacy),
+        (f"/control/v1/support/human/{ticket.pk}/", auth),
+        ("/control/v1/support/human/", auth),
+        ("/control/v1/support/ai/?conversation=" + conversation_token(chat), auth),
+        ("/control/v1/support/ai/?history=1", auth),
+    ]
+    for url, headers in reads:
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200, (url, response.status_code)
+        body = response.content.decode()
+        for sample in samples:
+            assert sample not in body, url
+        assert "historical-secret" not in body
+        assert "historical-cookie" not in body
+        assert "encoded-secret" not in body
+    response = client.get(reads[0][0], headers=ops).json()
+    assert response["conversation"][-1]["content"] == "Delivery failed with HTTP 500."
+    assert all(
+        item["content"] == "[Redacted: credential material]"
+        for item in response["conversation"][:-1]
+    )
+    assert chat.messages.count() == len(samples) + 1
