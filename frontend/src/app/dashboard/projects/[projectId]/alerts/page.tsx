@@ -5,6 +5,8 @@ import {
   FailureAlertSettings,
   type FailureAlertState,
 } from "@/components/failure-alert-settings";
+import { NotificationChannelSettings } from "@/components/notification-channel-settings";
+import { parseChannelState } from "@/lib/notification-channel";
 import { NotificationActivityCard } from "@/components/notification-activity";
 import { parseNotificationActivity } from "@/lib/notification-activity";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
@@ -61,9 +63,10 @@ export default async function AlertsPage({
   }
   // The optional recovery feature must not break existing failure alerts.
   // A 404 is the backend eligibility decision, not an implied disabled state.
-  const [recovery, activity] = await Promise.all([
+  const [recovery, activity, channel] = await Promise.all([
     loadRecoveryAlerts(signal => djangoFetch(root + "recovery-alerts/", {signal}, token)),
     boundedBackendRead(signal => djangoFetch(root + "alerts/activity/", {signal}, token), r => r.json(), 4000),
+    boundedBackendRead(signal => djangoFetch(root + "alerts/channel/", {signal}, token), r => r.json(), 4000),
   ]);
   return (
     <div className="workspace-main">
@@ -78,11 +81,12 @@ export default async function AlertsPage({
           <p className="kicker">PROJECT NOTIFICATIONS</p>
           <h1>Delivery alerts</h1>
           <p>
-            Configure email notifications for permanent delivery failures and eligible destination recovery events.
+            Configure notifications for permanent delivery failures and eligible destination recovery events.
           </p>
         </div>
       </header>
       <div className="workspace-panels">
+        {channel?.status !== 404 && <NotificationChannelSettings projectId={projectId} initial={parseChannelState(channel?.data)} />}
         <FailureAlertSettings projectId={projectId} initial={alerts} />
         {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
         {recovery.kind !== "unsupported" && (
