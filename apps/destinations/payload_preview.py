@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
@@ -40,6 +41,8 @@ def _bounded_tree(value):
 
 
 class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
+    parser_classes = [JSONParser]
+
     @extend_schema(request={"application/json": dict}, responses={200: dict})
     def post(self, request, project_id):
         project, member = get_project_membership(request.user, project_id)
@@ -53,7 +56,10 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
         # Bound the request independently of the normal event ingestion limit.
         if len(request.body) > PREVIEW_REQUEST_BYTES:
             return Response({"detail": "Preview request exceeds 24 KiB."}, status=413)
-        data = request.data
+        try:
+            data = request.data
+        except (RecursionError, ValueError):
+            raise ValidationError({"detail": "Invalid or excessively nested preview JSON."}) from None
         if not isinstance(data, dict) or set(data) != {"payload_format", "field_map", "event_type", "payload"}:
             raise ValidationError({"detail": "Provide only format, field map, sample event type and sample payload."})
         mode, mapping = data["payload_format"], data["field_map"]
