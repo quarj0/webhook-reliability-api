@@ -15,7 +15,7 @@ test("recovers from a gateway response and connection interruption", async () =>
     if (++calls === 1) return new Response(null, { status: 502 });
     if (calls === 2) throw new TypeError("connection interrupted");
     return new Response("ok");
-  }, async (ms) => { delays.push(ms); });
+  }, async (ms) => { delays.push(ms); }, () => 0);
   assert.equal(await result.text(), "ok");
   assert.equal(calls, 3);
   assert.deepEqual(delays, [250, 750]);
@@ -47,4 +47,23 @@ test("stops after three temporary failures without inventing successful data", a
     throw new TypeError("offline");
   }, async () => {}), /offline/);
   assert.equal(calls, 3);
+});
+
+test("a simulated deployment burst preserves the retry cap and disperses retries", async () => {
+  const sessions = 1000;
+  const delays = [];
+  let requests = 0;
+  await Promise.all(Array.from({ length: sessions }, async (_, id) => {
+    let calls = 0;
+    const response = await retryDashboardRead(async () => {
+      requests++;
+      return new Response(null, { status: ++calls < 3 ? 522 : 200 });
+    }, async (ms) => { delays.push(ms); }, () => (id % 100) / 100);
+    assert.equal(response.status, 200);
+    assert.equal(calls, 3);
+  }));
+  assert.equal(requests, sessions * 3);
+  assert.equal(delays.length, sessions * 2);
+  assert.ok(new Set(delays).size >= 100);
+  assert.ok(delays.every((ms) => ms >= 250 && ms < 1500));
 });
