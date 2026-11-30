@@ -85,6 +85,9 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
         ),
         timed=Count("id", filter=Q(duration_ms__isnull=False)),
         mean_duration_ms=Avg("duration_ms"),
+        mean_internal_pre_dispatch_ms=Avg("internal_pre_dispatch_ms"),
+        mean_receiver_response_ms=Avg("receiver_response_ms"),
+        with_receiver_response=Count("receiver_response_ms"),
     )
     terminal = counts["delivered"] + counts["failed"]
     return {
@@ -107,6 +110,15 @@ def delivery_window_snapshot(*, project, days: int) -> dict:
             "succeeded": attempt_stats["succeeded"],
             "not_succeeded": attempt_stats["total"] - attempt_stats["succeeded"],
             "with_duration": attempt_stats["timed"],
+            "with_receiver_response": attempt_stats["with_receiver_response"],
+            "mean_internal_pre_dispatch_ms": (
+                round(attempt_stats["mean_internal_pre_dispatch_ms"], 2)
+                if attempt_stats["mean_internal_pre_dispatch_ms"] is not None else None
+            ),
+            "mean_receiver_response_ms": (
+                round(attempt_stats["mean_receiver_response_ms"], 2)
+                if attempt_stats["mean_receiver_response_ms"] is not None else None
+            ),
             "mean_duration_ms": (
                 round(attempt_stats["mean_duration_ms"], 2)
                 if attempt_stats["mean_duration_ms"] is not None else None

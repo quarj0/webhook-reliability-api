@@ -24,6 +24,9 @@ export type DeliveryMetrics = {
     total: number;
     succeeded: number;
     mean_duration_ms: number | null;
+    mean_internal_pre_dispatch_ms?: number | null;
+    mean_receiver_response_ms?: number | null;
+    with_receiver_response?: number;
   };
   queue?: DeliveryQueue;
 };
@@ -65,6 +68,14 @@ export async function readDeliveryMetrics(
       )
     )
       return null;
+    if (
+      ![data.attempts.mean_internal_pre_dispatch_ms, data.attempts.mean_receiver_response_ms]
+        .every((value) => value === undefined || value === null || count(value)) ||
+      (data.attempts.with_receiver_response !== undefined &&
+        (!Number.isInteger(data.attempts.with_receiver_response) ||
+          !count(data.attempts.with_receiver_response) ||
+          data.attempts.with_receiver_response > data.attempts.total))
+    ) return null;
     if (
       data.queue &&
       ![

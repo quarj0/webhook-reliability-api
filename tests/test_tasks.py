@@ -146,6 +146,8 @@ class DeliveryTaskTests(TestCase):
         self.assertEqual(event.attempts.count(), 1)
         self.assertEqual(event.attempts.get().status_code, 200)
         self.assertEqual(event.attempts.get().response_body, "ok")
+        self.assertGreaterEqual(event.attempts.get().internal_pre_dispatch_ms, 0)
+        self.assertGreaterEqual(event.attempts.get().receiver_response_ms, 0)
         self.assertEqual(usage.delivery_attempts, 1)
         self.assertEqual(usage.events_delivered, 1)
         self.assertEqual(usage.events_failed, 0)
