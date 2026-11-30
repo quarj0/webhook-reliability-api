@@ -1,3 +1,4 @@
+import { readBoundedRequestBody, RequestBodyError } from "@/lib/bounded-request-body";
 import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -16,10 +17,13 @@ async function forward(request: NextRequest, context: Context, write: boolean) {
   let input: ChannelInput | null = null;
   if (write) {
     try {
-      const raw = await request.text();
-      if (raw.length > 4096) return reply({detail:"Request too large."},400);
+      const raw = await readBoundedRequestBody(request,4096);
       input = parseChannelInput(JSON.parse(raw));
-    } catch { return reply({detail:"Invalid channel configuration."},400); }
+    } catch (error) {
+      if (error instanceof RequestBodyError && error.status === 413) return reply({detail:"Request too large."},400);
+      if (error instanceof RequestBodyError && error.status === 408) return reply({detail:"Channel request timed out."},408);
+      return reply({detail:"Invalid channel configuration."},400);
+    }
     if (!input) return reply({detail:"Invalid channel configuration."},400);
   }
   const result = await boundedBackendRead(

@@ -1,3 +1,4 @@
+import { readBoundedRequestBody, RequestBodyError } from "@/lib/bounded-request-body";
 import { NextRequest,NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken,validRequestOrigin } from "@/lib/session";
@@ -13,11 +14,14 @@ export async function POST(request:NextRequest,{params}:{params:Promise<{project
   if(!token)return reply({detail:"Not authenticated."},401);
   let raw:string;
   try {
-    raw=await request.text();
-    if(new TextEncoder().encode(raw).length>24576)return reply({detail:"Preview too large."},413);
+    raw=await readBoundedRequestBody(request,24576);
     const value=JSON.parse(raw);
     if(!value||typeof value!=="object"||Array.isArray(value)||Object.keys(value).sort().join(",")!=="event_type,field_map,payload,payload_format")return reply({detail:"Invalid preview request."},400);
-  } catch{return reply({detail:"Invalid preview JSON."},400);}
+  } catch(error){
+    if(error instanceof RequestBodyError&&error.status===413)return reply({detail:"Preview too large."},413);
+    if(error instanceof RequestBodyError&&error.status===408)return reply({detail:"Preview request timed out."},408);
+    return reply({detail:"Invalid preview JSON."},400);
+  }
   const result=await boundedBackendRead(signal=>djangoFetch("/control/v1/projects/"+projectId+"/delivery-preview/",{method:"POST",body:raw,signal},token),r=>r.json(),5000);
   const preview=parseDeliveryPreview(result?.data);
   if(!result?.ok||!preview)return reply({detail:"Preview unavailable or sample invalid."},result&&[400,401,403,404,413,429].includes(result.status)?result.status:503);
