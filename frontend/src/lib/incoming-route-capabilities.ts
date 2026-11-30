@@ -46,3 +46,13 @@ export function parseRouteConditions(raw: string): RouteConditions | null {
     return data as RouteConditions;
   } catch { return null; }
 }
+
+export function routeConditionsMatch(expected: RouteConditions, actual: unknown): boolean {
+  let parsed: RouteConditions | null;
+  try { parsed = parseRouteConditions(JSON.stringify(actual)); } catch { return false; }
+  if (!parsed || parsed.mode !== expected.mode || parsed.rules.length !== expected.rules.length) return false;
+  const keys = (rules: RouteConditions["rules"]) => rules.map(rule =>
+    JSON.stringify([rule.path, rule.op, rule.op === "eq" ? rule.value : null])).sort();
+  const a = keys(expected.rules), b = keys(parsed.rules);
+  return a.every((key, index) => key === b[index]);
+}
