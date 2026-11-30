@@ -97,9 +97,9 @@ jobs:
           docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
           import json, sys
           c = json.load(sys.stdin)
-          n = c["networks"]["coolify_database"]
+          n = c["networks"]["coolify"]
           assert not n.get("external", False)
-          assert n["name"] == c["name"] + "_database_uplink"
+          assert n["name"] == c["name"] + "_coolify"
           assert set(c["services"]["worker"]["networks"]) == {"backend", "egress"}
           assert c["services"]["api"]["volumes"][0]["source"] == "/etc/ssl/certs/ca-certificates.crt"
           '
@@ -110,7 +110,6 @@ jobs:
           DATABASE_URL: "postgresql://hookstride:fixture@fixture-db:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
-          HOOKSTRIDE_DB_NETWORK_NAME: coolify
           HOOKSTRIDE_DB_NETWORK_EXTERNAL: "true"
           HOOKSTRIDE_DB_CA_PATH: /data/coolify/ssl/coolify-ca.crt
           HOOKSTRIDE_SOURCE_DATABASE_URL: "postgresql://fixture:fixture@fixture-db:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
@@ -124,8 +123,8 @@ jobs:
           docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
           import json, sys
           c = json.load(sys.stdin)
-          assert c["networks"]["coolify_database"]["external"] is True
-          assert c["networks"]["coolify_database"]["name"] == "coolify"
+          assert c["networks"]["coolify"]["external"] is True
+          assert c["networks"]["coolify"]["name"] == "coolify"
           assert set(c["services"]["worker"]["networks"]) == {"backend", "egress"}
           assert c["services"]["api"]["volumes"][0]["source"] == "/data/coolify/ssl/coolify-ca.crt"
           assert c["services"]["api"]["volumes"][0]["read_only"]

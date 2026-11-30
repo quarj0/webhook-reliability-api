@@ -50,7 +50,7 @@ is out of scope. No database port should be published.
    apply, using the verified local target instead of Neon. Cross-major schema
    definition differences must be reviewed, not silently skipped.
 3. Keep docker-compose.coolify.yml in the same application and Compose project.
-   Set HOOKSTRIDE_DB_NETWORK_NAME=coolify, HOOKSTRIDE_DB_NETWORK_EXTERNAL=true,
+   Set HOOKSTRIDE_DB_NETWORK_EXTERNAL=true,
    and HOOKSTRIDE_DB_CA_PATH=/data/coolify/ssl/coolify-ca.crt in Coolify.
    Other deployments can use the default project-scoped bridge and Linux host
    CA bundle without the local DB settings. Verify the exact existing Redis mount is retained (including

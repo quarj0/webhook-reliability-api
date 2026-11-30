@@ -8,12 +8,15 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_cutover_keeps_worker_isolated():
     candidate = (ROOT / "docker-compose.coolify.yml").read_text()
     worker = candidate.split("  worker:\n", 1)[1].split("  database-gateway:\n", 1)[0]
-    assert "coolify_database" not in worker
+    assert "coolify" not in worker
     assert "ipv4_address: 10.240.242.2" in worker
     assert 'POSTGRES_CONNECT_HOSTADDR: "10.240.242.4"' in worker
-    assert "coolify_database: {}" in candidate
+    assert "coolify: {}" in candidate
     assert "${HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false}" in candidate
-    assert "${COMPOSE_PROJECT_NAME}_database_uplink" in candidate
+    network = candidate.split("\nnetworks:\n", 1)[1].split("\n  default:", 1)[0]
+    assert "  coolify:" in network
+    assert "name:" not in network
+    assert "${COMPOSE_PROJECT_NAME}" not in candidate
     assert "redis_data:" in candidate
     assert candidate.count("/run/hookstride-db/ca.crt:ro") == 6
     assert candidate.count("${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}") == 6
