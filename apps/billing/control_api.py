@@ -137,7 +137,10 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         code = serializer.validated_data["plan_code"]
         if code == PLAN_CODE:
             return self._notification_checkout(request, project, serializer.validated_data)
-        if "expected_quantity" in serializer.validated_data or "expected_amount_minor" in serializer.validated_data:
+        if (
+            "expected_quantity" in serializer.validated_data
+            or "expected_amount_minor" in serializer.validated_data
+        ):
             raise ValidationError({"detail": "Unexpected notification pack quote."})
         plan = _plan_catalog().get(code)
         if not plan:

@@ -229,7 +229,10 @@ class FailureAlertTests(TestCase):
         consent = {"amount_minor": plan["amount_minor"], "currency": plan["currency"],
                    "owner_id": str(self.owner.pk), "email": self.owner.email,
                    "authorization_code": "AUTH_fixture"}
-        with patch.object(renewal, "renewal_available", return_value=True), patch.object(renewal, "unseal", return_value=consent):
+        with (
+            patch.object(renewal, "renewal_available", return_value=True),
+            patch.object(renewal, "unseal", return_value=consent),
+        ):
             self.assertIsNotNone(renewal.reserve_renewal(sub.pk))
 
     def test_email_excludes_payload_response_secret_and_endpoint_url(self):
