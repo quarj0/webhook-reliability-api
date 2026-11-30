@@ -358,11 +358,40 @@ class FailureAlertTests(TestCase):
         self.assertEqual(response.data["by_channel"]["slack"]["pending"], 1)
         self.assertEqual(response.data["by_channel"]["unknown"]["suppressed"], 1)
         self.assertEqual(response.data["by_channel"]["email"]["pending"], 0)
+        self.assertEqual(len(response.data["recent"]["items"]), 2)
+        self.assertFalse(response.data["recent"]["has_more"])
+        self.assertCountEqual(
+            [row["channel"] for row in response.data["recent"]["items"]], ["slack", "unknown"],
+        )
+        self.assertEqual(set(response.data["recent"]["items"][0]), {
+            "id", "kind", "channel", "status", "attempts", "created_at", "sent_at",
+        })
+        self.assertNotIn(self.owner.email, str(response.data))
         self.assertNotIn("legacy_fixture", str(response.data))
         self.assertNotIn("DO_NOT_EMAIL", str(response.data))
         self.assertEqual(self.client.get(self.url(self.foreign.pk) + "activity/").status_code, 404)
         self.authenticate(self.viewer)
         self.assertEqual(self.client.get(self.url() + "activity/").status_code, 403)
+
+    def test_recent_notifications_caps_results_and_excludes_old_rows(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        for i in range(29):
+            queue_failure(self.failed_event(suffix=f".history.{i}").pk)
+        old = FailureAlertOutbox.objects.filter(project=self.project).earliest("created_at")
+        FailureAlertOutbox.objects.filter(pk=old.pk).update(
+            created_at=timezone.now() - timedelta(days=2),
+        )
+        response = self.client.get(self.url() + "activity/")
+        self.assertEqual(response.status_code, 200, response.data)
+        recent = response.data["recent"]
+        self.assertEqual(len(recent["items"]), 25)
+        self.assertTrue(recent["has_more"])
+        self.assertNotIn(str(old.pk), [row["id"] for row in recent["items"]])
+        self.assertEqual(
+            [row["created_at"] for row in recent["items"]],
+            sorted([row["created_at"] for row in recent["items"]], reverse=True),
+        )
 
     def test_email_excludes_payload_response_secret_and_endpoint_url(self):
         self.preference.enabled = True
