@@ -4,7 +4,11 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework.exceptions import PermissionDenied
 
-from apps.billing.workspace_entitlements import active_paid_subscriptions, can_add_project, lock_workspace
+from apps.billing.workspace_entitlements import (
+    active_paid_subscriptions,
+    can_add_project,
+    lock_workspace,
+)
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Project
 

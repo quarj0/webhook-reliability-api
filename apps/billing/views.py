@@ -377,8 +377,10 @@ def _reconcile_verified_payment(reference):
         now = timezone.now()
         previous_team = subscription.plan_code == "team"
         previous_end = subscription.current_period_end
-        legacy_active = (previous_team and previous_end is not None and previous_end > now
-                         and not (subscription.metadata or {}).get("team_period_start"))
+        bounds = period_bounds(subscription, now) if previous_team else None
+        legacy_active = (
+            previous_team and previous_end is not None and previous_end > now and bounds is None
+        )
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
         subscription.status = ProjectSubscription.Status.ACTIVE
@@ -386,6 +388,7 @@ def _reconcile_verified_payment(reference):
             metadata = dict(subscription.metadata or {})
             metadata.pop("team_period_start", None)
             metadata.pop("team_period_used", None)
+            metadata.pop("team_calendar_from", None)
             metadata["flex_credits"] = (
                 int(metadata.get("flex_credits", 0)) + plan["credits_per_purchase"]
             )
@@ -401,24 +404,23 @@ def _reconcile_verified_payment(reference):
                 ]
             )
         else:
-            bounds = period_bounds(subscription, now) if previous_team else None
             metadata = dict(subscription.metadata or {})
-            # Old pending purchases and grandfathered active passes must keep
-            # their advertised calendar-month reset. Existing period-metered
-            # passes keep their current balance even during an early renewal.
-            prepaid = not legacy_active and (
-                record.team_allowance_window == "prepaid_period" or bounds is not None
-            )
-            if prepaid and bounds:
+            # A late legacy payment extends access under its reserved terms.
+            # Never replace already purchased paid-period windows mid-period.
+            if bounds:
                 start, _ = bounds
                 metadata["team_period_used"] = period_used(subscription, start)
                 metadata["team_period_start"] = start.isoformat()
-            elif prepaid:
+                if record.team_allowance_window == "calendar_month":
+                    metadata.setdefault("team_calendar_from", previous_end.isoformat())
+            elif not legacy_active and record.team_allowance_window == "prepaid_period":
+                metadata.pop("team_calendar_from", None)
                 metadata["team_period_used"] = 0
                 metadata["team_period_start"] = now.isoformat()
             else:
                 metadata.pop("team_period_used", None)
                 metadata.pop("team_period_start", None)
+                metadata.pop("team_calendar_from", None)
             start = max(now, subscription.current_period_end or now)
             subscription.current_period_end = start + TEAM_DURATION
             subscription.metadata = metadata

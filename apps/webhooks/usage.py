@@ -3,7 +3,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
-from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
 from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
@@ -64,14 +64,13 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     )
 
     monthly_charge = 0
-    balances = period_balances(entitlement, timezone.now())
+    now = timezone.now()
+    balances = period_balances(entitlement, now)
     team_charge = charge_team_periods(balances, quantity)
     remainder = quantity - team_charge
     # Unmarked historical Team passes retain their existing calendar-month contract.
-    monthly_limits = [
-        row.project.monthly_event_quota for row in entitlement.team
-        if period_bounds(row, timezone.now()) is None
-    ]
+    monthly_team = [row for row in entitlement.team if period_bounds(row, now) is None]
+    monthly_limits = [row.project.monthly_event_quota for row in monthly_team]
     if entitlement.plan == "free":
         monthly_limits = [entitlement.monthly_limit]
     if monthly_limits:
@@ -79,6 +78,8 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
             monthly_charge = remainder
         else:
             used = workspace_monthly_used(project.account_id, period)
+            if monthly_team:
+                used += calendar_team_escrow([row.pk for row in monthly_team], period)
             monthly_charge = min(remainder, max(sum(monthly_limits) - used, 0))
 
     debit = remainder - monthly_charge

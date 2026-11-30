@@ -12,6 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 
@@ -83,7 +84,8 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             team_allowance_window=(
                 "calendar_month" if sub.plan_code == "team"
                 and sub.current_period_end and sub.current_period_end > timezone.now()
-                and not (sub.metadata or {}).get("team_period_start")
+                and (period_bounds(sub, timezone.now()) is None
+                     or (sub.metadata or {}).get("team_calendar_from"))
                 else "prepaid_period" if plan_code == "team" else "calendar_month"
             ),
         )
@@ -179,6 +181,7 @@ def reserve_renewal(subscription_id):
             occurred_at=timezone.now(),
             team_allowance_window=(
                 "prepaid_period" if (sub.metadata or {}).get("team_period_start")
+                and not (sub.metadata or {}).get("team_calendar_from")
                 else "calendar_month"
             ),
         )

@@ -3,7 +3,7 @@
 from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
-from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.go_escrow_balances import calendar_team_escrow, outstanding_flex_credits
 from apps.billing.models import WorkspaceGoAllocation
 from apps.billing.team_periods import period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, workspace_entitlement
@@ -23,18 +23,22 @@ def usage_snapshot(project, *, current=None):
     credits_only = entitlement.plan == "flex" or entitlement.flex_suspended
     limit = entitlement.monthly_limit
     monthly_used = workspace_monthly_used(project.account_id, period)
-    balances = period_balances(entitlement, timezone.now())
-    remaining = None if credits_only or limit is None else max(0, limit - monthly_used)
+    now = timezone.now()
+    balances = period_balances(entitlement, now)
+    monthly_team = [row for row in entitlement.team if period_bounds(row, now) is None]
+    monthly_available_used = monthly_used
+    if monthly_team:
+        monthly_available_used += calendar_team_escrow([row.pk for row in monthly_team], period)
+    remaining = None if credits_only or limit is None else max(0, limit - monthly_available_used)
     if balances:
-        undated = [row.project.monthly_event_quota for row in entitlement.team
-                   if period_bounds(row, timezone.now()) is None]
+        undated = [row.project.monthly_event_quota for row in monthly_team]
         if limit is not None:
             remaining = sum(
                 max(0, cap - used - escrow["spent"] - escrow["held"])
                 for _, _, _, cap, used, escrow in balances
             )
             if undated:
-                remaining += max(0, sum(undated) - monthly_used)
+                remaining += max(0, sum(undated) - monthly_available_used)
     go_usage = WorkspaceGoAllocation.objects.filter(
         workspace_id=project.account_id, month=period,
     ).aggregate(

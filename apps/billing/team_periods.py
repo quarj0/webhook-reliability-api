@@ -1,5 +1,5 @@
 """Meter prepaid Team periods independently of calendar-month reporting."""
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from django.db.models import Sum
 from django.db.models.functions import Coalesce
@@ -12,11 +12,21 @@ from .go_escrow_balances import team_escrow
 TEAM_DURATION = timedelta(days=30)
 
 
+def calendar_transition(subscription):
+    value = (subscription.metadata or {}).get("team_calendar_from")
+    return datetime.fromisoformat(value) if value else None
+
+
 def period_bounds(subscription, now):
     """Find the active 30-day window even when several renewals were prepaid."""
     end = subscription.current_period_end
     if not (subscription.metadata or {}).get("team_period_start") or end is None or end <= now:
         return None
+    transition = calendar_transition(subscription)
+    if transition is not None:
+        end = min(end, transition)
+        if end <= now:
+            return None
     windows = (end - now - timedelta(microseconds=1)) // TEAM_DURATION
     current_end = end - windows * TEAM_DURATION
     return current_end - TEAM_DURATION, current_end
