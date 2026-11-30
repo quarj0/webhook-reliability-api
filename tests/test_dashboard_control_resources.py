@@ -113,6 +113,45 @@ class DashboardResourceContractTests(TestCase):
         data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
         self.assertEqual(self.client.post(self.url("incoming/routes/"), data, format="json").status_code, 400)
 
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_routes_block_go_transition_and_schema_rollback(self):
+        import importlib
+        from django.apps import apps
+        from django.core.exceptions import ValidationError
+        from django.db import connection
+        from apps.ingress.models import EventRoute
+        from apps.controlplane.go_inbound_sync import seal_managed_sources
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Conditional", provider="custom",
+            routing="rules", signing_secret="test-secret-long-enough",
+        )
+        rule = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint,
+            conditions={"mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}]},
+        )
+        source.go_managed = True
+        with self.assertRaises(ValidationError):
+            source.save(update_fields=["go_managed"])
+        source.refresh_from_db()
+        self.assertFalse(source.go_managed)
+
+        migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
+        with self.assertRaises(RuntimeError):
+            migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+        # A bulk write bypasses model guards; Go projection must still exclude the rule.
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
+        import json
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key = b"k" * 32
+        configs = dict(seal_managed_sources(self.production.pk, key))
+        sealed = configs[source.pk]
+        aad = f"hookstride:go-inbound:v1:{self.production.pk}:{source.pk}".encode("ascii")
+        config = json.loads(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
+        self.assertEqual(config["routes"], [])
+        rule.delete()
+        migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
