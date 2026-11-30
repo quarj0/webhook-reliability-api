@@ -27,9 +27,11 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
       const data = (await response.json()) as {
         id?: string;
         detail?: string;
+        code?: string;
         name?: string[];
       };
       if (!response.ok || !data.id) {
+        if (data.code === "FREE_PROJECT_LIMIT") router.refresh();
         toast.error(
           data.detail || data.name?.join(", ") || "Could not create project.",
         );

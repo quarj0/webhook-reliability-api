@@ -82,6 +82,7 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
     account_id = serializers.UUIDField(source="account.id", read_only=True)
     account_name = serializers.CharField(source="account.name", read_only=True)
     account_slug = serializers.CharField(source="account.slug", read_only=True)
+    can_create_project = serializers.SerializerMethodField()
 
     class Meta:
         model = AccountMembership
@@ -91,8 +92,16 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
             "account_name",
             "account_slug",
             "role",
+            "can_create_project",
             "created_at",
         ]
+
+    def get_can_create_project(self, obj: AccountMembership) -> bool:
+        from apps.projects.creation import can_add_project
+
+        return obj.role in {AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN} and (
+            can_add_project(obj.account_id)
+        )
 
 
 class ControlTokenSerializer(serializers.ModelSerializer):

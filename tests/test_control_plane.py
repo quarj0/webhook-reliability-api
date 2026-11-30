@@ -308,9 +308,36 @@ class ControlPlaneTests(APITestCase):
         self.assertEqual(project.name, "Production")
         self.assertEqual(outsider.name, "Outside")
 
+    def test_free_project_limit_and_paid_project_admission(self):
+        _, auth = self.authorize_owner()
+        project = Project.objects.get()
+        payload = {"account_id": str(project.account_id), "name": "Secondary"}
+        self.assertFalse(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        blocked = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(blocked.status_code, 403)
+        self.assertEqual(blocked.data["code"], "FREE_PROJECT_LIMIT")
+        self.assertEqual(Project.objects.count(), 1)
+        sub = project.subscription
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() - timedelta(seconds=1)
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.current_period_end = timezone.now() + timedelta(days=1)
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        created = self.client.post("/control/v1/projects/", payload, format="json", **auth)
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(Project.objects.count(), 2)
+
     def test_project_slug_integrity_race_returns_validation_error(self):
         _, auth = self.authorize_owner()
         project = Project.objects.get()
+        ProjectSubscription.objects.filter(project=project).update(plan_code="team")
         with patch.object(Project.objects, "create", side_effect=IntegrityError):
             response = self.client.post(
                 "/control/v1/projects/",
