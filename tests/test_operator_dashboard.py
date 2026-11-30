@@ -640,3 +640,54 @@ def test_recovery_triage_never_changes_credentials(client, access_assertion):
     assert control.is_active
     assert ticket.notes.filter(is_public=True).count() == 0
     assert ticket.notifications.count() == 0
+
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_staff_reopen_same_chat_only_one_wins(access_assertion, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.core.cache import cache
+    from django.db import close_old_connections, connection
+    from django.test import Client
+
+    from apps.support.models import SupportConversation
+
+    if connection.vendor != "postgresql":
+        pytest.skip("PostgreSQL required for actual row-lock contention")
+
+    cache.clear()
+    monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
+    get_user_model().objects.create_user(username="race-staff", email=EMAIL, is_staff=True)
+    customer = get_user_model().objects.create_user(username="race-chat-customer")
+    token = access_assertion()
+    for _ in range(20):
+        chat = SupportConversation.objects.create(user=customer)
+        tickets = [
+            SupportTicket.objects.create(
+                user=customer, conversation=chat, in_app=True, status="resolved",
+                email="customer@example.test", subject="Same conversation",
+                description="Retry", category="technical",
+            )
+            for _ in range(2)
+        ]
+        barrier = Barrier(2, timeout=15)
+
+        def reopen(ticket):
+            close_old_connections()
+            try:
+                barrier.wait()
+                return Client().post(
+                    f"/internal/operator/tickets/{ticket.pk}/",
+                    {"version": ticket.updated_at.isoformat(), "status": "open"},
+                    content_type="application/json",
+                    headers={"X-Hookstride-Operator-Assertion": token},
+                ).status_code
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(reopen, tickets))
+        assert sorted(results) == [200, 409]
+        assert SupportTicket.objects.filter(conversation=chat, status="open").count() == 1

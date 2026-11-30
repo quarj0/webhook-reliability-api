@@ -80,3 +80,34 @@ test("upstream 401 clears access rather than appearing as temporary service fail
     assert.equal((await worker.fetch(request(url), {})).status, 403);
   }
 });
+
+
+test("2000 new Ops report and announcement requests preserve route and write isolation", async t => {
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    calls++;
+    assert.equal(options.redirect, "manual");
+    assert.match(url,/^https:\/\/api\.hookstride\.com\/internal\/operator\/(support-reports|announcements)\//);
+    if (options.method === "POST") assert.match(url,/\/announcements\/$/);
+    if (options.headers["X-Hookstride-Operator-Assertion"] === "denied") return new Response(null,{status:403});
+    return Response.json({ok:true});
+  });
+  const cases = [
+    () => [request("/api/support-reports?days=30"),200],
+    () => [request("/api/announcements"),200],
+    () => [post("/api/announcements",'{"action":"withdraw"}'),200],
+    () => [post("/api/support-reports","{}"),405],
+    () => [post("/api/announcements","{}",{headers:{Origin:"https://evil.example"}}),403],
+    () => [post("/api/announcements","x".repeat(24001)),413],
+    () => [new Request(origin+"/api/announcements"),403],
+    () => [request("/api/support-reports",{headers:{"Cf-Access-Jwt-Assertion":"denied"}}),403],
+  ];
+  for (let i=0;i<2000;i+=100) await Promise.all(Array.from({length:100},async (_,j)=>{
+    const [req,status] = cases[(i+j)%cases.length]();
+    const response = await worker.fetch(req,{});
+    assert.equal(response.status,status);
+    assert.match(response.headers.get("cache-control"),/no-store/);
+    await response.arrayBuffer();
+  }));
+  assert.equal(calls,1000);
+});

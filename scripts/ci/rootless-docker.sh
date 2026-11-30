@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|production-isolation) ;;
-  *) echo "Usage: $0 main|backend-dev|production-isolation" >&2; exit 2 ;;
+  main|backend-dev|production-isolation|ops-postgres) ;;
+  *) echo "Usage: $0 main|backend-dev|production-isolation|ops-postgres" >&2; exit 2 ;;
 esac
 
 # The builder is only invoked after a trusted branch push. Never build PR code
@@ -26,6 +26,11 @@ if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/ops/neon-idle-mode &&
       "$GITHUB_REF" != refs/heads/ops/ci-optimization ]]; then
   echo "Refusing production isolation tests from an unexpected branch." >&2
+  exit 1
+fi
+if [[ "$mode" == ops-postgres && "$GITHUB_REF" != refs/heads/feature/ops-console-resilience &&
+      "$GITHUB_REF" != refs/heads/main ]]; then
+  echo "Refusing PostgreSQL stress tests from an unexpected branch." >&2
   exit 1
 fi
 expected_user=gha-hookstride
@@ -114,6 +119,9 @@ cleanup() {
   local status=$?
   trap - EXIT
   set +e
+  if [[ -n "${ops_postgres:-}" ]]; then
+    docker -H "$DOCKER_HOST" rm -f "$ops_postgres" >/dev/null 2>&1 || true
+  fi
   if [[ -n "${hook_worker:-}" ]]; then
     docker -H "$DOCKER_HOST" rm -f "$hook_worker" >/dev/null 2>&1 || true
   fi
@@ -208,6 +216,34 @@ case "$mode" in
       --build-arg APP_IMAGE=hookstride-production-isolation:ci -t hookstride-database-ops:ci .
     python3 scripts/ci/production-isolation-runtime.py \
       --image hookstride-production-isolation:ci --ops-image hookstride-database-ops:ci
+    ;;
+  ops-postgres)
+    # A fresh local database, isolated by the verified private rootless socket.
+    # No deployment, no production credentials, no host Docker socket.
+    password="$(openssl rand -hex 24)"
+    ops_postgres="$(docker -H "$DOCKER_HOST" run --rm -d \
+      --memory=768m --cpus=2 -p 127.0.0.1::5432 \
+      -e POSTGRES_USER=ops_ci -e POSTGRES_DB=ops_ci \
+      -e POSTGRES_PASSWORD="$password" postgres:18)"
+    ready=0
+    for _ in {1..60}; do
+      if docker -H "$DOCKER_HOST" exec "$ops_postgres" pg_isready -U ops_ci -d ops_ci >/dev/null; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]] || { echo "Disposable database failed to become ready." >&2; exit 1; }
+    address="$(docker -H "$DOCKER_HOST" port "$ops_postgres" 5432/tcp)"
+    [[ "$address" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo "Unsafe database binding." >&2; exit 1; }
+    port="${BASH_REMATCH[1]}"
+    export DJANGO_DEBUG=1 HOOKSTRIDE_API_DEV=0 CACHE_URL=""
+    unset POSTGRES_HOST POSTGRES_CONNECT_HOSTADDR POSTGRES_CONNECT_PORT
+    export DATABASE_URL="postgresql://ops_ci:$password@127.0.0.1:$port/ops_ci?sslmode=disable"
+    export POSTGRES_CONN_MAX_AGE=0
+    uv run python -c 'import django,os; os.environ.setdefault("DJANGO_SETTINGS_MODULE","config.settings"); django.setup(); from django.db import connection; assert connection.vendor == "postgresql" and connection.settings_dict["HOST"] == "127.0.0.1" and connection.settings_dict["NAME"] == "ops_ci"'
+    uv run pytest -q tests/test_operator_dashboard.py tests/test_support_scope_stress.py \
+      tests/test_support_system.py -k 'concurrent or human_queue_stress or human_unread or unscoped_human or staff_paths_reject or ops_transfer or support_report_counts or go_delivery_bridge or announcement_publish or recovery_triage or authorization_randomized or reply_channel_matrix'
     ;;
   backend-dev)
     export COMPOSE_PROJECT_NAME="hookstride-ci-$GITHUB_RUN_ID"
