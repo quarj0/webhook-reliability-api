@@ -129,7 +129,10 @@ def reconcile_preference(preference):
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not suppressed:
+            if created and not active_channel(outbox):
+                outbox.status = Status.SUPPRESSED
+                outbox.save(update_fields=["status"])
+            elif created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
             elif created:
@@ -347,7 +350,10 @@ def reconcile_terminal_preference(preference):
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not suppressed:
+            if created and not active_channel(outbox):
+                outbox.status = Status.SUPPRESSED
+                outbox.save(update_fields=["status"])
+            elif created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
             elif created:
