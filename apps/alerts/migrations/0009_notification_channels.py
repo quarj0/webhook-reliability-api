@@ -39,7 +39,7 @@ class Migration(migrations.Migration):
             migrations.AddField(model_name=model, name=name, field=field)
             for model in ("failurealertoutbox", "recoveryalertoutbox")
             for name, field in (
-                ("channel_kind", models.CharField(max_length=16, default="email")),
+                ("channel_kind", models.CharField(max_length=16, default="email", db_default="email")),
                 ("channel_revision", models.UUIDField(null=True, blank=True)),
             )
         ],
