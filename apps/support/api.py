@@ -29,11 +29,11 @@ from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
 from .conversation_assistance import (
+    conversation_project_scope,
     is_summary_request,
+    normalize_project_scope,
     project_context,
     readable_lookup_scope,
-    conversation_project_scope,
-    normalize_project_scope,
     verified_identifier_reply,
     verified_reply,
 )
@@ -358,7 +358,10 @@ class SupportChatView(APIView):
                 user=request.user, conversation=conv, in_app=True,
                 status__in=[SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS],
             ).exists():
-                return Response({"detail": "Human support is handling this conversation. Open your support tickets."}, status=409)
+                return Response(
+                    {"detail": "Human support is handling this conversation. "
+                               "Open your support tickets."}, status=409
+                )
             limit = 40 if request.user.is_authenticated else 24
             if conv.messages.count() >= limit:
                 return Response(
@@ -608,7 +611,10 @@ class SupportTicketView(APIView):
                 account=project.account if project else None,
                 project=project,
                 conversation=conv,
-                attached_project_ids=conversation_project_scope(conv) if conv and request.user.is_authenticated else [],
+                attached_project_ids=(
+                    conversation_project_scope(conv)
+                    if conv and request.user.is_authenticated else []
+                ),
                 in_app=request.user.is_authenticated,
                 email=email,
                 subject=data["subject"],
@@ -730,7 +736,8 @@ class StaffTicketDetailView(APIView):
             "category": ticket.category, "status": ticket.status,
             "priority": ticket.priority, "conversation": messages,
             "notes": [
-                {"content": n.content, "public": n.is_public, "customer": n.is_customer, "created_at": n.created_at}
+                {"content": n.content, "public": n.is_public, "customer": n.is_customer,
+                    "created_at": n.created_at}
                 for n in ticket.notes.all()
             ],
         })

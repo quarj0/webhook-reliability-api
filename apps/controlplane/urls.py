@@ -52,13 +52,13 @@ from apps.support.api import (
     SupportFeedbackView,
     SupportTicketView,
 )
-from apps.support.human import CustomerHumanView
 from apps.support.assisted_actions import (
     SupportActionConfirmView,
     SupportActionPreviewView,
     SupportProjectActionView,
     SupportWorkspacesView,
 )
+from apps.support.human import CustomerHumanView
 from apps.workspaces.api_views import (
     WorkspaceAcceptInvitationView,
     WorkspaceMemberView,
@@ -131,7 +131,9 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
-    path("support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"),
+    path(
+        "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
+    ),
     path("support/admin/tickets/", StaffTicketsView.as_view(), name="staff-tickets"),
     path("support/admin/tickets/<uuid:ticket_id>/",
          StaffTicketDetailView.as_view(), name="staff-ticket-detail"),

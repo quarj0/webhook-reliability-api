@@ -73,11 +73,13 @@ class SupportAPITests(TestCase):
         staff = get_user_model().objects.create_user(username="support-staff", is_staff=True)
         ticket = SupportTicket.objects.create(
             user=self.user, account=self.account, project=self.project, conversation=chat,
-            email="member@example.test", subject="Delivery issue", description="Please investigate.",
+            email="member@example.test", subject="Delivery issue",
+            description="Please investigate.",
             category="technical", in_app=True,
         )
         SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Internal only")
-        SupportTicketNote.objects.create(ticket=ticket, author=staff, content="We are investigating.", is_public=True)
+        SupportTicketNote.objects.create(ticket=ticket, author=staff,
+            content="We are investigating.", is_public=True)
         url = f"/control/v1/support/human/{ticket.pk}/"
         response = self.client.get(url, **self.auth())
         self.assertEqual(response.status_code, 200)
@@ -87,23 +89,35 @@ class SupportAPITests(TestCase):
         self.assertNotContains(response, "Internal only")
         self.assertIn("no-store", response.headers["Cache-Control"])
         other = get_user_model().objects.create_user(username="other-human-customer")
-        _, other_token = ControlToken.issue(user=other, name="Other", expires_at=timezone.now() + timedelta(hours=1))
-        self.assertEqual(self.client.get(url, HTTP_AUTHORIZATION="Bearer " + other_token).status_code, 404)
+        _, other_token = ControlToken.issue(user=other, name="Other", expires_at=timezone.now(
+            ) + timedelta(hours=1))
+        self.assertEqual(self.client.get(url,
+            HTTP_AUTHORIZATION="Bearer " + other_token).status_code, 404)
         version = response.json()["updated_at"]
         payload = {"message": "Thank you for checking.", "version": version}
         result = self.client.post(url, payload, content_type="application/json", **self.auth())
         self.assertEqual(result.status_code, 201)
         self.assertEqual(ticket.notes.filter(is_customer=True).count(), 1)
-        self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                url, payload, content_type="application/json", **self.auth()
+            ).status_code, 409,
+        )
         ticket.email_required = True
         ticket.save(update_fields=["email_required", "updated_at"])
-        self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 409)
+        self.assertEqual(
+            self.client.post(
+                url, payload, content_type="application/json", **self.auth()
+            ).status_code, 409,
+        )
 
     def test_active_human_ticket_suppresses_ai_and_restores_handover(self):
-        chat = SupportConversation.objects.create(user=self.user, account=self.account, project=self.project)
+        chat = SupportConversation.objects.create(user=self.user, account=self.account,
+            project=self.project)
         ticket = SupportTicket.objects.create(
             user=self.user, account=self.account, project=self.project, conversation=chat,
-            email="member@example.test", subject="Delivery issue", description="Please investigate.",
+            email="member@example.test", subject="Delivery issue",
+            description="Please investigate.",
             category="technical", in_app=True,
         )
         token = conversation_token(chat)
@@ -113,7 +127,8 @@ class SupportAPITests(TestCase):
         with patch("apps.support.api.stream_answer") as model:
             response = self.client.post(
                 "/control/v1/support/ai/",
-                {"message": "Any update?", "conversation": token, "project_id": str(self.project.pk)},
+                {"message": "Any update?", "conversation": token, "project_id": str(
+                    self.project.pk)},
                 content_type="application/json", **self.auth(),
             )
             self.assertEqual(response.status_code, 409)
@@ -130,7 +145,8 @@ class SupportAPITests(TestCase):
             category="technical", status="resolved", assigned_to=staff,
         )
         private = SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Private")
-        reply = SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Fixed.", is_public=True)
+        reply = SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Fixed.",
+            is_public=True)
         url = f"/control/v1/support/human/{ticket.pk}/"
         count = "/control/v1/support/human/?unread=1"
         self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 1)
@@ -153,7 +169,9 @@ class SupportAPITests(TestCase):
         self.assertEqual(ticket.status, "open")
         self.assertIsNone(ticket.assigned_to_id)
         self.assertIsNone(ticket.satisfaction)
-        AccountMembership.objects.filter(account=self.account, user=self.user).update(is_active=False)
+        AccountMembership.objects.filter(account=self.account, user=self.user).update(
+            is_active=False
+        )
         self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
         self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 0)
 
@@ -166,7 +184,10 @@ class SupportAPITests(TestCase):
             user=self.user, account=other_account, role=AccountMembership.Role.VIEWER
         )
         chat = SupportConversation.objects.create(
-            user=self.user, lookup_context={"authorized_project_ids": [str(self.project.pk), str(other_project.pk)]}
+            user=self.user,
+            lookup_context={
+                "authorized_project_ids": [str(self.project.pk), str(other_project.pk)],
+            },
         )
         SupportMessage.objects.create(conversation=chat, role="assistant",
                                       content="Project ID: " + str(other_project.pk))
@@ -186,20 +207,25 @@ class SupportAPITests(TestCase):
         response = self.client.get(url, **self.auth())
         self.assertEqual(response.status_code, 200, response.content)
         version = response.json()["updated_at"]
-        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()["unread_count"], 1)
+        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()[
+            "unread_count"], 1)
         membership.is_active = False
         membership.save(update_fields=["is_active"])
         self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
         self.assertEqual(self.client.get(url + "?page=2", **self.auth()).status_code, 404)
         self.assertEqual(self.client.get(inbox, **self.auth()).json()["tickets"], [])
-        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()["unread_count"], 0)
+        self.assertEqual(self.client.get(inbox + "?unread=1", **self.auth()).json()[
+            "unread_count"], 0)
         for payload in (
             {"message": "Continue the investigation.", "version": version},
             {"action": "read", "message_id": reply.pk},
             {"action": "reopen", "version": version},
             {"action": "rate", "version": version, "rating": 5},
         ):
-            self.assertEqual(self.client.post(url, payload, content_type="application/json", **self.auth()).status_code, 404)
+            response = self.client.post(
+                url, payload, content_type="application/json", **self.auth()
+            )
+            self.assertEqual(response.status_code, 404)
         self.assertEqual(ticket.notes.count(), 1)
         # Clearing history removes the transcript, not the authorization provenance.
         result = self.delete_history({"clear_history": True})
@@ -216,19 +242,24 @@ class SupportAPITests(TestCase):
         for scope in ({"authorized_project_ids": ["not-a-uuid"]},
                       {"authorized_project_ids": {"invalid": True}}, {}):
             chat = SupportConversation.objects.create(user=self.user, lookup_context=scope)
-            SupportMessage.objects.create(conversation=chat, role="assistant", content="Project ID: restricted")
+            SupportMessage.objects.create(conversation=chat, role="assistant",
+                content="Project ID: restricted")
             ticket = SupportTicket.objects.create(
                 user=self.user, in_app=True, conversation=chat,
-                email="member@example.test", subject="Hidden ticket", description="Restricted details",
+                email="member@example.test", subject="Hidden ticket",
+                description="Restricted details",
                 category="technical",
             )
-            self.assertEqual(self.client.get(f"/control/v1/support/human/{ticket.pk}/", **self.auth()).status_code, 404)
-        self.assertEqual(self.client.get("/control/v1/support/human/", **self.auth()).json()["tickets"], [])
+            response = self.client.get(f"/control/v1/support/human/{ticket.pk}/", **self.auth())
+            self.assertEqual(response.status_code, 404)
+        self.assertEqual(self.client.get("/control/v1/support/human/", **self.auth()).json()[
+            "tickets"], [])
 
     def test_legacy_staff_reply_uses_current_ticket_channel(self):
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        for in_app, email_required, expected_content in [(True, True, True), (True, False, False), (False, False, True)]:
+        for in_app, email_required, expected_content in [(True, True, True), (True, False,
+            False), (False, False, True)]:
             ticket = SupportTicket.objects.create(
                 user=self.user, in_app=in_app, email_required=email_required,
                 email="member@example.test", subject="Channel test", description="Support request",
@@ -241,7 +272,8 @@ class SupportAPITests(TestCase):
             )
             self.assertEqual(response.status_code, 200, response.content)
             notice = ticket.notifications.get(kind="reply")
-            self.assertEqual("Follow the verified recovery instructions." in notice.body, expected_content)
+            self.assertEqual("Follow the verified recovery instructions." in notice.body,
+                expected_content)
             self.assertIn(ticket.reference, notice.body)
 
     def test_human_queue_stress_filters_before_pagination_and_counts(self):
@@ -255,7 +287,8 @@ class SupportAPITests(TestCase):
         )
         valid = SupportTicket.objects.bulk_create([
             SupportTicket(user=self.user, in_app=True, email="member@example.test",
-                          subject=f"Visible {i}", description="Public details", category="technical")
+                          subject=f"Visible {i}", description="Public details",
+                          category="technical")
             for i in range(125)
         ])
         hidden = SupportTicket.objects.bulk_create([
@@ -269,7 +302,8 @@ class SupportAPITests(TestCase):
             for t in [*valid, *hidden]
         ])
         url = "/control/v1/support/human/"
-        self.assertEqual(self.client.get(url + "?unread=1", **self.auth()).json()["unread_count"], 125)
+        self.assertEqual(self.client.get(url + "?unread=1", **self.auth()).json()[
+            "unread_count"], 125)
         seen = set()
         page = 1
         while page:

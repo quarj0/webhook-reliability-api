@@ -6,7 +6,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -14,7 +13,12 @@ from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.controlplane.models import AccountMembership, BillingRecord, BillingRefund, ProjectSubscription
+from apps.controlplane.models import (
+    AccountMembership,
+    BillingRecord,
+    BillingRefund,
+    ProjectSubscription,
+)
 from apps.support.api import bucket, safe_text
 from apps.support.diagnostics import classify_delivery_attempt
 from apps.support.models import SupportTicket, SupportTicketNote
@@ -74,9 +78,11 @@ def ticket_row(ticket, actor=None):
         "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
         "category": ticket.category, "priority": ticket.priority, "status": ticket.status,
         "account_id": ticket.account_id, "project_id": ticket.project_id,
-        "assigned_to": ticket.assigned_to_id, "in_app": ticket.in_app, "email_required": ticket.email_required,
+        "assigned_to": ticket.assigned_to_id, "in_app": ticket.in_app,
+        "email_required": ticket.email_required,
         "assigned_to_me": actor is not None and ticket.assigned_to_id == actor.pk,
-        "created_at": ticket.created_at, "updated_at": ticket.updated_at, "satisfaction": ticket.satisfaction,
+        "created_at": ticket.created_at, "updated_at": ticket.updated_at,
+        "satisfaction": ticket.satisfaction,
     }
 
 
@@ -112,7 +118,8 @@ class TicketsView(StaffOpsView):
             tickets = tickets.filter(id__range=(uuid.UUID(hex=prefix + "0" * 20),
                                                 uuid.UUID(hex=prefix + "f" * 20)))
         rows, next_page = page(tickets, request)
-        return Response({"tickets": [ticket_row(t, request.user) for t in rows], "next_page": next_page})
+        return Response({"tickets": [ticket_row(t, request.user) for t in rows],
+            "next_page": next_page})
 
 
 class TicketUpdate(serializers.Serializer):
@@ -131,11 +138,16 @@ class TicketView(StaffOpsView):
         if not ticket:
             raise NotFound("Ticket not found.")
         notes = list(ticket.notes.order_by("-created_at", "-pk")[:51])
-        messages = list(ticket.conversation.messages.order_by("-created_at", "-pk")[:41]) if ticket.conversation_id else []
+        messages = (
+            list(ticket.conversation.messages.order_by("-created_at", "-pk")[:41])
+            if ticket.conversation_id else []
+        )
         audit(request.user, ticket, "ticket.view")
         return Response({
-            **ticket_row(ticket, request.user), "email": ticket.email, "description": ticket.description,
-            "notes": [{"content": n.content, "public": n.is_public, "customer": n.is_customer, "created_at": n.created_at}
+            **ticket_row(ticket, request.user), "email": ticket.email,
+            "description": ticket.description,
+            "notes": [{"content": n.content, "public": n.is_public, "customer": n.is_customer,
+                "created_at": n.created_at}
                       for n in reversed(notes[:50])],
             "notes_truncated": len(notes) > 50,
             "conversation": [{"role": m.role, "content": m.content, "created_at": m.created_at}
@@ -159,14 +171,16 @@ class TicketView(StaffOpsView):
             changes = []
             if "email_required" in data and data["email_required"] != ticket.email_required:
                 if not ticket.in_app or not note or not data["reply"]:
-                    raise serializers.ValidationError("Channel changes require a public explanation on an in-app ticket.")
+                    raise serializers.ValidationError(
+                        "Channel changes require a public explanation on an in-app ticket.")
                 ticket.email_required = data["email_required"]
                 changes.append("email_required")
             assignment = data.get("assignment")
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
                 return Response({"detail": "Ticket is already assigned."}, status=409)
             if assignment == "release" and ticket.assigned_to_id != request.user.pk:
-                return Response({"detail": "Only the assigned operator can release this ticket."}, status=409)
+                return Response({
+                    "detail": "Only the assigned operator can release this ticket."}, status=409)
             if assignment and (assignment == "release" or ticket.assigned_to_id is None):
                 ticket.assigned_to = request.user if assignment == "claim" else None
                 changes.append("assigned_to")
@@ -174,17 +188,24 @@ class TicketView(StaffOpsView):
                 if field in data and getattr(ticket, field) != data[field]:
                     setattr(ticket, field, data[field])
                     changes.append(field)
-            if "status" in changes and ticket.status in (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS) and ticket.satisfaction is not None:
+            if (
+                "status" in changes
+                and ticket.status in (SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS)
+                and ticket.satisfaction is not None
+            ):
                 ticket.satisfaction = None
                 changes.append("satisfaction")
             if "status" in changes:
-                new_notification(ticket, "status", ticket.email, "Hookstride support " + ticket.reference,
-                                 "Your support ticket " + ticket.reference + " is now " + ticket.get_status_display() + ".")
+                new_notification(ticket, "status", ticket.email,
+                    "Hookstride support " + ticket.reference,
+                                 "Your support ticket " + ticket.reference + " is now "
+                                 + ticket.get_status_display() + ".")
             if note:
                 SupportTicketNote.objects.create(ticket=ticket, author=request.user,
                                                  content=note, is_public=data["reply"])
                 if data["reply"]:
-                    new_notification(ticket, "reply", ticket.email, "Hookstride support reply " + ticket.reference,
+                    new_notification(ticket, "reply", ticket.email,
+                        "Hookstride support reply " + ticket.reference,
                                      reply_notification_body(ticket, note))
             if changes or note:
                 ticket.save(update_fields=[*changes, "updated_at"])
@@ -214,7 +235,9 @@ class CustomersView(StaffOpsView):
                 accounts = accounts.filter(pk=identity)
             elif "@" in query:
                 email = serializers.EmailField().run_validation(query)
-                member_accounts = AccountMembership.objects.filter(user__email__iexact=email).values("account_id")
+                member_accounts = AccountMembership.objects.filter(
+                    user__email__iexact=email
+                ).values("account_id")
                 accounts = accounts.filter(pk__in=member_accounts)
             else:
                 accounts = accounts.filter(Q(slug__iexact=query) | Q(name__iexact=query))
@@ -235,10 +258,13 @@ class CustomerView(StaffOpsView):
         audit(request.user, account, "workspace.view")
         return Response({
             **workspace_row(account),
-            "projects": [{"id": str(p.pk), "name": p.name, "active": p.is_active} for p in projects[:50]],
+            "projects": [
+                {"id": str(p.pk), "name": p.name, "active": p.is_active} for p in projects[:50]
+            ],
             "projects_truncated": len(projects) > 50,
             "members": members[:50], "members_truncated": len(members) > 50,
-            "tickets": [ticket_row(t, request.user) for t in tickets[:20]], "tickets_truncated": len(tickets) > 20,
+            "tickets": [ticket_row(t, request.user) for t in tickets[:20]],
+            "tickets_truncated": len(tickets) > 20,
         })
 
 
@@ -252,7 +278,8 @@ class ProjectView(StaffOpsView):
         ).first()
         charges = list(BillingRecord.objects.filter(subscription__project=project)
                        .order_by("-occurred_at", "-pk").values(
-                           "id", "status", "amount_minor", "currency", "plan_code", "occurred_at")[:20])
+                           "id", "status", "amount_minor", "currency", "plan_code",
+                           "occurred_at")[:20])
         refunds = list(BillingRefund.objects.filter(billing_record__subscription__project=project)
                        .order_by("-updated_at", "-pk").values(
                            "id", "billing_record_id", "status", "amount_minor", "currency",
@@ -276,10 +303,13 @@ class EventView(StaffOpsView):
         attempts = DeliveryAttempt.objects.filter(event=event).order_by("-attempt_number").values(
             "attempt_number", "status_code", "duration_ms", "error", "created_at")[:30]
         audit(request.user, event, "delivery.view")
-        return Response({"id": str(event.pk), "status": event.status, "attempt_count": event.attempt_count,
+        return Response({"id": str(event.pk), "status": event.status,
+            "attempt_count": event.attempt_count,
                          "created_at": event.created_at, "next_attempt_at": event.next_attempt_at,
                          "attempts": [{**{k: v for k, v in a.items() if k != "error"},
-                                       "reason": classify_delivery_attempt(a["status_code"], a["error"])}
+                                       "reason": classify_delivery_attempt(
+                                           a["status_code"], a["error"]
+                                       )}
                                       for a in attempts]})
 
 
@@ -287,5 +317,6 @@ class AuditView(StaffOpsView):
     def get(self, request):
         rows, next_page = page(LogEntry.objects.filter(change_message__startswith="ops:")
                                .order_by("-action_time", "-pk").values(
-                                   "action_time", "user_id", "object_id", "change_message"), request)
+                                   "action_time", "user_id", "object_id", "change_message"),
+                                   request)
         return Response({"entries": rows, "next_page": next_page})

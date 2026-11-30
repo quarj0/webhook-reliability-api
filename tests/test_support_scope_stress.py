@@ -1,8 +1,8 @@
 """Deterministic policy stress; no production data or external services."""
-from itertools import product
 import random
-from types import SimpleNamespace
 import uuid
+from itertools import product
+from types import SimpleNamespace
 
 from apps.support import conversation_assistance as scope
 from apps.support.human import ticket_scope_is_readable
@@ -27,7 +27,8 @@ def test_attachment_authorization_randomized_matrix(monkeypatch):
         assert kwargs["account__memberships__is_active"]
         return Query(set(kwargs["pk__in"]) & kwargs["account__memberships__user"].projects)
 
-    monkeypatch.setattr(scope, "Project", SimpleNamespace(objects=SimpleNamespace(filter=filter_projects)))
+    monkeypatch.setattr(scope, "Project", SimpleNamespace(objects=SimpleNamespace(
+        filter=filter_projects)))
 
     class Messages:
         def filter(self, *args, **kwargs):
@@ -53,7 +54,10 @@ def test_attachment_authorization_randomized_matrix(monkeypatch):
             attached_project_ids=list(old), conversation_id=1 if attached else None,
             conversation=conversation,
         )
-        expected = (old | (current if attached else set())).issubset(allowed) and (owner or not attached)
+        expected = (
+            (old | (current if attached else set())).issubset(allowed)
+            and (owner or not attached)
+        )
         assert ticket_scope_is_readable(user, ticket) == expected
 
 

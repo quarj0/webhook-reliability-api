@@ -198,7 +198,9 @@ def test_operator_report_aggregates_tenants_without_serializing_private_data(
 
 
 @pytest.mark.django_db
-def test_operator_health_probe_authorizes_without_aggregating(client, access_assertion, monkeypatch):
+def test_operator_health_probe_authorizes_without_aggregating(
+    client, access_assertion, monkeypatch
+):
     def forbidden(*args, **kwargs):
         pytest.fail("health probe must not run report aggregation")
 
@@ -254,19 +256,28 @@ def test_ops_ticket_claim_reply_version_and_audit(client, access_assertion):
     assert ticket.priority == "urgent"
     assert ticket.notes.get().author_id == operator.pk
     assert ticket.notifications.count() == 2
-    assert client.post(url, payload, content_type="application/json", headers=headers).status_code == 409
+    assert client.post(url, payload, content_type="application/json",
+        headers=headers).status_code == 409
     assert ticket.notifications.count() == 2
     assert ticket.notes.count() == 1
-    assert client.get("/internal/operator/tickets/?assignment=mine", headers=headers).json()["tickets"][0]["id"] == str(ticket.pk)
-    assert not client.get("/internal/operator/tickets/?assignment=unassigned", headers=headers).json()["tickets"]
+    mine = client.get("/internal/operator/tickets/?assignment=mine", headers=headers).json()
+    assert mine["tickets"][0]["id"] == str(ticket.pk)
+    unassigned = client.get(
+        "/internal/operator/tickets/?assignment=unassigned", headers=headers
+    ).json()
+    assert not unassigned["tickets"]
     audit = LogEntry.objects.get(change_message__startswith="ops:ticket.update")
     assert audit.user_id == operator.pk
     assert "We are investigating" not in audit.change_message
-    assert "We are investigating" not in client.get("/internal/operator/audit/", headers=headers).content.decode()
+    assert "We are investigating" not in client.get(
+        "/internal/operator/audit/", headers=headers
+    ).content.decode()
 
 
 @pytest.mark.django_db
-def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(client, access_assertion):
+def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(
+    client, access_assertion
+):
     from apps.webhooks.models import DeliveryAttempt
 
     get_user_model().objects.create_user(username="operator", email=EMAIL, is_staff=True)
@@ -276,14 +287,19 @@ def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(clien
     AccountMembership.objects.create(user=user, account=account, role="owner")
     project = Project.objects.create(account=account, name="Project", slug="project")
     wrong = Project.objects.create(account=other, name="Other project", slug="other")
-    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://private.example.test/path")
-    event = Event.objects.create(endpoint=endpoint, event_type="test", payload={"secret": "private payload"},
+    endpoint = Endpoint.objects.create(project=project, name="Receiver",
+        url="https://private.example.test/path")
+    event = Event.objects.create(endpoint=endpoint, event_type="test", payload={
+        "secret": "private payload"},
                                  status=Event.Status.FAILED, attempt_count=1)
     DeliveryAttempt.objects.create(event=event, attempt_number=1, status_code=500,
-                                   request_body="private payload", request_headers={"Authorization": "private token"},
+                                   request_body="private payload", request_headers={
+                                       "Authorization": "private token"},
                                    response_body="private response", error="private raw error")
     headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
-    found = client.get("/internal/operator/customers/?q=buyer%40example.test", headers=headers).json()
+    found = client.get(
+        "/internal/operator/customers/?q=buyer%40example.test", headers=headers
+    ).json()
     assert [a["id"] for a in found["customers"]] == [str(account.pk)]
     detail = client.get(f"/internal/operator/customers/{account.pk}/", headers=headers).json()
     assert [p["id"] for p in detail["projects"]] == [str(project.pk)]
@@ -294,10 +310,12 @@ def test_ops_customer_project_delivery_and_billing_are_scoped_and_redacted(clien
     response = client.get(url, headers=headers)
     assert response.status_code == 200
     assert response.json()["attempts"][0]["status_code"] == 500
-    for secret in ("private payload", "private token", "private response", "private raw error", "private.example.test"):
+    for secret in ("private payload", "private token", "private response", "private raw error",
+        "private.example.test"):
         assert secret not in response.content.decode()
         assert secret not in project_detail.content.decode()
-    assert client.get(f"/internal/operator/projects/{wrong.pk}/events/{event.pk}/", headers=headers).status_code == 404
+    assert client.get(f"/internal/operator/projects/{wrong.pk}/events/{event.pk}/",
+        headers=headers).status_code == 404
 
 
 @pytest.mark.django_db(transaction=True)
@@ -318,7 +336,8 @@ def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_asse
     cache.clear()
     monkeypatch.setattr("apps.support.human.enqueue_notifications", lambda: None)
     monkeypatch.setattr("apps.operator_dashboard.desk.enqueue_notifications", lambda: None)
-    customer = get_user_model().objects.create_user(username="race-customer", email="customer@example.test")
+    customer = get_user_model().objects.create_user(username="race-customer",
+        email="customer@example.test")
     get_user_model().objects.create_user(username="race-operator", email=EMAIL, is_staff=True)
     _, token = ControlToken.issue(
         user=customer, name="race", expires_at=timezone.now() + timedelta(hours=1)

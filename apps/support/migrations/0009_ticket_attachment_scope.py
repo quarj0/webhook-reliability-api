@@ -8,7 +8,10 @@ def preserve_scope(apps, schema_editor):
     # tickets. Attached tickets are still checked against live provenance.
     # Backfill the explicit project and any recorded provenance for detach.
     batch = []
-    for ticket in Ticket.objects.using(alias).filter(in_app=True, conversation__isnull=False).select_related("conversation").iterator(chunk_size=200):
+    tickets = Ticket.objects.using(alias).filter(
+        in_app=True, conversation__isnull=False
+    ).select_related("conversation")
+    for ticket in tickets.iterator(chunk_size=200):
         conv = ticket.conversation
         state = conv.lookup_context
         ids = state.get("authorized_project_ids", []) if isinstance(state, dict) else None
