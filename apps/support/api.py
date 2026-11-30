@@ -54,7 +54,7 @@ from .policy import (
     is_safe_answer,
     normalize,
 )
-from .tasks import enqueue_notifications, new_notification
+from .tasks import enqueue_notifications, new_notification, reply_notification_body
 
 logger = logging.getLogger(__name__)
 SALT = "hookstride-support-conversation-v1"
@@ -771,8 +771,7 @@ class StaffTicketDetailView(APIView):
                     new_notification(
                         ticket, "reply", ticket.email,
                         "Hookstride support reply " + ticket.reference,
-                        ("A support reply is available in your Hookstride Support inbox. Reference: " + ticket.reference
-                         if ticket.in_app and not ticket.email_required else "Ticket " + ticket.reference + "\n\n" + note.content),
+                        reply_notification_body(ticket, note.content),
                     )
             transaction.on_commit(enqueue_notifications)
         return Response({"reference": ticket.reference, "status": ticket.status})
