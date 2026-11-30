@@ -1,4 +1,6 @@
 """Authenticated customer side of the existing human ticket thread."""
+from itertools import islice
+
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
@@ -11,6 +13,7 @@ from rest_framework.views import APIView
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership
 from .api import SECRET_RE, bucket, safe_text
+from .conversation_assistance import conversation_project_scope, normalize_project_scope, readable_project_scope
 from .policy import PRIVATE_REPLY, is_safe_answer
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .tasks import enqueue_notifications, new_notification
@@ -29,6 +32,38 @@ def owned_tickets(user):
         | Q(account_id__in=accounts, project__isnull=True)
         | Q(account_id__in=accounts, project__account_id=F("account_id"), project__is_active=True)
     )
+
+
+def ticket_scope_is_readable(user, ticket, scope_cache=None):
+    """Authorize every attached project, not just the ticket's selected workspace."""
+    recorded = normalize_project_scope(ticket.attached_project_ids)
+    if recorded is None:
+        return False
+    if ticket.conversation_id:
+        conversation = ticket.conversation
+        if conversation.user_id != user.pk:
+            return False
+        current = conversation_project_scope(conversation)
+        if current is None:
+            return False
+        recorded = normalize_project_scope(sorted(set(recorded) | set(current)))
+        if recorded is None:
+            return False
+    key = tuple(recorded)
+    if scope_cache is None:
+        return readable_project_scope(user, recorded)
+    if key not in scope_cache:
+        scope_cache[key] = readable_project_scope(user, recorded)
+    return scope_cache[key]
+
+
+def readable_tickets(user, queryset):
+    # Filter before pagination and unread counts; never leak hidden ticket subjects
+    # or counts. Stream in chunks and reuse authorization for identical scopes.
+    scope_cache = {}
+    for ticket in queryset.select_related("conversation").iterator(chunk_size=100):
+        if ticket_scope_is_readable(user, ticket, scope_cache):
+            yield ticket
 
 
 def summary(ticket):
@@ -62,16 +97,16 @@ class CustomerHumanView(APIView):
         tickets = with_unread(owned_tickets(request.user))
         if ticket_id is None:
             if request.query_params.get("unread") == "1":
-                return Response({"unread_count": tickets.filter(unread=True).count()})
+                return Response({"unread_count": sum(1 for _ in readable_tickets(request.user, tickets.filter(unread=True)))})
             page = serializers.IntegerField(min_value=1, max_value=1000).run_validation(
                 request.query_params.get("page", "1")
             )
             start = (page - 1) * 20
-            rows = list(tickets.order_by("-updated_at", "-pk")[start:start + 21])
+            rows = list(islice(readable_tickets(request.user, tickets.order_by("-updated_at", "-pk")), start, start + 21))
             return Response({"tickets": [summary(t) for t in rows[:20]],
                              "next_page": page + 1 if len(rows) > 20 else None})
-        ticket = tickets.filter(pk=ticket_id).first()
-        if not ticket:
+        ticket = tickets.select_related("conversation").filter(pk=ticket_id).first()
+        if not ticket or not ticket_scope_is_readable(request.user, ticket):
             raise NotFound("Ticket unavailable.")
         # Internal notes never enter the customer thread. No AI generation here.
         page = serializers.IntegerField(min_value=1, max_value=1000).run_validation(
@@ -118,8 +153,8 @@ class CustomerHumanView(APIView):
                     raise NotFound("Ticket unavailable.")
                 if original["conversation_id"]:
                     SupportConversation.objects.select_for_update().filter(pk=original["conversation_id"]).first()
-            ticket = owned_tickets(request.user).select_for_update(of=("self",)).filter(pk=ticket_id).first()
-            if not ticket:
+            ticket = owned_tickets(request.user).select_related("conversation").select_for_update(of=("self",)).filter(pk=ticket_id).first()
+            if not ticket or not ticket_scope_is_readable(request.user, ticket):
                 raise NotFound("Ticket unavailable.")
             if action == "read":
                 note = ticket.notes.filter(pk=data["message_id"], is_public=True, is_customer=False).first()
