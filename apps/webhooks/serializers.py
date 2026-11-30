@@ -1,11 +1,10 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-
-from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
-
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value

@@ -151,7 +151,8 @@ def deliver_event(self, event_id: str) -> None:
     # and row lock for the full outbound HTTP timeout.
     with transaction.atomic():
         event = (
-            Event.objects.select_for_update()
+            # Lock only the event lease; management locks workspace then endpoint.
+            Event.objects.select_for_update(of=("self",))
             .select_related("endpoint__project__account")
             .get(id=event_id)
         )

@@ -4,7 +4,9 @@ from unittest.mock import Mock, call, patch
 
 from celery.exceptions import Retry
 from django.conf import settings
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.webhooks.models import Account, Endpoint, Event, Project, UsageMonthly
@@ -45,6 +47,22 @@ class DeliveryTaskTests(TestCase):
         response.iter_bytes.return_value = [body]
         stream.return_value.__enter__.return_value = response
         return response
+
+    def test_worker_claim_locks_only_event_row_on_postgresql(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("PostgreSQL row-lock semantics")
+        event = self.make_event()
+        event.status = Event.Status.DELIVERED
+        event.save(update_fields=["status"])
+        with CaptureQueriesContext(connection) as queries:
+            deliver_event.run(str(event.pk))
+        claims = [
+            query["sql"] for query in queries.captured_queries if "FOR UPDATE" in query["sql"]
+        ]
+        self.assertEqual(len(claims), 1)
+        table = connection.ops.quote_name(Event._meta.db_table)
+        self.assertIn(f"FOR UPDATE OF {table}", claims[0])
+        self.assertNotIn(f"FOR UPDATE OF {table},", claims[0])
 
     def test_backoff_schedule_is_bounded(self):
         self.assertEqual(_backoff_seconds(1), 30)
