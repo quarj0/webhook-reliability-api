@@ -41,6 +41,7 @@ class OperatorStaffAuthentication(BaseAuthentication):
 class StaffOpsView(APIView):
     authentication_classes = [OperatorStaffAuthentication]
     permission_classes = [IsAdminUser]
+    schema = None  # Private operator routes must not enter the public OpenAPI schema.
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
