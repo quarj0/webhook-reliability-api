@@ -97,6 +97,36 @@ class BenchmarkTests(unittest.TestCase):
         self.assertNotEqual(result["result"], "failed")
 
 
+def successful_report(total):
+    return {"total": total, "accepted": total, "delivered_confirmed": total,
+            "failed": 0, "admission_request_failures": 0, "ambiguous_acceptance": 0,
+            "unknown_or_pending": 0, "receipts_recovering_lost_acceptance": 0,
+            "acceptance_http_failures": {}, "acceptance_error_reasons": {}}
+
+
+class StrictStageTests(unittest.TestCase):
+    def test_all_failure_modes_reject_even_when_delivery_count_is_complete(self):
+        baseline = successful_report(10000)
+        self.assertTrue(load_test.strict_stage_passed(baseline, 10000))
+        for field in baseline:
+            for invalid in (None, True, '0', []):
+                with self.subTest(field=field, invalid=invalid):
+                    self.assertFalse(load_test.strict_stage_passed({**baseline, field: invalid}, 10000))
+            missing = dict(baseline)
+            del missing[field]
+            self.assertFalse(load_test.strict_stage_passed(missing, 10000))
+        for field in ('receipts_recovering_lost_acceptance', 'failed', 'ambiguous_acceptance', 'unknown_or_pending', 'admission_request_failures'):
+            self.assertFalse(load_test.strict_stage_passed({**baseline, field: 1}, 10000))
+        self.assertFalse(load_test.strict_stage_passed({**baseline, 'acceptance_http_failures': {'502': 1}}, 10000))
+
+    def test_tail_percentiles_do_not_hide_slowest_requests(self):
+        samples = [1] * 9900 + [100] * 90 + [1000] * 10
+        self.assertEqual(load_test.percentile(samples, 99), 1)
+        self.assertEqual(load_test.percentile(samples, 99.9), 100)
+        self.assertEqual(load_test.percentile(samples, 100), 1000)
+        self.assertIsNone(load_test.percentile([], 99.9))
+
+
 class CapacityRampTests(unittest.TestCase):
     def test_separate_capacity_budget_does_not_relax_the_pilot_guardrails(self):
         api, receiver, stages = capacity_test.plan(
@@ -145,8 +175,8 @@ class CapacityRampTests(unittest.TestCase):
             load_test,
             "execute",
             side_effect=[
-                {"total": 10, "delivered_confirmed": 10},
-                {"total": 20, "delivered_confirmed": 19},
+                successful_report(10),
+                {**successful_report(20), "receipts_recovering_lost_acceptance": 1},
             ],
         ) as execute:
             report = capacity_test.run(
