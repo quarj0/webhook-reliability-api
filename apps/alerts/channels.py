@@ -1,0 +1,120 @@
+"""One delivery channel per reservation; never forward customer webhook payloads."""
+import base64
+import binascii
+import hashlib
+import hmac
+import json
+import re
+import time
+from urllib.parse import urlsplit
+
+import httpx
+from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+from django.db import transaction
+
+from apps.billing.workspace_entitlements import workspace_entitlement
+from apps.ingress.secrets import encrypt_secret, decrypt_secret
+from apps.webhooks.security import validate_public_webhook_url
+
+from .models import ProjectNotificationChannel
+
+KINDS = ("slack", "webhook")
+
+
+def available_channels(project):
+    if not settings.WEBHOOK_EGRESS_PROXY:
+        return []
+    try:
+        key = base64.urlsafe_b64decode(settings.WEBHOOK_INGRESS_ENCRYPTION_KEY.encode("ascii"))
+    except (ValueError, binascii.Error, UnicodeError):
+        return []
+    if len(key) != 32:
+        return []
+    plan = workspace_entitlement(project).plan
+    return [kind for kind in KINDS if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())]
+
+
+def validate_target(kind, url, *, resolve_dns):
+    if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 33 or ord(c) > 126 for c in url):
+        raise ValueError("Enter a valid HTTPS URL.")
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+                or parsed.port not in (None, 443) or parsed.fragment or parsed.query
+                or "\\" in url):
+            raise ValueError("Enter an HTTPS URL on port 443 without credentials, query or fragment.")
+        if kind == "slack" and (parsed.netloc != "hooks.slack.com"
+                or not re.fullmatch(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+", parsed.path)):
+            raise ValueError("Enter a Slack incoming webhook URL.")
+        validate_public_webhook_url(url, resolve_dns=resolve_dns)
+    except (ValueError, ValidationError):
+        raise ValueError("Invalid or unavailable HTTPS notification destination.") from None
+    return url
+
+
+def aad(project_id, revision):
+    return f"notification-channel:v1:{project_id}:{revision}"
+
+
+def seal_channel(project_id, revision, url, secret):
+    return encrypt_secret(json.dumps({"url": url, "secret": secret}), aad(project_id, revision))
+
+
+def channel_defaults(project_id, owner_id):
+    # Read the selected revision once at admission. Never reroute old work to
+    # a newly configured URL, even if the previous request timed out.
+    config = ProjectNotificationChannel.objects.filter(project_id=project_id).first()
+    if config is None:
+        return {}
+    return {"channel_kind": config.kind, "channel_revision": config.revision}
+
+
+def active_channel(outbox):
+    if outbox.channel_kind == "email" and outbox.channel_revision is None:
+        return True
+    if outbox.channel_kind not in KINDS or not outbox.channel_revision:
+        return False
+    config = ProjectNotificationChannel.objects.filter(
+        project_id=outbox.project_id, owner_id=outbox.owner_id,
+        kind=outbox.channel_kind, revision=outbox.channel_revision,
+    ).select_related("project").first()
+    return config if config and config.kind in available_channels(config.project) else False
+
+
+def send_external(outbox, message, *, kind):
+    """Send only safe notification metadata via the existing filtered proxy."""
+    config = active_channel(outbox)
+    if not config or config is True:
+        raise RuntimeError("notification_channel_unavailable")
+    try:
+        target = json.loads(decrypt_secret(config.ciphertext, aad(config.project_id, config.revision)))
+        url = validate_target(config.kind, target["url"], resolve_dns=False)
+        stamp = str(int(time.time()))
+        headers = {"Content-Type": "application/json"}
+        if config.kind == "slack":
+            # Disable Slack URL/media expansion and avoid raw event data.
+            body = json.dumps({"text": message["subject"] + "\n" + message["text"],
+                               "unfurl_links": False, "unfurl_media": False}).encode()
+        else:
+            secret = target["secret"]
+            if not isinstance(secret, str) or len(secret) < 32:
+                raise ValueError("invalid secret")
+            body = json.dumps({
+                "id": str(outbox.pk), "type": kind, "project_id": str(outbox.project_id),
+                "created_at": outbox.created_at.isoformat(),
+                "title": message["subject"], "message": message["text"],
+            }, separators=(",", ":"), ensure_ascii=False).encode()
+            digest = hmac.new(secret.encode(), stamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+            headers.update({"X-Hookstride-Notification-ID": str(outbox.pk),
+                            "X-Hookstride-Timestamp": stamp,
+                            "X-Hookstride-Signature": "sha256=" + digest})
+        # Don't consume or log the response. Never follow redirects or use
+        # environment proxies. The CONNECT proxy validates actual DNS/IP.
+        with httpx.stream("POST", url, content=body, headers=headers, timeout=10,
+                          follow_redirects=False, trust_env=False,
+                          proxy=settings.WEBHOOK_EGRESS_PROXY) as response:
+            if not 200 <= response.status_code < 300:
+                raise RuntimeError("notification_receiver_rejected")
+    except (ValueError, KeyError, TypeError, ImproperlyConfigured, httpx.HTTPError):
+        raise RuntimeError("notification_transport_failed") from None
