@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
 
 from apps.billing.workspace_entitlements import workspace_entitlement
-from apps.ingress.secrets import encrypt_secret, decrypt_secret
+from apps.ingress.secrets import decrypt_secret, encrypt_secret
 from apps.webhooks.security import validate_public_webhook_url
 
 from .models import ProjectNotificationChannel
@@ -32,7 +32,10 @@ def available_channels(project):
     if len(key) != 32:
         return []
     plan = workspace_entitlement(project).plan
-    return [kind for kind in KINDS if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())]
+    return [
+        kind for kind in KINDS
+        if plan in getattr(settings, f"HOOKSTRIDE_{kind.upper()}_ALERT_PLANS", ())
+    ]
 
 
 def validate_target(kind, url, *, resolve_dns):
@@ -43,9 +46,13 @@ def validate_target(kind, url, *, resolve_dns):
         if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
                 or parsed.port not in (None, 443) or parsed.fragment or parsed.query
                 or "\\" in url):
-            raise ValueError("Enter an HTTPS URL on port 443 without credentials, query or fragment.")
+            raise ValueError(
+                "Enter an HTTPS URL on port 443 without credentials, query or fragment."
+            )
         if kind == "slack" and (parsed.netloc != "hooks.slack.com"
-                or not re.fullmatch(r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+", parsed.path)):
+                or not re.fullmatch(
+                    r"/services/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9]+", parsed.path,
+                )):
             raise ValueError("Enter a Slack incoming webhook URL.")
         validate_public_webhook_url(url, resolve_dns=resolve_dns)
     except (ValueError, ValidationError):
@@ -64,7 +71,10 @@ def seal_channel(project_id, revision, url, secret):
 def channel_defaults(project_id, owner_id):
     # Read the selected revision once at admission. Never reroute old work to
     # a newly configured URL, even if the previous request timed out.
-    config = ProjectNotificationChannel.objects.filter(project_id=project_id).only("kind", "revision", "owner_id").first()
+    config = (
+        ProjectNotificationChannel.objects.filter(project_id=project_id)
+        .only("kind", "revision", "owner_id").first()
+    )
     if config is None:
         return {}
     # If another owner configured the channel, admission fails closed until
@@ -90,7 +100,9 @@ def send_external(outbox, message, *, kind):
     if not config or config is True:
         raise RuntimeError("notification_channel_unavailable")
     try:
-        target = json.loads(decrypt_secret(config.ciphertext, aad(config.project_id, config.revision)))
+        target = json.loads(decrypt_secret(
+            config.ciphertext, aad(config.project_id, config.revision),
+        ))
         url = validate_target(config.kind, target["url"], resolve_dns=False)
         stamp = str(int(time.time()))
         headers = {"Content-Type": "application/json"}
@@ -107,13 +119,17 @@ def send_external(outbox, message, *, kind):
                 "created_at": outbox.created_at.isoformat(),
                 "title": message["subject"], "message": message["text"],
             }, separators=(",", ":"), ensure_ascii=False).encode()
-            digest = hmac.new(secret.encode(), stamp.encode() + b"." + body, hashlib.sha256).hexdigest()
+            digest = hmac.new(
+                secret.encode(), stamp.encode() + b"." + body, hashlib.sha256,
+            ).hexdigest()
             headers.update({"X-Hookstride-Notification-ID": str(outbox.pk),
                             "X-Hookstride-Timestamp": stamp,
                             "X-Hookstride-Signature": "sha256=" + digest})
         # Don't consume or log the response. Never follow redirects or use
         # environment proxies. The CONNECT proxy validates actual DNS/IP.
-        status = post_notification(url, body=body, headers=headers, proxy=settings.WEBHOOK_EGRESS_PROXY)
+        status = post_notification(
+            url, body=body, headers=headers, proxy=settings.WEBHOOK_EGRESS_PROXY,
+        )
         if not 200 <= status < 300:
             raise RuntimeError("notification_receiver_rejected")
     except (ValueError, KeyError, TypeError, ImproperlyConfigured, httpx.HTTPError):

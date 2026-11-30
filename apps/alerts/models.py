@@ -168,7 +168,10 @@ class NotificationCreditPack(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
-            models.CheckConstraint(condition=models.Q(remaining__lte=models.F("quantity")), name="alert_pack_remaining_bound"),
+            models.CheckConstraint(
+                condition=models.Q(remaining__lte=models.F("quantity")),
+                name="alert_pack_remaining_bound",
+            ),
         ]
 
 
@@ -184,7 +187,9 @@ class ProjectNotificationChannel(models.Model):
     """One selected external delivery channel; email remains the default."""
     project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    kind = models.CharField(max_length=16, choices=[("slack", "Slack"), ("webhook", "Custom webhook")])
+    kind = models.CharField(
+        max_length=16, choices=[("slack", "Slack"), ("webhook", "Custom webhook")],
+    )
     revision = models.UUIDField(default=uuid.uuid4, editable=False)
     ciphertext = models.TextField()
     updated_at = models.DateTimeField(auto_now=True)

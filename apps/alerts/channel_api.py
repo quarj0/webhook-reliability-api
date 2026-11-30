@@ -36,7 +36,9 @@ class ProjectNotificationChannelView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         project = self._project(request, project_id)
-        return Response(snapshot(project, request.user), headers={"Cache-Control": "private, no-store"})
+        return Response(
+            snapshot(project, request.user), headers={"Cache-Control": "private, no-store"},
+        )
 
     @extend_schema(request={"application/json": dict}, responses={200: dict})
     def put(self, request, project_id):
@@ -54,24 +56,35 @@ class ProjectNotificationChannelView(ControlPlaneAuthenticatedView):
         elif kind in KINDS:
             expected = {"kind", "url"} if kind == "slack" else {"kind", "url", "secret"}
             if set(data) != expected or kind not in available_channels(project):
-                raise ValidationError({"detail": "This notification channel is unavailable or incomplete."})
+                raise ValidationError({
+                    "detail": "This notification channel is unavailable or incomplete.",
+                })
             secret = data.get("secret", "")
             if kind == "webhook" and (not isinstance(secret, str) or not 32 <= len(secret) <= 256
                     or any(ord(c) < 33 or ord(c) > 126 for c in secret)):
-                raise ValidationError({"detail": "Use a 32–256 character ASCII signing secret without spaces."})
+                raise ValidationError({
+                    "detail": "Use a 32–256 character ASCII signing secret without spaces.",
+                })
             try:
                 url = validate_target(kind, data["url"], resolve_dns=True)
                 revision = uuid.uuid4()
                 encrypted = seal_channel(project.pk, revision, url, secret)
             except (ValueError, ImproperlyConfigured):
-                raise ValidationError({"detail": "Notification destination or encryption configuration is invalid."}) from None
+                raise ValidationError({
+                    "detail": "Notification destination or encryption configuration is invalid.",
+                }) from None
             with transaction.atomic():
                 Project.objects.select_for_update(no_key=True).get(pk=project.pk)
                 if kind not in available_channels(project):
-                    raise ValidationError({"detail": "Notification channel is no longer available."})
+                    raise ValidationError({
+                        "detail": "Notification channel is no longer available.",
+                    })
                 ProjectNotificationChannel.objects.update_or_create(project=project, defaults={
-                    "owner": request.user, "kind": kind, "revision": revision, "ciphertext": encrypted,
+                    "owner": request.user, "kind": kind,
+                    "revision": revision, "ciphertext": encrypted,
                 })
         else:
             raise ValidationError({"detail": "Choose email, Slack or custom webhook."})
-        return Response(snapshot(project, request.user), headers={"Cache-Control": "private, no-store"})
+        return Response(
+            snapshot(project, request.user), headers={"Cache-Control": "private, no-store"},
+        )

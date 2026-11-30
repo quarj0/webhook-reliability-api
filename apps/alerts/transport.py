@@ -29,12 +29,14 @@ def post_notification(url, *, body, headers, proxy, deadline=REQUEST_DEADLINE_SE
         if monkey.is_module_patched("socket"):
             if not monkey.is_module_patched("ssl"):
                 raise RuntimeError("notification_transport_not_cooperative")
-            with Timeout(deadline, RuntimeError("notification_deadline_exceeded")):
-                with httpx.stream(
+            with (
+                Timeout(deadline, RuntimeError("notification_deadline_exceeded")),
+                httpx.stream(
                     "POST", url, content=body, headers=headers, proxy=proxy,
                     follow_redirects=False, trust_env=False, timeout=SOCKET_TIMEOUT_SECONDS,
-                ) as response:
-                    return response.status_code
+                ) as response,
+            ):
+                return response.status_code
         return asyncio.run(_async_post(
             url, body=body, headers=headers, proxy=proxy, deadline=deadline,
         ))

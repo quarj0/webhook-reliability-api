@@ -29,7 +29,9 @@ class Migration(migrations.Migration):
                     on_delete=django.db.models.deletion.CASCADE, to="webhooks.project")),
                 ("owner", models.ForeignKey(on_delete=django.db.models.deletion.CASCADE,
                     to=settings.AUTH_USER_MODEL)),
-                ("kind", models.CharField(max_length=16, choices=[("slack", "Slack"), ("webhook", "Custom webhook")])),
+                ("kind", models.CharField(
+                    max_length=16, choices=[("slack", "Slack"), ("webhook", "Custom webhook")],
+                )),
                 ("revision", models.UUIDField(default=uuid.uuid4, editable=False)),
                 ("ciphertext", models.TextField()),
                 ("updated_at", models.DateTimeField(auto_now=True)),
@@ -39,7 +41,9 @@ class Migration(migrations.Migration):
             migrations.AddField(model_name=model, name=name, field=field)
             for model in ("failurealertoutbox", "recoveryalertoutbox")
             for name, field in (
-                ("channel_kind", models.CharField(max_length=16, default="email", db_default="email")),
+                ("channel_kind", models.CharField(
+                    max_length=16, default="email", db_default="email",
+                )),
                 ("channel_revision", models.UUIDField(null=True, blank=True)),
             )
         ],
