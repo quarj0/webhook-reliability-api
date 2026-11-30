@@ -166,20 +166,34 @@ jobs:
   # Independent jobs check out the same SHA and use their own local resources.
   # The workflow conclusion remains the deployment gate; no check is optional.
   frontend:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate'
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate'
     uses: ./.github/workflows/integration-ci.yml
 
+  dependency-audit:
+    # Verify the exact commit before the production image can be built.
+    # The release branch exercises the same reusable gate without deploying.
+    if: github.repository == 'quarj0/webhook-reliability-api' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/production-dependency-gate')
+    uses: ./.github/workflows/dependency-security-audit.yml
+
   docker:
+    needs: [test, frontend, cross-stack, dependency-audit]
     # The exact candidate topology is rehearsed before main can deploy. Neither
     # fork/PR code nor the production Docker socket is used on this CI account.
     if: >-
+      !cancelled() &&
+      needs.test.result == 'success' &&
+      ((github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release/production-dependency-gate') ||
+       (needs.frontend.result == 'success' &&
+        needs.cross-stack.result == 'success' &&
+        needs.dependency-audit.result == 'success')) &&
       github.repository == 'quarj0/webhook-reliability-api' &&
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/release/production-dependency-gate' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-redis-dns' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
