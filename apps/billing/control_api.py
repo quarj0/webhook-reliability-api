@@ -38,24 +38,34 @@ from apps.webhooks.models import Project
 
 
 def _resource_limits_catalog():
-    """Expose only configured enforcement limits; null is not a promise of unlimited usage."""
-    suffixes = {
-        "active_projects": "ACTIVE_PROJECT_LIMIT",
-        "active_api_keys": "ACTIVE_API_KEY_LIMIT",
-        "active_destinations": "ACTIVE_DESTINATION_LIMIT",
-        "active_sources": "ACTIVE_SOURCE_LIMIT",
-        "active_routes": "ACTIVE_ROUTE_LIMIT",
-        "reference_bindings": "REFERENCE_BINDING_LIMIT",
-        "registration_keys": "REGISTRATION_KEY_LIMIT",
-    }
-    return {
-        plan: {
-            name: (1 if plan == "free" and name == "active_projects" else
-                   getattr(settings, f"HOOKSTRIDE_{plan.upper()}_{suffix}", None))
-            for name, suffix in suffixes.items()
-        }
-        for plan in ("free", "team", "flex")
-    }
+    """Use the enforcement modules themselves; absent branches report unknown."""
+    from importlib import import_module
+    from apps.billing import workspace_entitlements
+
+    plans = ("free", "team", "flex")
+    catalog = {plan: {"active_projects": 1 if plan == "free" else None} for plan in plans}
+    if hasattr(workspace_entitlements, "workspace_project_allowance"):
+        for plan in ("team", "flex"):
+            catalog[plan]["active_projects"] = getattr(settings, f"HOOKSTRIDE_{plan.upper()}_ACTIVE_PROJECT_LIMIT", None)
+    readers = (
+        ("active_api_keys", "resource_limits", "_api_key_limits", ()),
+        ("active_destinations", "destination_capacity", "_limits", ()),
+        ("active_sources", "ingress_capacity", "_limits", ("source",)),
+        ("active_routes", "ingress_capacity", "_limits", ("route",)),
+        ("reference_bindings", "reference_capacity", "_limits", ("reference_binding",)),
+        ("registration_keys", "reference_capacity", "_limits", ("registration_key",)),
+    )
+    for name, module, reader, args in readers:
+        full_name = f"apps.billing.{module}"
+        try:
+            limits = getattr(import_module(full_name), reader)(*args)
+        except ModuleNotFoundError as exc:
+            if exc.name != full_name:
+                raise
+            limits = {}
+        for plan in plans:
+            catalog[plan][name] = limits.get(plan)
+    return catalog
 
 
 class CheckoutSerializer(serializers.Serializer):
@@ -133,6 +143,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                 },
                 "plans": _plan_catalog(),
                 "resource_limits": _resource_limits_catalog(),
+                "plan_quote_verification": True,
                 "records": [
                     {
                         "reference": record.external_id,
