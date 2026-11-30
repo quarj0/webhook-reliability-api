@@ -11,7 +11,6 @@ from django.views.decorators.http import require_POST
 from rest_framework.exceptions import PermissionDenied
 
 from apps.billing.resource_limits import lock_api_key_capacity
-
 from apps.console.common import (
     _console_action,
     _key_audit,
