@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase, override_settings
 
 from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME, _bounded_tree
-from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body
+from apps.ingress.delivery_contracts import InvalidDeliveryContract, render_body, validate_field_map
 
 
 class PayloadPreviewStressTests(SimpleTestCase):
@@ -77,3 +77,32 @@ class PayloadPreviewStressTests(SimpleTestCase):
         with self.assertRaises(ValueError):
             _bounded_tree(nested)
         _bounded_tree({"synthetic": [1, 2, 3]})
+
+
+    @override_settings(WEBHOOK_MAX_PAYLOAD_BYTES=16384)
+    def test_bounded_fallback_is_opt_in_and_preserves_falsy_values(self):
+        mapping = {
+            "id": {"coalesce": ["payload.primary", "payload.secondary"], "default": "none"},
+        }
+        with self.assertRaises(InvalidDeliveryContract):
+            validate_field_map(mapping)
+        self.assertEqual(validate_field_map(mapping, allow_fallback=True), mapping)
+        for payload, expected in (
+            ({"primary": False, "secondary": 2}, False),
+            ({"primary": 0}, 0),
+            ({"primary": ""}, ""),
+            ({"primary": None, "secondary": 42}, 42),
+            ({}, "none"),
+        ):
+            event = SimpleNamespace(
+                id=PREVIEW_ID, created_at=PREVIEW_TIME, event_type="fixture", payload=payload,
+            )
+            self.assertEqual(json.loads(render_body(event, "mapped", mapping)), {"id": expected})
+        for expression in (
+            {"coalesce": []}, {"coalesce": ["payload.x"] * 2},
+            {"coalesce": ["payload.constructor"]}, {"coalesce": ["payload.x"] * 5},
+            {"coalesce": ["payload.x"], "default": {"nested": True}},
+            {"coalesce": ["payload.x"], "extra": True},
+        ):
+            with self.assertRaises(InvalidDeliveryContract):
+                validate_field_map({"id": expression}, allow_fallback=True)

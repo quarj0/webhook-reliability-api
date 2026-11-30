@@ -9,21 +9,26 @@ type Props={projectId:string;format:string;mapping:string};
 export function DeliveryPayloadPreview(props:Props) {
   const {projectId}=props;
   const [availableFor,setAvailableFor]=useState<string|null>(null);
+  const [fallbackFor,setFallbackFor]=useState<string|null>(null);
   useEffect(()=>{
     let active=true;
     void boundedBackendRead(
       signal=>fetch("/api/projects/"+projectId+"/delivery-preview",{signal,cache:"no-store"}),
       r=>r.json(),6000,
     ).then(result=>{
-      if(active)setAvailableFor(result?.ok&&hasPreviewCapability(result.data)?projectId:null);
+      if(active) {
+        setAvailableFor(result?.ok&&hasPreviewCapability(result.data)?projectId:null);
+        const data=result?.data as {fallback_available?:unknown}|null|undefined;
+        setFallbackFor(result?.ok && hasPreviewCapability(data) && data?.fallback_available===true ? projectId:null);
+      }
     });
     return ()=>{active=false;};
   },[projectId]);
   if(availableFor!==projectId)return null;
-  return <PreviewEditor key={projectId} {...props}/>;
+  return <PreviewEditor key={projectId} {...props} fallbackAvailable={fallbackFor===projectId}/>;
 }
 
-function PreviewEditor({projectId,format,mapping}:Props) {
+function PreviewEditor({projectId,format,mapping,fallbackAvailable}:Props & {fallbackAvailable:boolean}) {
   const [sample,setSample]=useState(JSON.stringify({status:"paid",order_id:"example-123",amount:25},null,2));
   const [eventType,setEventType]=useState("order.completed");
   const [result,setResult]=useState<{request:string;data:PreviewResult}|null>(null);
@@ -49,6 +54,10 @@ function PreviewEditor({projectId,format,mapping}:Props) {
   }
   return <div className="workspace-full delivery-setup-widget space-y-3">
     <h3>Preview delivery payload</h3>
+    {fallbackAvailable&&format==="mapped"&&<p className="workspace-muted text-sm">
+      Optional fallback: <code>{JSON.stringify({coalesce:["payload.order_id","payload.id"],default:"unknown"})}</code>.
+      The first non-null value wins, including false, zero and empty text.
+    </p>}
     <p className="workspace-muted text-sm">Use synthetic data only. This dry run uses the backend renderer and fixed example event metadata. No delivery, event creation, save or quota debit occurs.</p>
     <label className="workspace-field"><span>Sample event type</span><input value={eventType} maxLength={160} onChange={e=>{setEventType(e.target.value);setError("");}} /></label>
     <label className="workspace-field"><span>Sample JSON payload</span><textarea className="workspace-contract-json" rows={6} spellCheck={false} maxLength={16384} value={sample} onChange={e=>{setSample(e.target.value);setError("");}} /></label>

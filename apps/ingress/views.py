@@ -526,7 +526,8 @@ class EndpointDeliveryContractView(IngressEnabledMixin, APIView):
                 endpoint=endpoint
             ).first()
             serializer = EndpointDeliveryContractSerializer(
-                instance=contract, data=request.data, partial=True
+                instance=contract, data=request.data, partial=True,
+                context={"delivery_project": endpoint.project},
             )
             serializer.is_valid(raise_exception=True)
             serializer.save(endpoint=endpoint)

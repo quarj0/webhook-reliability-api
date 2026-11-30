@@ -72,3 +72,12 @@ test("atomic creation is capability-gated and does not skip confirmation on lega
   assert.match(form, /mappingMatches\(saved.field_map, contract.field_map\)/);
   assert.match(manager, /if \(contractReady\) setTesting\(destination\);\s*else setConfiguring\(destination\)/);
 });
+
+
+test("confirmed coalesce paths preserve their order and scalar fallback", () => {
+  const map = { id: { coalesce: ["payload.primary", "payload.secondary"], default: false } };
+  assert.equal(mappingMatches({ id: { default: false, coalesce: ["payload.primary", "payload.secondary"] } }, map), true);
+  assert.equal(mappingMatches({ id: { coalesce: ["payload.secondary", "payload.primary"], default: false } }, map), false);
+  assert.equal(mappingMatches({ id: { coalesce: ["payload.primary", "payload.secondary"] } }, map), false);
+  assert.equal(mappingMatches({ id: { ...map.id, default: true } }, map), false);
+});
