@@ -176,6 +176,19 @@ function renderTicket(t) {
   const form = el("form",undefined,"desk-update");
   form.append(select("status",statusOptions,t.status),select("priority",priorityOptions,t.priority));
   if (!t.assigned_to || t.assigned_to_me) form.append(select("assignment",["keep", t.assigned_to_me ? "release" : "claim"],"keep"));
+  const targets = (t.operators || []).filter(u => String(u.id) !== String(t.assigned_to));
+  if (targets.length) {
+    const transfer = el("select"); transfer.name = "assignee_id";
+    const keep = el("option","Keep current assignment"); keep.value = ""; transfer.append(keep);
+    for (const user of targets) { const option = el("option",user.email); option.value = user.id; transfer.append(option); }
+    const field = el("label","Transfer ticket to"); field.append(transfer); form.append(field);
+  }
+  if (["account","security"].includes(t.category)) {
+    heading(detail,"Account recovery triage");
+    empty(detail,"Never request passwords, OTPs or recovery codes. Verify independent ownership evidence through established contacts; email alone is insufficient. This workflow cannot reset MFA.");
+    rows(detail,[["Recovery stage",label(t.recovery_state || "not started")]]);
+    form.append(select("recovery_state",["keep","awaiting_evidence",...(t.can_review_recovery ? ["review_required","declined"] : [])],"keep"));
+  }
   if (t.in_app) form.append(select("channel",["in_app","email_required"],t.email_required ? "email_required" : "in_app"));
   const note = el("textarea"); note.name = "note"; note.rows = 4; note.maxLength = 4000;
   const noteLabel = el("label","Message or internal note"); noteLabel.append(note);
@@ -191,6 +204,15 @@ function renderTicket(t) {
     const body = {version:t.updated_at,status:values.get("status"),priority:values.get("priority"),reply:check.checked};
     if (note.value.trim()) body.note = note.value.trim();
     if (["claim","release"].includes(values.get("assignment"))) body.assignment = values.get("assignment");
+    if (values.get("assignee_id")) {
+      if (body.assignment) { feedback.textContent = "Choose either a transfer or claim/release."; return; }
+      body.assignment = "transfer"; body.assignee_id = values.get("assignee_id");
+      if (!window.confirm("Transfer this ticket to the selected operator?")) return;
+    }
+    if (values.get("recovery_state") && values.get("recovery_state") !== "keep") {
+      body.recovery_state = values.get("recovery_state");
+      if (!body.note || body.reply) { feedback.textContent = "Add a private recovery triage note."; return; }
+    }
     if (t.in_app && (values.get("channel") === "email_required") !== t.email_required) {
       body.email_required = values.get("channel") === "email_required";
       if (!body.reply || !body.note) { feedback.textContent = "Explain the channel change in a public reply."; return; }

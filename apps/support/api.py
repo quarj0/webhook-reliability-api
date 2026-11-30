@@ -761,7 +761,16 @@ class StaffTicketDetailView(APIView):
             ticket = SupportTicket.objects.select_for_update().get(pk=ticket.pk)
             if "status" in data and ticket.status != data["status"]:
                 ticket.status = data["status"]
-                ticket.save(update_fields=["status", "updated_at"])
+                fields = ["status", "updated_at"]
+                if ticket.status in (SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED):
+                    if ticket.resolution_at is None:
+                        ticket.resolution_at = timezone.now()
+                        fields.append("resolution_at")
+                else:
+                    ticket.resolution_at = None
+                    ticket.satisfaction = None
+                    fields.extend(["resolution_at", "satisfaction"])
+                ticket.save(update_fields=fields)
                 new_notification(
                     ticket, "status", ticket.email,
                     "Hookstride support " + ticket.reference,

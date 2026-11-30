@@ -89,6 +89,8 @@ class SupportTicket(models.Model):
     attached_project_ids = models.JSONField(default=list, null=True, blank=True)
     customer_read_at = models.DateTimeField(null=True, blank=True)
     satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
+    resolution_at = models.DateTimeField(null=True, blank=True)
+    recovery_state = models.CharField(max_length=20, blank=True, default="")
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

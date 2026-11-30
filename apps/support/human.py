@@ -217,7 +217,10 @@ class CustomerHumanView(APIView):
                 ticket.status = SupportTicket.Status.OPEN
                 ticket.satisfaction = None
                 ticket.assigned_to = None
-                ticket.save(update_fields=["status", "satisfaction", "assigned_to", "updated_at"])
+                ticket.resolution_at = None
+                ticket.save(update_fields=[
+                    "status", "satisfaction", "assigned_to", "resolution_at", "updated_at",
+                ])
                 if settings.SUPPORT_NOTIFICATION_EMAIL:
                     new_notification(ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
                                      "Hookstride ticket reopened " + ticket.reference,

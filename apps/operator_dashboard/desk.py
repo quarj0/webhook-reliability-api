@@ -1,11 +1,14 @@
 """Human customer operations. Never use customer tokens or return credential material."""
 import uuid
 
+from django.conf import settings
 from django.contrib.admin.models import CHANGE, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Lower
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import NotFound, PermissionDenied
@@ -73,6 +76,20 @@ def choice(request, name, choices):
     return value
 
 
+def eligible_operators():
+    emails = sorted(settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS)[:100]
+    users = get_user_model().objects.annotate(normalized_email=Lower("email")).filter(
+        normalized_email__in=emails
+    ).order_by("pk")
+    groups = {}
+    for user in users.iterator():
+        groups.setdefault(user.email.casefold(), []).append(user)
+    return [
+        group[0] for group in groups.values()
+        if len(group) == 1 and group[0].is_staff and group[0].is_active
+    ]
+
+
 def ticket_row(ticket, actor=None):
     return {
         "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
@@ -83,6 +100,7 @@ def ticket_row(ticket, actor=None):
         "assigned_to_me": actor is not None and ticket.assigned_to_id == actor.pk,
         "created_at": ticket.created_at, "updated_at": ticket.updated_at,
         "satisfaction": ticket.satisfaction,
+        "recovery_state": ticket.recovery_state,
     }
 
 
@@ -128,7 +146,13 @@ class TicketUpdate(serializers.Serializer):
     priority = serializers.ChoiceField(choices=SupportTicket.Priority.choices, required=False)
     note = serializers.CharField(max_length=4000, required=False)
     reply = serializers.BooleanField(default=False)
-    assignment = serializers.ChoiceField(choices=["claim", "release"], required=False)
+    assignment = serializers.ChoiceField(
+        choices=["claim", "release", "transfer"], required=False
+    )
+    assignee_id = serializers.IntegerField(min_value=1, required=False)
+    recovery_state = serializers.ChoiceField(
+        choices=["awaiting_evidence", "review_required", "declined"], required=False
+    )
     email_required = serializers.BooleanField(required=False)
 
 
@@ -146,6 +170,10 @@ class TicketView(StaffOpsView):
         return Response({
             **ticket_row(ticket, request.user), "email": ticket.email,
             "description": ticket.description,
+            "operators": [
+                {"id": str(user.pk), "email": user.email} for user in eligible_operators()
+            ] if request.user.is_superuser or ticket.assigned_to_id == request.user.pk else [],
+            "can_review_recovery": request.user.is_superuser,
             "notes": [{"content": n.content, "public": n.is_public, "customer": n.is_customer,
                 "created_at": n.created_at}
                       for n in reversed(notes[:50])],
@@ -176,12 +204,39 @@ class TicketView(StaffOpsView):
                 ticket.email_required = data["email_required"]
                 changes.append("email_required")
             assignment = data.get("assignment")
+            if ("assignee_id" in data) != (assignment == "transfer"):
+                raise serializers.ValidationError("A transfer requires a target operator.")
+            if assignment == "transfer":
+                if not request.user.is_superuser and ticket.assigned_to_id != request.user.pk:
+                    raise PermissionDenied("Only the assigned operator can transfer this ticket.")
+                target = next(
+                    (user for user in eligible_operators() if user.pk == data["assignee_id"]), None
+                )
+                if not target or target.pk == ticket.assigned_to_id:
+                    raise serializers.ValidationError("Choose a different eligible operator.")
+                previous = ticket.assigned_to_id
+                ticket.assigned_to = target
+                changes.append("assigned_to")
+                audit(request.user, ticket, f"ticket.transfer:{previous}:{target.pk}")
+            if "recovery_state" in data and data["recovery_state"] != ticket.recovery_state:
+                if ticket.category not in ("account", "security") or not note or data["reply"]:
+                    raise serializers.ValidationError(
+                        "Recovery triage requires an account/security ticket and an internal note."
+                    )
+                if not request.user.is_superuser and ticket.assigned_to_id != request.user.pk:
+                    raise PermissionDenied("Only the assigned operator may record triage.")
+                if data["recovery_state"] != "awaiting_evidence" and not request.user.is_superuser:
+                    raise PermissionDenied("Recovery decisions require a supervisor.")
+                ticket.recovery_state = data["recovery_state"]
+                changes.append("recovery_state")
             if assignment == "claim" and ticket.assigned_to_id not in (None, request.user.pk):
                 return Response({"detail": "Ticket is already assigned."}, status=409)
             if assignment == "release" and ticket.assigned_to_id != request.user.pk:
                 return Response({
                     "detail": "Only the assigned operator can release this ticket."}, status=409)
-            if assignment and (assignment == "release" or ticket.assigned_to_id is None):
+            if assignment in ("claim", "release") and (
+                assignment == "release" or ticket.assigned_to_id is None
+            ):
                 ticket.assigned_to = request.user if assignment == "claim" else None
                 changes.append("assigned_to")
             for field in ("status", "priority"):
@@ -196,6 +251,15 @@ class TicketView(StaffOpsView):
                 ticket.satisfaction = None
                 changes.append("satisfaction")
             if "status" in changes:
+                terminal = ticket.status in (
+                    SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED,
+                )
+                if terminal and ticket.resolution_at is None:
+                    ticket.resolution_at = timezone.now()
+                    changes.append("resolution_at")
+                elif not terminal and ticket.resolution_at is not None:
+                    ticket.resolution_at = None
+                    changes.append("resolution_at")
                 new_notification(ticket, "status", ticket.email,
                     "Hookstride support " + ticket.reference,
                                  "Your support ticket " + ticket.reference + " is now "
