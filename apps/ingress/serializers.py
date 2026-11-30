@@ -189,7 +189,9 @@ class RouteSerializer(serializers.ModelSerializer):
                 and not advanced_route_available(source))
         ):
             raise serializers.ValidationError({
-                "conditions": "Advanced conditions are not supported for this source or legacy selector.",
+                "conditions": (
+                    "Advanced conditions are not supported for this source or legacy selector."
+                ),
             })
         return attrs
 
