@@ -855,9 +855,9 @@ export default async function DocsPage() {
                 <span className="step-number">02</span>
                 <h3>Choose destinations</h3>
                 <p>
-                  Add any number of destinations. Route by event type, JSON
-                  field or a reference registered by your backend, depending on
-                  the source type. Shopify uses event subscriptions.
+                  Add destinations within your project and fan-out limits.
+                  Route by event type, an exact JSON field value where supported,
+                  or a trusted reference. Shopify uses event subscriptions.
                 </p>
                 <Link href="/dashboard">
                   Manage destinations <span aria-hidden="true">→</span>
@@ -905,6 +905,31 @@ export default async function DocsPage() {
                 Register an application reference →
               </a>
             </div>
+            <div className="info-card">
+              <h3>Routing and delivery options</h3>
+              <p>
+                Event-type rules can match exact types or supported wildcard
+                patterns. Sources supporting JSON selectors can add an exact
+                field match; event-only Custom sources and Shopify do not accept
+                those selectors. Reference routing uses registered references
+                instead of matching general event rules.
+              </p>
+              <p>
+                Outbound fan-out supports shared or destination-specific event
+                types and payloads. Where delivery contracts are available,
+                choose a signed envelope, original JSON or bounded mapped JSON,
+                with optional Bearer or X-Api-Key authentication. Signatures
+                authenticate the actual outgoing body, not the upstream
+                provider&apos;s original signature.
+              </p>
+              <p>
+                <a className="guide-link" href="#endpoint-post-api-v1-events-fanout">Fan-out API →</a>
+                {" · "}
+                <a className="guide-link" href="#endpoint-put-api-v1-destinations-id-delivery">Delivery contract API →</a>
+                {" · "}
+                <Link className="guide-link" href="/integrations#routing-title">Integration overview →</Link>
+              </p>
+            </div>
           </section>
           <section className="doc-section" id="webhook-security">
             <SectionHead kicker="RELIABILITY" title="Delivery & security">
@@ -950,6 +975,74 @@ export default async function DocsPage() {
                 </p>
               </div>
             </div>
+          </section>
+          <section className="doc-section" id="delivery-recovery">
+            <SectionHead kicker="OPERATIONS" title="Recover and troubleshoot deliveries">
+              Know what was accepted, what reached your receiver, and what to do next.
+            </SectionHead>
+            <div className="guide-grid">
+              <article className="info-card">
+                <h3>Accepted is not delivered</h3>
+                <p>
+                  A successful event submission means the event has been stored
+                  and queued. Inspect its status and attempts before assuming
+                  your receiver processed it. Pending events may still be waiting
+                  for delivery or a retry.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Retry a submission safely</h3>
+                <p>
+                  Use a stable <code>Idempotency-Key</code> for each logical
+                  event. After a timeout or uncertain response, retry the same
+                  endpoint, key and payload. Respect temporary backpressure and
+                  any returned <code>Retry-After</code> header. Check your
+                  allowance when a quota error is returned.
+                </p>
+              </article>
+              <article className="info-card">
+                <h3>Recover a terminal event</h3>
+                <p>
+                  Inspect the receiver response and resolve the underlying
+                  failure first. Replay creates a new event linked to the
+                  original; it is not the same as an automatic delivery retry.
+                  A new replay consumes allowance. Check that your receiver can
+                  safely process repeated business events.
+                </p>
+                <a className="guide-link" href="#endpoint-post-api-v1-events-id-replay">
+                  Replay API reference →
+                </a>
+              </article>
+              <article className="info-card">
+                <h3>Understand delivery metrics</h3>
+                <p>
+                  Compare pending, delivered and failed events with delivery
+                  attempts. One event can have multiple attempts. A terminal
+                  success rate excludes pending events, and attempt timing is
+                  not the same as API acceptance latency.
+                  When available, Analytics separates ready-queue wait,
+                  internal pre-dispatch and receiver response measurements.
+                  These are attempt averages, not a service-level latency
+                  promise or a substitute for end-to-end application timing.
+                </p>
+                <a className="guide-link" href="#endpoint-get-api-v1-delivery-metrics">
+                  Metrics API reference →
+                </a>
+              </article>
+            </div>
+            <h3>Recovery workflow</h3>
+            <ol className="space-y-2">
+              <li>Open the relevant project and inspect its deliveries.</li>
+              <li>Check the destination URL, receiver logs and failed attempts.</li>
+              <li>Fix the receiver and allow scheduled retries to run.</li>
+              <li>Replay a retained terminal event if recovery is still needed.</li>
+              <li>Verify the new event outcome and the receiver's business result.</li>
+            </ol>
+            <p className="muted-caption">
+              Never put API keys or signing secrets in browser code. Event and
+              attempt history is subject to retention; record important business
+              identifiers in your own application.
+            </p>
           </section>
           <ReferenceContent embedded />
           <DocsFooter />

@@ -51,8 +51,9 @@ export async function ReferenceContent({
             <p>
               {embedded
                 ? "Everything you need to integrate, manage, and troubleshoot."
-                : "Everything you need to integrate, manage, and troubleshoot. Project API keys and short-lived control tokens are different credentials."}
+                : "Documented integration and management operations. Availability depends on your project and environment. Project API keys and short-lived control tokens are different credentials."}
             </p>
+            <p className="muted">The count represents documented HTTP method and path combinations, not internal service routes.</p>
           </div>
         </div>
         <div className="reference-toolbar">

@@ -1,0 +1,27 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+const require = createRequire(import.meta.url);
+const source = readFileSync(new URL("../../src/lib/incoming-route-capabilities.ts", import.meta.url), "utf8");
+const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+const m = { exports: {} };
+vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
+const { sourceRouteMode, routeFields } = m.exports;
+test("routing form matches the selected source contract", () => {
+  const legacy = { provider: "custom", routing: "rules" };
+  const go = { ...legacy, runtime: "go" };
+  const shopify = { ...legacy, provider: "shopify", runtime: "go" };
+  assert.equal(sourceRouteMode(legacy), "conditional");
+  assert.equal(routeFields(legacy, "order.*", "data.status", "paid").match_value, "paid");
+  assert.equal(routeFields(legacy, "order.*", "data.status", ""), null);
+  assert.equal(sourceRouteMode(go), "event");
+  assert.equal(routeFields(go, "order.*", "data.status", "paid").match_path, "");
+  assert.equal(sourceRouteMode(shopify), "shopify");
+  assert.equal(routeFields(shopify, "order.*", "", ""), null);
+  assert.equal(routeFields(shopify, "shopify.event", "data.status", "paid").match_value, "");
+  assert.equal(routeFields({ ...legacy, routing: "reference" }, "*", "", ""), null);
+  assert.equal(routeFields({ ...legacy, provider: "unknown" }, "*", "", ""), null);
+});
