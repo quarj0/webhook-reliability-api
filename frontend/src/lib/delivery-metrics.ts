@@ -26,7 +26,9 @@ export type DeliveryMetrics = {
     mean_duration_ms: number | null;
     mean_internal_pre_dispatch_ms?: number | null;
     mean_receiver_response_ms?: number | null;
+    mean_due_wait_ms?: number | null;
     with_receiver_response?: number;
+    with_due_wait?: number;
   };
   queue?: DeliveryQueue;
 };
@@ -69,12 +71,12 @@ export async function readDeliveryMetrics(
     )
       return null;
     if (
-      ![data.attempts.mean_internal_pre_dispatch_ms, data.attempts.mean_receiver_response_ms]
+      ![data.attempts.mean_internal_pre_dispatch_ms,
+        data.attempts.mean_receiver_response_ms, data.attempts.mean_due_wait_ms]
         .every((value) => value === undefined || value === null || count(value)) ||
-      (data.attempts.with_receiver_response !== undefined &&
-        (!Number.isInteger(data.attempts.with_receiver_response) ||
-          !count(data.attempts.with_receiver_response) ||
-          data.attempts.with_receiver_response > data.attempts.total))
+      ![data.attempts.with_receiver_response, data.attempts.with_due_wait]
+        .every((value) => value === undefined ||
+          (Number.isSafeInteger(value) && count(value) && value <= data.attempts.total))
     ) return null;
     if (
       data.queue &&
@@ -106,4 +108,47 @@ export async function readDeliveryMetrics(
   } catch {
     return null;
   }
+}
+
+export function deliveryTimingStages(metrics: DeliveryMetrics) {
+  const { attempts } = metrics;
+  const mean = (value: unknown) =>
+    typeof value === "number" && Number.isFinite(value) && value >= 0
+      ? value
+      : null;
+  const count = (value: unknown) =>
+    typeof value === "number" && Number.isSafeInteger(value) &&
+    value >= 0 && value <= attempts.total ? value : null;
+  const definitions = [
+    {
+      name: "Ready queue wait",
+      detail: "Time from when an attempt became due until a worker claimed it.",
+      value: attempts.mean_due_wait_ms,
+      samples: attempts.with_due_wait,
+    },
+    {
+      name: "Internal pre-dispatch",
+      detail: "Worker-side preparation before sending the HTTP request.",
+      value: attempts.mean_internal_pre_dispatch_ms,
+      samples: undefined,
+    },
+    {
+      name: "Receiver response",
+      detail: "HTTP request through response headers; includes network time.",
+      value: attempts.mean_receiver_response_ms,
+      samples: attempts.with_receiver_response,
+    },
+  ];
+  return definitions.map(({ name, detail, value, samples }) => {
+    const n = count(samples);
+    return {
+      name,
+      detail,
+      // A malformed or zero sample count cannot support a measured mean.
+      // Pre-dispatch has no separate sample count in the current Go contract.
+      mean: attempts.total === 0 || (samples !== undefined && (n === null || n === 0))
+        ? null : mean(value),
+      samples: n,
+    };
+  });
 }

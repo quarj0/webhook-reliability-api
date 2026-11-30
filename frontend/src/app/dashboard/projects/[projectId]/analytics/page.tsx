@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
 import { djangoFetch } from "@/lib/backend";
+import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
 import { sessionToken } from "@/lib/session";
 import type { DeliveryStats, Project } from "@/lib/types";
@@ -174,14 +175,6 @@ export default async function AnalyticsPage({
                   </div>
                 ))}
               </div>
-              {(metrics.attempts.mean_internal_pre_dispatch_ms != null ||
-                metrics.attempts.mean_receiver_response_ms != null) && (
-                <div className="stats-row analytics-stats">
-                  <div><span>Mean internal preparation</span><strong>{metrics.attempts.mean_internal_pre_dispatch_ms == null ? "—" : metrics.attempts.mean_internal_pre_dispatch_ms.toFixed(1) + " ms"}</strong></div>
-                  <div><span>Mean time to response headers</span><strong>{metrics.attempts.mean_receiver_response_ms == null ? "—" : metrics.attempts.mean_receiver_response_ms.toFixed(1) + " ms"}</strong></div>
-                  <div><span>Response samples</span><strong>{metrics.attempts.with_receiver_response?.toLocaleString() ?? "—"}</strong></div>
-                </div>
-              )}
               <p className="workspace-muted">
                 Terminal success uses completed deliveries. The attempt count
                 includes retries.
@@ -193,6 +186,7 @@ export default async function AnalyticsPage({
             </p>
           )}
         </section>
+        <DeliveryTiming metrics={metrics} />
       </div>
     </div>
   );
