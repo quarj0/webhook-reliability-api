@@ -139,7 +139,7 @@ _UNSAFE_OUTPUT = (
         re.I,
     ),
     re.compile(
-        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|sec)_[A-Za-z0-9_-]{12,}|"
+        r"\b(?:bearer\s+[A-Za-z0-9._-]{12,}|whr(?:k|ctl|r|sec)_[A-Za-z0-9_-]{12,}|"
         r"sk-(?:proj-)?[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|"
         r"xox[baprs]-[A-Za-z0-9_-]{12,})\b",
         re.I,

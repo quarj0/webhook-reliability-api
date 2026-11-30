@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 
-from .api import bucket
+from .api import bucket, redact_stored_text
 from .models import SupportAnnouncement
 
 
@@ -20,7 +20,8 @@ def active_announcements():
 
 def customer_row(item):
     return {
-        "id": str(item.pk), "title": item.title, "message": item.message,
+        "id": str(item.pk), "title": redact_stored_text(item.title),
+        "message": redact_stored_text(item.message),
         "published_at": item.published_at, "expires_at": item.expires_at,
     }
 

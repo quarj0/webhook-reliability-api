@@ -706,6 +706,7 @@ def test_historical_credentials_redacted_from_all_support_reads(client, access_a
     chat = SupportConversation.objects.create(user=customer)
     samples = [
         "whrctl_" + "a" * 24,
+        "whrr_" + "a" * 16 + "_" + "-" + "b" * 42,
         "password: historical-secret",
         "otp: 123456",
         "password: short",
@@ -771,3 +772,65 @@ def test_historical_credentials_redacted_from_all_support_reads(client, access_a
         for item in response["conversation"][:-1]
     )
     assert chat.messages.count() == len(samples) + 1
+
+
+
+@pytest.mark.django_db
+def test_announcement_publish_rejects_registration_credentials(client, access_assertion):
+    from urllib.parse import quote
+    from uuid import uuid4
+
+    from django.contrib.admin.models import LogEntry
+
+    from apps.controlplane.models import ControlToken
+    from apps.support.models import SupportAnnouncement
+
+    staff = get_user_model().objects.create_user(
+        username="registration-notice-staff", email=EMAIL, is_staff=True, is_superuser=True,
+    )
+    customer = get_user_model().objects.create_user(username="registration-notice-customer")
+    _, token = ControlToken.issue(
+        user=customer, name="Customer", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    auth = {"Authorization": "Bearer " + token}
+    url = "/internal/operator/announcements/"
+    # Same format as ReferenceRegistrationKey.issue(), not a live credential.
+    raw = "whrr_" + "a" * 16 + "_" + "-" + "b" * 42
+    samples = [
+        raw, raw.upper(), raw.replace("whrr", "wh%72r"),
+        quote(raw.replace("whrr", "wh%72r"), safe=""),
+        raw.replace("whrr", "wh\u200brr"),
+    ]
+    for sample in samples:
+        for field in ("title", "message"):
+            data = {
+                "action": "publish", "announcement_id": str(uuid4()),
+                "title": "Product notice", "message": "A feature is available.",
+                "duration_days": 7, field: sample,
+            }
+            response = client.post(url, data, headers=headers, content_type="application/json")
+            assert response.status_code == 400
+            assert sample not in response.content.decode()
+    assert SupportAnnouncement.objects.count() == 0
+    assert not LogEntry.objects.filter(change_message="ops:announcement.publish").exists()
+    # Directly seed an old record to exercise the read boundary independently.
+    now = timezone.now()
+    old = SupportAnnouncement.objects.create(
+        title=raw, message=raw, published_by=staff, published_at=now,
+        expires_at=now + timedelta(days=1),
+    )
+    for path, credentials in (
+        (url, headers), ("/control/v1/support/announcements/", auth),
+    ):
+        response = client.get(path, headers=credentials)
+        assert response.status_code == 200
+        row = response.json()["announcements"][0]
+        assert row["title"] == row["message"] == "[Redacted: credential material]"
+        assert raw not in response.content.decode()
+    response = client.post(
+        url, {"action": "withdraw", "announcement_id": str(old.pk)},
+        headers=headers, content_type="application/json",
+    )
+    assert response.status_code == 200
+    assert raw not in response.content.decode()

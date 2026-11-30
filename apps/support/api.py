@@ -61,7 +61,7 @@ from .tasks import enqueue_notifications, new_notification, reply_notification_b
 logger = logging.getLogger(__name__)
 SALT = "hookstride-support-conversation-v1"
 SECRET_RE = re.compile(
-    r"(?i)(?:whrk_[a-z0-9_]{12,}|whrctl_[a-z0-9_]{12,}|"
+    r"(?i)(?:whr(?:k|ctl|r|sec)_[a-z0-9_-]{12,}|"
     r"whsec_[a-z0-9]{12,}|sk_(?:test|live)_[a-z0-9]{8,}|"
     r"sk-(?:proj-)?[a-z0-9_-]{15,}|gh[pousr]_[a-z0-9_]{15,}|"
     r"github_pat_[a-z0-9_]{15,}|xox[baprs]-[a-z0-9-]{15,}|"
