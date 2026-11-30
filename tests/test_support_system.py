@@ -120,6 +120,43 @@ class SupportAPITests(TestCase):
             model.assert_not_called()
         self.assertEqual(chat.messages.count(), 0)
 
+    def test_human_unread_reopen_rating_and_membership_revocation(self):
+        from apps.support.models import SupportTicketNote
+
+        staff = get_user_model().objects.create_user(username="human-rating-staff", is_staff=True)
+        ticket = SupportTicket.objects.create(
+            user=self.user, account=self.account, project=self.project, in_app=True,
+            email="member@example.test", subject="Support issue", description="Please investigate.",
+            category="technical", status="resolved", assigned_to=staff,
+        )
+        private = SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Private")
+        reply = SupportTicketNote.objects.create(ticket=ticket, author=staff, content="Fixed.", is_public=True)
+        url = f"/control/v1/support/human/{ticket.pk}/"
+        count = "/control/v1/support/human/?unread=1"
+        self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 1)
+        version = self.client.get(url, **self.auth()).json()["updated_at"]
+
+        def action(**data):
+            return self.client.post(url, data, content_type="application/json", **self.auth())
+
+        self.assertEqual(action(action="read", message_id=private.pk).status_code, 404)
+        self.assertEqual(action(action="read", message_id=reply.pk).status_code, 200)
+        self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 0)
+        self.assertEqual(action(action="rate", rating=6, version=version).status_code, 400)
+        self.assertEqual(action(action="rate", rating=5, version=version).status_code, 200)
+        self.assertEqual(action(action="rate", rating=4, version=version).status_code, 409)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.satisfaction, 5)
+        version = self.client.get(url, **self.auth()).json()["updated_at"]
+        self.assertEqual(action(action="reopen", version=version).status_code, 200)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "open")
+        self.assertIsNone(ticket.assigned_to_id)
+        self.assertIsNone(ticket.satisfaction)
+        AccountMembership.objects.filter(account=self.account, user=self.user).update(is_active=False)
+        self.assertEqual(self.client.get(url, **self.auth()).status_code, 404)
+        self.assertEqual(self.client.get(count, **self.auth()).json()["unread_count"], 0)
+
     def delete_history(self, body, *, authenticated=True):
         return self.client.delete(
             "/control/v1/support/ai/", body, content_type="application/json",
