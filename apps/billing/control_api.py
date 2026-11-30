@@ -1,5 +1,6 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import hashlib
 import secrets
 from urllib.parse import urlsplit
 
@@ -232,7 +233,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 amount_minor=offer["amount_minor"], currency=offer["currency"],
                 status=BillingRecord.Status.PENDING, occurred_at=timezone.now(),
             )
-            NotificationCreditPack.objects.create(record=record, quantity=offer["quantity"])
+            NotificationCreditPack.objects.create(record=record, quantity=offer["quantity"],
+                provider_key_fingerprint=hashlib.sha256(settings.PAYSTACK_SECRET_KEY.encode()).hexdigest())
         try:
             reply = _paystack("/transaction/initialize", payload={
                 "email": request.user.email, "amount": str(record.amount_minor),
@@ -256,6 +258,11 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             # Initialization may have succeeded upstream. Preserve the pending
             # record for later verification; never retry automatically.
             return Response({"detail": "Checkout not confirmed. Check billing history before retrying."}, status=503)
+        with transaction.atomic():
+            current = BillingRecord.objects.select_for_update().get(pk=record.pk)
+            if current.status != BillingRecord.Status.PENDING:
+                return Response({"detail": "Checkout no longer pending. Refresh billing."}, status=409)
+            NotificationCreditPack.objects.filter(record=current).update(checkout_issued=True)
         return Response({"authorization_url": url, "reference": reference}, status=201)
 
 
