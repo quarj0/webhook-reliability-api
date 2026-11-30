@@ -45,14 +45,14 @@ def main():
     parser.add_argument("--ops-image")
     args = parser.parse_args()
     project = "hookstride-isolation-lab-" + uuid.uuid4().hex[:10]
-    names = {key: project + "-" + key for key in ("uplink", "backend", "egress")}
+    names = {key: project + "-" + key for key in ("uplink", "backend", "egress", "shared")}
     containers, networks = [], []
     summary = {}
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="hookstride-db-gateway-") as folder:
         folder = Path(folder)
         try:
-            for key in ("uplink", "backend", "egress"):
+            for key in ("uplink", "backend", "egress", "shared"):
                 flags = [] if key == "uplink" else ["--internal"]
                 if key == "egress":
                     flags += ["--subnet", "10.240.242.0/29"]
@@ -234,10 +234,18 @@ def main():
             summary["gateway_tls_verify_full_and_channel_binding"] = True
 
             redis = create(
-                "redis", "redis:7-alpine", ["redis-server"], network="backend", alias="redis"
+                "redis", "redis:7-alpine", ["redis-server"],
+                network="backend", alias="hookstride-production-redis",
             )
             docker("start", redis)
-            docker("network", "connect", "--alias", "redis", names["uplink"], redis)
+            docker("network", "connect", "--alias", "hookstride-production-redis",
+                   names["uplink"], redis)
+            other_redis = create(
+                "shared-redis", "redis:7-alpine",
+                ["redis-server", "--requirepass", "synthetic-shared-network-password"],
+                network="shared", alias="redis",
+            )
+            docker("start", other_redis)
             squid_id = create("egress-proxy", "ubuntu/squid:6.6-24.04_beta", [], ip="10.240.242.3")
             docker("network", "connect", names["uplink"], squid_id)
             docker("cp", folder / "squid.conf", squid_id + ":/etc/squid/squid.conf")
@@ -250,6 +258,9 @@ def main():
             )
             env = {
                 "DJANGO_DEBUG": "0",
+                "CELERY_BROKER_URL": "redis://hookstride-production-redis:6379/0",
+                "CELERY_RESULT_BACKEND": "redis://hookstride-production-redis:6379/1",
+                "CACHE_URL": "redis://hookstride-production-redis:6379/2",
                 "DJANGO_ALLOWED_HOSTS": "api.example.test",
                 "DJANGO_SECRET_KEY": "synthetic-ci-only-secret-not-for-production-1234567890",
                 "DATABASE_URL": dsn,
@@ -619,8 +630,21 @@ def main():
             }
             api_env["WEBHOOK_INDEPENDENT_RECOVERY"] = "1"
             api = create("api-check", args.image, ["sleep", "300"], network="uplink", env=api_env)
+            docker("network", "connect", names["shared"], api)
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
+            redis_probe = (
+                "import os,redis; "
+                "from redis.exceptions import AuthenticationError; "
+                "assert all(redis.Redis.from_url(os.environ[name], "
+                "socket_connect_timeout=3,socket_timeout=3).ping() "
+                "for name in ('CELERY_BROKER_URL','CELERY_RESULT_BACKEND','CACHE_URL')); "
+                "client=redis.Redis(host='redis',socket_connect_timeout=3,socket_timeout=3); "
+                "exec('try:\\n client.ping()\\nexcept AuthenticationError:\\n pass"
+                "\\nelse:\\n raise AssertionError(\\"Expected shared Redis auth failure\\")')"
+            )
+            docker("exec", api, "python", "-c", redis_probe)
+            summary["private_redis_alias_avoids_shared_dns_collision"] = True
 
             # Exercise the new standalone process in idle database mode without
             # Beat. A stale row with a durable 2xx must be finalized without a send.
