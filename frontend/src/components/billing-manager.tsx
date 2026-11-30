@@ -13,6 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
+import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -71,6 +72,32 @@ function BillingManagerContent({
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
   const prepaid = allowance?.allowance_window === "prepaid_period";
+  const calendarAllowance = allowance?.allowance_type === "monthly" &&
+    (allowance.allowance_window === "calendar_month" ||
+      (!allowance.allowance_window && allowance.effective_plan === "free"));
+  const [clock, setClock] = useState<{ now: number; monthEnd: number } | null>(null);
+  useEffect(() => {
+    if (!calendarAllowance && !prepaid) return;
+    const update = () => {
+      const now = Date.now();
+      setClock(previous => ({ now, monthEnd: previous?.monthEnd ?? nextUtcMonth(now) }));
+    };
+    update();
+    const interval = window.setInterval(update, 15_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [calendarAllowance, prepaid]);
+  // A countdown never grants units. At a calendar boundary, refresh the
+  // authoritative balance once rather than displaying a fabricated reset.
+  useEffect(() => {
+    if (!calendarAllowance || !clock || clock.now < clock.monthEnd) return;
+    router.refresh();
+    setClock(previous => previous && ({ ...previous, monthEnd: nextUtcMonth(previous.now) }));
+  }, [calendarAllowance, clock, router]);
+
   async function act(endpoint: string, data: Record<string, string | boolean>) {
     const response = await fetch(base + endpoint, {
       method: "POST",
@@ -264,15 +291,23 @@ function BillingManagerContent({
                     value={Math.min(allowance.events_remaining, allowance.event_quota)}
                   />
                 )}
-                {!prepaid && (allowance.allowance_window === "calendar_month" || (!allowance.allowance_window && allowance.effective_plan === "free")) && (
-                  <p className="workspace-muted">Resets monthly (UTC).</p>
+                {calendarAllowance && clock && (
+                  <p className="workspace-muted" title={new Date(clock.monthEnd).toLocaleString()}>
+                    Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}
+                  </p>
                 )}
                 {prepaid && (
                   <div className="billing-periods">
                     {(allowance.team_periods ?? []).map((period, index) => (
                       <p className="workspace-muted" key={period.start + ":" + index}>
-                        {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} until{" "}
-                        {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC
+                        {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} ·{" "}
+                        {clock ? (
+                          <span title={new Date(period.end).toLocaleString()}>
+                            {Date.parse(period.end) <= clock.now
+                              ? "Period ended"
+                              : "Period ends " + formatAllowanceCountdown(Date.parse(period.end), clock.now)}
+                          </span>
+                        ) : "Paid period"}
                       </p>
                     ))}
                   </div>

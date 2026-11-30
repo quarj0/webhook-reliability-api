@@ -109,7 +109,10 @@ test("billing allowance stays concise and preserves authoritative balances", () 
   const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
   expect(billing).not.toContain("WorkspaceAccountingNote");
   expect(billing).toContain("event units remaining");
-  expect(billing).toContain("Resets monthly (UTC).");
+  expect(billing).toContain("Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}");
+  expect(billing).toContain('calendarAllowance && clock');
+  expect(billing).toContain('"Period ends " + formatAllowanceCountdown');
+  expect(billing).not.toContain("Resets monthly (UTC).");
   expect(billing).toContain('(allowance.workspace_go_events_reserved ?? 0) > 0');
   expect(billing).toContain("already excluded from the remaining balance");
   expect(billing).toContain("period.remaining");
