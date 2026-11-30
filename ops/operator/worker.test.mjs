@@ -150,3 +150,29 @@ test("desk is the primary route and reports remain separate", async () => {
   assert.equal((await worker.fetch(authenticated("/overview"),{ASSETS})).status,200);
   assert.deepEqual(seen,["/desk.html","/index.html"]);
 });
+
+
+test("desk preserves retryable cache outages without replaying writes or exposing upstream errors", async t => {
+  let status = 503;
+  const upstream = t.mock.method(globalThis, "fetch", async () =>
+    status === 200 ? Response.json({tickets:[]}) :
+      new Response("private cache error", {status}));
+  const path = "/api/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const response = await worker.fetch(authenticated("/api/tickets"), {});
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{error:"desk_unavailable"});
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  const write = await worker.fetch(new Request(origin+path,{
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion",
+      Origin:origin,"Content-Type":"application/json"}, body:"{}",
+  }),{});
+  assert.equal(write.status,503);
+  assert.equal(upstream.mock.callCount(),2);
+  status = 429;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,429);
+  status = 403;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,403);
+  status = 200;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
+  assert.equal(upstream.mock.callCount(),5);
+});

@@ -127,6 +127,12 @@ def safe_text(value):
     return value.strip()
 
 
+class SupportRateLimitUnavailable(PermissionDenied):
+    """Distinguish infrastructure failure while preserving legacy support responses."""
+
+    default_detail = "Support is temporarily unavailable."
+
+
 def bucket(request, *, purpose, limit, window=3600):
     """Atomic shared-cache throttle; fail closed when cache is unavailable."""
     user = request.user
@@ -139,7 +145,7 @@ def bucket(request, *, purpose, limit, window=3600):
             return
     except Exception:
         logger.warning("Support rate-limit cache unavailable")
-        raise PermissionDenied("Support is temporarily unavailable.") from None
+        raise SupportRateLimitUnavailable from None
     raise Throttled(detail="Support limit reached. Please try later.")
 
 

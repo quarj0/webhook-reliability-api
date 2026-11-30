@@ -862,3 +862,64 @@ def test_ops_desk_key_service_unavailable_is_retryable(client, access_assertion,
         assert response["Cache-Control"] == "private, no-store"
         assert client.get(url).status_code == 403
     assert client.get(url, headers=headers).status_code == 200
+
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("failed_operation", ["add", "incr"])
+def test_ops_desk_rate_limit_outage_fails_closed(client, access_assertion, monkeypatch,
+                                               failed_operation):
+    from unittest.mock import Mock
+
+    from django.contrib.admin.models import LogEntry
+
+    staff = get_user_model().objects.create_user(
+        username="cache-outage-staff", email=EMAIL, is_staff=True, is_superuser=True,
+    )
+    ticket = SupportTicket.objects.create(
+        email="customer@example.test", category="technical",
+        subject="Cache outage regression", description="No writes during outage.",
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    detail_url = f"/internal/operator/tickets/{ticket.pk}/"
+    payload = {"version": ticket.updated_at.isoformat(), "assignment": "claim"}
+    cache_stub = Mock()
+    cache_stub.add.return_value = False
+    cache_stub.incr.return_value = 1
+    getattr(cache_stub, failed_operation).side_effect = ConnectionError("Cache offline")
+    with monkeypatch.context() as patch:
+        patch.setattr("apps.support.api.cache", cache_stub)
+        for url in (
+            "/internal/operator/tickets/",
+            detail_url,
+            "/internal/operator/customers/",
+            "/internal/operator/audit/",
+            "/internal/operator/support-reports/",
+            "/internal/operator/announcements/",
+        ):
+            response = client.get(url, headers=headers)
+            assert response.status_code == 503, url
+            assert response["Cache-Control"] == "private, no-store"
+            assert set(response.json()) == {"detail"}
+            assert "Cache offline" not in response.content.decode()
+        response = client.post(detail_url, payload, headers=headers,
+                               content_type="application/json")
+        assert response.status_code == 503
+        ticket.refresh_from_db()
+        assert ticket.assigned_to_id is None
+        assert not ticket.notes.exists()
+        assert not LogEntry.objects.filter(user=staff).exists()
+        before = cache_stub.add.call_count
+        assert client.get(detail_url).status_code == 403
+        assert cache_stub.add.call_count == before
+        # A healthy limiter still rejects exhausted quotas; it must not become 503.
+        cache_stub.add.side_effect = None
+        cache_stub.incr.side_effect = None
+        cache_stub.incr.return_value = 241
+        assert client.get(detail_url, headers=headers).status_code == 429
+        cache_stub.incr.return_value = 1
+        assert client.get(detail_url, headers=headers).status_code == 200
+        assert client.post(detail_url, payload, headers=headers,
+                           content_type="application/json").status_code == 200
+        ticket.refresh_from_db()
+        assert ticket.assigned_to_id == staff.pk

@@ -22,7 +22,13 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
-from apps.support.api import bucket, redact_stored_text, redact_transcript_message, safe_text
+from apps.support.api import (
+    SupportRateLimitUnavailable,
+    bucket,
+    redact_stored_text,
+    redact_transcript_message,
+    safe_text,
+)
 from apps.support.diagnostics import classify_delivery_attempt
 from apps.support.lifecycle import conflicting_handover, lock_staff_ticket
 from apps.support.models import SupportTicket, SupportTicketNote
@@ -36,6 +42,11 @@ from .access import AccessUnavailable, operator_email
 class OperatorAuthenticationUnavailable(APIException):
     status_code = 503
     default_detail = "Operator authentication temporarily unavailable."
+
+
+class OperatorRateLimitUnavailable(APIException):
+    status_code = 503
+    default_detail = "Operator rate limiter temporarily unavailable."
 
 
 class OperatorStaffAuthentication(BaseAuthentication):
@@ -59,7 +70,10 @@ class StaffOpsView(APIView):
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        bucket(request, purpose="operator-desk", limit=240, window=60)
+        try:
+            bucket(request, purpose="operator-desk", limit=240, window=60)
+        except SupportRateLimitUnavailable:
+            raise OperatorRateLimitUnavailable from None
 
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
