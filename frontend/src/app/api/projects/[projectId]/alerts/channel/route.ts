@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { parseChannelInput, parseChannelState } from "@/lib/notification-channel";
+import { parseChannelInput, parseChannelState, type ChannelInput } from "@/lib/notification-channel";
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const reply = (body: unknown, status: number) => NextResponse.json(body, {status, headers:{"Cache-Control":"private, no-store"}});
@@ -13,7 +13,7 @@ async function forward(request: NextRequest, context: Context, write: boolean) {
   if (!uuid.test(projectId)) return reply({detail:"Invalid project."},404);
   const token = await sessionToken();
   if (!token) return reply({detail:"Not authenticated."},401);
-  let input = null;
+  let input: ChannelInput | null = null;
   if (write) {
     try {
       const raw = await request.text();
