@@ -1,8 +1,10 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { nextUtcMonth, formatAllowanceCountdown } from "../../src/lib/billing-countdown";
 
-// Uses the shipped workspace styles with synthetic pricing content, no login
+// Uses the shipped workspace styles with synthetic upgrade controls, no login
 // or Paystack network requests.
-test("billing plan rows remain unboxed and readable on phones", async ({
+test("billing upgrade rows remain unboxed and readable on phones", async ({
   page,
 }) => {
   await page.goto("/login");
@@ -15,63 +17,121 @@ test("billing plan rows remain unboxed and readable on phones", async ({
           <div class="workspace-plan-grid billing-plan-options">
             <article class="workspace-plan billing-plan-row">
               <div class="billing-plan-copy">
-                <span class="kicker">STARTER</span>
-                <h3>Free</h3>
-                <p>1,000 accepted events each calendar month. No card required.</p>
+                <h3>Team</h3>
               </div>
               <div class="billing-plan-controls">
-                <strong>GHS 0</strong><span class="workspace-badge">Your plan</span>
+                <strong>GHS 99.00 / 30 days</strong><button class="workspace-button">Upgrade to Team →</button>
               </div>
             </article>
             <article class="workspace-plan billing-plan-row">
               <div class="billing-plan-copy">
-                <span class="kicker">USAGE-BASED</span>
                 <h3>Flex</h3>
-                <p>10,000 prepaid event credits per bundle.</p>
               </div>
               <div class="billing-plan-controls">
                 <strong>GHS 30.00</strong><button class="workspace-button">Buy credits →</button>
               </div>
             </article>
           </div>
+          <section class="workspace-card">
+            <div class="workspace-scroll billing-history-scroll">
+              <table class="workspace-table billing-history-table">
+                <thead><tr><th>Date</th><th>Reference</th><th>Status</th></tr></thead>
+                <tbody><tr><td data-label="Date">13 Nov 2026</td><td data-label="Reference"><code>whr_1234567890123456789012345678901234567890</code></td><td data-label="Status"><span class="billing-status billing-status-succeeded">Succeeded</span></td></tr></tbody>
+              </table>
+            </div>
+          </section>
         </main>
       </div>`;
   });
-  for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(
-      page.getByRole("button", { name: "Buy credits" }),
-    ).toBeVisible();
-    const computed = await page.evaluate(() => {
-      const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
-      const button = document.querySelector<HTMLElement>(
-        ".billing-plan-controls .workspace-button",
-      )!;
-      return {
-        viewportWidth: document.documentElement.scrollWidth,
-        shadow: getComputedStyle(row).boxShadow,
-        radius: getComputedStyle(row).borderRadius,
-        background: getComputedStyle(row).backgroundColor,
-        columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
-        buttonClipped: button.scrollWidth > button.clientWidth + 2,
-      };
-    });
-    expect(
-      computed.viewportWidth,
-      "Page overflow at " + width,
-    ).toBeLessThanOrEqual(width + 3);
-    expect(computed.shadow).toBe("none");
-    expect(computed.radius).toBe("0px");
-    expect(computed.background).toBe("rgba(0, 0, 0, 0)");
-    expect(computed.buttonClipped).toBe(false);
-    expect(computed.columns).toBe(width <= 700 ? 1 : 2);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    for (const width of [320, 360, 390, 430, 700, 768, 1024, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByRole("button", { name: "Buy credits" })).toBeVisible();
+      const computed = await page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
+        const button = document.querySelector<HTMLElement>(".billing-plan-controls .workspace-button")!;
+        const history = document.querySelector<HTMLElement>(".billing-history-table tbody tr")!;
+        const reference = history.querySelector<HTMLElement>("code")!;
+        return {
+          viewportWidth: document.documentElement.scrollWidth,
+          shadow: getComputedStyle(row).boxShadow,
+          radius: getComputedStyle(row).borderRadius,
+          background: getComputedStyle(row).backgroundColor,
+          columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
+          buttonClipped: button.scrollWidth > button.clientWidth + 2,
+          buttonWidth: button.getBoundingClientRect().width,
+          controlsWidth: button.parentElement!.getBoundingClientRect().width,
+          historyBackground: getComputedStyle(history).backgroundColor,
+          referenceFits: reference.getBoundingClientRect().right <= history.getBoundingClientRect().right + 2,
+        };
+      });
+      expect(computed.viewportWidth, theme + " overflow at " + width).toBeLessThanOrEqual(width + 3);
+      expect(computed.shadow).toBe("none");
+      expect(computed.radius).toBe("0px");
+      expect(computed.background).toBe("rgba(0, 0, 0, 0)");
+      expect(computed.buttonClipped).toBe(false);
+      expect(computed.columns, theme + " columns at " + width).toBe(width <= 700 ? 1 : 2);
+      if (width <= 700) {
+        expect(computed.buttonWidth).toBeCloseTo(computed.controlsWidth, 0);
+        expect(computed.historyBackground).toBe("rgba(0, 0, 0, 0)");
+        expect(computed.referenceFits).toBe(true);
+      }
+    }
   }
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "dark";
-  });
-  const background = await page
-    .locator(".billing-plan-row")
-    .first()
-    .evaluate((node) => getComputedStyle(node).backgroundColor);
-  expect(background).toBe("rgba(0, 0, 0, 0)");
+});
+
+// Guard actual dashboard source as well as the responsive fixture. Public pricing
+// retains its plan feature lists; the authenticated view only offers checkout.
+test("dashboard billing shows purchase controls without promotional plan offers", () => {
+  const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
+  const pricing = readFileSync(new URL("../../src/components/pricing-plans.tsx", import.meta.url), "utf8");
+  expect(billing).toContain('id="plan-heading">Upgrade</h2>');
+  expect(billing).not.toContain("<PlanFeatures");
+  expect(billing).not.toContain("UsageMeteringNote");
+  expect(billing).not.toContain("Checkout is charged in the plan’s settlement currency");
+  expect(billing).not.toContain("Payments are prepaid and processed by Paystack.");
+  expect(billing).toContain("By continuing, you agree to the");
+  expect(billing).toContain("Automatically renew every 30 days");
+  expect(billing).toContain("Continue to Paystack? The charge is ");
+  expect(billing).not.toContain("Payment records are project-specific; allowances are workspace-wide.");
+  expect(billing).toContain('href="/billing-policy"');
+  expect(billing).toContain('href="/terms"');
+  expect(billing).not.toContain("plan.description");
+  expect(billing).toContain('code !== "free"');
+  expect(billing).toContain("Buy credits");
+  expect(billing).toContain("Renew Team");
+  expect(billing).toContain("onClick={() => void checkout(code)}");
+  expect(pricing).toContain("<PlanFeatures");
+  expect(pricing).toContain("<UsageMeteringNote");
+});
+
+test("billing allowance stays concise and preserves authoritative balances", () => {
+  const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
+  expect(billing).not.toContain("WorkspaceAccountingNote");
+  expect(billing).toContain("event units remaining");
+  expect(billing).toContain("Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}");
+  expect(billing).toContain('calendarAllowance && clock');
+  expect(billing).toContain('"Period ends " + formatAllowanceCountdown');
+  expect(billing).not.toContain("Resets monthly (UTC).");
+  expect(billing).toContain('(allowance.workspace_go_events_reserved ?? 0) > 0');
+  expect(billing).toContain("already excluded from the remaining balance");
+  expect(billing).toContain("period.remaining");
+  expect(billing).toContain("period.end");
+  expect(billing).toContain("allowance.flex_credits_remaining");
+  expect(billing).toContain('aria-label="Remaining event allowance"');
+});
+
+test("billing countdown respects UTC month boundaries and viewer time zones", () => {
+  const deadline = Date.parse("2026-12-01T00:00:00Z");
+  for (const iso of ["2026-11-30T23:55:00Z", "2026-12-01T05:25:00+05:30", "2026-11-30T15:55:00-08:00"]) {
+    const now = Date.parse(iso);
+    expect(nextUtcMonth(now)).toBe(deadline);
+    expect(formatAllowanceCountdown(deadline, now)).toBe("in 5 mins");
+  }
+  expect(nextUtcMonth(Date.parse("2026-12-31T23:59:00Z"))).toBe(Date.parse("2027-01-01T00:00:00Z"));
+  const now = Date.parse("2026-11-01T00:00:00Z");
+  for (const [minutes, label] of [[14400, "in 10 days"], [1800, "in 1 day 6 hrs"], [375, "in 6 hrs 15 mins"], [1, "in 1 min"], [0.5, "in less than a minute"], [0, "due now"], [-1, "due now"]] as const) {
+    expect(formatAllowanceCountdown(now + minutes * 60_000, now)).toBe(label);
+  }
 });
