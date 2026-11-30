@@ -169,6 +169,35 @@ export function SupportWidget() {
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
   const [humanTicket, setHumanTicket] = useState<string | null>(null);
+  const [unreadSupport, setUnreadSupport] = useState(0);
+  const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      if (cancelled) return;
+      if ((dashboardPage || open) && !document.hidden) {
+        controller = new AbortController();
+        try {
+          const response = await fetch("/api/support/human?unread=1", {cache: "no-store", signal: controller.signal});
+          if (!cancelled) {
+            if (response.ok) {
+              const data = (await response.json()) as {unread_count?: number};
+              if (!cancelled) setUnreadSupport(Math.max(0, data.unread_count ?? 0));
+            } else if ([401,403].includes(response.status)) setUnreadSupport(0);
+          }
+        } catch { /* Keep the last known count on a temporary network failure. */ }
+      }
+      if (!cancelled) timer = setTimeout(refresh, 30000);
+    };
+    if (dashboardPage || open) void refresh();
+    else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private badge outside the authenticated dashboard.
+      setUnreadSupport(0);
+    }
+    return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
+  }, [dashboardPage, open, pathname]);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [activeActionProject, setActiveActionProject] = useState<
@@ -1281,7 +1310,7 @@ export function SupportWidget() {
                 </button>
               </form>
               <div className="hs-support-quick-actions">
-                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets</button>
+                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}</button>
                 {!projectId && (
                   <button
                     type="button"
@@ -1332,6 +1361,7 @@ export function SupportWidget() {
       >
         {open ? <X size={19} /> : <MessageCircle size={19} />}
         <span>{open ? "Close" : "Support"}</span>
+        {!open && unreadSupport > 0 && <span aria-label={unreadSupport + " tickets with new replies"} className="hs-support-unread">{unreadSupport > 99 ? "99+" : unreadSupport}</span>}
       </button>
     </div>
   );
