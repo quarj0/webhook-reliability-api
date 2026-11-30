@@ -23,7 +23,6 @@ from .models import SupportConversation, SupportMessage, SupportTicket, SupportT
 from .policy import PRIVATE_REPLY, is_safe_answer
 from .tasks import enqueue_notifications, new_notification
 
-
 ACTIVE = [SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS]
 
 
