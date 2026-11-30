@@ -7,7 +7,7 @@ const m={exports:{}};
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../../src/lib/delivery-preview.ts",import.meta.url),"utf8"),{
  compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
 }).outputText,{exports:m.exports,module:m,TextEncoder});
-const {parseDeliveryPreview,previewRequest}=m.exports;
+const {parseDeliveryPreview,previewRequest,hasPreviewCapability}=m.exports;
 test("preview uses sample data only, not credentials",()=>{
  const input=JSON.parse(previewRequest("mapped",'{"status":"payload.status"}',"order.paid",'{"status":"paid"}'));
  assert.deepEqual(Object.keys(input).sort(),["event_type","field_map","payload","payload_format"]);
@@ -33,4 +33,16 @@ test("stress printable event types and reject controls, unicode and oversized in
  for(let i=0;i<32;i++)assert.equal(previewRequest("raw","","order."+String.fromCharCode(i),"{}"),null);
  for(const type of ["","order."+String.fromCharCode(127),"order.é","x".repeat(161)])assert.equal(previewRequest("raw","",type,"{}"),null);
  assert.ok(previewRequest("raw","","x".repeat(160),"{}"));
+});
+
+test("preview remains hidden unless the backend explicitly confirms support",()=>{
+ assert.equal(hasPreviewCapability({available:true}),true);
+ for(const input of [null,undefined,{},false,true,{available:false},{available:1},{available:"true"},[true],Object.create({available:true})])
+   assert.equal(hasPreviewCapability(input),false);
+ const component=readFileSync(new URL("../../src/components/delivery-payload-preview.tsx",import.meta.url),"utf8");
+ assert.match(component,/if\(availableFor!==projectId\)return null/);
+ assert.match(component,/result\?\.ok&&hasPreviewCapability\(result\.data\)/);
+ const proxy=readFileSync(new URL("../../src/app/api/projects/[projectId]/delivery-preview/route.ts",import.meta.url),"utf8");
+ assert.match(proxy,/export async function GET/);
+ assert.match(proxy,/!result\?\.ok\|\|!hasPreviewCapability\(result\.data\)/);
 });
