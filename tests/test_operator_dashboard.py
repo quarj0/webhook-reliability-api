@@ -380,3 +380,263 @@ def test_concurrent_customer_and_operator_ticket_updates_commit_once(access_asse
     assert results.count(409) == contenders - 1, results
     assert ticket.notes.count() == 1
     assert ticket.notifications.count() <= 1
+
+
+
+@pytest.mark.django_db
+def test_ops_transfer_eligibility_and_stale_version(client, access_assertion, settings):
+    from django.contrib.admin.models import LogEntry
+
+    owner = get_user_model().objects.create_user(username="owner-staff", email=EMAIL, is_staff=True)
+    target = get_user_model().objects.create_user(
+        username="other-staff", email="other@example.test", is_staff=True
+    )
+    inactive = get_user_model().objects.create_user(
+        username="inactive-staff", email="inactive@example.test", is_staff=True, is_active=False
+    )
+    settings.HOOKSTRIDE_OPS_OPERATOR_EMAILS = {EMAIL, target.email, inactive.email}
+    ticket = SupportTicket.objects.create(
+        assigned_to=owner, subject="Transfer", description="Review request",
+        category="technical", email="customer@example.test",
+    )
+    url = f"/internal/operator/tickets/{ticket.pk}/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    other_headers = {"X-Hookstride-Operator-Assertion": access_assertion(email=target.email)}
+    detail = client.get(url, headers=headers).json()
+    assert {row["id"] for row in detail["operators"]} == {str(owner.pk), str(target.pk)}
+
+    def transfer(auth, pk):
+        return client.post(
+            url, {"assignment": "transfer", "assignee_id": pk, "version": detail["updated_at"]},
+            content_type="application/json", headers=auth,
+        )
+
+    assert transfer(other_headers, owner.pk).status_code == 403
+    assert transfer(headers, inactive.pk).status_code == 400
+    assert transfer(headers, target.pk).status_code == 200
+    assert transfer(headers, target.pk).status_code == 409
+    ticket.refresh_from_db()
+    assert ticket.assigned_to_id == target.pk
+    assert LogEntry.objects.filter(
+        change_message=f"ops:ticket.transfer:{owner.pk}:{target.pk}"
+    ).count() == 1
+
+
+@pytest.mark.django_db
+def test_staff_paths_reject_second_active_handover(client, access_assertion):
+    from apps.controlplane.models import ControlToken
+    from apps.support.models import SupportConversation
+
+    staff = get_user_model().objects.create_user(username="staff", email=EMAIL, is_staff=True)
+    _, token = ControlToken.issue(
+        user=staff, name="Legacy staff", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    customer = get_user_model().objects.create_user(username="handover-customer")
+    chat = SupportConversation.objects.create(user=customer)
+    common = {
+        "user": customer, "conversation": chat, "in_app": True,
+        "email": "customer@example.test", "subject": "Support", "description": "Review",
+        "category": "technical",
+    }
+    old = SupportTicket.objects.create(**common, status="resolved")
+    active = SupportTicket.objects.create(**common)
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    ops_url = f"/internal/operator/tickets/{old.pk}/"
+    legacy_url = f"/control/v1/support/admin/tickets/{old.pk}/"
+    assert client.post(
+        ops_url, {"version": old.updated_at.isoformat(), "status": "open"},
+        headers=headers, content_type="application/json",
+    ).status_code == 409
+    assert client.post(
+        legacy_url, {"status": "in_progress"}, headers={"Authorization": "Bearer " + token},
+        content_type="application/json",
+    ).status_code == 409
+    old.refresh_from_db()
+    assert old.status == "resolved"
+    assert old.notifications.count() == 0
+    active.status = "closed"
+    active.save(update_fields=["status"])
+    assert client.post(
+        ops_url, {"version": old.updated_at.isoformat(), "status": "open"},
+        headers=headers, content_type="application/json",
+    ).status_code == 200
+
+
+@pytest.mark.django_db
+def test_support_report_counts_only_real_public_replies_and_known_resolution(
+    client, access_assertion, settings
+):
+    from apps.support.models import SupportTicketNote
+
+    staff = get_user_model().objects.create_user(
+        username="report-staff", email=EMAIL, is_staff=True
+    )
+    settings.HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = frozenset()
+    now = timezone.now()
+    common = {"subject": "Support", "description": "Review",
+              "category": "technical", "email": "customer@example.test"}
+    ticket = SupportTicket.objects.create(
+        **common, status="resolved", satisfaction=5, resolution_at=now - timedelta(minutes=10)
+    )
+    pending = SupportTicket.objects.create(**common)
+    SupportTicket.objects.create(**common, status="closed")
+    SupportTicket.objects.filter(pk=ticket.pk).update(created_at=now - timedelta(minutes=40))
+    reply = SupportTicketNote.objects.create(
+        ticket=ticket, author=staff, content="Public reply", is_public=True
+    )
+    SupportTicketNote.objects.filter(pk=reply.pk).update(created_at=now - timedelta(minutes=35))
+    SupportTicketNote.objects.create(ticket=pending, author=staff, content="Internal only")
+    SupportTicketNote.objects.create(
+        ticket=pending, author=staff, content="Customer text", is_public=True, is_customer=True
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    url = "/internal/operator/support-reports/"
+    assert client.get(url).status_code == 403
+    assert client.get(url + "?days=365", headers=headers).status_code == 400
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200, response.content
+    data = response.json()
+    assert (data["opened"], data["outstanding"], data["resolved"]) == (3, 1, 2)
+    assert data["responded"] == 1
+    assert data["avg_response"] == 300
+    assert data["timed_resolutions"] == 1
+    assert data["avg_resolution"] == 1800
+    assert data["rated"] == 1
+    assert data["satisfaction"] == 5
+
+
+@pytest.mark.django_db
+def test_go_delivery_bridge_never_exposes_payload_or_cross_project_lookup(
+    client, access_assertion, monkeypatch
+):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from apps.operator_dashboard import go_diagnostics
+
+    get_user_model().objects.create_user(username="go-staff", email=EMAIL, is_staff=True)
+    account = Account.objects.create(name="Go", slug="go-test")
+    project = Project.objects.create(account=account, name="Go", slug="go")
+    other = Project.objects.create(account=account, name="Other", slug="other")
+    event_id = uuid4()
+    event = {
+        "id": str(event_id), "status": "failed", "attempt_count": 1,
+        "created_at": timezone.now().isoformat(), "payload": {"secret": "sensitive payload"},
+        "attempts": [{"attempt_number": 1, "status_code": 500, "duration_ms": 10,
+                      "error": "sensitive upstream response", "request_body": "sensitive body"}],
+    }
+
+    def lookup(selected, identity):
+        assert selected.pk == project.pk
+        assert identity == event_id
+        return event
+
+    reader = SimpleNamespace(
+        event_detail=lookup, event_page=lambda req, selected, size: {"results": [event]},
+    )
+    monkeypatch.setattr(
+        go_diagnostics, "reader_for", lambda selected: reader if selected.pk == project.pk else None
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    result = client.get(f"/internal/operator/projects/{project.pk}/", headers=headers)
+    assert result.status_code == 200, result.content
+    assert result.json()["data_source"] == "go"
+    url = f"/internal/operator/projects/{project.pk}/events/{event_id}/"
+    response = client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["attempts"][0]["status_code"] == 500
+    assert "sensitive" not in response.content.decode()
+    assert "sensitive" not in result.content.decode()
+    assert client.get(
+        f"/internal/operator/projects/{other.pk}/events/{event_id}/", headers=headers
+    ).status_code == 404
+    event["id"] = str(uuid4())
+    assert client.get(url, headers=headers).status_code == 503
+
+
+@pytest.mark.django_db
+def test_announcement_publish_retry_withdraw_and_customer_permissions(client, access_assertion):
+    from uuid import uuid4
+
+    from django.contrib.admin.models import LogEntry
+
+    from apps.controlplane.models import ControlToken
+    from apps.support.models import SupportAnnouncement
+
+    staff = get_user_model().objects.create_user(
+        username="notice-staff", email=EMAIL, is_staff=True
+    )
+    customer = get_user_model().objects.create_user(username="notice-customer")
+    _, token = ControlToken.issue(
+        user=customer, name="Customer", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    customer_headers = {"Authorization": "Bearer " + token}
+    ops_url = "/internal/operator/announcements/"
+    url = "/control/v1/support/announcements/"
+    payload = {"action": "publish", "announcement_id": str(uuid4()), "title": "New feature",
+               "message": "New account settings are available.", "duration_days": 7}
+
+    def publish():
+        return client.post(ops_url, payload, headers=headers, content_type="application/json")
+
+    assert client.get(url).status_code in (401, 403)
+    assert publish().status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    assert publish().status_code == 200
+    assert publish().status_code == 200
+    assert SupportAnnouncement.objects.count() == 1
+    assert LogEntry.objects.filter(change_message="ops:announcement.publish").count() == 1
+    result = client.get(url, headers=customer_headers)
+    assert result.status_code == 200
+    assert result.json()["announcements"][0]["title"] == payload["title"]
+    assert "published_by" not in result.content.decode()
+    payload["message"] = "Different content"
+    assert publish().status_code == 409
+    withdraw = {"action": "withdraw", "announcement_id": payload["announcement_id"]}
+    for _ in range(2):
+        assert client.post(
+            ops_url, withdraw, headers=headers, content_type="application/json"
+        ).status_code == 200
+    assert client.get(url, headers=customer_headers).json()["announcements"] == []
+    assert LogEntry.objects.filter(change_message="ops:announcement.withdraw").count() == 1
+
+
+@pytest.mark.django_db
+def test_recovery_triage_never_changes_credentials(client, access_assertion):
+    from apps.controlplane.models import ControlToken
+
+    staff = get_user_model().objects.create_user(username="recovery", email=EMAIL, is_staff=True)
+    customer = get_user_model().objects.create_user(username="locked-customer")
+    control, _ = ControlToken.issue(
+        user=customer, name="Existing token", expires_at=timezone.now() + timedelta(hours=1)
+    )
+    ticket = SupportTicket.objects.create(
+        user=customer, assigned_to=staff, category="account", email="customer@example.test",
+        subject="Lost authenticator", description="Request account recovery",
+    )
+    url = f"/internal/operator/tickets/{ticket.pk}/"
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    payload = {"version": ticket.updated_at.isoformat(), "recovery_state": "awaiting_evidence",
+               "note": "Independent ownership evidence requested."}
+    assert client.post(
+        url, payload, headers=headers, content_type="application/json"
+    ).status_code == 200
+    ticket.refresh_from_db()
+    payload["version"] = ticket.updated_at.isoformat()
+    payload["recovery_state"] = "review_required"
+    assert client.post(
+        url, payload, headers=headers, content_type="application/json"
+    ).status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    assert client.post(
+        url, payload, headers=headers, content_type="application/json"
+    ).status_code == 200
+    ticket.refresh_from_db()
+    control.refresh_from_db()
+    assert ticket.recovery_state == "review_required"
+    assert control.is_active
+    assert ticket.notes.filter(is_public=True).count() == 0
+    assert ticket.notifications.count() == 0
