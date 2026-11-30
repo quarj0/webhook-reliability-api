@@ -61,6 +61,9 @@ class DestinationManagementAPITests(TestCase):
         }, "event_type": "order.completed", "payload": {"status": "paid", "private": "synthetic"}}
         count = Event.objects.count()
         contracts = EndpointDeliveryContract.objects.count()
+        capability = self.client.get(url)
+        self.assertEqual(capability.status_code, 200)
+        self.assertEqual(capability.data, {"available": True})
         result = self.client.post(url, sample, format="json")
         self.assertEqual(result.status_code, 200, result.data)
         event = SimpleNamespace(id=PREVIEW_ID, created_at=PREVIEW_TIME,
@@ -78,8 +81,10 @@ class DestinationManagementAPITests(TestCase):
         self.assertEqual(self.client.post(f"/control/v1/projects/{self.foreign.pk}/delivery-preview/", sample, format="json").status_code, 404)
         with self.settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk)):
             self.assertEqual(self.client.post(url, sample, format="json").status_code, 404)
+            self.assertEqual(self.client.get(url).status_code, 404)
         self.authenticate(self.viewer)
         self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
+        self.assertEqual(self.client.get(url).status_code, 403)
 
     def authenticate(self, user):
         _, token = ControlToken.issue(
