@@ -50,6 +50,37 @@ class DestinationManagementAPITests(TestCase):
         self.client = APIClient()
         self.authenticate(self.owner)
 
+    @override_settings(WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="")
+    def test_payload_preview_matches_renderer_without_creating_delivery(self):
+        from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
+        from apps.ingress.delivery_contracts import render_body
+        from types import SimpleNamespace
+        url = f"/control/v1/projects/{self.project.pk}/delivery-preview/"
+        sample = {"payload_format": "mapped", "field_map": {
+            "id": "event.id", "state": "payload.status", "fallback": {"const": "test"},
+        }, "event_type": "order.completed", "payload": {"status": "paid", "private": "synthetic"}}
+        count = Event.objects.count()
+        contracts = EndpointDeliveryContract.objects.count()
+        result = self.client.post(url, sample, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        event = SimpleNamespace(id=PREVIEW_ID, created_at=PREVIEW_TIME,
+                                event_type=sample["event_type"], payload=sample["payload"])
+        expected = render_body(event, "mapped", sample["field_map"])
+        self.assertEqual(result.data["body"].encode(), expected)
+        self.assertEqual(result.data["bytes"], len(expected))
+        self.assertNotIn("synthetic", result.data["body"])
+        self.assertEqual(Event.objects.count(), count)
+        self.assertEqual(EndpointDeliveryContract.objects.count(), contracts)
+        self.assertEqual(self.client.post(url, {**sample, "credential": "never accepted"}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {**sample, "payload": {"data": "x" * 17000}}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(url, {**sample, "payload": {"data": "x" * 25000}}, format="json").status_code, 413)
+        self.assertEqual(self.client.post(url, {**sample, "field_map": {"constructor": "payload.status"}}, format="json").status_code, 400)
+        self.assertEqual(self.client.post(f"/control/v1/projects/{self.foreign.pk}/delivery-preview/", sample, format="json").status_code, 404)
+        with self.settings(GO_DELIVERY_PROJECT_ID=str(self.project.pk)):
+            self.assertEqual(self.client.post(url, sample, format="json").status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
+
     def authenticate(self, user):
         _, token = ControlToken.issue(
             user=user,
