@@ -85,6 +85,8 @@ class SupportTicket(models.Model):
     )
     in_app = models.BooleanField(default=False)
     email_required = models.BooleanField(default=False)
+    # Keep tenant authorization provenance if the attached chat is deleted.
+    attached_project_ids = models.JSONField(default=list, null=True, blank=True)
     customer_read_at = models.DateTimeField(null=True, blank=True)
     satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
