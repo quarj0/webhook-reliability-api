@@ -157,6 +157,9 @@ class SupportUserActionTests(TestCase):
             },
             False,
         )
+        self.assertEqual(self.post("preview", body).status_code, 403)
+        self.project.is_active = False
+        self.project.save(update_fields=["is_active"])
         approved = self.approve(body)
         self.assertEqual(self.post("confirm", approved).status_code, 200)
         created = Project.objects.get(slug="first-support")
