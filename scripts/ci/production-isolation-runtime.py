@@ -634,14 +634,18 @@ def main():
             docker("cp", folder / "server.crt", api + ":/tmp/gateway-lab-ca.crt")
             docker("start", api)
             redis_probe = (
-                "import os,redis; "
-                "from redis.exceptions import AuthenticationError; "
-                "assert all(redis.Redis.from_url(os.environ[name], "
-                "socket_connect_timeout=3,socket_timeout=3).ping() "
-                "for name in ('CELERY_BROKER_URL','CELERY_RESULT_BACKEND','CACHE_URL')); "
-                "client=redis.Redis(host='redis',socket_connect_timeout=3,socket_timeout=3); "
-                "exec('try:\\n client.ping()\\nexcept AuthenticationError:\\n pass"
-                "\\nelse:\\n raise AssertionError(\\"Expected shared Redis auth failure\\")')"
+                "import os,redis\n"
+                "from redis.exceptions import AuthenticationError\n"
+                "for name in ('CELERY_BROKER_URL','CELERY_RESULT_BACKEND','CACHE_URL'):\n"
+                "    assert redis.Redis.from_url(os.environ[name], "
+                "socket_connect_timeout=3,socket_timeout=3).ping()\n"
+                "client=redis.Redis(host='redis',socket_connect_timeout=3,socket_timeout=3)\n"
+                "try:\n"
+                "    client.ping()\n"
+                "except AuthenticationError:\n"
+                "    pass\n"
+                "else:\n"
+                "    raise AssertionError('Expected shared Redis auth failure')\n"
             )
             docker("exec", api, "python", "-c", redis_probe)
             summary["private_redis_alias_avoids_shared_dns_collision"] = True
