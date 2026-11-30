@@ -85,6 +85,8 @@ class SupportTicket(models.Model):
     )
     in_app = models.BooleanField(default=False)
     email_required = models.BooleanField(default=False)
+    customer_read_at = models.DateTimeField(null=True, blank=True)
+    satisfaction = models.PositiveSmallIntegerField(null=True, blank=True)
     notification_sent_at = models.DateTimeField(null=True, blank=True)
     confirmation_sent_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
