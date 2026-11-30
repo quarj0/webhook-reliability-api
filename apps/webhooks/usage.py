@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.team_periods import charge_team_periods, period_balances
+from apps.billing.team_periods import charge_team_periods, period_balances, period_bounds
 from apps.billing.workspace_entitlements import flex_credits, lock_workspace, workspace_entitlement
 from apps.events.delivery_plane import require_django_delivery
 
@@ -67,10 +67,10 @@ def consume_event_quota(project: Project, *, quantity=1) -> UsageMonthly:
     balances = period_balances(entitlement, timezone.now())
     team_charge = charge_team_periods(balances, quantity)
     remainder = quantity - team_charge
-    # Undated operator/test grants retain their existing monthly contract.
+    # Unmarked historical Team passes retain their existing calendar-month contract.
     monthly_limits = [
         row.project.monthly_event_quota for row in entitlement.team
-        if row.current_period_end is None
+        if period_bounds(row, timezone.now()) is None
     ]
     if entitlement.plan == "free":
         monthly_limits = [entitlement.monthly_limit]

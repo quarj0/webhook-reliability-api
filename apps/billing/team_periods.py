@@ -15,7 +15,7 @@ TEAM_DURATION = timedelta(days=30)
 def period_bounds(subscription, now):
     """Find the active 30-day window even when several renewals were prepaid."""
     end = subscription.current_period_end
-    if end is None or end <= now:
+    if not (subscription.metadata or {}).get("team_period_start") or end is None or end <= now:
         return None
     windows = (end - now - timedelta(microseconds=1)) // TEAM_DURATION
     current_end = end - windows * TEAM_DURATION

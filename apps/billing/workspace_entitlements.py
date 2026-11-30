@@ -88,7 +88,12 @@ def can_invite(account_id):
 
 
 def can_add_project(account_id):
-    return not Project.objects.filter(account_id=account_id, is_active=True).exists() or (
-        active_paid_subscriptions(account_id).exists()
-    )
+    if not Project.objects.filter(account_id=account_id, is_active=True).exists():
+        return True
+    for subscription in active_paid_subscriptions(account_id):
+        if subscription.plan_code == "team":
+            return True
+        if flex_credits(subscription) > 0:
+            return True
+    return False
 

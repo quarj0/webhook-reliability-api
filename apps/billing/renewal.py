@@ -80,6 +80,12 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             external_id=reference, plan_code=plan_code, amount_minor=plan["amount_minor"],
             currency=plan["currency"], status=BillingRecord.Status.PENDING,
             occurred_at=timezone.now(),
+            team_allowance_window=(
+                "calendar_month" if sub.plan_code == "team"
+                and sub.current_period_end and sub.current_period_end > timezone.now()
+                and not (sub.metadata or {}).get("team_period_start")
+                else "prepaid_period" if plan_code == "team" else "calendar_month"
+            ),
         )
         if auto_renew:
             sub.metadata = {
@@ -171,6 +177,10 @@ def reserve_renewal(subscription_id):
             external_id=reference, plan_code="team", amount_minor=plan["amount_minor"],
             currency=plan["currency"], status=BillingRecord.Status.PENDING,
             occurred_at=timezone.now(),
+            team_allowance_window=(
+                "prepaid_period" if (sub.metadata or {}).get("team_period_start")
+                else "calendar_month"
+            ),
         )
         return {
             "reference": reference, "email": consent["email"],

@@ -4,7 +4,7 @@ from django.conf import settings
 from django.db import transaction
 from rest_framework.exceptions import PermissionDenied
 
-from apps.billing.workspace_entitlements import active_paid_subscriptions, lock_workspace
+from apps.billing.workspace_entitlements import active_paid_subscriptions, can_add_project, lock_workspace
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import Project
 
@@ -13,7 +13,7 @@ from apps.webhooks.models import Project
 def create_project(*, account_id, name, slug):
     lock_workspace(account_id)
     paid = active_paid_subscriptions(account_id).exists()
-    if not paid and Project.objects.filter(account_id=account_id, is_active=True).exists():
+    if not can_add_project(account_id):
         raise PermissionDenied({
             "detail": "Free workspaces can have one active project.",
             "code": "FREE_PROJECT_LIMIT",

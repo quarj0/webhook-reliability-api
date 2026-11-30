@@ -374,11 +374,18 @@ def _reconcile_verified_payment(reference):
         ):
             logger.error("Verified plan switch conflicts with reserved Flex credits.")
             return "conflict"
+        now = timezone.now()
+        previous_team = subscription.plan_code == "team"
+        previous_end = subscription.current_period_end
+        legacy_active = (previous_team and previous_end is not None and previous_end > now
+                         and not (subscription.metadata or {}).get("team_period_start"))
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
         subscription.status = ProjectSubscription.Status.ACTIVE
         if plan.get("billing_kind") == "credits":
             metadata = dict(subscription.metadata or {})
+            metadata.pop("team_period_start", None)
+            metadata.pop("team_period_used", None)
             metadata["flex_credits"] = (
                 int(metadata.get("flex_credits", 0)) + plan["credits_per_purchase"]
             )
@@ -394,16 +401,24 @@ def _reconcile_verified_payment(reference):
                 ]
             )
         else:
-            now = timezone.now()
-            bounds = period_bounds(subscription, now)
+            bounds = period_bounds(subscription, now) if previous_team else None
             metadata = dict(subscription.metadata or {})
-            if bounds:
+            # Old pending purchases and grandfathered active passes must keep
+            # their advertised calendar-month reset. Existing period-metered
+            # passes keep their current balance even during an early renewal.
+            prepaid = not legacy_active and (
+                record.team_allowance_window == "prepaid_period" or bounds is not None
+            )
+            if prepaid and bounds:
                 start, _ = bounds
                 metadata["team_period_used"] = period_used(subscription, start)
                 metadata["team_period_start"] = start.isoformat()
-            else:
+            elif prepaid:
                 metadata["team_period_used"] = 0
                 metadata["team_period_start"] = now.isoformat()
+            else:
+                metadata.pop("team_period_used", None)
+                metadata.pop("team_period_start", None)
             start = max(now, subscription.current_period_end or now)
             subscription.current_period_end = start + TEAM_DURATION
             subscription.metadata = metadata
