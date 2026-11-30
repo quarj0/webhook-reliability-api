@@ -31,13 +31,19 @@ function clearAccess() {
 }
 async function api(path, options = {}) {
   if (denied) throw new Error("Access denied.");
-  const response = await fetch("/api/" + path, {cache:"no-store", redirect:"manual", ...options});
+  let response;
+  try {
+    response = await fetch("/api/" + path, {cache:"no-store", redirect:"manual", ...options});
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
+    throw new Error("Unable to reach the support API. Check your connection or the service status, then retry.");
+  }
   if (response.status === 401 || response.status === 403 || response.type === "opaqueredirect" || response.redirected) {
     clearAccess();
     throw new Error("Staff access required.");
   }
   if (!response.ok) {
-    throw new Error(({400:"Invalid request. Check the filters or message; remove any credentials.",404:"Record unavailable.",409:"Ticket changed. Reload before saving.",429:"Too many requests. Try again later."})[response.status] ?? "Request failed. Try again.");
+    throw new Error(({400:"Invalid request. Check the filters or message; remove any credentials.",404:"Record unavailable.",409:"Ticket changed. Reload before saving.",429:"Too many requests. Try again later.",503:"Support API temporarily unavailable. Check service status and retry. Your sign-in may still be valid."})[response.status] ?? "Request failed. Try again.");
   }
   return response.json();
 }
@@ -120,6 +126,7 @@ async function loadList() {
     $("next-page").disabled = !next;
   } catch (error) {
     if (current.signal.aborted || denied) return;
+    next = null;
     list.replaceChildren(el("p", "Unable to load results.", "muted"), action("Retry", loadList));
     notice(error.message, true);
   }

@@ -844,3 +844,21 @@ def test_announcement_publish_rejects_registration_credentials(client, access_as
     )
     assert response.status_code == 200
     assert raw not in response.content.decode()
+
+
+
+@pytest.mark.django_db
+def test_ops_desk_key_service_unavailable_is_retryable(client, access_assertion, monkeypatch):
+    get_user_model().objects.create_user(username="outage-staff", email=EMAIL, is_staff=True)
+    token = access_assertion()
+    headers = {"X-Hookstride-Operator-Assertion": token}
+    url = "/internal/operator/tickets/"
+    assert client.get(url, headers=headers).status_code == 200
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "access_keys", lambda *_: None)
+        response = client.get(url, headers=headers)
+        assert response.status_code == 503
+        assert "tickets" not in response.json()
+        assert response["Cache-Control"] == "private, no-store"
+        assert client.get(url).status_code == 403
+    assert client.get(url, headers=headers).status_code == 200

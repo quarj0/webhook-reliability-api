@@ -113,7 +113,7 @@ function startDesk({ supervisor = false } = {}) {
   const tabs = ["tickets","customers","announcements","support-reports","audit"]
     .map(view => Object.assign(new DeskNode("button"),{dataset:{view}}));
   const calls = [];
-  let denied = false;
+  let denied = false, unavailable = false;
   const notices = [];
   const document = {
     getElementById:id => nodes[id],
@@ -135,6 +135,7 @@ function startDesk({ supervisor = false } = {}) {
       const body = options.body ? JSON.parse(options.body) : null;
       calls.push({path,body});
       if (denied) return new Response(null,{status:403});
+      if (unavailable) return new Response(null,{status:503});
       if (path.startsWith("/api/support-reports?")) {
         const days = Number(new URL(path,"https://ops.example.test").searchParams.get("days") || 7);
         return Response.json({...reportData,days});
@@ -154,6 +155,7 @@ function startDesk({ supervisor = false } = {}) {
   return {
     nodes,calls,notices,tabs,
     deny:()=>{denied=true;},
+    outage:value=>{unavailable=value;},
     async tab(name) { tabs.find(item => item.dataset.view === name).listeners.click(); await settle(); },
     async openTicket() {
       nodes["desk-list"].querySelector("button").listeners.click();
@@ -230,4 +232,21 @@ test("desk announcements are read-only for staff and supervisor publication is p
   await settle();
   assert.equal(app.calls.filter(call=>call.body).at(-1).body.action,"withdraw");
   assert.ok(findText(list,"Release notice · Withdrawn"));
+});
+
+
+test("desk distinguishes an API outage from denied access and retries without sign-in", async () => {
+  const app = startDesk();
+  await settle();
+  app.outage(true);
+  await app.tab("announcements");
+  assert.match(app.nodes["desk-message"].textContent,/Support API temporarily unavailable/);
+  assert.notEqual(app.nodes["desk-content"].hidden,true);
+  assert.ok(app.tabs.every(item=>!item.disabled));
+  app.outage(false);
+  findText(app.nodes["desk-list"],"Retry").listeners.click();
+  await settle();
+  assert.ok(findText(app.nodes["desk-list"],"No announcements."));
+  assert.equal(app.nodes["desk-message"].textContent,"");
+  assert.equal(app.calls.filter(call=>call.body).length,0);
 });

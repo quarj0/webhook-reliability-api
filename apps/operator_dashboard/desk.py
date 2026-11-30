@@ -11,7 +11,7 @@ from django.db.models.functions import Lower
 from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import NotFound, PermissionDenied
+from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,12 +33,17 @@ from . import go_diagnostics
 from .access import AccessUnavailable, operator_email
 
 
+class OperatorAuthenticationUnavailable(APIException):
+    status_code = 503
+    default_detail = "Operator authentication temporarily unavailable."
+
+
 class OperatorStaffAuthentication(BaseAuthentication):
     def authenticate(self, request):
         try:
             email = operator_email(request.headers.get("X-Hookstride-Operator-Assertion", ""))
         except AccessUnavailable:
-            raise PermissionDenied("Operator authentication unavailable.") from None
+            raise OperatorAuthenticationUnavailable from None
         if not email:
             raise PermissionDenied("Operator access required.")
         matches = list(get_user_model().objects.filter(email__iexact=email)[:2])
