@@ -47,6 +47,7 @@ export type BillingRefund = {
 };
 export type BillingResponse = {
   resource_limits?: unknown;
+  plan_quote_verification?: boolean;
   notification_credits?: unknown;
   workspace_allowance?: import("@/lib/types").Usage["allowance"];
   subscription: {
