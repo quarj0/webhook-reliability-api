@@ -9,8 +9,9 @@ from rest_framework.views import APIView
 
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership
-from .api import bucket, safe_text
-from .models import SupportTicket, SupportTicketNote
+from .api import SECRET_RE, bucket, safe_text
+from .policy import PRIVATE_REPLY, is_safe_answer
+from .models import SupportMessage, SupportTicket, SupportTicketNote
 from .tasks import enqueue_notifications, new_notification
 
 
@@ -66,8 +67,18 @@ class CustomerHumanView(APIView):
         )
         start = (page - 1) * 50
         notes = list(ticket.notes.filter(is_public=True).order_by("-created_at", "-pk")[start:start + 51])
+        transcript = []
+        if ticket.conversation_id and page == 1:
+            original = list(ticket.conversation.messages.order_by("-created_at", "-pk")[:40])
+            for item in reversed(original):
+                unsafe = SECRET_RE.search(item.content) or (
+                    item.role == SupportMessage.Role.ASSISTANT and not is_safe_answer(item.content)
+                )
+                transcript.append({"id": str(item.pk), "role": item.role,
+                                   "content": PRIVATE_REPLY if unsafe else item.content,
+                                   "created_at": item.created_at})
         return Response({
-            **summary(ticket), "description": ticket.description,
+            **summary(ticket), "description": ticket.description, "transcript": transcript,
             "transcript_attached": ticket.conversation_id is not None,
             "messages": [{"id": str(n.pk), "role": "customer" if n.is_customer else "human",
                           "content": n.content, "created_at": n.created_at} for n in reversed(notes[:50])],
