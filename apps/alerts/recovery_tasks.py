@@ -15,6 +15,8 @@ from django.utils.dateparse import parse_datetime
 from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
+from .channels import active_channel, channel_defaults, send_external
+from .credits import reserve_paid_notification
 from .models import (
     FailureAlertOutbox,
     FailureAlertPreference,
@@ -22,8 +24,6 @@ from .models import (
     RecoveryAlertPreference,
 )
 from .policy import locked_window
-from .credits import reserve_paid_notification
-from .channels import active_channel, channel_defaults, send_external
 from .tasks import (
     MAX_BATCH,
     MAX_SEND_ATTEMPTS,
