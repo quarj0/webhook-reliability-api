@@ -24,7 +24,7 @@ from apps.billing.renewal import (
     renewal_available,
     reserve_checkout,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.views import PaymentConnectionNotEstablished, _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.billing.workspace_entitlements import flex_credits
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -245,6 +245,13 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 parsed.hostname == "paystack.com" or parsed.hostname.endswith(".paystack.com")
             ) or parsed.username or parsed.password:
                 raise ValueError("Invalid payment destination.")
+        except PaymentConnectionNotEstablished:
+            # No connection was established, so this newly generated reference
+            # was never sent. Do not overwrite a concurrent settlement.
+            BillingRecord.objects.filter(pk=record.pk, status=BillingRecord.Status.PENDING).update(
+                status=BillingRecord.Status.FAILED,
+            )
+            return Response({"detail": "Could not connect to the payment provider. No checkout was created."}, status=503)
         except (KeyError, ValueError, TypeError):
             # Initialization may have succeeded upstream. Preserve the pending
             # record for later verification; never retry automatically.
