@@ -270,23 +270,7 @@ function BillingManagerContent({
       </section>
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
-          <div>
-            <h2 id="plan-heading">Upgrade</h2>
-            <p>
-              Checkout is charged in the plan’s settlement currency shown below.
-              Payments are prepaid and processed by Paystack. Team can renew automatically only with explicit opt-in and an eligible card. By purchasing you
-              agree to the{" "}
-              <Link href="/billing-policy" className="underline">
-                Billing and Refund Policy
-              </Link>{" "}
-              and
-              <Link href="/terms" className="underline">
-                {" "}
-                Terms of Service
-              </Link>
-              .
-            </p>
-          </div>
+          <h2 id="plan-heading">Upgrade</h2>
         </div>
         <CurrencyControls />
         <div
@@ -342,6 +326,12 @@ function BillingManagerContent({
             </article>
           ))}
         </div>
+        <p className="workspace-muted">
+          By continuing, you agree to the{" "}
+          <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>
+          {" "}and{" "}
+          <Link href="/terms" className="underline">Terms of Service</Link>.
+        </p>
       </section>
       {(initial.refunds ?? []).length > 0 && (
         <section className="workspace-card" aria-labelledby="refund-heading">

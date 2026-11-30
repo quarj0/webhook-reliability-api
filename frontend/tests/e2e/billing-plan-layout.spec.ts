@@ -88,6 +88,11 @@ test("dashboard billing shows purchase controls without promotional plan offers"
   expect(billing).toContain('id="plan-heading">Upgrade</h2>');
   expect(billing).not.toContain("<PlanFeatures");
   expect(billing).not.toContain("UsageMeteringNote");
+  expect(billing).not.toContain("Checkout is charged in the plan’s settlement currency");
+  expect(billing).not.toContain("Payments are prepaid and processed by Paystack.");
+  expect(billing).toContain("By continuing, you agree to the");
+  expect(billing).toContain("Automatically renew every 30 days");
+  expect(billing).toContain("Continue to Paystack? The charge is ");
   expect(billing).not.toContain("Payment records are project-specific; allowances are workspace-wide.");
   expect(billing).toContain('href="/billing-policy"');
   expect(billing).toContain('href="/terms"');
