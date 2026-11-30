@@ -19,10 +19,10 @@ from apps.controlplane.models import AccountMembership
 from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
+from .credits import reserve_paid_notification
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
-from .credits import reserve_paid_notification
 
 logger = logging.getLogger(__name__)
 MAX_SEND_ATTEMPTS = 5
