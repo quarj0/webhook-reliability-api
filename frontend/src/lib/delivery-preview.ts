@@ -9,7 +9,7 @@ export function parseDeliveryPreview(value:unknown):PreviewResult|null {
   return {body:v.body,bytes:v.bytes,payload_format:v.payload_format as PreviewResult["payload_format"],sample_event_id:v.sample_event_id,sample_created_at:v.sample_created_at};
 }
 export function previewRequest(format:string,mapping:string,eventType:string,sample:string):string|null {
-  if (!["envelope","raw","mapped"].includes(format)||!eventType||eventType.length>160||/[^\x20-\x7e]/.test(eventType)||new TextEncoder().encode(sample).length>16384) return null;
+  if (!["envelope","raw","mapped"].includes(format)||!eventType||eventType.length>160||Array.from(eventType).some(char=>char.charCodeAt(0)<32||char.charCodeAt(0)>126)||new TextEncoder().encode(sample).length>16384) return null;
   try {
     JSON.parse(sample);
     const fieldMap:unknown=format==="mapped"?JSON.parse(mapping):{};
