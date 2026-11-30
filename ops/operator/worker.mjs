@@ -42,7 +42,11 @@ async function proxyDesk(request, url, assertion) {
       return reply({ error: "invalid_origin_or_content_type" }, 403);
     }
     if (url.search) return reply({ error: "invalid_request" }, 400);
-    body = await boundedBody(request);
+    try {
+      body = await boundedBody(request);
+    } catch {
+      return reply({ error: "invalid_body" }, 400);
+    }
     if (!body) return reply({ error: "invalid_body" }, 413);
     headers["Content-Type"] = "application/json";
   }
@@ -129,7 +133,7 @@ export default {
           headers: { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" },
           redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(5000),
         });
-        if (result.status === 403) return reply({ error: "operator_access_required" }, 403);
+        if ([401, 403].includes(result.status)) return reply({ error: "operator_access_required" }, 403);
         if (!result.ok || (await result.json())?.authorized !== true) {
           return reply({ error: "health_unavailable" }, 503);
         }
@@ -154,7 +158,7 @@ export default {
           signal: AbortSignal.timeout(12000),
         });
         if (!result.ok) {
-          return result.status === 403 ? reply({ error: "operator_access_required" }, 403) :
+          return [401, 403].includes(result.status) ? reply({ error: "operator_access_required" }, 403) :
             reply({ error: "report_unavailable" }, 503);
         }
         const overview = await result.json();
