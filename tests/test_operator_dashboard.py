@@ -713,6 +713,8 @@ def test_historical_credentials_redacted_from_all_support_reads(client, access_a
         "Authorization: Basic dGVzdDp0ZXN0",
         "https://test:historical-url-password@example.test",
         "pass%77ord%3A%20encoded-secret",
+        "pass%2577ord%253A%2520encoded-secret",
+        "pass%2\u200b577ord%253A%2520encoded-secret",
         "pass\u200bword: disguised-secret",
         "-----BEGIN PRIVATE KEY-----",
         "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.signature",

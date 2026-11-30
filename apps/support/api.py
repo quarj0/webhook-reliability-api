@@ -93,11 +93,17 @@ _LEGACY_CREDENTIAL_RE = re.compile(
 def stored_text_has_credentials(value):
     if not isinstance(value, str):
         return True
-    normalized = normalize(value)
-    return any(
-        rule.search(normalized)
-        for rule in (SECRET_RE, CREDENTIAL_PATTERN, _LEGACY_CREDENTIAL_RE)
-    )
+    # Decode several nested layers, including formatting controls inserted
+    # into percent escapes. Bound the work and fail closed on deeper nesting.
+    for _ in range(4):
+        if any(rule.search(value) for rule in (SECRET_RE, CREDENTIAL_PATTERN,
+                                               _LEGACY_CREDENTIAL_RE)):
+            return True
+        normalized = normalize(value)
+        if normalized == value:
+            return False
+        value = normalized
+    return True
 
 
 def redact_stored_text(value):
