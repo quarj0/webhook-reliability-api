@@ -12,20 +12,19 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_POST
+from rest_framework.exceptions import PermissionDenied
 
+from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.reference_capacity import get_or_create_binding
 from apps.console.common import _console_action, _incoming_uuid, _render_console
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
-    ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
-from apps.billing.reference_capacity import get_or_create_binding
-from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
-from rest_framework.exceptions import PermissionDenied
 
 
 def _capacity_console_action(request, *, action):
@@ -33,7 +32,10 @@ def _capacity_console_action(request, *, action):
         try:
             return action(project, membership, projects)
         except PermissionDenied as exc:
-            if not isinstance(exc.detail, dict) or exc.detail.get("code") not in ("PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT", "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT"):
+            if not isinstance(exc.detail, dict) or exc.detail.get("code") not in (
+                "PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT",
+                "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT",
+            ):
                 raise
             messages.error(request, str(exc.detail["detail"]))
             return redirect(f"/app/?project={project.pk}#connections")
@@ -192,7 +194,9 @@ def configure_incoming_source_secret(request):
             )
         with transaction.atomic():
             if lock_ingress_capacity(project):
-                source = get_object_or_404(IncomingSource.objects.select_for_update(), pk=source.pk, project=project)
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+                )
                 if not source.is_active:
                     require_ingress_slot(project, "source")
             source.signing_secret = secret

@@ -109,16 +109,26 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
         self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
-        stripe = self.client.post(sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json")
+        stripe = self.client.post(
+            sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json",
+        )
         self.assertEqual(stripe.status_code, 201, stripe.data)
         secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
-        self.assertEqual(self.client.post(secret_url, {"signing_secret": "whsec_test"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(
+            secret_url, {"signing_secret": "whsec_test"}, format="json",
+        ).status_code, 403)
         self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
-        route = {"source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*"}
+        route = {
+            "source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*",
+        }
         self.assertEqual(self.client.post(routes, route, format="json").status_code, 201)
         self.assertEqual(self.client.get(routes).data["capacity"], {"active": 1, "limit": 1})
-        self.assertEqual(self.client.post(routes, {**route, "event_pattern": "order.created"}, format="json").status_code, 403)
-        self.assertEqual(self.client.post(self.url("incoming/sources/", self.staging.pk), payload, format="json").status_code, 201)
+        self.assertEqual(self.client.post(
+            routes, {**route, "event_pattern": "order.created"}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            self.url("incoming/sources/", self.staging.pk), payload, format="json",
+        ).status_code, 201)
 
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
                        HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)
@@ -350,24 +360,36 @@ class DashboardResourceContractTests(TestCase):
         )
         bindings = self.url("incoming/bindings/")
         keys = self.url("incoming/registration-keys/")
-        binding = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1"}
+        binding = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1",
+        }
         self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 201)
         self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 200)
         denied = self.client.post(bindings, {**binding, "reference": "order-2"}, format="json")
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.client.get(bindings).data["capacity"], {"active": 1, "limit": 1})
-        payload = {"source": str(source.pk), "endpoint": str(self.endpoint.pk), "name": "app", "expires_days": 7}
+        payload = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk),
+            "name": "app", "expires_days": 7,
+        }
         first = self.client.post(keys, payload, format="json")
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.client.post(keys, payload, format="json").status_code, 403)
         self.assertEqual(self.client.get(keys).data["capacity"], {"active": 1, "limit": 1})
-        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(expires_at=timezone.now() - timedelta(seconds=1))
+        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
         second = self.client.post(keys, payload, format="json")
         self.assertEqual(second.status_code, 201, second.data)
-        revoke = self.client.post(self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json")
+        revoke = self.client.post(
+            self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json",
+        )
         self.assertEqual(revoke.status_code, 200)
         self.assertEqual(self.client.get(keys).data["capacity"], {"active": 0, "limit": 1})
-        self.assertEqual(self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"], {"active": 0, "limit": 1})
+        self.assertEqual(
+            self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"],
+            {"active": 0, "limit": 1},
+        )
 
     def test_incoming_source_route_bindings_and_project_permissions(self):
         source = self.client.post(

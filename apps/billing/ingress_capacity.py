@@ -42,6 +42,9 @@ def require_ingress_slot(project, kind):
     capacity = ingress_capacity(project, kind)
     if capacity is not None and capacity["active"] >= capacity["limit"]:
         raise PermissionDenied({
-            "detail": f"This project has reached its active {kind} limit. Disable an existing {kind} before activating another.",
+            "detail": (
+                f"This project has reached its active {kind} limit. "
+                f"Disable an existing {kind} before activating another."
+            ),
             "code": f"PROJECT_{kind.upper()}_LIMIT",
         })
