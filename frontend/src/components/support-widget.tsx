@@ -20,6 +20,7 @@ import {
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
 import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
+import { HumanSupportThread } from "@/components/human-support-thread";
 
 type Reference = { title: string; url: string };
 type HistoryItem = { conversation: string; title: string; updated_at: string };
@@ -167,6 +168,7 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [humanTicket, setHumanTicket] = useState<string | null>(null);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [activeActionProject, setActiveActionProject] = useState<
@@ -782,18 +784,21 @@ export function SupportWidget() {
         body: JSON.stringify({
           ...fields,
           category,
-          ...(conversation ? { conversation } : {}),
+          ...(conversation && fields.attach === "on" ? { conversation } : {}),
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
       const data = (await response.json()) as {
         detail?: string;
         reference?: string;
+        ticket_id?: string;
+        in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
         throw new Error(data.detail || "Could not create the ticket.");
       }
       setTicketReference(data.reference);
+      if (data.in_app && data.ticket_id) { setShowTicket(false); setHumanTicket(data.ticket_id); }
       toast.success("Support ticket created");
     } catch (error) {
       toast.error(
@@ -842,7 +847,7 @@ export function SupportWidget() {
               <span>Answers and human support</span>
             </div>
             <div className="hs-support-header-actions">
-              {!showTicket && !showDestination && !showActions && (
+              {humanTicket === null && !showTicket && !showDestination && !showActions && (
                 <button
                   type="button"
                   className="hs-support-new-chat"
@@ -866,7 +871,7 @@ export function SupportWidget() {
                   <span>{showHistory ? "Back" : "History"}</span>
                 </button>
               )}
-              {!showTicket &&
+              {humanTicket === null && !showTicket &&
                 !showDestination &&
                 !showActions &&
                 (conversation || messages.length > 0) && (
@@ -882,7 +887,7 @@ export function SupportWidget() {
                     <span>New chat</span>
                   </button>
                 )}
-              {!showTicket &&
+              {humanTicket === null && !showTicket &&
                 !showDestination &&
                 !showActions &&
                 conversation && (
@@ -907,7 +912,9 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showHistory ? (
+          {humanTicket !== null ? (
+            <HumanSupportThread key={humanTicket} initialTicket={humanTicket} onBack={() => setHumanTicket(null)} />
+          ) : showHistory ? (
             <div
               className="hs-support-messages"
               aria-label="Conversation history"
@@ -1038,10 +1045,7 @@ export function SupportWidget() {
                     codes or event payloads.
                   </p>
                   {conversation && (
-                    <p>
-                      Your existing support conversation will be linked to this
-                      ticket.
-                    </p>
+                    <label><input type="checkbox" name="attach" defaultChecked /> Attach this conversation for the support agent to review.</label>
                   )}
                   <label>
                     Category
@@ -1269,6 +1273,7 @@ export function SupportWidget() {
                 </button>
               </form>
               <div className="hs-support-quick-actions">
+                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets</button>
                 {!projectId && (
                   <button
                     type="button"
@@ -1299,7 +1304,7 @@ export function SupportWidget() {
                   className="hs-support-escalate"
                   onClick={openHumanTicket}
                 >
-                  Need a person? Create a support ticket →
+                  Need a person? Request human support →
                 </button>
               </div>
             </>
