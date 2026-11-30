@@ -326,6 +326,19 @@ class ControlPlaneTests(APITestCase):
             self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
             403,
         )
+        sub.plan_code = "flex"
+        sub.current_period_end = None
+        sub.metadata = {"flex_credits": 0}
+        sub.save()
+        self.assertEqual(
+            self.client.post("/control/v1/projects/", payload, format="json", **auth).status_code,
+            403,
+        )
+        sub.metadata = {"flex_credits": 1}
+        sub.save()
+        self.assertTrue(self.client.get("/control/v1/me/", **auth).data[
+            "memberships"][0]["can_create_project"])
+        sub.plan_code = "team"
         sub.current_period_end = timezone.now() + timedelta(days=1)
         sub.save()
         self.assertTrue(self.client.get("/control/v1/me/", **auth).data[

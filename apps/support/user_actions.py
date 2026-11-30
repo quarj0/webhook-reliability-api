@@ -23,6 +23,7 @@ from apps.ingress.control_api import BindingInput, IncomingBindingsView
 from apps.ingress.models import EndpointDeliveryContract, IncomingSource
 from apps.ingress.serializers import EndpointDeliveryContractSerializer
 from apps.projects.api_views import ProjectDetailView, ProjectListCreateView
+from apps.projects.creation import can_add_project
 from apps.webhooks.models import Endpoint, Event, Project
 from apps.webhooks.tasks import deliver_event
 from apps.webhooks.usage import consume_event_quota
@@ -126,6 +127,11 @@ def plan(user, project, action, payload, *, lock=False):
         data = _validated(ProjectCreateSerializer, payload)
         if Project.objects.filter(account_id=member.account_id, slug=data["slug"]).exists():
             raise ValidationError("A project with this slug already exists.")
+        if not can_add_project(member.account_id):
+            raise PermissionDenied({
+                "detail": "Free workspaces can have one active project. Upgrade to add more.",
+                "code": "FREE_PROJECT_LIMIT",
+            })
         return Plan(
             {
                 "workspace": member.account.name,

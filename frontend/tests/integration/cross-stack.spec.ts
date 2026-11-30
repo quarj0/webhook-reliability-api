@@ -120,35 +120,32 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     Date.now() / 1000 + 12 * 60 * 60 + 60,
   );
 
-  // First-project creation also works from Support with account-scoped approval.
-  await page.getByRole("button", { name: "Open Hookstride Support" }).click();
-  await page
-    .getByRole("button", { name: "Choose a project", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Create a project", exact: true })
-    .click();
-  const createInSupport = page.getByRole("region", {
-    name: "Create a project in Support",
+  // Signup already provisions a Free project. Verify the dashboard blocks a
+  // second project and use the existing Support configuration approval flow.
+  await expect(page.getByText(/Free workspaces can have one active project/)).toBeVisible();
+  const projectsResponse = await page.request.get("/api/support/projects");
+  expect(projectsResponse.ok()).toBeTruthy();
+  const { projects } = await projectsResponse.json() as {
+    projects: Array<{ id: string; name: string }>;
+  };
+  expect(projects).toHaveLength(1);
+  const existing = projects[0];
+  const origin = new URL(page.url()).origin;
+  const action = {
+    project_id: existing.id,
+    action: "project.configure",
+    payload: { name: longProject, slug: "support-first",
+      expected_name: existing.name, expected_slug: "production" },
+  };
+  const preview = await page.request.post("/api/support/project-actions/preview", {
+    headers: { Origin: origin }, data: action,
   });
-  await createInSupport
-    .getByRole("combobox", { name: "Workspace", exact: true })
-    .selectOption({ label: "Integration Workspace" });
-  await createInSupport
-    .getByLabel("New project name", { exact: true })
-    .fill(longProject);
-  await createInSupport
-    .getByLabel("New project slug (optional)", { exact: true })
-    .fill("support-first");
-  await createInSupport
-    .getByRole("button", { name: "Review project creation" })
-    .click();
-  await createInSupport
-    .getByRole("button", { name: "Confirm project creation" })
-    .click();
-  await expect(
-    page.getByRole("heading", { name: longProject + ".", exact: true }),
-  ).toBeVisible();
+  expect(preview.status(), await preview.text()).toBe(200);
+  const { approval_id } = await preview.json();
+  const confirmation = await page.request.post("/api/support/project-actions/confirm", {
+    headers: { Origin: origin }, data: { ...action, approval_id },
+  });
+  expect(confirmation.status(), await confirmation.text()).toBe(200);
   await page.goto("/dashboard");
   await expect(
     page.getByRole("heading", { name: "Choose a project" }),

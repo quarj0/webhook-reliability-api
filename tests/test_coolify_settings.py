@@ -127,6 +127,27 @@ class OptionalEnvironmentTests(unittest.TestCase):
         self.assertIn("redis_data:", compose)
         self.assertNotIn("\n  postgres:\n", compose)
 
+    def test_production_redis_uses_unique_alias_on_both_private_networks(self):
+        import yaml
+
+        compose = yaml.safe_load(
+            (Path(__file__).resolve().parents[1] / "docker-compose.coolify.yml").read_text()
+        )
+        services = compose["services"]
+        alias = "hookstride-production-redis"
+        for name in ("api", "worker", "beat", "delivery-recovery", "migrate"):
+            with self.subTest(service=name):
+                env = services[name]["environment"]
+                self.assertEqual(env["CELERY_BROKER_URL"], f"redis://{alias}:6379/0")
+                self.assertEqual(env["CELERY_RESULT_BACKEND"], f"redis://{alias}:6379/1")
+                self.assertEqual(env["CACHE_URL"], f"redis://{alias}:6379/2")
+        for network in ("default", "backend"):
+            self.assertIn(alias, services["redis"]["networks"][network]["aliases"])
+        self.assertEqual(set(services["redis"]["networks"]), {"default", "backend"})
+        self.assertEqual(services["redis"]["volumes"], ["redis_data:/data"])
+        self.assertEqual(set(services["worker"]["networks"]), {"backend", "egress"})
+        self.assertNotIn("ports", services["redis"])
+
     @patch.dict(os.environ, {"WEBHOOK_API_RATE": ""})
     def test_blank_throttle_uses_default(self):
         self.assertEqual(env_optional_text("WEBHOOK_API_RATE", "600/min"), "600/min")

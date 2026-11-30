@@ -13,7 +13,7 @@ from apps.webhooks.models import Account, Project
 def can_add_project(account_id):
     if not Project.objects.filter(account_id=account_id, is_active=True).exists():
         return True
-    return ProjectSubscription.objects.filter(
+    paid = ProjectSubscription.objects.filter(
         project__account_id=account_id,
         project__is_active=True,
         provider__in=[ProjectSubscription.Provider.DIRECT, ProjectSubscription.Provider.MANUAL],
@@ -22,7 +22,16 @@ def can_add_project(account_id):
     ).filter(
         Q(plan_code="flex") | Q(current_period_end__isnull=True)
         | Q(current_period_end__gt=timezone.now())
-    ).exists()
+    )
+    for subscription in paid:
+        if subscription.plan_code == "team":
+            return True
+        try:
+            if int((subscription.metadata or {}).get("flex_credits", 0)) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
 
 
 @transaction.atomic

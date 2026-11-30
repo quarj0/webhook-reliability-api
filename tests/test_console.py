@@ -125,7 +125,9 @@ class ConsoleOnboardingTests(TestCase):
     def test_paid_owner_can_create_second_project_without_manual_api_calls(self):
         self.register()
         project = Project.objects.get()
-        ProjectSubscription.objects.filter(project=project).update(plan_code="flex")
+        ProjectSubscription.objects.filter(project=project).update(
+            plan_code="flex", metadata={"flex_credits": 1},
+        )
         response = self.client.post(
             reverse("console-create-project"),
             {"project_id": str(project.id), "name": "Staging"},
