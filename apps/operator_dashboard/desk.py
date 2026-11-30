@@ -28,6 +28,7 @@ from apps.support.models import SupportTicket, SupportTicketNote
 from apps.support.tasks import enqueue_notifications, new_notification, reply_notification_body
 from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
 
+from . import go_diagnostics
 from .access import AccessUnavailable, operator_email
 
 
@@ -348,18 +349,29 @@ class ProjectView(StaffOpsView):
                        .order_by("-updated_at", "-pk").values(
                            "id", "billing_record_id", "status", "amount_minor", "currency",
                            "requires_review", "updated_at")[:20])
+        reader = go_diagnostics.reader_for(project)
         events = list(Event.objects.filter(endpoint__project=project)
                       .order_by("-created_at", "-pk").values(
                           "id", "status", "attempt_count", "created_at", "next_attempt_at")[:20])
+        if reader is not None:
+            events = go_diagnostics.recent(reader, project)
         audit(request.user, project, "project.view")
         return Response({"id": str(project.pk), "account_id": str(project.account_id),
                          "name": project.name, "active": project.is_active,
                          "subscription": subscription, "charges": charges, "refunds": refunds,
-                         "events": events})
+                         "events": events, "data_source": "go" if reader else "django"})
 
 
 class EventView(StaffOpsView):
     def get(self, request, project_id, event_id):
+        project = Project.objects.filter(pk=project_id).first()
+        if not project:
+            raise NotFound("Project not found.")
+        reader = go_diagnostics.reader_for(project)
+        if reader is not None:
+            data = go_diagnostics.detail(reader, project, event_id)
+            audit(request.user, project, f"delivery.go.view:{event_id}")
+            return Response(data)
         event = Event.objects.filter(pk=event_id, endpoint__project_id=project_id).only(
             "id", "status", "attempt_count", "created_at", "next_attempt_at").first()
         if not event:
@@ -367,7 +379,7 @@ class EventView(StaffOpsView):
         attempts = DeliveryAttempt.objects.filter(event=event).order_by("-attempt_number").values(
             "attempt_number", "status_code", "duration_ms", "error", "created_at")[:30]
         audit(request.user, event, "delivery.view")
-        return Response({"id": str(event.pk), "status": event.status,
+        return Response({"id": str(event.pk), "status": event.status, "data_source": "django",
             "attempt_count": event.attempt_count,
                          "created_at": event.created_at, "next_attempt_at": event.next_attempt_at,
                          "attempts": [{**{k: v for k, v in a.items() if k != "error"},

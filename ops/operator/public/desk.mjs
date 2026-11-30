@@ -86,7 +86,7 @@ function setView(newView) {
   resetDetail();
   $("ticket-filter").hidden = view !== "tickets";
   $("customer-filter").hidden = view !== "customers";
-  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity"}[view];
+  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity","support-reports":"Support performance"}[view];
   for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("ticket-filter").reset(); $("customer-filter").reset();
   loadList();
@@ -105,6 +105,7 @@ async function loadList() {
     const data = await api(view + "?" + query, {signal:current.signal});
     if (current.signal.aborted || denied) return;
     list.replaceChildren();
+    if (view === "support-reports") { renderReport(data); return; }
     const items = view === "tickets" ? data.tickets : view === "customers" ? data.customers : data.entries;
     for (const item of items) {
       if (view === "tickets") list.append(ticketEntry(item));
@@ -240,6 +241,15 @@ function renderTicket(t) {
   });
   detail.append(form);
 }
+function renderReport(data) {
+  const controls = el("div",undefined,"desk-actions");
+  for (const days of [1,7,30]) controls.append(action(days + " days",() => {filters.set("days",String(days)); loadList();}));
+  list.append(controls);
+  heading(list,"Tickets opened in the last " + data.days + " days");
+  rows(list,[["Opened",data.opened],["Outstanding",data.outstanding],["Resolved or closed",data.resolved],["Received a staff reply",data.responded],["Average first response",data.avg_response == null ? "Not available" : Math.round(data.avg_response/60)+" min"],["Average time to resolution",data.avg_resolution == null ? "Not available" : Math.round(data.avg_resolution/60)+" min"],["Timed resolutions",data.timed_resolutions],["Customer satisfaction",data.satisfaction == null ? "Not rated" : data.satisfaction+"/5"],["Ratings",data.rated]]);
+  detail.replaceChildren(el("h2","How these metrics are calculated"),el("p","Cohort of tickets opened in the selected rolling window. First public staff reply counts as response. Resolution times are measured only when recorded; historical unknowns are excluded. Reopening resets the resolution time. No infrastructure metrics are shown."));
+  $("page-number").textContent = "As of " + time(data.as_of);
+}
 function renderCustomer(a) {
   detail.append(el("h2",a.name));
   rows(detail,[["Workspace ID",a.id],["Slug",a.slug],["Status",a.active ? "Enabled":"Disabled"],["Created",time(a.created_at)]]);
@@ -259,7 +269,7 @@ function renderCustomer(a) {
 function renderProject(p) {
   detail.append(el("h2",p.name),action("Open workspace",() => inspect("customers/" + p.account_id,renderCustomer)));
   rows(detail,[["Project ID",p.id],["Status",p.active ? "Enabled":"Disabled"],["Plan",p.subscription?.plan_code],["Subscription",p.subscription?.status],["Period ends",time(p.subscription?.current_period_end)]]);
-  heading(detail,"Recent deliveries (up to 20)");
+  heading(detail,"Recent deliveries (up to 20) · " + label(p.data_source));
   const lookup = el("form",undefined,"desk-update");
   const input = el("input"); input.required = true; input.placeholder = "Delivery UUID";
   input.pattern = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
@@ -278,7 +288,7 @@ function renderProject(p) {
 }
 function renderEvent(e, project) {
   detail.append(el("h2","Delivery investigation"),action("Back to project",() => inspect("projects/" + project,renderProject)));
-  rows(detail,[["Event ID",e.id],["Status",label(e.status)],["Attempts",e.attempt_count],["Accepted",time(e.created_at)],["Next attempt",time(e.next_attempt_at)]]);
+  rows(detail,[["Event ID",e.id],["Data source",label(e.data_source)],["Status",label(e.status)],["Attempts",e.attempt_count],["Accepted",time(e.created_at)],["Next attempt",time(e.next_attempt_at)]]);
   heading(detail,"Delivery attempts (up to 30)");
   if (!e.attempts.length) empty(detail,"No attempts recorded.");
   for (const a of e.attempts) block(detail,"Attempt " + a.attempt_number + " · HTTP " + (a.status_code ?? "—") + " · " + (a.duration_ms ?? "—") + " ms",time(a.created_at) + " · " + (a.reason || "Accepted by receiver."));

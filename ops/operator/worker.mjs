@@ -7,7 +7,7 @@ const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
 const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit)$");
+const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports)$");
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
 
 async function boundedBody(request) {
