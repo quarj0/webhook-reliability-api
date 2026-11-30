@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import vm from "node:vm";
+import ts from "typescript";
+const m={exports:{}};
+vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../../src/lib/delivery-preview.ts",import.meta.url),"utf8"),{
+ compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+}).outputText,{exports:m.exports,module:m,TextEncoder});
+const {parseDeliveryPreview,previewRequest}=m.exports;
+test("preview uses sample data only, not credentials",()=>{
+ const input=JSON.parse(previewRequest("mapped",'{"status":"payload.status"}',"order.paid",'{"status":"paid"}'));
+ assert.deepEqual(Object.keys(input).sort(),["event_type","field_map","payload","payload_format"]);
+ assert.equal(previewRequest("raw","","order.paid","x".repeat(17000)),null);
+ assert.equal(previewRequest("mapped","not json","order.paid","{}"),null);
+});
+test("preview validates byte length and fixed synthetic metadata",()=>{
+ const body='{"value":"é"}';
+ const result={body,bytes:new TextEncoder().encode(body).length,payload_format:"raw",sample_event_id:"00000000-0000-4000-8000-000000000001",sample_created_at:"2026-01-01T00:00:00+00:00"};
+ assert.equal(parseDeliveryPreview(result).body,body);
+ assert.equal(parseDeliveryPreview({...result,bytes:body.length}),null);
+ assert.equal(parseDeliveryPreview({...result,sample_event_id:"real"}),null);
+});
