@@ -139,26 +139,31 @@ def _record_project_scope(conversation, projects):
         conversation.save(update_fields=["lookup_context"])
 
 
-def readable_lookup_scope(user, conversation):
-    """Fail closed when memberships backing stored tenant answers are gone."""
-    state = conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
-    raw_ids = state.get("authorized_project_ids", [])
-    if raw_ids:
-        if (not getattr(user, "is_authenticated", False)
-            or not isinstance(raw_ids, list)
-            or len(raw_ids) > 1000
-            or any(not isinstance(value, str) for value in raw_ids)):
-            return False
-        ids = set(raw_ids)
-        accessible_count = Project.objects.filter(
-            pk__in=ids, is_active=True, account__is_active=True,
-            account__memberships__user=user,
-            account__memberships__is_active=True,
-        ).distinct().count()
-        return accessible_count == len(ids)
+def normalize_project_scope(raw_ids):
+    """Validate bounded, stored project provenance without trusting malformed JSON."""
+    if not isinstance(raw_ids, list) or len(raw_ids) > 1000:
+        return None
+    try:
+        if any(not isinstance(value, str) for value in raw_ids):
+            return None
+        return sorted({str(uuid.UUID(value)) for value in raw_ids})
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def conversation_project_scope(conversation):
+    """Return the complete recorded project scope, or None when unverifiable."""
+    if not isinstance(conversation.lookup_context, dict):
+        return None
+    raw_ids = conversation.lookup_context.get("authorized_project_ids", [])
+    ids = normalize_project_scope(raw_ids)
+    if ids is None:
+        return None
+    if conversation.project_id:
+        ids = sorted(set(ids) | {str(conversation.project_id)})
     # Legacy unscoped ID answers predate provenance and cannot be
     # independently reauthorized: refuse their replay, not all public chat.
-    if conversation.user_id and conversation.project_id is None:
+    if not ids and conversation.user_id and conversation.project_id is None:
         sensitive = (
             Q(content__icontains="Project ID:")
             | Q(content__icontains="Source ID:")
@@ -167,8 +172,29 @@ def readable_lookup_scope(user, conversation):
             | Q(content__icontains="Which source in")
         )
         if conversation.messages.filter(role="assistant").filter(sensitive).exists():
-            return False
-    return True
+            return None
+    return ids if len(ids) <= 1000 else None
+
+
+def readable_project_scope(user, raw_ids):
+    ids = normalize_project_scope(raw_ids)
+    if ids is None:
+        return False
+    if not ids:
+        return True
+    if not getattr(user, "is_authenticated", False):
+        return False
+    accessible_count = Project.objects.filter(
+        pk__in=ids, is_active=True, account__is_active=True,
+        account__memberships__user=user,
+        account__memberships__is_active=True,
+    ).distinct().count()
+    return accessible_count == len(ids)
+
+
+def readable_lookup_scope(user, conversation):
+    """Fail closed when memberships backing stored tenant answers are gone."""
+    return readable_project_scope(user, conversation_project_scope(conversation))
 
 
 def _save_lookup(conversation, kind=None, items=(), project_id=None):

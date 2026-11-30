@@ -57,3 +57,122 @@ test("returns backup verification only for a verified marker and matching archiv
   const missing = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
   assert.deepEqual((await missing.json()).operations.backup, { state: "unavailable", verified_at: null });
 });
+
+test("daily backup verification becomes overdue after 27 hours", async t => {
+  const archive = "20261119T140001Z-" + "a".repeat(32) + ".dump.age";
+  t.mock.method(globalThis, "fetch", async url => url.endsWith("/status/")
+    ? Response.json({ checks: { database: true, cache: true, delivery_pipeline: true } })
+    : Response.json({ days: 7 }));
+  for (const [hours, state] of [[24, "verified"], [28, "overdue"]]) {
+    const verifiedAt = new Date(Date.now() - hours * 3600000).toISOString();
+    const bucket = {
+      async get() { return { size: 200, json: async () => ({ archive, bytes: 100, completed_at: verifiedAt }) }; },
+      async head() { return { size: 100 }; },
+    };
+    const response = await worker.fetch(authenticated("/api/overview"), { BACKUPS: bucket });
+    assert.deepEqual((await response.json()).operations.backup, { state, verified_at: verifiedAt });
+  }
+});
+
+test("independent health requires backend authorization before reading status or backups", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 403 }));
+  const get = t.mock.fn();
+  const response = await worker.fetch(authenticated("/api/health"), { BACKUPS: { get } });
+  assert.equal(response.status, 403);
+  assert.equal(upstream.mock.callCount(), 1);
+  assert.equal(get.mock.callCount(), 0);
+});
+
+test("health probe and analytics-only report are independent", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async url => {
+    if (url.endsWith("?scope=health")) return Response.json({ authorized: true });
+    if (url.endsWith("/status/")) return Response.json({ checks: { database: true, cache: true, delivery_pipeline: true } });
+    return Response.json({ days: 7 });
+  });
+  const get = t.mock.fn(async () => null);
+  const env = { BACKUPS: { get } };
+  const report = await worker.fetch(authenticated("/api/overview?days=7&include_operations=0"), env);
+  assert.deepEqual(await report.json(), { days: 7 });
+  assert.equal(get.mock.callCount(), 0);
+  const health = await worker.fetch(authenticated("/api/health"), env);
+  const data = await health.json();
+  assert.equal(data.service.state, "operational");
+  assert.equal(data.backup.state, "unknown");
+  assert.equal(get.mock.callCount(), 1);
+  assert.equal(upstream.mock.callCount(), 3);
+});
+
+test("desk uses fixed routes, forwards only the verified assertion and never caches", async t => {
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com/internal/operator/tickets/?status=open");
+    assert.equal(options.method, "GET");
+    assert.deepEqual(options.headers, {"X-Hookstride-Operator-Assertion":"test-assertion",Accept:"application/json"});
+    return Response.json({tickets:[],next_page:null});
+  });
+  assert.equal((await worker.fetch(new Request(origin + "/api/tickets"), {})).status, 403);
+  assert.equal((await worker.fetch(authenticated("/api/arbitrary"), {})).status, 404);
+  const result = await worker.fetch(authenticated("/api/tickets?status=open"), {});
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get("cache-control"), /no-store/);
+  assert.equal(upstream.mock.callCount(),1);
+});
+
+test("ticket mutations reject cross-origin, non-JSON, oversized and arbitrary writes", async t => {
+  const path = "/api/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const upstream = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(url, "https://api.hookstride.com/internal/operator/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/");
+    assert.equal(options.method, "POST");
+    assert.equal(options.headers["Content-Type"], "application/json");
+    assert.equal(JSON.parse(new TextDecoder().decode(options.body)).status, "resolved");
+    return Response.json({status:"resolved"});
+  });
+  const post = (target, requestOrigin, type, body) => new Request(origin + target, {
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion", Origin:requestOrigin, "Content-Type":type},
+    body,
+  });
+  assert.equal((await worker.fetch(post(path,"https://attacker.example","application/json","{}"),{})).status,403);
+  assert.equal((await worker.fetch(post(path,origin,"text/plain","{}"),{})).status,403);
+  assert.equal((await worker.fetch(post(path,origin,"application/json","x".repeat(24001)),{})).status,413);
+  assert.equal((await worker.fetch(post("/api/customers",origin,"application/json","{}"),{})).status,405);
+  assert.equal(upstream.mock.callCount(),0);
+  const result = await worker.fetch(post(path,origin,"application/json",JSON.stringify({status:"resolved"})),{});
+  assert.equal(result.status,200);
+  assert.deepEqual(await result.json(),{status:"resolved"});
+});
+
+test("desk is the primary route and reports remain separate", async () => {
+  const seen = [];
+  const ASSETS = {fetch: async request => {
+    seen.push(new URL(request.url).pathname);
+    return new Response("asset");
+  }};
+  assert.equal((await worker.fetch(authenticated("/"),{ASSETS})).status,200);
+  assert.equal((await worker.fetch(authenticated("/overview"),{ASSETS})).status,200);
+  assert.deepEqual(seen,["/desk.html","/index.html"]);
+});
+
+
+test("desk preserves retryable cache outages without replaying writes or exposing upstream errors", async t => {
+  let status = 503;
+  const upstream = t.mock.method(globalThis, "fetch", async () =>
+    status === 200 ? Response.json({tickets:[]}) :
+      new Response("private cache error", {status}));
+  const path = "/api/tickets/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const response = await worker.fetch(authenticated("/api/tickets"), {});
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{error:"desk_unavailable"});
+  assert.match(response.headers.get("cache-control"),/no-store/);
+  const write = await worker.fetch(new Request(origin+path,{
+    method:"POST", headers:{"Cf-Access-Jwt-Assertion":"test-assertion",
+      Origin:origin,"Content-Type":"application/json"}, body:"{}",
+  }),{});
+  assert.equal(write.status,503);
+  assert.equal(upstream.mock.callCount(),2);
+  status = 429;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,429);
+  status = 403;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,403);
+  status = 200;
+  assert.equal((await worker.fetch(authenticated("/api/tickets"),{})).status,200);
+  assert.equal(upstream.mock.callCount(),5);
+});

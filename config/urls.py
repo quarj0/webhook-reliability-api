@@ -4,6 +4,9 @@ from django.urls import include, path
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
+from apps.operator_dashboard import desk as operator_desk
+from apps.operator_dashboard.communications import AnnouncementsView
+from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
 from .docs import documentation
@@ -12,6 +15,16 @@ from .public_pages import contact, home, how_it_works, privacy, support, terms
 
 urlpatterns = [
     path("internal/operator/overview/", operator_overview, name="operator-overview"),
+    path("internal/operator/tickets/", operator_desk.TicketsView.as_view()),
+    path("internal/operator/tickets/<uuid:ticket_id>/", operator_desk.TicketView.as_view()),
+    path("internal/operator/customers/", operator_desk.CustomersView.as_view()),
+    path("internal/operator/customers/<uuid:account_id>/", operator_desk.CustomerView.as_view()),
+    path("internal/operator/projects/<uuid:project_id>/", operator_desk.ProjectView.as_view()),
+    path("internal/operator/projects/<uuid:project_id>/events/<uuid:event_id>/",
+        operator_desk.EventView.as_view()),
+    path("internal/operator/audit/", operator_desk.AuditView.as_view()),
+    path("internal/operator/support-reports/", SupportReportView.as_view()),
+    path("internal/operator/announcements/", AnnouncementsView.as_view()),
     path("", home, name="home"),
     path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),

@@ -13,17 +13,34 @@
     <div class="topbar-content">
       <div class="brand"><span class="mark" aria-hidden="true">H</span> Hookstride <span class="brand-scope">Operations</span></div>
       <nav aria-label="Operator links">
-        <a href="https://hookstride.com/dashboard/support">Support inbox</a>
-        <a href="https://hookstride.com/status">Service status</a>
+        <a href="/">Support &amp; customers</a>
+        <a href="https://status.hookstride.com">Service status</a>
         <a href="/cdn-cgi/access/logout">Sign out</a>
       </nav>
     </div>
   </header>
 
-  <main>
+  <div class="workspace">
+    <aside class="sidebar">
+      <nav class="section-nav" aria-label="Report sections">
+        <span class="nav-label">Workspace</span>
+        <a href="/">Support desk</a>
+        <a href="#overview">Overview</a>
+        <a href="#health-heading">Service health</a>
+        <a href="#queue-heading">Delivery queue</a>
+        <a href="#delivery-heading">Delivery analytics</a>
+        <a href="#growth-heading">Growth</a>
+        <a href="#capacity-heading">Customers &amp; plans</a>
+        <a href="#billing-heading">Billing &amp; credits</a>
+        <a href="#operations-heading">Support</a>
+        <a href="#backup-heading">Backups</a>
+      </nav>
+      <p class="sidebar-note">Production · aggregate reporting</p>
+    </aside>
+  <main id="overview">
     <div class="page-heading">
       <div>
-        <h1>Platform overview</h1>
+        <h1>Business overview</h1>
         <p id="period-description">Growth, delivery and billing across Hookstride.</p>
       </div>
       <div class="controls">
@@ -36,6 +53,25 @@
       </div>
     </div>
 
+    <section class="live-health" aria-labelledby="health-heading">
+      <div class="section-heading">
+        <h2 id="health-heading">Service health</h2>
+        <div class="controls">
+          <label class="auto-refresh"><input type="checkbox" id="auto-health"> Auto refresh (60s)</label>
+          <button id="health-refresh" class="secondary">Refresh health</button>
+        </div>
+      </div>
+      <p id="health-message" class="health-message" role="status" aria-live="polite">Checking service health…</p>
+      <div id="health-report" hidden>
+        <dl id="service-kpis" class="kpis"></dl>
+        <section class="panel backup-panel" aria-labelledby="backup-heading">
+          <div class="panel-heading"><h3 id="backup-heading">Backup verification</h3></div>
+          <dl id="backup-kpis" class="rows"></dl>
+          <p class="muted">Upload verification confirms the encrypted archive matched its download checksum. It does not prove a successful restore.</p>
+        </section>
+      </div>
+    </section>
+    <div class="report-header"><h2>Platform analytics</h2><span class="muted">Refresh separately from live health</span></div>
     <p id="message" role="status" aria-live="polite">Loading the operator report…</p>
     <div id="report" hidden>
       <section class="attention panel" aria-labelledby="attention-heading">
@@ -46,6 +82,11 @@
         <ul id="attention-list"></ul>
       </section>
 
+      <section aria-labelledby="queue-heading">
+        <div class="section-heading"><h2 id="queue-heading">Delivery queue</h2><span class="muted">Current snapshot · all workspaces</span></div>
+        <dl id="health-kpis" class="kpis"></dl>
+        <div class="panel"><dl id="queue-kpis" class="rows"></dl></div>
+      </section>
       <section aria-labelledby="delivery-heading">
         <div class="section-heading">
           <h2 id="delivery-heading">Webhook delivery</h2>
@@ -55,13 +96,18 @@
         <div class="panel chart">
           <div class="panel-heading">
             <h3>Delivery by acceptance date</h3>
-            <div class="legend"><span><i></i>Accepted</span><span><i></i>Delivered</span></div>
+            <div class="legend"><span><i></i>Accepted</span><span><i></i>Delivered</span><span><i></i>Failed</span></div>
           </div>
           <p class="muted" id="delivery-note"></p>
           <div id="trend"></div>
         </div>
       </section>
 
+      <section class="panel" aria-labelledby="capacity-heading">
+        <div class="panel-heading"><h2 id="capacity-heading">Customers &amp; plan distribution</h2><span class="muted">Current enabled resources</span></div>
+        <dl id="capacity-kpis" class="rows"></dl>
+        <p class="muted">Excludes configured test workspaces. Plan counts describe active subscription records, not historical usage.</p>
+      </section>
       <div class="columns">
         <section class="panel" aria-labelledby="growth-heading">
           <div class="panel-heading"><h2 id="growth-heading">Growth</h2></div>
@@ -76,11 +122,12 @@
       </div>
 
       <section class="panel" aria-labelledby="operations-heading">
-        <div class="panel-heading"><h2 id="operations-heading">Service and support</h2></div>
+        <div class="panel-heading"><h2 id="operations-heading">Support &amp; refund review</h2></div>
         <dl id="operations-kpis" class="rows"></dl>
-        <p class="muted">Service checks are a snapshot. The status page carries availability history. A verified backup means the encrypted upload matched its download checksum.</p>
+        <p class="muted">Outstanding tickets and refunds are current counts, independent of the selected report period.</p>
       </section>
     </div>
   </main>
+  </div>
 </body>
 </html>

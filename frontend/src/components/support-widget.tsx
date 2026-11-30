@@ -20,6 +20,7 @@ import {
 import { SupportDestinationSetup } from "@/components/support-destination-setup";
 import { SupportProjectActions } from "@/components/support-project-actions";
 import { SupportProjectPicker } from "@/components/support-project-picker";
+import { HumanSupportThread } from "@/components/human-support-thread";
 
 type Reference = { title: string; url: string };
 type HistoryItem = { conversation: string; title: string; updated_at: string };
@@ -167,6 +168,36 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
+  const [humanTicket, setHumanTicket] = useState<string | null>(null);
+  const [unreadSupport, setUnreadSupport] = useState(0);
+  const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
+  useEffect(() => {
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    const refresh = async () => {
+      if (cancelled) return;
+      if ((dashboardPage || open) && !document.hidden) {
+        controller = new AbortController();
+        try {
+          const response = await fetch("/api/support/human?unread=1", {cache: "no-store", signal: controller.signal});
+          if (!cancelled) {
+            if (response.ok) {
+              const data = (await response.json()) as {unread_count?: number};
+              if (!cancelled) setUnreadSupport(Math.max(0, data.unread_count ?? 0));
+            } else if ([401,403].includes(response.status)) setUnreadSupport(0);
+          }
+        } catch { /* Keep the last known count on a temporary network failure. */ }
+      }
+      if (!cancelled) timer = setTimeout(refresh, 30000);
+    };
+    if (dashboardPage || open) void refresh();
+    else {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private badge outside the authenticated dashboard.
+      setUnreadSupport(0);
+    }
+    return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
+  }, [dashboardPage, open, pathname]);
   const [showDestination, setShowDestination] = useState(false);
   const [showActions, setShowActions] = useState(false);
   const [activeActionProject, setActiveActionProject] = useState<
@@ -256,6 +287,7 @@ export function SupportWidget() {
     const fresh =
       sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : (sessionStorage.getItem(key) ?? "");
+    setHumanTicket(null);
     setConversation(saved);
     setMessages([]);
     setShowTicket(false);
@@ -277,6 +309,7 @@ export function SupportWidget() {
         return response.json() as Promise<{
           messages?: Message[];
           conversation?: string;
+          human_ticket_id?: string | null;
         }>;
       })
       .then((data) => {
@@ -286,6 +319,7 @@ export function SupportWidget() {
             sessionStorage.setItem(key, data.conversation);
           }
           setMessages(Array.isArray(data.messages) ? data.messages : []);
+          if (data.human_ticket_id) setHumanTicket(data.human_ticket_id);
         }
       })
       .catch((error: unknown) => {
@@ -582,9 +616,11 @@ export function SupportWidget() {
       const payload = (await response.json()) as {
         conversation?: string;
         messages?: Message[];
+        human_ticket_id?: string | null;
       };
       if (historyRequestVersion.current !== requestVersion) return;
       setMessages(Array.isArray(payload.messages) ? payload.messages : []);
+      if (payload.human_ticket_id) setHumanTicket(payload.human_ticket_id);
       const chosen = payload.conversation || item.conversation;
       setConversation(chosen);
       sessionStorage.setItem("hookstride:support:" + scope, chosen);
@@ -645,6 +681,7 @@ export function SupportWidget() {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
         };
+        if (response.status === 409) setHumanTicket("");
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
@@ -771,6 +808,8 @@ export function SupportWidget() {
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
+    const attachConversation = fields.attach === "on";
+    delete fields.attach;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
     if (replyEmail) fields.email = replyEmail;
@@ -782,18 +821,21 @@ export function SupportWidget() {
         body: JSON.stringify({
           ...fields,
           category,
-          ...(conversation ? { conversation } : {}),
+          ...(conversation && attachConversation ? { conversation } : {}),
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
       const data = (await response.json()) as {
         detail?: string;
         reference?: string;
+        ticket_id?: string;
+        in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
         throw new Error(data.detail || "Could not create the ticket.");
       }
       setTicketReference(data.reference);
+      if (data.in_app && data.ticket_id) { setShowTicket(false); setHumanTicket(data.ticket_id); }
       toast.success("Support ticket created");
     } catch (error) {
       toast.error(
@@ -842,7 +884,7 @@ export function SupportWidget() {
               <span>Answers and human support</span>
             </div>
             <div className="hs-support-header-actions">
-              {!showTicket && !showDestination && !showActions && (
+              {humanTicket === null && !showTicket && !showDestination && !showActions && (
                 <button
                   type="button"
                   className="hs-support-new-chat"
@@ -866,7 +908,7 @@ export function SupportWidget() {
                   <span>{showHistory ? "Back" : "History"}</span>
                 </button>
               )}
-              {!showTicket &&
+              {humanTicket === null && !showTicket &&
                 !showDestination &&
                 !showActions &&
                 (conversation || messages.length > 0) && (
@@ -882,7 +924,7 @@ export function SupportWidget() {
                     <span>New chat</span>
                   </button>
                 )}
-              {!showTicket &&
+              {humanTicket === null && !showTicket &&
                 !showDestination &&
                 !showActions &&
                 conversation && (
@@ -907,7 +949,9 @@ export function SupportWidget() {
               </button>
             </div>
           </header>
-          {showHistory ? (
+          {humanTicket !== null ? (
+            <HumanSupportThread key={humanTicket} initialTicket={humanTicket} onBack={() => setHumanTicket(null)} />
+          ) : showHistory ? (
             <div
               className="hs-support-messages"
               aria-label="Conversation history"
@@ -1038,10 +1082,7 @@ export function SupportWidget() {
                     codes or event payloads.
                   </p>
                   {conversation && (
-                    <p>
-                      Your existing support conversation will be linked to this
-                      ticket.
-                    </p>
+                    <label><input type="checkbox" name="attach" defaultChecked /> Attach this conversation for the support agent to review.</label>
                   )}
                   <label>
                     Category
@@ -1269,6 +1310,7 @@ export function SupportWidget() {
                 </button>
               </form>
               <div className="hs-support-quick-actions">
+                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}</button>
                 {!projectId && (
                   <button
                     type="button"
@@ -1299,7 +1341,7 @@ export function SupportWidget() {
                   className="hs-support-escalate"
                   onClick={openHumanTicket}
                 >
-                  Need a person? Create a support ticket →
+                  Need a person? Request human support →
                 </button>
               </div>
             </>
@@ -1319,6 +1361,7 @@ export function SupportWidget() {
       >
         {open ? <X size={19} /> : <MessageCircle size={19} />}
         <span>{open ? "Close" : "Support"}</span>
+        {!open && unreadSupport > 0 && <span aria-label={unreadSupport + " tickets with new replies"} className="hs-support-unread">{unreadSupport > 99 ? "99+" : unreadSupport}</span>}
       </button>
     </div>
   );

@@ -79,10 +79,8 @@ for (const interruptedLookup of [false, true]) {
       await remove.click();
       await expect.poll(() => deletes).toBe(1);
       await expect(page.getByText("Private saved response")).toHaveCount(0);
-      expect(
-        await page.evaluate(() =>
-          sessionStorage.getItem("hookstride:support:public"),
-        ),
+      await expect.poll(() =>
+        page.evaluate(() => sessionStorage.getItem("hookstride:support:public")),
       ).toBeNull();
       await page.reload();
       await page
@@ -210,7 +208,7 @@ test("visitors can create a human escalation without sharing a bearer token", as
   await page.goto("/support");
   await page.getByRole("button", { name: "Open Hookstride Support" }).click();
   await page
-    .getByRole("button", { name: /Need a person.*Create a support ticket/ })
+    .getByRole("button", { name: /Need a person.*Request human support/ })
     .click();
   await page
     .getByRole("combobox", { name: "Category" })
@@ -753,7 +751,7 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
     .fill("I need human support");
   await page.getByRole("button", { name: "Send question" }).click();
   await page.getByRole("button", { name: "Contact a person" }).click();
-  await expect(page.getByText(/conversation will be linked/)).toBeVisible();
+  await expect(page.getByRole("checkbox", {name: /Attach this conversation/})).toBeChecked();
   await expect(page.getByRole("textbox", { name: "Details" })).toContainText(
     "linked support conversation",
   );
@@ -1735,4 +1733,84 @@ test("a stale project lookup cannot discard a pending destination credential", a
   await expect(
     page.getByRole("dialog", { name: "Hookstride Support" }),
   ).toHaveCount(0);
+});
+
+
+test("human support thread keeps ticket reference, replies, reopening and email escalation connected", async ({ page }) => {
+  const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const reference = "HS-AAAAAAAAAAAA";
+  let status = "open";
+  let emailRequired = false;
+  let rating: number | null = null;
+  let version = "2026-11-30T04:00:00Z";
+  let unread = true;
+  let posted = 0;
+  const messages = [{id: "1", role: "human", content: "We are investigating your issue.", created_at: version}];
+  const ticket = () => ({
+    id, reference, subject: "Delivery assistance", status, email_required: emailRequired,
+    assigned: true, unread, satisfaction: rating, updated_at: version,
+  });
+  await page.route("**/api/support/ai**", route => route.fulfill({
+    json: {conversation: "attached-chat", messages: [{id:"original", role:"user", content:"My delivery failed."}]},
+  }));
+  await page.route("**/api/support/tickets", async route => {
+    expect(route.request().postDataJSON().conversation).toBe("attached-chat");
+    await route.fulfill({status:201, json:{ticket_id:id, reference, in_app:true, status:"open"}});
+  });
+  await page.route("**/api/support/human?**", async route => {
+    const url = new URL(route.request().url());
+    if (route.request().method() === "POST") {
+      const data = route.request().postDataJSON();
+      if (data.action === "read") {
+        expect(data.message_id).toBe("1");
+        unread = false;
+      } else {
+        expect(data.version).toBe(version);
+        if (data.action === "rate") rating = data.rating;
+        else if (data.action === "reopen") {status = "open"; rating = null;}
+        else {
+          posted++;
+          messages.push({id:"2",role:"customer",content:data.message,created_at:"2026-11-30T04:00:01Z"});
+        }
+        version = "2026-11-30T04:00:0" + (posted + (rating ?? 0) + 1) + "Z";
+      }
+      await route.fulfill({json:ticket()});
+    } else if (url.searchParams.has("unread")) {
+      await route.fulfill({json:{unread_count:unread ? 1 : 0}});
+    } else if (url.searchParams.has("ticket")) {
+      await route.fulfill({json:{...ticket(),description:"Please investigate my delivery.",
+        transcript:[{id:"original",role:"user",content:"My delivery failed.",created_at:"2026-11-30T03:59:00Z"}],
+        messages, last_staff_message_id:"1", next_page:null}});
+    } else await route.fulfill({json:{tickets:[ticket()],next_page:null}});
+  });
+  await page.goto("/support");
+  await page.getByRole("button",{name:"Open Hookstride Support"}).click();
+  const widget = page.getByRole("dialog", { name: "Hookstride Support" });
+  await expect(widget.getByText("My delivery failed.")).toBeVisible();
+  await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
+  await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
+  await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");
+  await widget.getByRole("button",{name:"Create ticket"}).click();
+  await expect(widget.getByText(reference,{exact:true})).toBeVisible();
+  await expect(widget.getByText("We are investigating your issue.")).toBeVisible();
+  await expect.poll(() => unread).toBe(false);
+  for (const width of [320, 390, 768, 1366]) {
+    await page.setViewportSize({width,height:768});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
+  }
+  await widget.getByRole("textbox",{name:"Message to your support agent"}).fill("Thank you for checking.");
+  await widget.getByRole("button",{name:"Send message",exact:true}).click();
+  await expect(widget.getByText("Thank you for checking.")).toBeVisible();
+  expect(posted).toBe(1);
+  status = "resolved";
+  await widget.getByRole("button",{name:"Refresh",exact:true}).click();
+  await widget.getByRole("button",{name:"Rate 5 out of 5"}).click();
+  await expect(widget.getByText("Thank you for rating support: 5/5.")).toBeVisible();
+  page.once("dialog",dialog => dialog.accept());
+  await widget.getByRole("button",{name:"Reopen ticket"}).click();
+  await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toBeVisible();
+  emailRequired = true;
+  await widget.getByRole("button",{name:"Refresh",exact:true}).click();
+  await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
+  await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
 });

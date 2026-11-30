@@ -10,6 +10,13 @@ const timeFormat = new Intl.DateTimeFormat("en-GH", { dateStyle: "medium", timeS
 let activeDays = "7";
 let snapshot;
 let request;
+let requestedDays;
+let healthRequest;
+let healthSnapshot;
+let accessDenied = false;
+let healthTimer;
+const healthMessage = byId("health-message");
+const healthReport = byId("health-report");
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -32,14 +39,16 @@ function renderTrend(daily) {
     const date = dateFormat.format(new Date(row.date + "T00:00:00Z"));
     const line = element("div", undefined, "trend-row");
     const bars = element("div", undefined, "bars");
-    for (const [kind, label] of [["accepted", "accepted"], ["delivered", "delivered"]]) {
+    for (const [kind, label] of [["accepted", "accepted"], ["delivered", "delivered"], ["failed", "failed"]]) {
       const bar = element("progress", undefined, kind);
       bar.value = row[kind];
       bar.max = max;
       bar.setAttribute("aria-label", `${date}, ${number.format(row[kind])} ${label}`);
       bars.append(bar);
     }
-    line.append(element("span", date), bars, element("span", number.format(row.accepted), "trend-count"));
+    const counts = element("span", [row.accepted, row.delivered, row.failed].map(value => number.format(value)).join(" / "), "trend-count");
+    counts.setAttribute("aria-label", "Accepted / delivered / failed: " + counts.textContent);
+    line.append(element("span", date), bars, counts);
     return line;
   });
   const earlier = rows.length > 7 ? element("details") : null;
@@ -49,23 +58,13 @@ function renderTrend(daily) {
 
 function render(data) {
   const n = value => number.format(value);
-  const { delivery, growth, billing, support, operations } = data;
+  const { delivery, growth, billing, support } = data;
   const { queue } = delivery;
-  const { service, backup } = operations;
   const wait = queue.oldest_due_seconds;
   const oldest = wait == null ? "Queue clear" : wait < 60 ? `${n(wait)} s` :
     `${n(Math.floor(wait / 60))} min`;
   const rate = delivery.success_rate == null ? "No completed events" : delivery.success_rate + "%";
-  const backupDate = backup.verified_at ? timeFormat.format(new Date(backup.verified_at)) + " UTC" : "";
-  const backupStates = {
-    verified: backupDate, overdue: "Overdue · " + backupDate, unknown: "Awaiting first verification",
-    unavailable: "Unavailable",
-  };
-  const serviceStates = { operational: "Operational", degraded: "Degraded", unavailable: "Unavailable" };
-
   const items = [];
-  if (service.state !== "operational") items.push("Service checks: " + serviceStates[service.state].toLowerCase() + ".");
-  if (backup.state !== "verified") items.push("Backup verification: " + backupStates[backup.state] + ".");
   if (wait >= 120) items.push("Oldest ready delivery has been waiting " + oldest + ".");
   if (queue.expired) items.push(n(queue.expired) + " in-progress deliveries have expired leases.");
   if (support.urgent) items.push(n(support.urgent) + " urgent support tickets are active.");
@@ -74,14 +73,34 @@ function render(data) {
   byId("attention-heading").closest("section").toggleAttribute("data-attention", items.length > 0);
   byId("attention-list").replaceChildren(...(items.length ? items : ["No issues flagged by these checks."]).map(item => element("li", item)));
 
+  renderRows("health-kpis", [
+    ["Expired leases", n(queue.expired)],
+    ["Ready deliveries", n(queue.due)],
+    ["Scheduled retries", n(queue.scheduled)],
+    ["Active deliveries", n(queue.delivering)],
+  ]);
+  renderRows("queue-kpis", [
+    ["Oldest ready delivery", oldest],
+    ["Expired delivery leases", n(queue.expired)],
+  ]);
   renderRows("delivery-kpis", [
     ["Accepted events", n(delivery.accepted)], ["Delivered", n(delivery.delivered)],
     ["Permanent failures", n(delivery.failed)], ["Recovered after retry", n(delivery.recovered)],
+    ["Success rate", rate], ["Waiting", n(delivery.waiting)],
   ]);
   byId("delivery-note").textContent =
     `${rate}${delivery.success_rate == null ? "" : " of completed events delivered"} · ${n(delivery.waiting)} waiting in this period. Delivery counts use retained event history (up to ${n(data.retention_days)} days for completed events).`;
   renderTrend(delivery.daily);
 
+  const capacity = data.customer_capacity;
+  renderRows("capacity-kpis", capacity ? [
+    ["Enabled workspaces", n(capacity.enabled_workspaces)],
+    ["Enabled projects", n(capacity.active_projects)],
+    ["Free plan projects", n(capacity.free)],
+    ["Flex plan projects", n(capacity.flex)],
+    ["Team plan projects", n(capacity.team)],
+    ["Other or no active subscription", n(capacity.other_or_unassigned)],
+  ] : [["Capacity metrics", "Not reported"]]);
   renderRows("growth-kpis", [
     ["New user signups", n(growth.signups)], ["New workspaces", n(growth.new_workspaces)],
     ["Workspaces sending events", n(growth.active_workspaces)],
@@ -93,15 +112,11 @@ function render(data) {
     ["Active Team passes expiring within 7 days", n(billing.team_expiring)],
     ["Flex credits remaining on active projects", n(billing.flex_remaining)],
   ]);
-  const checks = { true: "Passing", false: "Failed", null: "Unavailable" };
   renderRows("operations-kpis", [
-    ["API and delivery pipeline", serviceStates[service.state]],
-    ["Database", checks[service.checks.database] ?? "Unavailable"],
-    ["Cache", checks[service.checks.cache] ?? "Unavailable"],
-    ["Delivery worker", checks[service.checks.delivery_pipeline] ?? "Unavailable"],
-    ["Ready / scheduled / in progress", [queue.due, queue.scheduled, queue.delivering].map(n).join(" / ")],
-    ["Oldest ready delivery", oldest], ["Open and in-progress tickets", n(support.open)],
-    ["Last verified backup", backupStates[backup.state]],
+    ["Open and in-progress tickets", n(support.open)],
+    ["Urgent tickets", n(support.urgent)],
+    ["Refunds requiring review", n(billing.refunds_for_review)],
+
   ]);
   const start = dateFormat.format(new Date(data.start));
   const end = dateFormat.format(new Date(data.as_of));
@@ -111,19 +126,22 @@ function render(data) {
 }
 
 async function refresh(days) {
+  if (accessDenied) return;
   request?.abort();
   const current = new AbortController();
   request = current;
+  requestedDays = days;
   byId("refresh").disabled = true;
   byId("export").disabled = true;
   message.removeAttribute("data-error");
-  message.textContent = "Loading report…";
+  report.setAttribute("aria-busy", "true");
+  message.textContent = snapshot ? "Refreshing report; showing the last successful snapshot…" : "Loading report…";
   try {
-    const response = await fetch("/api/overview?days=" + days, { cache: "no-store", signal: current.signal });
-    if (response.status === 403) throw new Error("access");
+    const response = await fetch("/api/overview?include_operations=0&days=" + days, { cache: "no-store", redirect: "manual", signal: current.signal });
+    if (response.status === 403 || response.status === 401 || response.redirected || response.type === "opaqueredirect") throw new Error("access");
     if (!response.ok) throw new Error("report");
     const data = await response.json();
-    if (current.signal.aborted) return;
+    if (current.signal.aborted || accessDenied) return;
     render(data);
     activeDays = days;
     snapshot = data;
@@ -133,14 +151,107 @@ async function refresh(days) {
     message.textContent = "Updated " + timeFormat.format(new Date(data.as_of)) + " UTC";
   } catch (error) {
     if (current.signal.aborted) return;
-    report.hidden = true;
-    snapshot = undefined;
     message.setAttribute("data-error", "");
-    message.textContent = error.message === "access" ?
-      "Operator access is required. Sign out and retry with your authorized account." :
-      "The report is temporarily unavailable. Refresh to try again or open Service status.";
+    if (error.message === "access") {
+      clearAccess();
+    } else if (snapshot) {
+      message.textContent = "Refresh failed. Showing stale data from " + timeFormat.format(new Date(snapshot.as_of)) + " UTC. Refresh to retry.";
+      byId("export").disabled = false;
+    } else {
+      report.hidden = true;
+      message.textContent = "The report is temporarily unavailable. Refresh to try again or open Service status.";
+    }
   } finally {
-    if (!current.signal.aborted) byId("refresh").disabled = false;
+    if (!current.signal.aborted && !accessDenied) {
+      byId("refresh").disabled = false;
+      report.removeAttribute("aria-busy");
+    }
+  }
+}
+
+function clearAccess() {
+  accessDenied = true;
+  request?.abort();
+  healthRequest?.abort();
+  clearTimeout(healthTimer);
+  snapshot = undefined;
+  healthSnapshot = undefined;
+  report.hidden = true;
+  healthReport.hidden = true;
+  for (const id of ["attention-list", "health-kpis", "queue-kpis", "delivery-kpis", "delivery-note", "trend", "growth-kpis", "capacity-kpis", "billing-kpis", "operations-kpis", "service-kpis", "backup-kpis", "attention-count", "period-description"]) {
+    byId(id).replaceChildren();
+  }
+  for (const button of [...periods, byId("refresh"), byId("export"), byId("health-refresh"), byId("auto-health")]) button.disabled = true;
+  report.removeAttribute("aria-busy");
+  healthReport.removeAttribute("aria-busy");
+  message.setAttribute("data-error", "");
+  message.textContent = "Operator access is required. Sign out and retry with your authorized account.";
+  healthMessage.textContent = "Operator access required.";
+}
+
+function renderHealth(data) {
+  const { service, backup } = data;
+  const serviceStates = { operational: "Operational", degraded: "Degraded", unavailable: "Unavailable" };
+  const check = value => value === true ? "Passing" : value === false ? "Failed" : "Unavailable";
+  const backupStates = { verified: "Verified", overdue: "Overdue", unknown: "Awaiting verification", unavailable: "Unavailable" };
+  renderRows("service-kpis", [
+    ["API & delivery", serviceStates[service.state] ?? "Unavailable"],
+    ["Database", check(service.checks.database)],
+    ["Cache", check(service.checks.cache)],
+    ["Delivery pipeline", check(service.checks.delivery_pipeline)],
+  ]);
+  const healthValues = byId("service-kpis").querySelectorAll("dd");
+  for (const value of healthValues) value.dataset.state = ["Passing", "Operational"].includes(value.textContent) ? "good" : "warning";
+  renderRows("backup-kpis", [
+    ["Archive status", backupStates[backup.state] ?? "Unavailable"],
+    ["Last verified", backup.verified_at ? timeFormat.format(new Date(backup.verified_at)) + " UTC" : "Not reported"],
+    ["Restore verification", "Not reported"],
+  ]);
+  byId("backup-kpis").querySelector("dd").dataset.state = backup.state === "verified" ? "good" : "warning";
+}
+
+function scheduleHealth() {
+  clearTimeout(healthTimer);
+  if (!accessDenied && !document.hidden && byId("auto-health").checked) {
+    healthTimer = setTimeout(() => refreshHealth(), 60000);
+  }
+}
+
+async function refreshHealth() {
+  if (accessDenied || healthRequest) return;
+  clearTimeout(healthTimer);
+  const current = new AbortController();
+  healthRequest = current;
+  byId("health-refresh").disabled = true;
+  healthReport.setAttribute("aria-busy", "true");
+  healthMessage.removeAttribute("data-error");
+  healthMessage.textContent = healthSnapshot ? "Refreshing health; showing previous checks…" : "Checking service health…";
+  try {
+    const response = await fetch("/api/health", { cache: "no-store", redirect: "manual", signal: current.signal });
+    if (response.status === 401 || response.status === 403 || response.redirected || response.type === "opaqueredirect") {
+      clearAccess();
+      return;
+    }
+    if (!response.ok) throw new Error("health");
+    const data = await response.json();
+    if (current.signal.aborted || accessDenied) return;
+    renderHealth(data);
+    healthSnapshot = data;
+    healthReport.hidden = false;
+    healthMessage.textContent = "Checked " + timeFormat.format(new Date(data.as_of)) + " UTC";
+  } catch {
+    if (current.signal.aborted || accessDenied) return;
+    healthMessage.setAttribute("data-error", "");
+    healthMessage.textContent = healthSnapshot ?
+      "Health check failed. Showing stale checks from " + timeFormat.format(new Date(healthSnapshot.as_of)) + " UTC." :
+      "Health checks unavailable. Try again or open Service status.";
+  } finally {
+    healthRequest = undefined;
+    if (!accessDenied) {
+      byId("health-refresh").disabled = false;
+      healthReport.removeAttribute("aria-busy");
+      scheduleHealth();
+    }
   }
 }
 
@@ -159,7 +270,15 @@ function download() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-for (const button of periods) button.addEventListener("click", () => refresh(button.dataset.days));
+for (const button of periods) button.addEventListener("click", () => {
+  if (report.getAttribute("aria-busy") === "true" && button.dataset.days === requestedDays) return;
+  if (snapshot && button.dataset.days === activeDays && report.getAttribute("aria-busy") !== "true" && !message.hasAttribute("data-error")) return;
+  refresh(button.dataset.days);
+});
 byId("refresh").addEventListener("click", () => refresh(activeDays));
 byId("export").addEventListener("click", download);
+byId("health-refresh").addEventListener("click", refreshHealth);
+byId("auto-health").addEventListener("change", scheduleHealth);
+document.addEventListener("visibilitychange", scheduleHealth);
 refresh(activeDays);
+refreshHealth();

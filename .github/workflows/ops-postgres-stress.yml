@@ -1,0 +1,34 @@
+name: Ops PostgreSQL stress
+on:
+  push:
+    branches: [main, feature/ops-console-resilience]
+    paths:
+      - 'apps/operator_dashboard/**'
+      - 'apps/support/**'
+      - 'tests/test_operator_dashboard.py'
+      - 'tests/test_support_system.py'
+      - 'tests/test_support_scope_stress.py'
+      - 'scripts/ci/rootless-docker.sh'
+      - '.github/workflows/ops-postgres-stress.yml'
+      - 'config/**'
+permissions:
+  contents: read
+concurrency:
+  group: ops-postgres-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  stress:
+    if: github.repository == 'quarj0/webhook-reliability-api'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          enable-cache: false
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Exercise isolated PostgreSQL contention and authorization
+        run: bash scripts/ci/rootless-docker.sh ops-postgres
