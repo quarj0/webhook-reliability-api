@@ -1,5 +1,6 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import hashlib
 import secrets
 from urllib.parse import urlsplit
 
@@ -24,7 +25,7 @@ from apps.billing.renewal import (
     renewal_available,
     reserve_checkout,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
+from apps.billing.views import PaymentConnectionNotEstablished, _paystack, _plan_catalog, _reconcile_verified_payment
 from apps.billing.workspace_entitlements import flex_credits
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -232,7 +233,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 amount_minor=offer["amount_minor"], currency=offer["currency"],
                 status=BillingRecord.Status.PENDING, occurred_at=timezone.now(),
             )
-            NotificationCreditPack.objects.create(record=record, quantity=offer["quantity"])
+            NotificationCreditPack.objects.create(record=record, quantity=offer["quantity"],
+                provider_key_fingerprint=hashlib.sha256(settings.PAYSTACK_SECRET_KEY.encode()).hexdigest())
         try:
             reply = _paystack("/transaction/initialize", payload={
                 "email": request.user.email, "amount": str(record.amount_minor),
@@ -245,10 +247,22 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 parsed.hostname == "paystack.com" or parsed.hostname.endswith(".paystack.com")
             ) or parsed.username or parsed.password:
                 raise ValueError("Invalid payment destination.")
+        except PaymentConnectionNotEstablished:
+            # No connection was established, so this newly generated reference
+            # was never sent. Do not overwrite a concurrent settlement.
+            BillingRecord.objects.filter(pk=record.pk, status=BillingRecord.Status.PENDING).update(
+                status=BillingRecord.Status.FAILED,
+            )
+            return Response({"detail": "Could not connect to the payment provider. No checkout was created."}, status=503)
         except (KeyError, ValueError, TypeError):
             # Initialization may have succeeded upstream. Preserve the pending
             # record for later verification; never retry automatically.
             return Response({"detail": "Checkout not confirmed. Check billing history before retrying."}, status=503)
+        with transaction.atomic():
+            current = BillingRecord.objects.select_for_update().get(pk=record.pk)
+            if current.status != BillingRecord.Status.PENDING:
+                return Response({"detail": "Checkout no longer pending. Refresh billing."}, status=409)
+            NotificationCreditPack.objects.filter(record=current).update(checkout_issued=True)
         return Response({"authorization_url": url, "reference": reference}, status=201)
 
 

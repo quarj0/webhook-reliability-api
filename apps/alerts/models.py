@@ -79,7 +79,7 @@ class FailureAlertOutbox(models.Model):
             models.Index(
                 fields=["status", "next_attempt_at"], name="alert_outbox_due_idx"
             ),
-            models.Index(fields=["project", "created_at"], name="alert_failure_proj_time")
+            models.Index(fields=["project", "created_at"], name="alert_failure_proj_time"),
         ]
 
 
@@ -158,6 +158,8 @@ class NotificationCreditPack(models.Model):
     quantity = models.PositiveIntegerField()
     remaining = models.PositiveIntegerField(default=0)
     frozen = models.BooleanField(default=False)
+    checkout_issued = models.BooleanField(default=False)
+    provider_key_fingerprint = models.CharField(max_length=64, blank=True, default="")
 
     class Meta:
         constraints = [

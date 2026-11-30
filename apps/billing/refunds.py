@@ -232,7 +232,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 provider=BillingRecord.Provider.DIRECT,
                 status=BillingRecord.Status.SUCCEEDED,
                 occurred_at__gt=record.occurred_at,
-            ).exclude(pk=record.pk).exists()
+            ).exclude(pk=record.pk).exclude(plan_code=PLAN_CODE).exists()
             activity_after_purchase = Event.objects.filter(
                 endpoint__project__account_id=subscription.project.account_id,
                 created_at__gte=record.occurred_at,

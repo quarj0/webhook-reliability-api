@@ -165,6 +165,63 @@ class FailureAlertTests(TestCase):
             self.assertEqual(freeze_refunded_pack(charge), (True, True))
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 0)
 
+    @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
+    def test_only_aged_unissued_missing_checkout_can_be_abandoned(self):
+        from hashlib import sha256
+        from apps.alerts.models import NotificationCreditPack
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+        from apps.billing.views import PaymentReferenceNotFound, _reconcile_verified_payment
+
+        sub, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "free"},
+        )
+        def create_charge(suffix, *, issued=False, old=True, key="sandbox-key"):
+            charge = BillingRecord.objects.create(
+                subscription=sub, provider="direct", external_id="whr_alert_" + suffix,
+                plan_code="notification_credits", amount_minor=100, currency="GHS",
+                status="pending", occurred_at=timezone.now(),
+            )
+            if old:
+                BillingRecord.objects.filter(pk=charge.pk).update(created_at=timezone.now() - timedelta(hours=25))
+            NotificationCreditPack.objects.create(record=charge, quantity=10,
+                checkout_issued=issued, provider_key_fingerprint=sha256(key.encode()).hexdigest())
+            return charge
+        eligible = create_charge("eligible")
+        excluded = [create_charge("issued", issued=True), create_charge("recent", old=False),
+                    create_charge("otherkey", key="different-key")]
+        with patch("apps.billing.views._paystack", side_effect=PaymentReferenceNotFound("missing")):
+            self.assertEqual(_reconcile_verified_payment(eligible.external_id), "abandoned")
+            for charge in excluded:
+                with self.assertRaises(PaymentReferenceNotFound):
+                    _reconcile_verified_payment(charge.external_id)
+                charge.refresh_from_db()
+                self.assertEqual(charge.status, "pending")
+
+    @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
+    def test_pending_notification_pack_does_not_block_renewal(self):
+        from apps.billing import renewal
+        from apps.billing.views import _plan_catalog
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+        plan = _plan_catalog()["team"]
+        sub, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() - timedelta(days=1)
+        sub.metadata = {"renewal_token": "fixture"}
+        sub.save()
+        BillingRecord.objects.create(
+            subscription=sub, provider="direct", external_id="whr_alert_pending",
+            plan_code="notification_credits", amount_minor=100, currency="GHS",
+            status="pending", occurred_at=timezone.now(),
+        )
+        consent = {"amount_minor": plan["amount_minor"], "currency": plan["currency"],
+                   "owner_id": str(self.owner.pk), "email": self.owner.email,
+                   "authorization_code": "AUTH_fixture"}
+        with patch.object(renewal, "renewal_available", return_value=True), patch.object(renewal, "unseal", return_value=consent):
+            self.assertIsNotNone(renewal.reserve_renewal(sub.pk))
+
     def test_notification_activity_is_bounded_and_owner_scoped(self):
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])
