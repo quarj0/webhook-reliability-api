@@ -11,7 +11,6 @@ from urllib.parse import urlsplit
 import httpx
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured, ValidationError
-from django.db import transaction
 
 from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.ingress.secrets import encrypt_secret, decrypt_secret
@@ -64,9 +63,11 @@ def seal_channel(project_id, revision, url, secret):
 def channel_defaults(project_id, owner_id):
     # Read the selected revision once at admission. Never reroute old work to
     # a newly configured URL, even if the previous request timed out.
-    config = ProjectNotificationChannel.objects.filter(project_id=project_id).first()
+    config = ProjectNotificationChannel.objects.filter(project_id=project_id).only("kind", "revision", "owner_id").first()
     if config is None:
         return {}
+    # If another owner configured the channel, admission fails closed until
+    # that owner explicitly enables the relevant alert preference.
     return {"channel_kind": config.kind, "channel_revision": config.revision}
 
 
