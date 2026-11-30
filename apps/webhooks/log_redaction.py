@@ -86,6 +86,7 @@ PRIVATE_HEADERS = {
 CREDENTIAL_PATTERN = re.compile(
     r"(?i)(bearer\s+)[^\s,;]+|"
     r"\b(whrk_[a-f0-9]{8,32}_[A-Za-z0-9_-]+|"
+    r"whdr_[a-f0-9]{64}|"
     r"sk_(?:live|test)_[A-Za-z0-9_-]+|"
     r"gh[pousr]_[A-Za-z0-9_-]+|"
     r"xox[baprs]-[A-Za-z0-9_-]+)\b|"
