@@ -71,6 +71,8 @@ function BillingManagerContent({
   projectLabel,
 }: BillingManagerProps) {
   const [busy, setBusy] = useState(false);
+  const [quoteStale, setQuoteStale] = useState(false);
+  const quoteVerified = initial.plan_quote_verification === true;
   const [optIn, setOptIn] = useState(false);
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
@@ -109,12 +111,16 @@ function BillingManagerContent({
       status?: string;
       authorization_url?: string;
     };
+    if (endpoint === "/checkout" && response.status === 409) {
+      setQuoteStale(true);
+      throw new Error("Plan quote changed. Reload billing and confirm the updated price.");
+    }
     if (!response.ok)
       throw new Error(parsed.detail || "Billing operation failed.");
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending) return;
+    if (busy || renewalPending || quoteStale || !quoteVerified) return;
     const renew = plan === "team" && canOptIn && optIn;
     const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
     if (!window.confirm(
@@ -359,6 +365,7 @@ function BillingManagerContent({
           </div>
         </div>
         <CurrencyControls />
+        {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Available plans"
@@ -423,7 +430,7 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy || renewalPending}
+                    disabled={busy || renewalPending || quoteStale || !quoteVerified}
                     onClick={() => void checkout(code)}
                   >
                     {busy
