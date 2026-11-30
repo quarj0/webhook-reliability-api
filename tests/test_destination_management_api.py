@@ -228,6 +228,9 @@ class AtomicDestinationCreationTests(TestCase):
         AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.OWNER,
         )
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="fixture-only", confirmed_at=timezone.now(),
+        )
         _, token = ControlToken.issue(
             user=self.owner, name="Atomic", expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=True,
