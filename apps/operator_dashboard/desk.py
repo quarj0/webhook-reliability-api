@@ -22,7 +22,7 @@ from apps.controlplane.models import (
     BillingRefund,
     ProjectSubscription,
 )
-from apps.support.api import bucket, safe_text
+from apps.support.api import bucket, redact_stored_text, redact_transcript_message, safe_text
 from apps.support.diagnostics import classify_delivery_attempt
 from apps.support.lifecycle import conflicting_handover, lock_staff_ticket
 from apps.support.models import SupportTicket, SupportTicketNote
@@ -94,7 +94,8 @@ def eligible_operators():
 
 def ticket_row(ticket, actor=None):
     return {
-        "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
+        "id": str(ticket.pk), "reference": ticket.reference,
+        "subject": redact_stored_text(ticket.subject),
         "category": ticket.category, "priority": ticket.priority, "status": ticket.status,
         "account_id": ticket.account_id, "project_id": ticket.project_id,
         "assigned_to": ticket.assigned_to_id, "in_app": ticket.in_app,
@@ -171,16 +172,18 @@ class TicketView(StaffOpsView):
         audit(request.user, ticket, "ticket.view")
         return Response({
             **ticket_row(ticket, request.user), "email": ticket.email,
-            "description": ticket.description,
+            "description": redact_stored_text(ticket.description),
             "operators": [
                 {"id": str(user.pk), "email": user.email} for user in eligible_operators()
             ] if request.user.is_superuser or ticket.assigned_to_id == request.user.pk else [],
             "can_review_recovery": request.user.is_superuser,
-            "notes": [{"content": n.content, "public": n.is_public, "customer": n.is_customer,
+            "notes": [{"content": redact_stored_text(n.content), "public": n.is_public,
+                "customer": n.is_customer,
                 "created_at": n.created_at}
                       for n in reversed(notes[:50])],
             "notes_truncated": len(notes) > 50,
-            "conversation": [{"role": m.role, "content": m.content, "created_at": m.created_at}
+            "conversation": [{"role": m.role, "content": redact_transcript_message(m),
+                              "created_at": m.created_at}
                              for m in reversed(messages[:40])],
             "conversation_truncated": len(messages) > 40,
         })

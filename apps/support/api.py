@@ -25,6 +25,7 @@ from rest_framework.views import APIView
 from apps.controlplane.access import get_project_membership
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.security.passwordless import digest
+from apps.webhooks.log_redaction import CREDENTIAL_PATTERN
 from apps.webhooks.models import DeliveryAttempt, Event
 
 from .ai import stream_answer
@@ -72,6 +73,44 @@ SECRET_RE = re.compile(
     r"auth|private|origin)[_ -]?(?:secret|key|token))"
     r"[\x22\x27]?\s*[:=]\s*[\x22\x27]?[^\s\x22\x27,;}\]]{6,})"
 )
+
+
+# Read-time defense for historical records, including formats that predate
+# support input validation. Normalize only for detection; never echo a match.
+_LEGACY_CREDENTIAL_RE = re.compile(
+    r"(?i)(?:-----BEGIN (?:[A-Z0-9 ]+ )?PRIVATE KEY-----|"
+    r"\\b(?:authorization|proxy-authorization)\\s*:\\s*basic\\s+[^\\s]+|"
+    r"\\b(?:cookie|set-cookie)\\s*:\\s*[^\\r\\n]+|"
+    r"\\beyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+|"
+    r"\\b(?:https?|postgres(?:ql)?|redis|amqp)://[^\\s/@]+:[^\\s/@]+@|"
+    r"(?<![a-z0-9_])[\"']?(?:otp|password|passwd|passphrase|pin|"
+    r"recovery[_ -]?codes?|secret|token|(?:api|client|signing|webhook|access|"
+    r"refresh|control|session|auth|private|origin)[_ -]?(?:secret|key|token))"
+    r"[\"']?\\s*[:=]\\s*[\"']?[^\\s\"',;}]+)"
+)
+
+
+def stored_text_has_credentials(value):
+    if not isinstance(value, str):
+        return True
+    normalized = normalize(value)
+    return any(
+        rule.search(normalized)
+        for rule in (SECRET_RE, CREDENTIAL_PATTERN, _LEGACY_CREDENTIAL_RE)
+    )
+
+
+def redact_stored_text(value):
+    """Return safe historical prose or omit the entire credential-bearing field."""
+    return "[Redacted: credential material]" if stored_text_has_credentials(value) else value
+
+
+def redact_transcript_message(message):
+    if stored_text_has_credentials(message.content):
+        return "[Redacted: credential material]"
+    if message.role == SupportMessage.Role.ASSISTANT and not is_safe_answer(message.content):
+        return PRIVATE_REPLY
+    return message.content
 
 
 def safe_text(value):
@@ -231,7 +270,10 @@ class SupportChatView(APIView):
                 first = item.messages.filter(role=SupportMessage.Role.USER).order_by(
                     "created_at"
                 ).values_list("content", flat=True).first() or ""
-                title = "Support conversation" if SECRET_RE.search(first) else first.strip()[:90]
+                title = (
+                    "Support conversation" if stored_text_has_credentials(first)
+                    else first.strip()[:90]
+                )
                 result.append({
                     "conversation": conversation_token(item),
                     "title": title or "Support conversation",
@@ -270,13 +312,12 @@ class SupportChatView(APIView):
         for message in conv.messages.order_by("created_at")[:40]:
             # Old conversations may contain unsafe answers produced before the
             # public-knowledge fix; never replay those details to the browser.
-            unsafe = message.role == SupportMessage.Role.ASSISTANT and not is_safe_answer(
-                message.content
-            )
+            content = redact_transcript_message(message)
+            unsafe = content != message.content
             history.append({
                 "id": str(message.pk),
                 "role": message.role,
-                "content": PRIVATE_REPLY if unsafe else message.content,
+                "content": content,
                 "references": [] if unsafe else approved_references(message.references),
                 "feedback": message.feedback,
             })
@@ -690,7 +731,8 @@ class StaffTicketsView(APIView):
         response = Response({
             "tickets": [
                 {
-                    "id": str(t.pk), "reference": t.reference, "subject": t.subject,
+                    "id": str(t.pk), "reference": t.reference,
+                    "subject": redact_stored_text(t.subject),
                     "category": t.category, "priority": t.priority,
                     "status": t.status,
                     "project": str(t.project_id) if t.project_id else None,
@@ -728,16 +770,18 @@ class StaffTicketDetailView(APIView):
         messages = []
         if ticket.conversation_id:
             messages = [
-                {"role": m.role, "content": m.content}
+                {"role": m.role, "content": redact_transcript_message(m)}
                 for m in ticket.conversation.messages.all()[:40]
             ]
         response = Response({
             "reference": ticket.reference, "email": ticket.email,
-            "subject": ticket.subject, "description": ticket.description,
+            "subject": redact_stored_text(ticket.subject),
+            "description": redact_stored_text(ticket.description),
             "category": ticket.category, "status": ticket.status,
             "priority": ticket.priority, "conversation": messages,
             "notes": [
-                {"content": n.content, "public": n.is_public, "customer": n.is_customer,
+                {"content": redact_stored_text(n.content), "public": n.is_public,
+                    "customer": n.is_customer,
                     "created_at": n.created_at}
                 for n in ticket.notes.all()
             ],

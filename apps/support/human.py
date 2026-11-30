@@ -13,14 +13,13 @@ from rest_framework.views import APIView
 from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership
 
-from .api import SECRET_RE, bucket, safe_text
+from .api import bucket, redact_stored_text, redact_transcript_message, safe_text
 from .conversation_assistance import (
     conversation_project_scope,
     normalize_project_scope,
     readable_project_scope,
 )
-from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
-from .policy import PRIVATE_REPLY, is_safe_answer
+from .models import SupportConversation, SupportTicket, SupportTicketNote
 from .tasks import enqueue_notifications, new_notification
 
 ACTIVE = [SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS]
@@ -72,7 +71,8 @@ def readable_tickets(user, queryset):
 
 def summary(ticket):
     return {
-        "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
+        "id": str(ticket.pk), "reference": ticket.reference,
+        "subject": redact_stored_text(ticket.subject),
         "category": ticket.category, "status": ticket.status, "updated_at": ticket.updated_at,
         "email_required": ticket.email_required, "assigned": ticket.assigned_to_id is not None,
         "satisfaction": ticket.satisfaction, "unread": getattr(ticket, "unread", False),
@@ -133,20 +133,18 @@ class CustomerHumanView(APIView):
         if ticket.conversation_id and page == 1:
             original = list(ticket.conversation.messages.order_by("-created_at", "-pk")[:40])
             for item in reversed(original):
-                unsafe = SECRET_RE.search(item.content) or (
-                    item.role == SupportMessage.Role.ASSISTANT and not is_safe_answer(item.content)
-                )
                 transcript.append({"id": str(item.pk), "role": item.role,
-                                   "content": PRIVATE_REPLY if unsafe else item.content,
+                                   "content": redact_transcript_message(item),
                                    "created_at": item.created_at})
         return Response({
-            **summary(ticket), "description": ticket.description, "transcript": transcript,
+            **summary(ticket), "description": redact_stored_text(ticket.description),
+            "transcript": transcript,
             "transcript_attached": ticket.conversation_id is not None,
             "last_staff_message_id": next(
                 (str(n.pk) for n in notes[:50] if not n.is_customer), None
             ),
             "messages": [{"id": str(n.pk), "role": "customer" if n.is_customer else "human",
-                          "content": n.content, "created_at": n.created_at}
+                          "content": redact_stored_text(n.content), "created_at": n.created_at}
                          for n in reversed(notes[:50])],
             "next_page": page + 1 if len(notes) > 50 else None,
         })
