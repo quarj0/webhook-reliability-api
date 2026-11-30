@@ -46,9 +46,11 @@ class APIKeyCapacityTests(TestCase):
         APIKey.issue(project=project, name="second")
         ProjectSubscription.objects.filter(project=project).update(status="past_due")
         self.assertEqual(active_api_key_limit(project), 1)
-        with patch("apps.webhooks.models.generate_api_key_material", side_effect=RuntimeError):
-            with self.assertRaises(RuntimeError):
-                APIKey.issue(project=project, name=first.name, replacing=first)
+        with (
+            patch("apps.webhooks.models.generate_api_key_material", side_effect=RuntimeError),
+            self.assertRaises(RuntimeError),
+        ):
+            APIKey.issue(project=project, name=first.name, replacing=first)
         first.refresh_from_db()
         self.assertTrue(first.is_usable())
         replacement, raw = APIKey.issue(project=project, name=first.name, replacing=first)
