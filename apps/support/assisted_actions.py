@@ -19,6 +19,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.destination_capacity import lock_destination_capacity
 from apps.controlplane.access import ROLE_LEVEL, get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -40,7 +41,6 @@ from apps.ingress.verification import valid_match_path
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import APIKey, DeliveryAttempt, Endpoint, Event, Project
 from apps.webhooks.serializers import EndpointCreateSerializer, EndpointSerializer
-from apps.billing.destination_capacity import lock_destination_capacity
 
 from . import user_actions
 from .models import SupportActionApproval

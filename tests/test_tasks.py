@@ -56,7 +56,9 @@ class DeliveryTaskTests(TestCase):
         event.save(update_fields=["status"])
         with CaptureQueriesContext(connection) as queries:
             deliver_event.run(str(event.pk))
-        claims = [query["sql"] for query in queries.captured_queries if "FOR UPDATE" in query["sql"]]
+        claims = [
+            query["sql"] for query in queries.captured_queries if "FOR UPDATE" in query["sql"]
+        ]
         self.assertEqual(len(claims), 1)
         table = connection.ops.quote_name(Event._meta.db_table)
         self.assertIn(f"FOR UPDATE OF {table}", claims[0])
