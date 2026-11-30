@@ -33,8 +33,8 @@ from apps.ingress.models import (
     ReferenceRegistrationKey,
     new_source_secret,
 )
-from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.ingress.route_conditions import advanced_route_available, validate_conditions
+from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint, Project
 
 _ingress_edge = httpx.Client(timeout=1.0, follow_redirects=False, trust_env=False)
