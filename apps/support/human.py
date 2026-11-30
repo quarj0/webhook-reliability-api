@@ -1,6 +1,7 @@
 """Authenticated customer side of the existing human ticket thread."""
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Exists, F, OuterRef, Q
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
@@ -11,7 +12,7 @@ from apps.controlplane.authentication import ControlPlaneTokenAuthentication
 from apps.controlplane.models import AccountMembership
 from .api import SECRET_RE, bucket, safe_text
 from .policy import PRIVATE_REPLY, is_safe_answer
-from .models import SupportMessage, SupportTicket, SupportTicketNote
+from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .tasks import enqueue_notifications, new_notification
 
 
@@ -20,13 +21,13 @@ ACTIVE = [SupportTicket.Status.OPEN, SupportTicket.Status.IN_PROGRESS]
 
 def owned_tickets(user):
     # The ticket reference is not an access token. Recheck workspace membership.
-    from django.db.models import Q
-
-    accounts = AccountMembership.objects.filter(user=user).values("account_id")
+    accounts = AccountMembership.objects.filter(
+        user=user, is_active=True, account__is_active=True
+    ).values("account_id")
     return SupportTicket.objects.filter(user=user, in_app=True).filter(
         Q(account__isnull=True, project__isnull=True)
         | Q(account_id__in=accounts, project__isnull=True)
-        | Q(account_id__in=accounts, project__account_id__in=accounts)
+        | Q(account_id__in=accounts, project__account_id=F("account_id"), project__is_active=True)
     )
 
 
@@ -35,7 +36,15 @@ def summary(ticket):
         "id": str(ticket.pk), "reference": ticket.reference, "subject": ticket.subject,
         "category": ticket.category, "status": ticket.status, "updated_at": ticket.updated_at,
         "email_required": ticket.email_required, "assigned": ticket.assigned_to_id is not None,
+        "satisfaction": ticket.satisfaction, "unread": getattr(ticket, "unread", False),
     }
+
+
+def with_unread(tickets):
+    staff_replies = SupportTicketNote.objects.filter(
+        ticket_id=OuterRef("pk"), is_public=True, is_customer=False,
+    ).filter(Q(ticket__customer_read_at__isnull=True) | Q(created_at__gt=F("ticket__customer_read_at")))
+    return tickets.annotate(unread=Exists(staff_replies))
 
 
 class CustomerHumanView(APIView):
@@ -49,8 +58,10 @@ class CustomerHumanView(APIView):
 
     def get(self, request, ticket_id=None):
         bucket(request, purpose="human-read", limit=180, window=60)
-        tickets = owned_tickets(request.user)
+        tickets = with_unread(owned_tickets(request.user))
         if ticket_id is None:
+            if request.query_params.get("unread") == "1":
+                return Response({"unread_count": tickets.filter(unread=True).count()})
             page = serializers.IntegerField(min_value=1, max_value=1000).run_validation(
                 request.query_params.get("page", "1")
             )
@@ -80,6 +91,7 @@ class CustomerHumanView(APIView):
         return Response({
             **summary(ticket), "description": ticket.description, "transcript": transcript,
             "transcript_attached": ticket.conversation_id is not None,
+            "last_staff_message_id": next((str(n.pk) for n in notes[:50] if not n.is_customer), None),
             "messages": [{"id": str(n.pk), "role": "customer" if n.is_customer else "human",
                           "content": n.content, "created_at": n.created_at} for n in reversed(notes[:50])],
             "next_page": page + 1 if len(notes) > 50 else None,
@@ -92,15 +104,54 @@ class CustomerHumanView(APIView):
         form = HumanMessageInput(data=request.data)
         form.is_valid(raise_exception=True)
         data = form.validated_data
-        content = safe_text(data["message"])
+        action = data["action"]
+        content = safe_text(data["message"]) if action == "message" else ""
         with transaction.atomic():
+            if action == "reopen":
+                # Same lock order as ticket creation: conversation, then ticket.
+                original = owned_tickets(request.user).filter(pk=ticket_id).values("conversation_id").first()
+                if not original:
+                    raise NotFound("Ticket unavailable.")
+                if original["conversation_id"]:
+                    SupportConversation.objects.select_for_update().filter(pk=original["conversation_id"]).first()
             ticket = owned_tickets(request.user).select_for_update(of=("self",)).filter(pk=ticket_id).first()
             if not ticket:
                 raise NotFound("Ticket unavailable.")
-            if ticket.status not in ACTIVE or ticket.email_required:
-                return Response({"detail": "This ticket is not accepting chat messages."}, status=409)
+            if action == "read":
+                note = ticket.notes.filter(pk=data["message_id"], is_public=True, is_customer=False).first()
+                if not note:
+                    raise NotFound("Message unavailable.")
+                if ticket.customer_read_at is None or note.created_at > ticket.customer_read_at:
+                    ticket.customer_read_at = note.created_at
+                    ticket.save(update_fields=["customer_read_at"])
+                return Response({"read": True})
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Conversation changed. Refresh before sending."}, status=409)
+            if action == "rate":
+                if ticket.status not in [SupportTicket.Status.RESOLVED, SupportTicket.Status.CLOSED] or ticket.satisfaction is not None:
+                    return Response({"detail": "This ticket cannot be rated."}, status=409)
+                ticket.satisfaction = data["rating"]
+                ticket.save(update_fields=["satisfaction", "updated_at"])
+                return Response(summary(ticket))
+            if action == "reopen":
+                if ticket.status != SupportTicket.Status.RESOLVED or ticket.email_required:
+                    return Response({"detail": "This ticket cannot be reopened in chat."}, status=409)
+                if ticket.conversation_id and SupportTicket.objects.filter(
+                    conversation_id=ticket.conversation_id, in_app=True, status__in=ACTIVE
+                ).exclude(pk=ticket.pk).exists():
+                    return Response({"detail": "Another active ticket already handles this conversation."}, status=409)
+                ticket.status = SupportTicket.Status.OPEN
+                ticket.satisfaction = None
+                ticket.assigned_to = None
+                ticket.save(update_fields=["status", "satisfaction", "assigned_to", "updated_at"])
+                if settings.SUPPORT_NOTIFICATION_EMAIL:
+                    new_notification(ticket, "escalation", settings.SUPPORT_NOTIFICATION_EMAIL,
+                                     "Hookstride ticket reopened " + ticket.reference,
+                                     "A customer reopened " + ticket.reference + ". Review it in Ops.")
+                    transaction.on_commit(enqueue_notifications)
+                return Response(summary(ticket))
+            if ticket.status not in ACTIVE or ticket.email_required:
+                return Response({"detail": "This ticket is not accepting chat messages."}, status=409)
             SupportTicketNote.objects.create(ticket=ticket, author=request.user,
                                              content=content, is_public=True, is_customer=True)
             ticket.save(update_fields=["updated_at"])
@@ -113,5 +164,16 @@ class CustomerHumanView(APIView):
 
 
 class HumanMessageInput(serializers.Serializer):
-    message = serializers.CharField(min_length=1, max_length=4000)
-    version = serializers.DateTimeField()
+    action = serializers.ChoiceField(choices=["message", "read", "reopen", "rate"], default="message")
+    message = serializers.CharField(min_length=1, max_length=4000, required=False)
+    version = serializers.DateTimeField(required=False)
+    message_id = serializers.IntegerField(min_value=1, required=False)
+    rating = serializers.IntegerField(min_value=1, max_value=5, required=False)
+
+    def validate(self, data):
+        action = data["action"]
+        required = {"message": {"message", "version"}, "read": {"message_id"},
+                    "reopen": {"version"}, "rate": {"version", "rating"}}[action]
+        if not required.issubset(data):
+            raise serializers.ValidationError("Missing required action fields.")
+        return data
