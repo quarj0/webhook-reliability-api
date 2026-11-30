@@ -313,11 +313,20 @@ class SupportChatView(APIView):
                 conversations = SupportConversation.objects.filter(pk=conversation.pk)
             # Keep the ticket's authorization boundary after the customer erases
             # their AI transcript. Never turn revoked provenance into public scope.
-            for attached in conversations.filter(supportticket__in_app=True).distinct().iterator():
+            # Lock conversations first, in a stable order, matching attach/reopen.
+            for attached in conversations.order_by("pk").select_for_update().iterator():
+                tickets = list(SupportTicket.objects.select_for_update().filter(
+                    conversation=attached, in_app=True
+                ).order_by("pk"))
+                if not tickets:
+                    continue
                 recorded = conversation_project_scope(attached)
-                for ticket in SupportTicket.objects.select_for_update().filter(conversation=attached, in_app=True):
+                for ticket in tickets:
                     prior = normalize_project_scope(ticket.attached_project_ids)
-                    merged = normalize_project_scope(sorted(set(prior) | set(recorded))) if prior is not None and recorded is not None else None
+                    merged = (
+                        normalize_project_scope(sorted(set(prior) | set(recorded)))
+                        if prior is not None and recorded is not None else None
+                    )
                     ticket.attached_project_ids = merged
                     ticket.save(update_fields=["attached_project_ids"])
             _, deleted = conversations.delete()
