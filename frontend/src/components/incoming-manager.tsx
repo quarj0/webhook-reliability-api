@@ -9,7 +9,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { parseRouteConditions, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -327,7 +327,7 @@ export function IncomingManager({
         endpoint: destinationId,
         ...ruleFields,
       });
-      if (!result.id || (advanced && !result.conditions)) {
+      if (!result.id || (advanced && (!conditions || !routeConditionsMatch(conditions, result.conditions)))) {
         setRouteUnconfirmed(true);
         throw new Error("Route creation could not be confirmed. Reload before trying again.");
       }
