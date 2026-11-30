@@ -68,7 +68,9 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
         try:
             data = request.data
         except (RecursionError, ValueError):
-            raise ValidationError({"detail": "Invalid or excessively nested preview JSON."}) from None
+            raise ValidationError({
+                "detail": "Invalid or excessively nested preview JSON.",
+            }) from None
         if not isinstance(data, dict) or set(data) != {
             "payload_format", "field_map", "event_type", "payload",
         }:
