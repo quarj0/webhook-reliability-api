@@ -86,6 +86,99 @@ class FailureAlertTests(TestCase):
             status=state,
         )
 
+    @override_settings(
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("free",),
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+        WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+    )
+    def test_external_channel_is_write_only_revision_bound_and_scoped(self):
+        from apps.alerts.models import ProjectNotificationChannel
+        from apps.alerts.channels import active_channel
+        url = self.url() + "channel/"
+        target = "https://hooks.slack.com/services/T123/B456/Secret123"
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            created = self.client.put(url, {"kind": "slack", "url": target}, format="json")
+        self.assertEqual(created.status_code, 200, created.data)
+        self.assertEqual(created.data["selected"], "slack")
+        self.assertNotIn(target, str(created.data))
+        config = ProjectNotificationChannel.objects.get(project=self.project)
+        self.assertNotIn("Secret123", config.ciphertext)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        outbox = FailureAlertOutbox.objects.get(project=self.project)
+        self.assertEqual(outbox.channel_revision, config.revision)
+        self.assertEqual(outbox.channel_kind, "slack")
+        self.assertTrue(active_channel(outbox))
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            replaced = self.client.put(url, {"kind": "webhook", "url": "https://example.net/alerts",
+                "secret": "s" * 32}, format="json")
+        self.assertEqual(replaced.status_code, 200, replaced.data)
+        self.assertFalse(active_channel(outbox))
+        with patch("apps.alerts.tasks.send_external") as send, patch("apps.alerts.tasks._send_email") as email:
+            deliver_failure_alerts()
+            send.assert_not_called()
+            email.assert_not_called()
+        outbox.refresh_from_db()
+        self.assertEqual(outbox.status, "suppressed")
+        self.assertEqual(self.client.get(self.url(self.foreign.pk) + "channel/").status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.put(url, {"kind": "email"}, format="json").status_code, 403)
+        self.authenticate(self.owner)
+        self.assertEqual(self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email")
+
+    def test_external_channel_target_rejects_unsafe_syntax(self):
+        from apps.alerts.channels import validate_target
+        for kind, url in (
+            ("slack", "https://hooks.slack.com.evil.example/services/T/B/S"),
+            ("slack", "https://hooks.slack.com/services/T/B/S?secret=1"),
+            ("webhook", "http://example.net/"),
+            ("webhook", "https://127.0.0.1/"),
+            ("webhook", "https://example.net:8443/"),
+            ("webhook", "https://user:secret@example.net/"),
+        ):
+            with self.subTest(kind=kind, url=url), self.assertRaises(ValueError):
+                validate_target(kind, url, resolve_dns=False)
+
+    @override_settings(
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",), WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+    )
+    def test_custom_notification_signs_safe_body_and_does_not_read_response(self):
+        import hashlib
+        import hmac
+        import json
+        from unittest.mock import MagicMock
+        from apps.alerts.channels import send_external
+        secret = "s" * 32
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            result = self.client.put(self.url() + "channel/", {"kind": "webhook",
+                "url": "https://example.net/alerts", "secret": secret}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        outbox = FailureAlertOutbox.objects.get(project=self.project)
+        response = MagicMock()
+        response.status_code = 204
+        with patch("apps.alerts.channels.httpx.stream") as stream:
+            stream.return_value.__enter__.return_value = response
+            send_external(outbox, _safe_message(outbox), kind="delivery.failed")
+            kwargs = stream.call_args.kwargs
+            self.assertEqual(kwargs["proxy"], "http://proxy:3128")
+            self.assertFalse(kwargs["follow_redirects"])
+            self.assertFalse(kwargs["trust_env"])
+            body, headers = kwargs["content"], kwargs["headers"]
+            signature = hmac.new(secret.encode(), headers["X-Hookstride-Timestamp"].encode() + b"." + body, hashlib.sha256).hexdigest()
+            self.assertEqual(headers["X-Hookstride-Signature"], "sha256=" + signature)
+            self.assertEqual(json.loads(body)["id"], str(outbox.pk))
+            self.assertNotIn(b"DO_NOT_EMAIL", body)
+            self.assertNotIn(self.owner.email.encode(), body)
+            response.read.assert_not_called()
+
     def test_off_by_default_and_nonterminal_events_are_silent(self):
         terminal = self.failed_event()
         pending = self.failed_event(state=Event.Status.PENDING, suffix=".pending")
