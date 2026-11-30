@@ -1,7 +1,7 @@
 """Bounded, owner-visible aggregation of durable notification outcomes."""
 from datetime import UTC, timedelta
 
-from django.db.models import Count
+from django.db.models import Case, CharField, Count, Value, When
 from django.db.models.functions import TruncHour
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
@@ -14,6 +14,7 @@ from apps.controlplane.models import AccountMembership
 from .models import FailureAlertOutbox, RecoveryAlertOutbox
 
 STATUSES = tuple(FailureAlertOutbox.Status.values)
+CHANNELS = ("email", "slack", "webhook", "unknown")
 
 
 def notification_activity(project_id):
@@ -28,23 +29,32 @@ def notification_activity(project_id):
         for i in range(24)
     }
     kinds = {}
+    channels = {kind: {status: 0 for status in STATUSES} for kind in CHANNELS}
     for name, model in (("failure", FailureAlertOutbox), ("recovery", RecoveryAlertOutbox)):
         kinds[name] = {status: 0 for status in STATUSES}
         for row in model.objects.filter(
             project_id=project_id, created_at__gte=start, created_at__lt=end,
-        ).annotate(hour=TruncHour("created_at", tzinfo=UTC)).values(
-            "hour", "status",
+        ).annotate(
+            hour=TruncHour("created_at", tzinfo=UTC),
+            activity_channel=Case(
+                *(When(channel_kind=kind, then=Value(kind)) for kind in CHANNELS[:-1]),
+                default=Value("unknown"), output_field=CharField(),
+            ),
+        ).values(
+            "hour", "status", "activity_channel",
         ).annotate(total=Count("pk")).order_by():
             status, hour, count = row["status"], row["hour"], row["total"]
             if status in totals and hour in buckets:
                 totals[status] += count
                 kinds[name][status] += count
+                channels[row["activity_channel"]][status] += count
                 buckets[hour][status] += count
     return {
         "start": start.isoformat(),
         "end": end.isoformat(),
         "totals": totals,
         "by_kind": kinds,
+        "by_channel": channels,
         "hours": [
             {"start": hour.isoformat(), "counts": counts} for hour, counts in buckets.items()
         ],
