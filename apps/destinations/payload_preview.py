@@ -43,8 +43,7 @@ def _bounded_tree(value):
 class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
     parser_classes = [JSONParser]
 
-    @extend_schema(request={"application/json": dict}, responses={200: dict})
-    def post(self, request, project_id):
+    def _project(self, request, project_id):
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
         if not settings.WEBHOOK_INGRESS_ENABLED or uses_go_history(project):
@@ -53,6 +52,16 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
             require_django_delivery(project.pk)
         except DjangoDeliveryDisabled:
             raise Http404 from None
+        return project
+
+    @extend_schema(responses={200: dict})
+    def get(self, request, project_id):
+        self._project(request, project_id)
+        return Response({"available": True}, headers={"Cache-Control": "private, no-store"})
+
+    @extend_schema(request={"application/json": dict}, responses={200: dict})
+    def post(self, request, project_id):
+        self._project(request, project_id)
         # Bound the request independently of the normal event ingestion limit.
         if len(request.body) > PREVIEW_REQUEST_BYTES:
             return Response({"detail": "Preview request exceeds 24 KiB."}, status=413)
