@@ -112,9 +112,22 @@ class ConsoleOnboardingTests(TestCase):
         self.assertRedirects(response, reverse("docs"))
         self.assertEqual(self.client.get(reverse("console")).status_code, 302)
 
-    def test_owner_can_create_second_project_without_manual_api_calls(self):
+    def test_free_owner_cannot_create_second_project(self):
         self.register()
         project = Project.objects.get()
+        response = self.client.post(
+            reverse("console-create-project"),
+            {"project_id": str(project.id), "name": "Staging"},
+        )
+        self.assertContains(response, "Free workspaces can have one active project.")
+        self.assertEqual(Project.objects.count(), 1)
+
+    def test_paid_owner_can_create_second_project_without_manual_api_calls(self):
+        self.register()
+        project = Project.objects.get()
+        ProjectSubscription.objects.filter(project=project).update(
+            plan_code="flex", metadata={"flex_credits": 1},
+        )
         response = self.client.post(
             reverse("console-create-project"),
             {"project_id": str(project.id), "name": "Staging"},
@@ -129,6 +142,7 @@ class ConsoleOnboardingTests(TestCase):
     def test_selected_project_persists_across_refresh_and_dashboard_links(self):
         self.register()
         original = Project.objects.get()
+        ProjectSubscription.objects.filter(project=original).update(plan_code="team")
         response = self.client.post(
             reverse("console-create-project"),
             {"project_id": str(original.id), "name": "Development"},

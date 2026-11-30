@@ -1,6 +1,5 @@
 """projects API controllers for the Hookstride Control API."""
 
-from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema
@@ -10,7 +9,7 @@ from rest_framework.response import Response
 
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership, ProjectSubscription
+from apps.controlplane.models import AccountMembership
 from apps.controlplane.serializers import (
     ControlProjectSerializer,
     ProjectCreateSerializer,
@@ -18,6 +17,7 @@ from apps.controlplane.serializers import (
     ProjectUpdateSerializer,
     ProjectUsageResponseSerializer,
 )
+from apps.projects.creation import provision_project
 from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project, UsageMonthly
 from apps.webhooks.serializers import UsageMonthlySerializer
@@ -67,26 +67,14 @@ class ProjectListCreateView(ControlPlaneAuthenticatedView):
         ).exists():
             raise ValidationError({"slug": "A project with this slug already exists."})
 
-        with transaction.atomic():
-            try:
-                with transaction.atomic():
-                    project = Project.objects.create(
-                        account=membership.account,
-                        name=data["name"],
-                        slug=data["slug"],
-                        monthly_event_quota=settings.CONTROL_DEFAULT_EVENT_QUOTA,
-                    )
-            except IntegrityError as exc:
-                raise ValidationError(
-                    {"slug": "A project with this slug already exists."}
-                ) from exc
-
-            ProjectSubscription.objects.create(
-                project=project,
-                provider=ProjectSubscription.Provider.DIRECT,
-                plan_code="free",
-                status=ProjectSubscription.Status.ACTIVE,
+        try:
+            project = provision_project(
+                account_id=membership.account_id, name=data["name"], slug=data["slug"],
             )
+        except IntegrityError as exc:
+            raise ValidationError(
+                {"slug": "A project with this slug already exists."}
+            ) from exc
 
         return Response(
             ControlProjectSerializer(

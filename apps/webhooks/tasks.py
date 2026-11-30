@@ -195,6 +195,7 @@ def deliver_event(event_id: str) -> None:
 
 
 def _deliver_event(event_id: str) -> None:
+    processing_started = time.monotonic()
     lease_id = uuid.uuid4()
 
     # Lock only the event. Joined tenant rows must not serialize all deliveries
@@ -323,6 +324,8 @@ def _deliver_event(event_id: str) -> None:
         )
 
     started = time.monotonic()
+    internal_pre_dispatch_ms = None
+    receiver_response_ms = None
     status_code = None
     response_body = ""
     response_headers = {}
@@ -337,6 +340,8 @@ def _deliver_event(event_id: str) -> None:
             validate_public_webhook_url(
                 endpoint_url, resolve_dns=not bool(settings.WEBHOOK_EGRESS_PROXY)
             )
+            receiver_started = time.monotonic()
+            internal_pre_dispatch_ms = max(0, int((receiver_started - processing_started) * 1000))
             with stream_delivery(
                 "POST",
                 endpoint_url,
@@ -347,6 +352,7 @@ def _deliver_event(event_id: str) -> None:
                 trust_env=False,
                 proxy=settings.WEBHOOK_EGRESS_PROXY or None,
             ) as response:
+                receiver_response_ms = max(0, int((time.monotonic() - receiver_started) * 1000))
                 status_code = response.status_code
                 response_headers = safe_headers(response.headers, response=True)
                 if not 200 <= status_code < 300:
@@ -395,6 +401,8 @@ def _deliver_event(event_id: str) -> None:
             attempt_number=attempt_number,
             status_code=status_code,
             duration_ms=duration_ms,
+            internal_pre_dispatch_ms=internal_pre_dispatch_ms,
+            receiver_response_ms=receiver_response_ms,
             request_method="POST",
             request_url=safe_url(endpoint_url),
             request_headers=safe_headers(headers),

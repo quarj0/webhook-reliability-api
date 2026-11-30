@@ -92,6 +92,8 @@ class DeliveryAttemptSerializer(serializers.ModelSerializer):
             "attempt_number",
             "status_code",
             "duration_ms",
+            "internal_pre_dispatch_ms",
+            "receiver_response_ms",
             "response_body",
             "error",
             "created_at",
@@ -166,6 +168,8 @@ class SafeDeliveryAttemptSerializer(serializers.ModelSerializer):
             "attempt_number",
             "status_code",
             "duration_ms",
+            "internal_pre_dispatch_ms",
+            "receiver_response_ms",
             "created_at",
             "request_method",
             "request_url",
@@ -351,6 +355,9 @@ class DeliveryWindowMetricsAttemptsSerializer(serializers.Serializer):
     not_succeeded = serializers.IntegerField()
     with_duration = serializers.IntegerField()
     mean_duration_ms = serializers.FloatField(allow_null=True)
+    mean_internal_pre_dispatch_ms = serializers.FloatField(allow_null=True)
+    mean_receiver_response_ms = serializers.FloatField(allow_null=True)
+    with_receiver_response = serializers.IntegerField()
 
 
 class DeliveryWindowMetricsNotesSerializer(serializers.Serializer):

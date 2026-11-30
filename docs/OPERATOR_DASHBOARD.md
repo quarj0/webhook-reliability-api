@@ -61,7 +61,7 @@ tracked separately.
 
 ## Deployment order for customer operations
 
-Run the new support assignment migration with the reviewed production API revision before deploying the Worker. The API must contain the staff desk routes and authenticated `scope=health` probe. Older API revisions do not implement the probe and the independent health widget will report unavailable. The Worker keeps the original combined report contract for existing clients. The new UI requests historical analytics and health independently, without persisting operator data in browser storage. Explicit authorization rejection clears both widgets.
+Apply support migrations 0006–0011 and all pending production migrations using the reviewed production API revision before deploying the Worker. The API must contain the staff desk routes and authenticated `scope=health` probe. Older API revisions do not implement the probe and the independent health widget will report unavailable. The Worker keeps the original combined report contract for existing clients. The new UI requests historical analytics and health independently, without persisting operator data in browser storage. Explicit authorization rejection clears both widgets.
 
 ## Reading the report
 
