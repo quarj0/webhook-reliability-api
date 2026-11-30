@@ -258,6 +258,7 @@ export function SupportWidget() {
     const fresh =
       sessionStorage.getItem("hookstride:support:new:" + scope) === "1";
     const saved = fresh ? "" : (sessionStorage.getItem(key) ?? "");
+    setHumanTicket(null);
     setConversation(saved);
     setMessages([]);
     setShowTicket(false);
@@ -279,6 +280,7 @@ export function SupportWidget() {
         return response.json() as Promise<{
           messages?: Message[];
           conversation?: string;
+          human_ticket_id?: string | null;
         }>;
       })
       .then((data) => {
@@ -288,6 +290,7 @@ export function SupportWidget() {
             sessionStorage.setItem(key, data.conversation);
           }
           setMessages(Array.isArray(data.messages) ? data.messages : []);
+          if (data.human_ticket_id) setHumanTicket(data.human_ticket_id);
         }
       })
       .catch((error: unknown) => {
@@ -584,9 +587,11 @@ export function SupportWidget() {
       const payload = (await response.json()) as {
         conversation?: string;
         messages?: Message[];
+        human_ticket_id?: string | null;
       };
       if (historyRequestVersion.current !== requestVersion) return;
       setMessages(Array.isArray(payload.messages) ? payload.messages : []);
+      if (payload.human_ticket_id) setHumanTicket(payload.human_ticket_id);
       const chosen = payload.conversation || item.conversation;
       setConversation(chosen);
       sessionStorage.setItem("hookstride:support:" + scope, chosen);
@@ -647,6 +652,7 @@ export function SupportWidget() {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
         };
+        if (response.status === 409) setHumanTicket("");
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
@@ -773,6 +779,8 @@ export function SupportWidget() {
     setTicketBusy(true);
     const form = event.currentTarget;
     const fields = Object.fromEntries(new FormData(form));
+    const attachConversation = fields.attach === "on";
+    delete fields.attach;
     // Authenticated members use their verified email when this field is blank.
     const replyEmail = String(fields.email || "").trim();
     if (replyEmail) fields.email = replyEmail;
@@ -784,7 +792,7 @@ export function SupportWidget() {
         body: JSON.stringify({
           ...fields,
           category,
-          ...(conversation && fields.attach === "on" ? { conversation } : {}),
+          ...(conversation && attachConversation ? { conversation } : {}),
           ...(projectId ? { project_id: projectId } : {}),
         }),
       });
