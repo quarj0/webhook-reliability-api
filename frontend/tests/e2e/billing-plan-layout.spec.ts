@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
 
-// Uses the shipped workspace styles with synthetic pricing content, no login
+// Uses the shipped workspace styles with synthetic upgrade controls, no login
 // or Paystack network requests.
-test("billing plan rows remain unboxed and readable on phones", async ({
+test("billing upgrade rows remain unboxed and readable on phones", async ({
   page,
 }) => {
   await page.goto("/login");
@@ -15,19 +16,15 @@ test("billing plan rows remain unboxed and readable on phones", async ({
           <div class="workspace-plan-grid billing-plan-options">
             <article class="workspace-plan billing-plan-row">
               <div class="billing-plan-copy">
-                <span class="kicker">STARTER</span>
-                <h3>Free</h3>
-                <p>1,000 accepted events each calendar month. No card required.</p>
+                <h3>Team</h3>
               </div>
               <div class="billing-plan-controls">
-                <strong>GHS 0</strong><span class="workspace-badge">Your plan</span>
+                <strong>GHS 99.00 / 30 days</strong><button class="workspace-button">Upgrade to Team →</button>
               </div>
             </article>
             <article class="workspace-plan billing-plan-row">
               <div class="billing-plan-copy">
-                <span class="kicker">USAGE-BASED</span>
                 <h3>Flex</h3>
-                <p>10,000 prepaid event credits per bundle.</p>
               </div>
               <div class="billing-plan-controls">
                 <strong>GHS 30.00</strong><button class="workspace-button">Buy credits →</button>
@@ -74,4 +71,19 @@ test("billing plan rows remain unboxed and readable on phones", async ({
     .first()
     .evaluate((node) => getComputedStyle(node).backgroundColor);
   expect(background).toBe("rgba(0, 0, 0, 0)");
+});
+
+// Guard actual dashboard source as well as the responsive fixture. Public pricing
+// retains its plan feature lists; the authenticated view only offers checkout.
+test("dashboard billing shows purchase controls without promotional plan offers", () => {
+  const billing = readFileSync(new URL("../../src/components/billing-manager.tsx", import.meta.url), "utf8");
+  const pricing = readFileSync(new URL("../../src/components/pricing-plans.tsx", import.meta.url), "utf8");
+  expect(billing).toContain('id="plan-heading">Upgrade</h2>');
+  expect(billing).not.toContain("<PlanFeatures");
+  expect(billing).not.toContain("plan.description");
+  expect(billing).toContain('code !== "free"');
+  expect(billing).toContain("Buy credits");
+  expect(billing).toContain("Renew Team");
+  expect(billing).toContain("onClick={() => void checkout(code)}");
+  expect(pricing).toContain("<PlanFeatures");
 });

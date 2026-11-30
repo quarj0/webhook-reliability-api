@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
-import { PlanFeatures, UsageMeteringNote } from "@/components/plan-features";
+import { UsageMeteringNote } from "@/components/plan-features";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -272,7 +272,7 @@ function BillingManagerContent({
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
           <div>
-            <h2 id="plan-heading">Choose your plan</h2>
+            <h2 id="plan-heading">Upgrade</h2>
             <p>
               Checkout is charged in the plan’s settlement currency shown below.
               Payments are prepaid and processed by Paystack. Team can renew automatically only with explicit opt-in and an eligible card. By purchasing you
@@ -292,37 +292,12 @@ function BillingManagerContent({
         <CurrencyControls />
         <div
           className="workspace-plan-grid billing-plan-options"
-          aria-label="Available plans"
+          aria-label="Upgrade and renewal options"
         >
-          <article className="workspace-plan billing-plan-row">
-            <div className="billing-plan-copy">
-              <span className="kicker">STARTER</span>
-              <h3>Free</h3>
-              <PlanFeatures code="free" />
-            </div>
-            <div className="billing-plan-controls">
-              <strong>
-                <DisplayPrice amount={0} />
-              </strong>
-              {planCode === "free" ? (
-                <span className="workspace-badge">Project plan</span>
-              ) : (
-                <span className="workspace-muted">Included when eligible</span>
-              )}
-            </div>
-          </article>
-          {Object.entries(initial.plans).map(([code, plan]) => (
+          {Object.entries(initial.plans).filter(([code]) => code !== "free").map(([code, plan]) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
-                <span className="kicker">
-                  {code === "team" ? "PREPAID" : "USAGE-BASED"}
-                </span>
                 <h3>{title(code)}</h3>
-                {code === "team" || code === "flex" ? (
-                  <PlanFeatures code={code} plan={plan} />
-                ) : (
-                  <p>{plan.description}</p>
-                )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
@@ -359,7 +334,9 @@ function BillingManagerContent({
                       ? "Working…"
                       : plan.billing_kind === "credits"
                         ? "Buy credits →"
-                        : "Choose Team →"}
+                        : planCode === code
+                          ? "Renew Team →"
+                          : "Upgrade to " + title(code) + " →"}
                   </button>
                 )}
               </div>
