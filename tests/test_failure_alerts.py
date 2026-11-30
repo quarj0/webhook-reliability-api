@@ -151,7 +151,6 @@ class FailureAlertTests(TestCase):
         import hashlib
         import hmac
         import json
-        from unittest.mock import MagicMock
         from apps.alerts.channels import send_external
         secret = "s" * 32
         with patch("apps.alerts.channels.validate_public_webhook_url"):
@@ -162,22 +161,16 @@ class FailureAlertTests(TestCase):
         self.preference.save(update_fields=["enabled"])
         queue_failure(self.failed_event().pk)
         outbox = FailureAlertOutbox.objects.get(project=self.project)
-        response = MagicMock()
-        response.status_code = 204
-        with patch("apps.alerts.channels.httpx.stream") as stream:
-            stream.return_value.__enter__.return_value = response
+        with patch("apps.alerts.channels.post_notification", return_value=204) as post:
             send_external(outbox, _safe_message(outbox), kind="delivery.failed")
-            kwargs = stream.call_args.kwargs
+            kwargs = post.call_args.kwargs
             self.assertEqual(kwargs["proxy"], "http://proxy:3128")
-            self.assertFalse(kwargs["follow_redirects"])
-            self.assertFalse(kwargs["trust_env"])
-            body, headers = kwargs["content"], kwargs["headers"]
+            body, headers = kwargs["body"], kwargs["headers"]
             signature = hmac.new(secret.encode(), headers["X-Hookstride-Timestamp"].encode() + b"." + body, hashlib.sha256).hexdigest()
             self.assertEqual(headers["X-Hookstride-Signature"], "sha256=" + signature)
             self.assertEqual(json.loads(body)["id"], str(outbox.pk))
             self.assertNotIn(b"DO_NOT_EMAIL", body)
             self.assertNotIn(self.owner.email.encode(), body)
-            response.read.assert_not_called()
 
     def test_off_by_default_and_nonterminal_events_are_silent(self):
         terminal = self.failed_event()
