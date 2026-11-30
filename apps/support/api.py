@@ -32,6 +32,8 @@ from .conversation_assistance import (
     is_summary_request,
     project_context,
     readable_lookup_scope,
+    conversation_project_scope,
+    normalize_project_scope,
     verified_identifier_reply,
     verified_reply,
 )
@@ -309,6 +311,15 @@ class SupportChatView(APIView):
                     request, data["conversation"], project=project
                 )
                 conversations = SupportConversation.objects.filter(pk=conversation.pk)
+            # Keep the ticket's authorization boundary after the customer erases
+            # their AI transcript. Never turn revoked provenance into public scope.
+            for attached in conversations.filter(supportticket__in_app=True).distinct().iterator():
+                recorded = conversation_project_scope(attached)
+                for ticket in SupportTicket.objects.select_for_update().filter(conversation=attached, in_app=True):
+                    prior = normalize_project_scope(ticket.attached_project_ids)
+                    merged = normalize_project_scope(sorted(set(prior) | set(recorded))) if prior is not None and recorded is not None else None
+                    ticket.attached_project_ids = merged
+                    ticket.save(update_fields=["attached_project_ids"])
             _, deleted = conversations.delete()
         return Response(
             {"deleted": deleted.get(SupportConversation._meta.label, 0)},
@@ -588,6 +599,7 @@ class SupportTicketView(APIView):
                 account=project.account if project else None,
                 project=project,
                 conversation=conv,
+                attached_project_ids=conversation_project_scope(conv) if conv and request.user.is_authenticated else [],
                 in_app=request.user.is_authenticated,
                 email=email,
                 subject=data["subject"],
@@ -751,7 +763,7 @@ class StaffTicketDetailView(APIView):
                         ticket, "reply", ticket.email,
                         "Hookstride support reply " + ticket.reference,
                         ("A support reply is available in your Hookstride Support inbox. Reference: " + ticket.reference
-                         if ticket.in_app else "Ticket " + ticket.reference + "\n\n" + note.content),
+                         if ticket.in_app and not ticket.email_required else "Ticket " + ticket.reference + "\n\n" + note.content),
                     )
             transaction.on_commit(enqueue_notifications)
         return Response({"reference": ticket.reference, "status": ticket.status})
