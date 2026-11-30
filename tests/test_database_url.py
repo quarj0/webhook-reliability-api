@@ -72,6 +72,8 @@ class DatabaseUrlTests(SimpleTestCase):
         self.assertEqual(
             placeholders - required,
             {
+                "HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false",
+                "HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt",
                 "WEBHOOK_MAX_ATTEMPTS:-6",
                 "WEBHOOK_DATABASE_IDLE_MODE:-0",
                 "WEBHOOK_RECOVERY_POLL_SECONDS:-5",

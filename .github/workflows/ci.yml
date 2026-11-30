@@ -92,14 +92,26 @@ jobs:
           DATABASE_URL: "postgresql://user:ci-password@db.example.com/app_db?sslmode=require"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
-        run: docker compose -f docker-compose.coolify.yml config --quiet
+        run: |
+          set -o pipefail
+          docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
+          import json, sys
+          c = json.load(sys.stdin)
+          n = c["networks"]["coolify"]
+          assert not n.get("external", False)
+          assert n["name"] == c["name"] + "_coolify"
+          assert set(c["services"]["worker"]["networks"]) == {"backend", "egress"}
+          assert c["services"]["api"]["volumes"][0]["source"] == "/etc/ssl/certs/ca-certificates.crt"
+          '
 
-      - name: Validate Coolify PostgreSQL cutover candidates (no deployment)
+      - name: Validate canonical Coolify Compose with native PostgreSQL (no deployment)
         if: steps.scope.outputs.backend_required == 'true'
         env:
           DATABASE_URL: "postgresql://hookstride:fixture@fixture-db:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
           DJANGO_SECRET_KEY: "ci-only-please-replace-this-secret-key-before-any-real-deployment-1234567890"
+          HOOKSTRIDE_DB_NETWORK_EXTERNAL: "true"
+          HOOKSTRIDE_DB_CA_PATH: /data/coolify/ssl/coolify-ca.crt
           HOOKSTRIDE_SOURCE_DATABASE_URL: "postgresql://fixture:fixture@fixture-db:5432/hookstride?sslmode=verify-full&sslrootcert=/run/hookstride-db/ca.crt"
           HOOKSTRIDE_BACKUP_AGE_RECIPIENT: fixture-recipient
           HOOKSTRIDE_BACKUP_S3_ENDPOINT: "https://example.invalid"
@@ -107,7 +119,16 @@ jobs:
           HOOKSTRIDE_BACKUP_S3_SECRET_ACCESS_KEY: fixture-secret
         run: |
           bash -n deploy/database/configure_private_env.sh
-          docker compose -f docker-compose.coolify.local-db.yml config --quiet
+          set -o pipefail
+          docker compose -f docker-compose.coolify.yml config --format json | uv run --frozen python -c '
+          import json, sys
+          c = json.load(sys.stdin)
+          assert c["networks"]["coolify"]["external"] is True
+          assert c["networks"]["coolify"]["name"] == "coolify"
+          assert set(c["services"]["worker"]["networks"]) == {"backend", "egress"}
+          assert c["services"]["api"]["volumes"][0]["source"] == "/data/coolify/ssl/coolify-ca.crt"
+          assert c["services"]["api"]["volumes"][0]["read_only"]
+          '
           docker compose -f deploy/database/coolify-backup.local-primary.compose.yml config --quiet
 
       - name: Verify offline static asset collection
@@ -161,6 +182,7 @@ jobs:
       (github.ref == 'refs/heads/main' ||
        github.ref == 'refs/heads/ops/ci-optimization' ||
        github.ref == 'refs/heads/fix/production-worker-isolation' ||
+       github.ref == 'refs/heads/fix/rootless-ci-socket-path' ||
        github.ref == 'refs/heads/ops/neon-primary-migration' ||
        github.ref == 'refs/heads/ops/neon-idle-mode')
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
