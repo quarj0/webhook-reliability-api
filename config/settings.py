@@ -378,6 +378,9 @@ HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR = env_optional_int("HOOKSTRIDE_WORKSPACE_AL
 HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH")
 HOOKSTRIDE_NOTIFICATION_PACK_QUANTITY = env_optional_int("HOOKSTRIDE_NOTIFICATION_PACK_QUANTITY")
 HOOKSTRIDE_NOTIFICATION_PACK_AMOUNT_MINOR = env_optional_int("HOOKSTRIDE_NOTIFICATION_PACK_AMOUNT_MINOR")
+# Empty plan lists keep external notification transports disabled.
+HOOKSTRIDE_SLACK_ALERT_PLANS = tuple(p.strip() for p in os.getenv("HOOKSTRIDE_SLACK_ALERT_PLANS", "").split(",") if p.strip() in {"free", "team", "flex"})
+HOOKSTRIDE_WEBHOOK_ALERT_PLANS = tuple(p.strip() for p in os.getenv("HOOKSTRIDE_WEBHOOK_ALERT_PLANS", "").split(",") if p.strip() in {"free", "team", "flex"})
 HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR = env_optional_int("HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR")
 HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR = env_optional_int("HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR")
 
@@ -580,6 +583,8 @@ LOGGING = {
     "disable_existing_loggers": False,
     "handlers": {"console": {"class": "logging.StreamHandler"}},
     "root": {"handlers": ["console"], "level": LOG_LEVEL},
+    # Webhook URLs may carry credentials in path segments.
+    "loggers": {"httpx": {"level": "WARNING"}, "httpcore": {"level": "WARNING"}},
 }
 
 # Exact externally configured origin used for Paystack's Next.js callback.
