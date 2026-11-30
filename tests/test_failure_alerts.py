@@ -351,14 +351,14 @@ class FailureAlertTests(TestCase):
             channel_kind="slack",
         )
         FailureAlertOutbox.objects.filter(project=self.project, status="suppressed").update(
-            channel_kind="unrecognized_fixture",
+            channel_kind="legacy_fixture",
         )
         response = self.client.get(self.url() + "activity/")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["by_channel"]["slack"]["pending"], 1)
         self.assertEqual(response.data["by_channel"]["unknown"]["suppressed"], 1)
         self.assertEqual(response.data["by_channel"]["email"]["pending"], 0)
-        self.assertNotIn("unrecognized_fixture", str(response.data))
+        self.assertNotIn("legacy_fixture", str(response.data))
         self.assertNotIn("DO_NOT_EMAIL", str(response.data))
         self.assertEqual(self.client.get(self.url(self.foreign.pk) + "activity/").status_code, 404)
         self.authenticate(self.viewer)
