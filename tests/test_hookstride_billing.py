@@ -132,8 +132,9 @@ class PricingAndMeteringTests(TestCase):
         self.assertContains(response, 'class="workspace-table billing-history-table"')
         self.assertContains(response, 'data-label="Reference"')
         self.assertContains(response, 'data-label="Status"')
-        self.assertContains(response, 'data-label="Action"')
-        self.assertContains(response, "Verify with Paystack")
+        self.assertNotContains(response, 'data-label="Action"')
+        self.assertNotContains(response, "Verify with Paystack")
+        self.assertContains(response, "Unverified")
         self.assertContains(response, 'aria-controls="workspace-navigation"')
         self.assertIsNotNone(finders.find("dashboard/console.js"))
         self.assertIsNotNone(finders.find("dashboard/workspace-pages.css"))
@@ -360,11 +361,12 @@ class PricingAndMeteringTests(TestCase):
         }
         url = f"/app/projects/{project.pk}/billing/"
         response = self.client.get(url, secure=True)
-        self.assertContains(response, "Verify with Paystack")
-        response = self.client.post(
-            url + "verify/", {"reference": record.external_id}, secure=True
-        )
-        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertNotContains(response, "Verify with Paystack")
+        self.assertContains(response, "Unverified")
+        verify.assert_not_called()
+        from apps.billing.tasks import reconcile_unresolved_payments
+
+        self.assertEqual(reconcile_unresolved_payments(), 1)
         record.refresh_from_db()
         project.subscription.refresh_from_db()
         project.refresh_from_db()
@@ -597,7 +599,12 @@ class PricingAndMeteringTests(TestCase):
             force_authenticate(request, user=user)
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["records"][0]["status"], "pending")
+            self.assertEqual(response.data["records"][0]["status"], "unverified")
+        BillingRecord.objects.filter(pk=record.pk).update(provider_status="processing")
+        request = APIRequestFactory().get(path)
+        force_authenticate(request, user=user)
+        response = BillingOverviewView.as_view()(request, project_id=project.pk)
+        self.assertEqual(response.data["records"][0]["status"], "pending")
         verify.assert_not_called()
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.PENDING)
@@ -620,7 +627,12 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.REFUNDED,
         ):
             record.status = terminal_status
-            record.save(update_fields=["status"])
+            record.provider_status = {
+                BillingRecord.Status.FAILED: "failed",
+                BillingRecord.Status.ABANDONED: "abandoned",
+                BillingRecord.Status.REFUNDED: "success",
+            }[terminal_status]
+            record.save(update_fields=["status", "provider_status"])
             request = APIRequestFactory().post(
                 path, {"reference": record.external_id}, format="json"
             )

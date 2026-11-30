@@ -230,7 +230,7 @@ class BillingVerifyView(ControlPlaneAuthenticatedView):
             )
         if record.status == BillingRecord.Status.SUCCEEDED:
             return Response({"status": "already"})
-        if record.status == BillingRecord.Status.REFUNDED:
+        if record.status in (BillingRecord.Status.REFUNDED, BillingRecord.Status.ABANDONED):
             return Response({"status": record.status})
         if record.provider_status in ("failed", "abandoned"):
             return Response({"status": record.provider_status})

@@ -306,7 +306,8 @@ class BillingRecord(models.Model):
 
     @property
     def customer_status(self):
-        if self.status in (self.Status.SUCCEEDED, self.Status.REFUNDED):
+        # Historical abandoned records were set only from verified Paystack responses.
+        if self.status in (self.Status.SUCCEEDED, self.Status.REFUNDED, self.Status.ABANDONED):
             return self.status
         if self.provider_status in ("failed", "abandoned"):
             return self.provider_status
