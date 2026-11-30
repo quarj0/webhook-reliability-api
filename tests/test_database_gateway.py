@@ -36,7 +36,10 @@ def test_production_topology_isolates_worker_without_rerouting_the_control_plane
         assert "POSTGRES_CONNECT_HOSTADDR" not in services[name]["environment"]
     gateway_service = services["database-gateway"]
     assert not gateway_service.get("ports")
-    assert not gateway_service.get("volumes")
+    assert gateway_service["volumes"] == [
+        "${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:"
+        "/run/hookstride-db/ca.crt:ro"
+    ]
     assert set(gateway_service["environment"]) == {
         "DATABASE_URL",
         "DATABASE_GATEWAY_BIND_HOST",
