@@ -185,8 +185,7 @@ class TicketView(StaffOpsView):
                                                  content=note, is_public=data["reply"])
                 if data["reply"]:
                     new_notification(ticket, "reply", ticket.email, "Hookstride support reply " + ticket.reference,
-                                     ("A support reply is available in your Hookstride Support inbox. Reference: " + ticket.reference
-                                      if ticket.in_app and not ticket.email_required else "Ticket " + ticket.reference + "\n\n" + note))
+                                     reply_notification_body(ticket, note))
             if changes or note:
                 ticket.save(update_fields=[*changes, "updated_at"])
                 audit(request.user, ticket, "ticket.update:" + ",".join(changes + (
