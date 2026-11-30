@@ -60,7 +60,7 @@ test.describe("Deployed development smoke — no email or test data", () => {
       ).toBe(200);
       expect(response.headers()["content-type"], path).toMatch(/html/);
     }
-    for (const asset of ["/mark.svg", "/styles/hookstride-django.css"]) {
+    for (const asset of ["/mark.svg"]) {
       const response = await request.get(frontend + asset, { timeout: 25_000 });
       expect(
         response.status(),
@@ -119,6 +119,20 @@ test.describe("Deployed development smoke — no email or test data", () => {
           .toBeLessThanOrEqual(width + 3);
       }
     }
+  });
+
+  test("deployed frontend loads its compiled styles", async ({ page }) => {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".site-nav")).toHaveCSS("display", "flex");
+    await expect(page.locator(".hero-grid")).toHaveCSS("display", "grid");
+    const headerPosition =
+      (page.viewportSize()?.width ?? 1024) <= 750 ? "relative" : "sticky";
+    await expect(page.locator(".site-header")).toHaveCSS("position", headerPosition);
+    await expect(page.locator("#pricing .plan-feature-list").first()).toHaveCSS("display", "grid");
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".auth-intro h1")).toHaveCSS("font-weight", "700");
+    await page.goto("/docs", { waitUntil: "domcontentloaded" });
+    await expect(page.locator(".docs-app .sidebar")).toHaveCSS("background-color", "rgb(23, 37, 50)");
   });
 
   test("theme toggle persists between pages", async ({ page }) => {

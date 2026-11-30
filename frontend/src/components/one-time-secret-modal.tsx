@@ -19,15 +19,18 @@ export function OneTimeSecretModal({
   onDone: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const completing = useRef(false);
   const headingId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
-    dialog.showModal();
+    const previous = document.activeElement;
+    if (!dialog.open) dialog.showModal();
     return () => {
       if (dialog.open) dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
 
@@ -36,7 +39,9 @@ export function OneTimeSecretModal({
       await navigator.clipboard.writeText(secret);
       toast.success("Copied to clipboard.");
     } catch {
-      toast.error("Could not copy automatically. Select the credential to copy it.");
+      toast.error(
+        "Could not copy automatically. Select the credential to copy it.",
+      );
     }
   }
 
@@ -71,7 +76,11 @@ export function OneTimeSecretModal({
           >
             {copyLabel}
           </button>
-          <button type="button" onClick={onDone}>
+          <button type="button" onClick={() => {
+            if (completing.current) return;
+            completing.current = true;
+            onDone();
+          }}>
             Done
           </button>
         </div>

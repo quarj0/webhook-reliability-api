@@ -6,7 +6,8 @@ import { sessionToken } from "@/lib/session";
 // Read-only, current-user-scoped proxy. Never returns the raw token value.
 export async function GET(request: NextRequest) {
   const token = await sessionToken();
-  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  if (!token)
+    return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
   const params = new URLSearchParams();
   for (const key of ["page", "page_size"]) {
     const value = request.nextUrl.searchParams.get(key);
@@ -15,7 +16,8 @@ export async function GET(request: NextRequest) {
   try {
     const response = await djangoFetch(
       "/control/v1/security/management-tokens/?" + params.toString(),
-      {}, token,
+      {},
+      token,
     );
     return NextResponse.json(await readResponse(response), {
       status: response.status,

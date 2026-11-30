@@ -11,7 +11,7 @@ export function AcceptInvitation({ token }: { token: string }) {
 
   async function accept() {
     setBusy(true);
-    
+
     try {
       const result = await fetch("/api/control/workspaces/invitations/accept", {
         method: "POST",
@@ -42,7 +42,6 @@ export function AcceptInvitation({ token }: { token: string }) {
   }
   return (
     <div className="mt-8">
-      
       <button className="btn" disabled={busy} onClick={() => void accept()}>
         {busy ? "Joining…" : "Accept invitation"}
       </button>

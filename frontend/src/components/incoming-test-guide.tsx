@@ -26,6 +26,8 @@ const testGuidance: Record<string, string> = {
     "Use Stripe's webhook testing tools with this endpoint's whsec_ signing secret. This is not your Stripe API key.",
   github:
     "Deliver a test payload from GitHub's repository webhook settings. Hookstride currently normalizes GitHub event types to github.event, so use that event pattern or *.",
+  shopify:
+    "Send a test webhook from your Shopify app with the Go ingest URL and app signing secret. Hookstride routes it as shopify.event.",
   custom:
     "Send an HMAC-signed JSON event from your own backend or gateway. The example below uses task.updated; no secret is embedded in the browser.",
 };
@@ -70,6 +72,8 @@ export function IncomingTestGuide({
     source && ingestOrigin
       ? ingestOrigin + "/ingest/v1/" + source.id + "/"
       : "";
+  const hasAdvanced = matchingRoutes.some(route => route.conditions != null &&
+    (typeof route.conditions !== "object" || Object.keys(route.conditions).length > 0));
   const eventType = sampleEventType(matchingRoutes);
   const selector = matchingRoutes.find((r) => r.is_active && r.match_path);
   const referenceBinding = matchingBindings[0];
@@ -142,6 +146,7 @@ export function IncomingTestGuide({
           </p>
         </div>
       </div>
+      {hasAdvanced && <p role="status" className="workspace-note">This destination has advanced route conditions. The example is a starting point only: adjust the JSON event to satisfy the saved conditions before signing and sending it. A successful ingestion alone does not prove that a route matched.</p>}
       <div
         className="incoming-readiness"
         aria-label="Connection test readiness"

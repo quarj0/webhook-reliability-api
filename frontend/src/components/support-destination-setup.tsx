@@ -6,7 +6,6 @@ import toast from "react-hot-toast";
 import { Check } from "lucide-react";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
-
 type Created = { name: string; url: string; id: string };
 
 export function SupportDestinationSetup({
@@ -32,9 +31,14 @@ export function SupportDestinationSetup({
     try {
       const receiver = new URL(proposedUrl);
       if (
-        receiver.protocol !== "https:" || receiver.username || receiver.password ||
-        !receiver.hostname || receiver.hash || proposedUrl.length > 500 ||
-        proposedName.length < 1 || proposedName.length > 120
+        receiver.protocol !== "https:" ||
+        receiver.username ||
+        receiver.password ||
+        !receiver.hostname ||
+        receiver.hash ||
+        proposedUrl.length > 500 ||
+        proposedName.length < 1 ||
+        proposedName.length > 120
       ) {
         throw new Error();
       }
@@ -55,12 +59,15 @@ export function SupportDestinationSetup({
       // This is the ordinary authenticated destination API. The server checks
       // membership, minimum role and SSRF-safe receiver URL validation.
       // The AI has no authority to call this endpoint.
-      const response = await fetch("/api/projects/" + projectId + "/destinations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, url }),
-      });
-      const data = await response.json().catch(() => ({})) as {
+      const response = await fetch(
+        "/api/projects/" + projectId + "/destinations",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, url }),
+        },
+      );
+      const data = (await response.json().catch(() => ({}))) as {
         destination?: Created;
         signing_secret?: string;
       };
@@ -73,7 +80,8 @@ export function SupportDestinationSetup({
         return;
       }
       setCreated(data.destination);
-      const nextSecret = typeof data.signing_secret === "string" ? data.signing_secret : "";
+      const nextSecret =
+        typeof data.signing_secret === "string" ? data.signing_secret : "";
       retainGuardForSecret = Boolean(nextSecret);
       setSecret(nextSecret);
       toast.success("Destination created.");
@@ -109,22 +117,40 @@ export function SupportDestinationSetup({
           <div className="hs-support-destination-done">
             <Check size={22} aria-hidden="true" />
             <h3>Destination created</h3>
-            <p><strong>{created.name}</strong> is ready in this project.</p>
+            <p>
+              <strong>{created.name}</strong> was created. Configure its delivery settings and test the receiver before sending application events.
+            </p>
+            {!secret && <Link href={managementUrl + "/" + created.id + "/delivery"}>Configure delivery settings →</Link>}
             <Link href={managementUrl}>Open Destinations →</Link>
           </div>
         ) : reviewing ? (
           <div className="hs-support-destination-review">
             <h3>Confirm destination</h3>
             <p>This will create a destination in your selected project.</p>
-            <dl><dt>Name</dt><dd>{name}</dd><dt>Receiver URL</dt><dd>{url}</dd></dl>
-            <p>Only approve URLs you control. Hookstride may send webhook
-              events to this receiver after you configure routing.</p>
+            <dl>
+              <dt>Name</dt>
+              <dd>{name}</dd>
+              <dt>Receiver URL</dt>
+              <dd>{url}</dd>
+            </dl>
+            <p>
+              Only approve URLs you control. Hookstride may send webhook events
+              to this receiver after you configure routing.
+            </p>
             <div className="hs-support-destination-buttons">
-              <button type="button" disabled={busy} onClick={() => setReviewing(false)}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setReviewing(false)}
+              >
                 Edit
               </button>
-              <button type="button" disabled={busy}
-                className="hs-support-primary" onClick={createDestination}>
+              <button
+                type="button"
+                disabled={busy}
+                className="hs-support-primary"
+                onClick={createDestination}
+              >
                 {busy ? "Creating…" : "Confirm & create"}
               </button>
             </div>
@@ -132,19 +158,37 @@ export function SupportDestinationSetup({
         ) : (
           <form onSubmit={review} className="hs-support-destination-form">
             <h3>Add a destination</h3>
-            <p>Enter a trusted HTTPS endpoint in your application.
-              No changes will be made until you review and confirm.</p>
-            <label>Name
-              <input required minLength={1} maxLength={120} autoComplete="off"
-                value={name} onChange={event => setName(event.target.value)}
-                placeholder="My webhook receiver" />
+            <p>
+              Enter a trusted HTTPS endpoint in your application. No changes
+              will be made until you review and confirm.
+            </p>
+            <label>
+              Name
+              <input
+                required
+                minLength={1}
+                maxLength={120}
+                autoComplete="off"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="My webhook receiver"
+              />
             </label>
-            <label>HTTPS receiver URL
-              <input required type="url" maxLength={500} autoComplete="off"
-                value={url} onChange={event => setUrl(event.target.value)}
-                placeholder="https://example.com/webhooks" />
+            <label>
+              HTTPS receiver URL
+              <input
+                required
+                type="url"
+                maxLength={500}
+                autoComplete="off"
+                value={url}
+                onChange={(event) => setUrl(event.target.value)}
+                placeholder="https://example.com/webhooks"
+              />
             </label>
-            <button type="submit" className="hs-support-primary">Review destination</button>
+            <button type="submit" className="hs-support-primary">
+              Review destination
+            </button>
           </form>
         )}
       </div>

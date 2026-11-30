@@ -1,14 +1,14 @@
 import type { Metadata } from "next";
+import { publicMetadata } from "@/lib/public-metadata";
 import Link from "next/link";
 import { PublicShell } from "@/components/public-shell";
 import { SupportContactForm } from "@/components/support-contact-form";
 
-export const metadata: Metadata = {
-  title: "Contact Hookstride — Developer Support",
-  description:
-    "Contact Hookstride about webhook integrations, account access, billing, security and privacy.",
-  alternates: { canonical: "/support" },
-};
+export const metadata: Metadata = publicMetadata(
+  "Contact Hookstride \u2014 Developer Support",
+  "Contact Hookstride about webhook integrations, account access, billing, security and privacy.",
+  "/support",
+);
 type SupportPageProps = { searchParams: Promise<{ topic?: string }> };
 
 export default async function SupportPage({ searchParams }: SupportPageProps) {

@@ -2,11 +2,16 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { FormEvent, Suspense, useEffect, useRef, useState } from "react";
+import { pastedVerification } from "@/lib/pasted-verification";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRight } from "lucide-react";
 import { ThemeToggle } from "@/components/theme-toggle";
+import {
+  signInDestination,
+  supportTicketDestination,
+} from "@/lib/support-ticket";
 
 type StartResponse = { challenge?: string; detail?: string };
 type VerifyResponse = {
@@ -18,20 +23,17 @@ type VerifyResponse = {
 const legacyUrl = process.env.NEXT_PUBLIC_LEGACY_DASHBOARD_URL || "/";
 const googleLoginUrl = "/api/auth/google/start";
 
-function redirectAfterLogin(): string {
-  const candidate = new URLSearchParams(window.location.search).get("next");
-  return candidate &&
-    /^\/app\/invitations\/accept\/\?token=[A-Za-z0-9_-]{20,128}$/.test(
-      candidate,
-    )
-    ? candidate
-    : "/dashboard";
-}
-
 function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   const router = useRouter();
   const params = useSearchParams();
   const signup = params.get("signup") === "1";
+  const next = params.get("next");
+  const ticketDestination = supportTicketDestination(next);
+  const googleHref = signup
+    ? googleLoginUrl + "?intent=signup"
+    : ticketDestination
+      ? googleLoginUrl + "?next=" + encodeURIComponent(ticketDestination)
+      : googleLoginUrl;
   const googleError = params.get("google_error");
   const [step, setStep] = useState<"email" | "verify">("email");
   const [email, setEmail] = useState("");
@@ -41,14 +43,25 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
 
   const [requiresMfa, setRequiresMfa] = useState(false);
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   useEffect(() => {
     if (googleError) toast.error(googleError, { id: "google-sign-in-error" });
   }, [googleError]);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function submit(
+    event: FormEvent<HTMLFormElement> | null,
+    pastedCode?: string,
+  ) {
+    event?.preventDefault();
+    if (submitting.current) return;
+    const requestedWorkspace = workspaceName.trim();
+    if (step === "email" && signup && !requestedWorkspace) {
+      toast.error("Enter a workspace name.");
+      return;
+    }
+    submitting.current = true;
     setBusy(true);
-    
+
     try {
       const response = await fetch(
         step === "email" ? "/api/auth/start" : "/api/auth/verify",
@@ -59,9 +72,9 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             step === "email"
               ? {
                   email,
-                  ...(signup ? { workspace_name: workspaceName.trim() } : {}),
+                  ...(signup ? { workspace_name: requestedWorkspace } : {}),
                 }
-              : { challenge, code },
+              : { challenge, code: pastedCode ?? code },
           ),
         },
       );
@@ -79,7 +92,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
         setChallenge(data.challenge);
         setStep("verify");
       } else {
-        const destination = redirectAfterLogin();
+        const destination = signInDestination(next);
         router.replace(
           data.requires_mfa
             ? "/mfa?next=" + encodeURIComponent(destination)
@@ -90,6 +103,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
     } catch {
       toast.error("Could not connect to the authentication service.");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
@@ -114,13 +128,13 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
             <em>We&apos;ll deliver it.</em>
           </h1>
           <p>
-            Signed webhooks, retries and delivery intelligence — without
-            passwords.
+            Reliable webhook infrastructure for event-driven applications.
+            Sign in securely without a password.
           </p>
           <div className="auth-points">
             <span>✓ Verified sign-in</span>
             <span>✓ Role-based access</span>
-            <span>✓ Automatic retries</span>
+            <span>✓ Managed event delivery</span>
           </div>
         </section>
         <section className="auth-card">
@@ -134,13 +148,13 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 ? "Start sending webhooks"
                 : "Sign in to your workspace"}
           </h2>
-          <p className="subtext">
-            {step === "email"
-              ? ""
-              : "If you have an account with Hookstride, you'll receive a verification email at " +
-                email +
-                "."}
-          </p>
+          {step === "verify" && (
+            <p className="subtext">
+              {signup
+                ? `Check ${email.trim()} for a verification code to continue creating your workspace.`
+                : `If you have an account with Hookstride, you'll receive a verification email at ${email.trim()}.`}
+            </p>
+          )}
           <form onSubmit={submit}>
             {step === "email" ? (
               <>
@@ -181,7 +195,14 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                   minLength={8}
                   maxLength={8}
                   autoComplete="one-time-code"
+                  disabled={busy}
                   value={code}
+                  onPaste={(event) =>
+                    pastedVerification(event, "email", (value) => {
+                      setCode(value);
+                      void submit(null, value);
+                    })
+                  }
                   onChange={(event) =>
                     setCode(event.target.value.toUpperCase())
                   }
@@ -189,7 +210,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
                 />
               </div>
             )}
-            
+
             {requiresMfa && (
               <a className="button button-outline" href={legacyUrl}>
                 Complete secure MFA <ArrowRight size={14} />
@@ -214,10 +235,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
           {step === "email" && googleEnabled && (
             <>
               <div className="auth-divider">or</div>
-              <a
-                className="oauth-button"
-                href={signup ? googleLoginUrl + "?intent=signup" : googleLoginUrl}
-              >
+              <a className="oauth-button" href={googleHref}>
                 {signup ? "Create account with Google" : "Continue with Google"}
               </a>
             </>
@@ -239,7 +257,7 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
               className="auth-switch auth-switch-button"
               onClick={() => {
                 setStep("email");
-                
+
                 setRequiresMfa(false);
               }}
             >
@@ -268,7 +286,11 @@ function LoginContent({ googleEnabled }: { googleEnabled: boolean }) {
   );
 }
 
-export default function LoginClient({ googleEnabled }: { googleEnabled: boolean }) {
+export default function LoginClient({
+  googleEnabled,
+}: {
+  googleEnabled: boolean;
+}) {
   return (
     <Suspense fallback={<div className="auth-page" aria-busy="true" />}>
       <LoginContent googleEnabled={googleEnabled} />

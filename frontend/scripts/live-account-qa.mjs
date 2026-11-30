@@ -57,26 +57,24 @@ function object(value, label) {
   );
 }
 function noPlainSecrets(value, label) {
-  const text = JSON.stringify(value);
+  const text = typeof value === "string" ? value : JSON.stringify(value);
   assert(
-    !/"signing_secret"\s*:/.test(text),
+    !/\\?"signing_secret\\?"\s*:/.test(text),
     label + " includes signing_secret",
   );
+  // Credential characters survive JSON serialization unchanged, even inside
+  // a serialized request body. The ellipsis in a masked key cannot match.
   assert(
-    !/"token"\s*:\s*"whrctl_/.test(text),
+    !/whrctl_[a-z0-9]{4,32}_[a-z0-9_-]{20,}/i.test(text),
     label + " includes a raw control token",
   );
   assert(
-    !/"api_key"\s*:\s*"whrk_/.test(text),
+    !/whrk_[a-z0-9]{4,32}_[a-z0-9_-]{20,}/i.test(text),
     label + " includes a raw delivery API key",
   );
   assert(
     !/\b(?:sk_live|sk_test)_[a-z0-9]{10,}/i.test(text),
     label + " includes a Paystack secret",
-  );
-  assert(
-    !/Bearer\s+(?:whrctl_|whrk_)[a-z0-9_]{10,}/i.test(text),
-    label + " includes a bearer credential",
   );
 }
 function parseList(data, label) {
@@ -202,24 +200,28 @@ try {
 
   for (const fmt of ["json", "csv"]) {
     const response = await request(root + "events/export/?export_type=" + fmt);
-    assert([200, 404].includes(response.status), fmt + " export status");
-    if (eventsPayload.count === 0) {
-      assert.equal(response.status, 404, "Empty activity should not export");
+    if (response.status === 404 && eventsPayload.count === 0) {
+      const body = await response.json();
+      noPlainSecrets(body, fmt + " export");
+      assert.equal(body.code, "NO_EVENTS_TO_EXPORT", fmt + " empty export response");
+      continue;
+    }
+    assert.equal(response.status, 200, fmt + " export status");
+    assert.match(response.headers.get("content-disposition") || "", /attachment/);
+    const body = await response.text();
+    noPlainSecrets(body, fmt + " export");
+    if (fmt === "json") {
+      const data = JSON.parse(body);
+      assert(Array.isArray(data.results), "JSON export must contain results");
+      if (eventsPayload.count === 0) {
+        assert.equal(data.results.length, 0, "Empty JSON export must contain zero events");
+      } else {
+        assert(data.results.length > 0, "Nonempty JSON export must contain events");
+      }
     } else {
-      assert.equal(response.status, 200, "Nonempty activity should export");
-      assert.match(
-        response.headers.get("content-disposition") || "",
-        /attachment/,
-      );
-      const body = await response.text();
-      assert(
-        !/Bearer\s+(?:whrctl_|whrk_)[a-z0-9_]{10,}/i.test(body),
-        fmt + " export exposed a credential",
-      );
-      assert(
-        !/\b(?:sk_live|sk_test)_[a-z0-9]{10,}/i.test(body),
-        fmt + " export exposed a Paystack secret",
-      );
+      const lines = body.trimEnd().split(/\r?\n/);
+      assert.match(lines[0], /^event_id,event_type,origin,/);
+      assert.equal(lines.length === 1, eventsPayload.count === 0, "CSV export row count");
     }
   }
   passed("CSV and JSON Activity exports");
@@ -229,18 +231,15 @@ try {
   );
   const sibling = peers[0];
   if (sibling) {
-    const response = await request(
-      "/control/v1/projects/" + sibling.id + "/billing/",
+    const data = await json200("/control/v1/projects/" + sibling.id + "/billing/");
+    assert(Array.isArray(data.records), "Sibling billing records must be an array");
+    noPlainSecrets(data, "sibling billing");
+    const own = new Set(billing.records.map((r) => r.reference));
+    assert(
+      data.records.every((r) => !own.has(r.reference)),
+      "Payment history leaked across two projects",
     );
-    if (response.ok) {
-      const data = await response.json();
-      const own = new Set(billing.records.map((r) => r.reference));
-      assert(
-        data.records.every((r) => !own.has(r.reference)),
-        "Payment history leaked across two projects",
-      );
-      passed("Sibling-project billing history remains isolated");
-    }
+    passed("Sibling-project billing history remains isolated");
   }
   console.log(
     "\nAll " + results.length + " authenticated, read-only QA groups passed.",

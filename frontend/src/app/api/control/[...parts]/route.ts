@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { parseDeliveryContract } from "@/lib/delivery-contract";
+import { readIngressCapacity } from "@/lib/ingress-capacity";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -82,4 +85,68 @@ export async function POST(
       { status: 503 },
     );
   }
+}
+
+// Renewal cancellation is the only DELETE operation exposed by this proxy.
+export async function DELETE(
+  request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
+  if (!validRequestOrigin(request)) {
+    return NextResponse.json({ detail: "Invalid origin." }, { status: 403 });
+  }
+  const { parts } = await context.params;
+  const route = parts.join("/") + "/";
+  if (!new RegExp("^projects/" + uuid + "/billing/renewal/$", "i").test(route)) {
+    return NextResponse.json({ detail: "Unsupported operation." }, { status: 404 });
+  }
+  const token = await sessionToken();
+  if (!token) return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
+  try {
+    const response = await djangoFetch("/control/v1/" + route, { method: "DELETE" }, token);
+    return NextResponse.json(await readResponse(response), {
+      status: response.status === 204 ? 200 : response.status,
+      headers: { "Cache-Control": "no-store" },
+    });
+  } catch {
+    return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
+  }
+}
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
+  const { parts } = await context.params;
+  const validId = (value: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  // Only expose the optional capacity snapshot, not arbitrary upstream list data.
+  if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
+      parts[2] === "incoming" && ["sources", "routes", "bindings", "registration-keys"].includes(parts[3])) {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const result = await boundedBackendRead(
+      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      response => response.json(), 4000,
+    );
+    if (!result?.ok) return reply({ detail: "Capacity unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    return reply({ capacity: readIngressCapacity(result.data) }, 200);
+  }
+  if (parts.length !== 5 || parts[0] !== "projects" || !validId(parts[1]) ||
+      parts[2] !== "destinations" || !validId(parts[3]) || parts[4] !== "delivery")
+    return reply({ detail: "Unsupported operation." }, 404);
+  const token = await sessionToken();
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
+  const result = await boundedBackendRead(
+    signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+    response => response.json(), 4000,
+  );
+  if (!result?.ok) return reply({ detail: "Delivery settings unavailable." },
+    result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+  const contract = parseDeliveryContract(result.data, parts[3]);
+  return contract ? reply({ ...contract, endpoint: parts[3] }, 200) :
+    reply({ detail: "Delivery settings unavailable." }, 503);
 }

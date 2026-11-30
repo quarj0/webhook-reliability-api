@@ -7,7 +7,7 @@ production target below for `main`. The production Worker is
 ## What is already committed
 
 - The Django-template-parity Next.js frontend and Django backend changes were integrated into `frontend-dev` (previously `dev`) via PR #34.
-- The static browser stylesheet is generated from the Django design and checked in.
+- Next.js owns the CSS source; Next.js/Vinext compile the styles directly, without a generated fallback asset or backend stylesheet synchronization.
 - The original Next.js build/test suite is retained.
 
 ## Package manager and deployment
@@ -174,4 +174,4 @@ redirect rejection, degraded health, malformed responses, timeouts, and caching.
 
 ## Beta acceptance checks
 
-Test light/dark persistence, hamburger navigation, docs code styling, login/signup including Google OAuth and MFA, projects and role permissions, destinations and signing secrets, API-key lifecycle, events and replays, team invitations, and **project-scoped** Paystack billing. Compare desktop and mobile screens side-by-side with Django production templates.
+Test light/dark persistence, hamburger navigation, docs code styling, login/signup including Google OAuth and MFA, projects and role permissions, destinations and signing secrets, API-key lifecycle, events and replays, team invitations, and **project-scoped** Paystack billing. Verify the frontend design and computed styles on desktop and mobile against the deployed Worker.

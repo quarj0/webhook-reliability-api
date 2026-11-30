@@ -1,13 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import { Bell } from "lucide-react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
-type Props = { email?: string; workspaceName?: string; projects?: Project[]; supportStaff?: boolean };
-type NavItem = { label: string; icon: string; href: string; active?: boolean };
+type Props = {
+  email?: string;
+  workspaceName?: string;
+  projects?: Project[];
+  supportStaff?: boolean;
+};
+type NavItem = { label: string; icon: ReactNode; href: string; active?: boolean };
 
 export function DashboardSidebar({
   email,
@@ -16,6 +22,7 @@ export function DashboardSidebar({
   supportStaff = false,
 }: Props) {
   const pathname = usePathname();
+  const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const match = pathname.match(
     /^\/dashboard\/projects\/([a-f\d-]{36})(?:\/|$)/i,
@@ -56,18 +63,34 @@ export function DashboardSidebar({
           },
           { label: "API keys", icon: "⌘", href: projectBase + "#keys" },
           { label: "Connections", icon: "⇄", href: projectBase + "/incoming" },
-          { label: "Activity", icon: "◴", href: projectBase + "/events" },
+          { label: "Delivery logs", icon: "◴", href: projectBase + "/events" },
+          { label: "Analytics", icon: "▥", href: projectBase + "/analytics" },
         ]
       : []),
-    ...(supportStaff ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }] : []),
-    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
-    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
     ...(projectBase && ["owner", "admin"].includes(role)
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
-      ? [{ label: "Billing", icon: "▦", href: projectBase + "/billing" }]
+      ? [
+          { label: "Alerts", icon: <Bell size={13} aria-hidden="true" />, href: projectBase + "/alerts" },
+          { label: "Billing", icon: "▦", href: projectBase + "/billing" },
+        ]
       : []),
+  ];
+  // Account-level pages are not scoped to the open project, so they sit in
+  // their own group instead of between project items.
+  const accountItems: NavItem[] = [
+    ...(supportStaff
+      ? [{ label: "Support inbox", icon: "✉", href: "/dashboard/support" }]
+      : []),
+    {
+      label: "Account settings",
+      icon: "⚙",
+      href: "/dashboard/account",
+      active: pathname.startsWith("/dashboard/account"),
+    },
+    { label: "Authenticator", icon: "◇", href: "/dashboard/security" },
+    { label: "Control token", icon: "◎", href: "/dashboard/control-token" },
   ];
   function selected(item: NavItem) {
     if (item.active) return true;
@@ -76,6 +99,28 @@ export function DashboardSidebar({
       projectPath &&
       basePath.startsWith(projectPath + "/") &&
       (pathname === basePath || pathname.startsWith(basePath + "/")),
+    );
+  }
+  function renderItem(item: NavItem) {
+    const path = item.href.split("#")[0];
+    function prefetch() {
+      if (path !== pathname) router.prefetch(path);
+    }
+    return (
+      <Link
+        key={item.label}
+        href={item.href}
+        className={selected(item) ? "current" : ""}
+        aria-current={selected(item) ? "page" : undefined}
+        onClick={() => setExpanded(false)}
+        onMouseEnter={prefetch}
+        onFocus={prefetch}
+      >
+        <span className="nav-symbol" aria-hidden="true">
+          {item.icon}
+        </span>
+        <span>{item.label}</span>
+      </Link>
     );
   }
   return (
@@ -119,20 +164,13 @@ export function DashboardSidebar({
         aria-label="Workspace navigation"
         id="workspace-navigation"
       >
-        {items.map((item) => (
-          <Link
-            key={item.label}
-            href={item.href}
-            className={selected(item) ? "current" : ""}
-            aria-current={selected(item) ? "page" : undefined}
-            onClick={() => setExpanded(false)}
-          >
-            <span className="nav-symbol" aria-hidden="true">
-              {item.icon}
-            </span>
-            <span>{item.label}</span>
-          </Link>
-        ))}
+        {items.map(renderItem)}
+        <div role="group" aria-labelledby="nav-account-label">
+          <span id="nav-account-label" className="nav-group-label">
+            Account
+          </span>
+          {accountItems.map(renderItem)}
+        </div>
       </nav>
       <div className="console-sidebar-bottom">
         <span className="account-email">{email || "Your account"}</span>

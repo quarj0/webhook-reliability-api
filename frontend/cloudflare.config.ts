@@ -59,11 +59,13 @@ export default defineConfig({
       HOOKSTRIDE_BACKEND_ORIGIN: bindings.text(target.backendOrigin),
       HOOKSTRIDE_PUBLIC_API_ORIGIN: bindings.text(target.backendOrigin),
       // This monitor observes production. Never label its history as staging.
-      ...(deploymentEnvironment === "production" ? {
-        HOOKSTRIDE_MONITOR_PUBLIC_REPORT_URL: bindings.text(
-          "https://hookstride-reliability-monitor.addochris993.workers.dev/report.json",
-        ),
-      } : {}),
+      ...(deploymentEnvironment === "production"
+        ? {
+            HOOKSTRIDE_MONITOR_PUBLIC_REPORT_URL: bindings.text(
+              "https://monitor.hookstride.com/report.json",
+            ),
+          }
+        : {}),
       // The Google callback is derived from HOOKSTRIDE_PUBLIC_SITE_ORIGIN
       // at request time, without introducing a new remote Worker variable.
       NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN: bindings.text(target.backendOrigin),

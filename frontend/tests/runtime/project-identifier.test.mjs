@@ -20,15 +20,15 @@ const compiled = ts.transpileModule(source, {
     esModuleInterop: true,
   },
 }).outputText;
-const module = { exports: {} };
+const testModule = { exports: {} };
 vm.runInNewContext(compiled, {
-  exports: module.exports,
-  module,
+  exports: testModule.exports,
+  module: testModule,
   require: (name) => name === "react-hot-toast"
     ? { __esModule: true, default: { success() {}, error() {} } }
     : require(name),
 });
-const { ProjectIdentifier } = module.exports;
+const { ProjectIdentifier } = testModule.exports;
 const id = "ddc21845-d0f1-49af-8d35-2719dc641f69";
 
 test("project ID is fully visible and copyable without revealing credentials", () => {
@@ -53,6 +53,6 @@ test("project picker and project overview both render the same identifier contro
   for (const path of pages) {
     const code = readFileSync(new URL(path, import.meta.url), "utf8");
     assert.match(code, /import \{ ProjectIdentifier \}/);
-    assert.match(code, /<ProjectIdentifier id=\{project\.id\}/);
+    assert.match(code, /<ProjectIdentifier\s+id\s*=\s*\{\s*project\.id\s*\}/);
   }
 });

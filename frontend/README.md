@@ -69,6 +69,15 @@ uses pnpm, TypeScript, Next.js/Vinext builds, and desktop/mobile browser tests.
 For Cloudflare Git-connected builds, select the `frontend-dev` deployment branch;
 see `CLOUDFLARE_BETA.md`.
 
+## Frontend-owned styles
+
+The Next.js application owns its styling in `src/app/globals.css`,
+`src/styles/` and component stylesheets. Next.js and Vinext compile those
+imports directly. CSS is not copied from backend templates, and no generated
+static fallback stylesheet is required. Update the frontend source files
+and verify the resulting computed styles on desktop and mobile, including
+both themes and the deployed development Worker.
+
 ## Staging release gates (not yet cleared)
 
 The Chromium tests use mocked browser responses for OTP/MFA screen flows;

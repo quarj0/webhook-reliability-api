@@ -5,7 +5,10 @@ import { BillingManager } from "@/components/billing-manager";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
+import { loadBillingAllowance } from "@/lib/workspace-allowance";
 import type { BillingResponse } from "@/lib/console-entities";
+
+export const metadata = { title: "Billing" };
 
 export default async function BillingPage({
   params,
@@ -35,6 +38,9 @@ export default async function BillingPage({
   ]);
   if (project.role !== "owner")
     return <p className="error">Only owners can manage billing.</p>;
+  const usage = await loadBillingAllowance(billing, signal =>
+    djangoFetch("/control/v1/projects/" + projectId + "/usage/", { signal }, token),
+  );
   const reference = (paramsQuery.reference || paramsQuery.trxref || "").slice(
     0,
     100,
@@ -62,6 +68,7 @@ export default async function BillingPage({
       <BillingManager
         projectId={projectId}
         initial={billing}
+        allowance={usage}
         reference={reference}
         projectLabel={project.account_name + " / " + project.name}
       />

@@ -2,9 +2,13 @@
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useEffect, useState } from "react";
+import { Fragment, FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 
+import { DestinationSetupContract } from "@/components/destination-setup-contract";
+import { DestinationTestStep } from "@/components/destination-test-step";
+import { DestinationCreateForm } from "@/components/destination-create-form";
+import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -26,62 +30,78 @@ function errorMessage(body: Feedback, fallback: string) {
 export function DestinationManager({
   projectId,
   initial,
+  pagination,
+  initialCapacity = null,
   canManage,
+  reachabilityRequired,
+  atomicContractAvailable = false,
+  recoveryHealthAvailable = false,
+  apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
+  pagination?: { page: number; count: number };
+  initialCapacity?: DestinationCapacity | null;
   canManage: boolean;
+  reachabilityRequired?: boolean;
+  atomicContractAvailable?: boolean;
+  recoveryHealthAvailable?: boolean;
+  apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
-  const [name, setName] = useState("");
-  const [url, setUrl] = useState("");
+  const [capacity, setCapacity] = useState(initialCapacity);
+  const [capacityKnown, setCapacityKnown] = useState(initialCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
+  const [total, setTotal] = useState(pagination?.count ?? initial.length);
+  const [creating, setCreating] = useState(false);
+  const currentPage = pagination?.page ?? 1;
+  const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
+  const [testing, setTesting] = useState<Destination | null>(null);
+  const [configuring, setConfiguring] = useState<Destination | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
 
   const [busy, setBusy] = useState(false);
-  // Prevent premature native submissions before client event handlers mount.
-  const [hydrated, setHydrated] = useState(false);
-  useEffect(() => setHydrated(true), []);
+  const sampleDestination = items.find((item) => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
+  const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
+  const navigationLocked = busy || creating || Boolean(secret || testing || configuring || editingId);
 
-  async function create(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setBusy(true);
-    setSecret("");
-    
-    
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacity(null);
+    setCapacityLoading(true);
     try {
-      const response = await fetch(base, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, url }),
+      const response = await fetch(base + "/?page=1", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
       });
-      const data = (await response.json()) as SecretResponse;
-      if (!response.ok || !data.destination) {
-        toast.error(errorMessage(data, "Could not create destination."));
-        return;
-      }
-      setItems((previous) => [data.destination!, ...previous]);
-      setSecret(data.signing_secret ?? "");
-      setName("");
-      setUrl("");
+      if (generation !== capacityGeneration.current || !response.ok) return;
+      const next = parseDestinationCapacity(response.headers);
+      setCapacity(next);
+      if (next) setCapacityKnown(true);
     } catch {
-      toast.error("Could not connect to the destination service.");
+      // The backend remains authoritative; do not invent a count.
     } finally {
-      setBusy(false);
+      if (generation === capacityGeneration.current) setCapacityLoading(false);
     }
   }
 
   function startEdit(item: Destination) {
+    if (creating || busy || secret || testing || configuring) return;
     setSecret("");
     setEditingId(item.id);
     setEditName(item.name);
     setEditUrl(item.url);
   }
 
-  async function saveEdit(event: FormEvent<HTMLFormElement>, item: Destination) {
+  async function saveEdit(
+    event: FormEvent<HTMLFormElement>,
+    item: Destination,
+  ) {
     event.preventDefault();
     const newName = editName.trim();
     const newUrl = editUrl.trim();
@@ -136,9 +156,13 @@ export function DestinationManager({
         toast.error(errorMessage(data, "Could not delete destination."));
         return;
       }
-      setItems((previous) => previous.filter((current) => current.id !== item.id));
+      setItems((previous) =>
+        previous.filter((current) => current.id !== item.id),
+      );
+      setTotal(count => Math.max(0, count - 1));
       if (editingId === item.id) setEditingId(null);
       toast.success("Destination deleted.");
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -148,8 +172,7 @@ export function DestinationManager({
 
   async function toggle(item: Destination) {
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id, {
@@ -160,6 +183,7 @@ export function DestinationManager({
       const data = (await response.json()) as Destination & Feedback;
       if (!response.ok || !data.id) {
         toast.error(errorMessage(data, "Could not update destination."));
+        if (data.code === "PROJECT_DESTINATION_LIMIT" || capacityKnown) void refreshCapacity();
         return;
       }
       setItems((items) =>
@@ -168,6 +192,7 @@ export function DestinationManager({
       toast.success(
         item.is_active ? "Destination paused." : "Destination activated.",
       );
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -183,8 +208,7 @@ export function DestinationManager({
     )
       return;
     setBusy(true);
-    
-    
+
     setSecret("");
     try {
       const response = await fetch(base + "/" + item.id + "/rotate-secret", {
@@ -196,7 +220,9 @@ export function DestinationManager({
         return;
       }
       setSecret(data.signing_secret);
-      toast.success("Secret rotated. Update your receiver's verification secret.");
+      toast.success(
+        "Secret rotated. Update your receiver's verification secret.",
+      );
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -206,206 +232,244 @@ export function DestinationManager({
 
   return (
     <div className="workspace-panels">
-      
-      
       {secret && (
         <OneTimeSecretModal
           secret={secret}
           title="Save your signing secret"
-          description="This secret is shown only once. Store it in your receiving backend, never your frontend."
+          description={configuring ? "Step 02: save this one-time signing secret in your receiving backend. Select Done to configure delivery." : "This secret is shown only once. Store it in your receiving backend, never your frontend."}
           copyLabel="Copy secret"
           onDone={() => setSecret("")}
         />
       )}
-      {canManage && (
-        <section
-          className="workspace-card"
-          aria-labelledby="destination-create-heading"
-        >
+      {capacityKnown && (
+        <section className="workspace-card" aria-labelledby="destination-capacity-heading">
           <div className="workspace-card-head">
-            <div>
-              <h2 id="destination-create-heading">Add a destination</h2>
-              <p>Use an HTTPS endpoint that accepts signed POST requests.</p>
-            </div>
-            <span className="workspace-badge">HTTPS</span>
+            <h2 id="destination-capacity-heading">Active destination capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || navigationLocked} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
           </div>
-          <form className="workspace-form-grid" onSubmit={create}>
-            <label className="workspace-field">
-              <span>Destination name</span>
-              <input
-                maxLength={120}
-                required
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Task update receiver"
-              />
-            </label>
-            <label className="workspace-field">
-              <span>HTTPS webhook URL</span>
-              <input
-                type="url"
-                required
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="https://api.example.com/webhooks/hookstride/"
-              />
-            </label>
-            <div className="workspace-actions workspace-full">
-              <button
-                className="workspace-button"
-                type="submit"
-                disabled={busy || !hydrated}
-              >
-                {busy ? "Saving…" : "Add destination →"}
-              </button>
-            </div>
-          </form>
+          <p role="status">
+            {capacityLoading ? "Refreshing capacity…" : capacity
+              ? capacity.active + " of " + capacity.limit + " active destinations"
+              : "Capacity unavailable. Refresh to check your current allowance."}
+          </p>
+          {capacity && <p>
+            {capacity.active >= capacity.limit
+              ? "No active slots remain. Pause a destination before adding or resuming another."
+              : (capacity.limit - capacity.active) + " active slots available."}
+            {" "}Editing and rotating secrets do not use additional slots.
+          </p>}
         </section>
+      )}
+      {canManage && currentPage === 1 && (
+        <DestinationCreateForm
+          projectId={projectId}
+          reachabilityRequired={reachabilityRequired}
+          atomicContractAvailable={atomicContractAvailable}
+          interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
+          onBusyChange={setCreating}
+          onCreated={(destination, signingSecret, contractReady) => {
+            // Defensive reset: an inserted row may evict the last edited row.
+            setEditingId(null);
+            if (contractReady) setTesting(destination);
+            else setConfiguring(destination);
+            setItems((previous) => {
+              const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
+              return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
+            });
+            setTotal(count => count + 1);
+            setSecret(signingSecret);
+            if (capacityKnown) void refreshCapacity();
+          }}
+        />
+      )}
+      {configuring && !secret && (
+        <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
+          onContinue={() => { setTesting(configuring); setConfiguring(null); }}
+          onFinishLater={() => setConfiguring(null)} />
+      )}
+      {testing && !secret && (
+        <DestinationTestStep
+          key={testing.id}
+          projectId={projectId}
+          destination={testing}
+          onDone={() => setTesting(null)}
+        />
       )}
       <section
         className="workspace-card destination-list-section"
         aria-labelledby="destinations-heading"
       >
         <div className="workspace-card-head">
-          <div>
-            <h2 id="destinations-heading">Your destinations</h2>
-            <Link className="step-link" href="/docs#webhook-security">
-              Signature verification ↗
-            </Link>
-          </div>
-          <span className="workspace-badge">{items.length} {items.length === 1 ? "destination" : "destinations"}</span>
+          <h2 id="destinations-heading">Your destinations</h2>
+          <span className="workspace-badge">
+            {pagination ? total : items.length} {(pagination ? total : items.length) === 1 ? "destination" : "destinations"}
+          </span>
         </div>
         {items.length ? (
           <div className="workspace-scroll destination-list-scroll">
             <table className="workspace-table destination-table">
               <thead>
                 <tr>
-                  <th>Destination</th>
-                  <th>Receiving URL</th>
-                  <th>Status</th>
-                  <th>Actions</th>
+                  <th scope="col">Destination</th>
+                  <th scope="col">Receiving URL</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => (
                   <Fragment key={item.id}>
-                  <tr className="destination-row">
-                    <td data-label="Destination">
-                      <strong>{item.name}</strong>
-                      <br />
-                      <code className="workspace-muted">{item.id}</code>
-                    </td>
-                    <td className="workspace-url" data-label="Receiving URL">{item.url}</td>
-                    <td data-label="Status">
-                      <span className="workspace-badge destination-status-badge">
-                        {item.is_active ? "Active" : "Paused"}
-                      </span>
-                    </td>
-                    <td data-label="Actions">
-                      <div className="workspace-actions workspace-row-actions destination-actions">
-                        <Link
-                          className="destination-action"
-                          href={
-                            "/dashboard/projects/" +
-                            projectId +
-                            "/destinations/" +
-                            item.id +
-                            "/delivery"
-                          }
-                        >
-                          Delivery settings ↗
-                        </Link>
-                        {canManage && (
-                          <>
-                            <button
-                              type="button"
+                    <tr className="destination-row">
+                      <td data-label="Destination">
+                        <strong>{item.name}</strong>
+                        <br />
+                        <code className="workspace-muted">{item.id}</code>
+                      </td>
+                      <td className="workspace-url" data-label="Receiving URL">
+                        {item.url}
+                      </td>
+                      <td data-label="Status">
+                        <span className="workspace-badge destination-status-badge">
+                          {item.is_active ? "Active" : "Paused"}
+                        </span>
+                      </td>
+                      <td data-label="Actions">
+                        <div className="workspace-actions workspace-row-actions destination-actions">
+                          {!navigationLocked && <Link
+                            className="destination-action"
+                            href={
+                              "/dashboard/projects/" +
+                              projectId +
+                              "/destinations/" +
+                              item.id +
+                              "/delivery"
+                            }
+                          >
+                            Delivery settings ↗
+                          </Link>}
+                          {recoveryHealthAvailable && !navigationLocked && (
+                            <Link
                               className="destination-action"
-                              disabled={busy}
-                              aria-expanded={editingId === item.id}
-                              onClick={() =>
-                                editingId === item.id ? setEditingId(null) : startEdit(item)
-                              }
+                              href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
                             >
-                              {editingId === item.id ? "Cancel edit" : "Edit"}
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action"
-                              disabled={busy}
-                              onClick={() => void toggle(item)}
-                            >
-                              {item.is_active ? "Pause" : "Resume"}
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action destination-action-danger"
-                              disabled={busy}
-                              onClick={() => void rotate(item)}
-                            >
-                              Rotate secret
-                            </button>
-                            <button
-                              type="button"
-                              className="destination-action destination-action-danger"
-                              disabled={busy}
-                              onClick={() => void remove(item)}
-                            >
-                              Delete
-                            </button>
-                          </>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                  {canManage && editingId === item.id && (
-                    <tr className="destination-edit-row">
-                      <td colSpan={4}>
-                        <form
-                          className="workspace-form-grid destination-edit-form"
-                          onSubmit={(event) => void saveEdit(event, item)}
-                          aria-label={`Edit ${item.name}`}
-                        >
-                          <label className="workspace-field">
-                            <span>Destination name</span>
-                            <input
-                              required
-                              maxLength={120}
-                              value={editName}
-                              disabled={busy}
-                              onChange={(event) => setEditName(event.target.value)}
-                            />
-                          </label>
-                          <label className="workspace-field">
-                            <span>HTTPS webhook URL</span>
-                            <input
-                              required
-                              type="url"
-                              maxLength={500}
-                              value={editUrl}
-                              disabled={busy}
-                              onChange={(event) => setEditUrl(event.target.value)}
-                            />
-                          </label>
-                          <div className="workspace-actions workspace-full">
-                            <button className="workspace-button" disabled={busy} type="submit">
-                              {busy ? "Saving…" : "Save changes"}
-                            </button>
-                            <button
-                              className="workspace-button workspace-button-alt"
-                              disabled={busy}
-                              type="button"
-                              onClick={() => setEditingId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <p className="workspace-muted workspace-full destination-edit-help">
-                            Changes apply to future deliveries. Existing attempts stay in history.
-                          </p>
-                        </form>
+                              Recovery health ↗
+                            </Link>
+                          )}
+                          {canManage && (
+                            <>
+                              {item.is_active && (
+                                <button
+                                  type="button"
+                                  className="destination-action"
+                                  disabled={navigationLocked}
+                                  onClick={() => setTesting(item)}
+                                >
+                                  Test receiver
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                className="destination-action"
+                                disabled={busy || creating || Boolean(secret || testing || configuring)}
+                                aria-expanded={editingId === item.id}
+                                onClick={() =>
+                                  editingId === item.id
+                                    ? setEditingId(null)
+                                    : startEdit(item)
+                                }
+                              >
+                                {editingId === item.id ? "Cancel edit" : "Edit"}
+                              </button>
+                              <button
+                                type="button"
+                                className="destination-action"
+                                disabled={navigationLocked}
+                                onClick={() => void toggle(item)}
+                              >
+                                {item.is_active ? "Pause" : "Resume"}
+                              </button>
+                              <button
+                                type="button"
+                                className="destination-action destination-action-danger"
+                                disabled={navigationLocked}
+                                onClick={() => void rotate(item)}
+                              >
+                                Rotate secret
+                              </button>
+                              <button
+                                type="button"
+                                className="destination-action destination-action-danger"
+                                disabled={navigationLocked}
+                                onClick={() => void remove(item)}
+                              >
+                                Delete
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  )}
+                    {canManage && editingId === item.id && (
+                      <tr className="destination-edit-row">
+                        <td colSpan={4}>
+                          <form
+                            className="workspace-form-grid destination-edit-form"
+                            onSubmit={(event) => void saveEdit(event, item)}
+                            aria-label={`Edit ${item.name}`}
+                          >
+                            <label className="workspace-field">
+                              <span>Destination name</span>
+                              <input
+                                required
+                                maxLength={120}
+                                value={editName}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  setEditName(event.target.value)
+                                }
+                              />
+                            </label>
+                            <label className="workspace-field">
+                              <span>HTTPS webhook URL</span>
+                              <input
+                                required
+                                type="url"
+                                maxLength={500}
+                                value={editUrl}
+                                disabled={busy}
+                                onChange={(event) =>
+                                  setEditUrl(event.target.value)
+                                }
+                              />
+                            </label>
+                            <div className="workspace-actions workspace-full">
+                              <button
+                                className="workspace-button"
+                                disabled={busy}
+                                type="submit"
+                              >
+                                {busy ? "Saving…" : "Save changes"}
+                              </button>
+                              <button
+                                className="workspace-button workspace-button-alt"
+                                disabled={busy}
+                                type="button"
+                                onClick={() => setEditingId(null)}
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                            <p className="workspace-muted workspace-full destination-edit-help">
+                              Changes apply to future deliveries. Existing
+                              attempts stay in history.
+                            </p>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
                   </Fragment>
                 ))}
               </tbody>
@@ -413,11 +477,84 @@ export function DestinationManager({
           </div>
         ) : (
           <div className="workspace-empty">
-            No destinations yet. Add your first receiving URL to start
-            delivering events.
+            {total === 0 ? "No destinations yet. Add your first receiving URL to start delivering events." : "No destinations on this page. Refresh the list or return to the previous page."}
           </div>
         )}
+        {pagination && showDestinationNavigation(currentPage, total, items.length) && (
+          <nav aria-label="Destination pagination" className="workspace-actions mt-4 flex flex-wrap items-center gap-2">
+            <span className="workspace-muted text-sm" aria-live="polite">
+              Page {currentPage} of {Math.max(currentPage, pageCount)} · {items.length} shown
+            </span>
+            {currentPage > 1 && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage - 1}`}>Previous</Link>
+            )}
+            {currentPage < pageCount && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={`${dashboardRoot}?page=${currentPage + 1}`}>Next</Link>
+            )}
+            {currentPage > 1 && canManage && !navigationLocked && (
+              <Link prefetch={false} className="workspace-button workspace-button-alt" href={dashboardRoot}>Add a destination</Link>
+            )}
+            <button type="button" className="workspace-button workspace-button-alt" disabled={navigationLocked} onClick={() => window.location.reload()}>Refresh list</button>
+            {navigationLocked && <span className="workspace-muted text-sm">Finish the current action before changing pages.</span>}
+          </nav>
+        )}
       </section>
+      {sampleDestination && apiOrigin && !testing && !configuring && (
+        <DestinationTestExample
+          apiOrigin={apiOrigin}
+          destinationId={sampleDestination.id}
+        />
+      )}
     </div>
+  );
+}
+
+function DestinationTestExample({
+  apiOrigin,
+  destinationId,
+}: {
+  apiOrigin: string;
+  destinationId: string;
+}) {
+  const integrationCode = [
+    "curl -X POST '" + apiOrigin + "/api/v1/events/' \\",
+    '  -H "Authorization: Bearer $HOOKSTRIDE_API_KEY" \\',
+    '  -H "Content-Type: application/json" \\',
+    '  -H "Idempotency-Key: task-T-104-updated" \\',
+    '  -d \'{"endpoint":"' +
+      destinationId +
+      '","event_type":"task.updated","payload":{"task_id":"T-104","status":"done"}}\'',
+  ].join("\n");
+  return (
+    <section className="integration-card" id="integration">
+      <div className="integration-head">
+        <div>
+          <span className="kicker">INTEGRATION</span>
+          <h2>Send a test event</h2>
+        </div>
+      </div>
+      <div className="example-window">
+        <div className="code-topline">
+          <span>
+            <i />
+            <i />
+            <i /> TERMINAL / CURL
+          </span>
+          <button
+            type="button"
+            className="copy-code"
+            data-hs-copy="integration-code"
+          >
+            Copy code
+          </button>
+        </div>
+        <pre id="integration-code">
+          <code>{integrationCode}</code>
+        </pre>
+      </div>
+      <p className="code-caption">
+        Set <code>HOOKSTRIDE_API_KEY</code> in your backend environment.
+      </p>
+    </section>
   );
 }

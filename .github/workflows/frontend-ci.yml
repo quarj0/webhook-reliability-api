@@ -1,16 +1,19 @@
 name: Next.js frontend CI
 on:
   push:
-    branches: ['**']
+    branches: ['qa/customer-feature-integration']
     paths:
       - 'frontend/**'
+      - 'apps/webhooks/docs_catalog.json'
+      - 'scripts/ci/change_scope.py'
       - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-frontend-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +22,7 @@ jobs:
     # Repository pushes use a separate CI-only runner (never the deploy runner).
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: frontend
@@ -35,6 +39,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -43,11 +48,7 @@ jobs:
           version: 11.28.7
           run_install: false
       - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-      - name: Check Django workspace styles match main template source
-        run: cmp ../apps/controlplane/static/dashboard/workspace-pages.css src/styles/legacy-workspace-pages.css
-      - name: Check browser-loadable Django styles are in sync
-        run: node scripts/sync-django-styles.mjs --check
+        run: pnpm install --frozen-lockfile --prefer-offline
       - name: Check documentation catalog sync
         run: cmp ../apps/webhooks/docs_catalog.json src/data/api-catalog.json
       - name: Audit customer-facing copy
@@ -60,13 +61,20 @@ jobs:
         run: node --test tests/runtime/project-identifier.test.mjs
       - name: Public status Cloudflare runtime regression tests
         run: node --test tests/runtime/public-status.test.mjs
+      - name: Read-only account QA regression tests
+        run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
+      - name: All frontend runtime regressions
+        run: node --test tests/runtime/*.test.mjs
       - name: Build
+        timeout-minutes: 10
         run: pnpm run build
       - name: Build Cloudflare Vinext Worker
+        timeout-minutes: 10
         run: pnpm run build:vinext
       - name: Install Chromium
         run: pnpm exec playwright install chromium
       - name: Browser smoke tests (desktop and mobile)
+        timeout-minutes: 25
         run: pnpm run e2e

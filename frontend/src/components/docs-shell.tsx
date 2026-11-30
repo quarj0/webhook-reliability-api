@@ -19,6 +19,7 @@ const guides: DocsSection[] = [
   ["/docs#provider-credentials", "Optional provider connections"],
   ["/docs#authentication", "Authentication"],
   ["/docs#webhook-security", "Signing & retries"],
+  ["/docs#delivery-recovery", "Recovery & diagnostics"],
   ["/docs#inbound-routing", "Inbound routing"],
 ];
 const apiGroups: DocsSection[] = [
@@ -26,6 +27,37 @@ const apiGroups: DocsSection[] = [
   ["/docs#ingress", "Incoming gateway"],
   ["/docs#control", "Account Control API"],
 ];
+
+function applyEndpointFilter(term: string) {
+  let visible = 0;
+  for (const card of document.querySelectorAll<HTMLElement>(
+    ".docs-app [data-endpoint-card]",
+  )) {
+    card.hidden = !(card.dataset.search || "").includes(term);
+    if (!card.hidden) visible++;
+  }
+  for (const group of document.querySelectorAll<HTMLElement>(
+    ".docs-app [data-endpoint-group]",
+  )) {
+    group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
+  }
+  const count = document.getElementById("endpoint-count");
+  if (count)
+    count.textContent =
+      visible + (visible === 1 ? " endpoint" : " endpoints");
+  const empty = document.getElementById("no-results");
+  if (empty) empty.hidden = visible !== 0;
+}
+
+function revealEndpoint(target: HTMLElement | null) {
+  if (!(target instanceof HTMLDetailsElement)) return;
+  if (target.matches("[data-endpoint-card]") && (target.hidden || target.closest("[data-endpoint-group]")?.hasAttribute("hidden"))) {
+    const search = document.getElementById("endpoint-search") as HTMLInputElement | null;
+    if (search) search.value = "";
+    applyEndpointFilter("");
+  }
+  target.open = true;
+}
 
 export function DocsShell({
   children,
@@ -73,7 +105,7 @@ export function DocsShell({
         return;
       }
       const target = id ? document.getElementById(id) : null;
-      if (target instanceof HTMLDetailsElement) target.open = true;
+      revealEndpoint(target);
     }
     expandHash();
     window.addEventListener("hashchange", expandHash);
@@ -81,6 +113,18 @@ export function DocsShell({
   }, [reference]);
   async function handleCopy(event: React.MouseEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement;
+    const anchor = target.closest<HTMLAnchorElement>("a[href]");
+    if (anchor && event.button === 0 && !event.metaKey && !event.ctrlKey &&
+        !event.shiftKey && !event.altKey && anchor.origin === window.location.origin &&
+        anchor.pathname === window.location.pathname && anchor.search === window.location.search &&
+        anchor.hash) {
+      try {
+        const section = document.getElementById(decodeURIComponent(anchor.hash.slice(1)));
+        revealEndpoint(section);
+      } catch {
+        // Ignore malformed fragments; normal navigation still applies.
+      }
+    }
     const tab = target.closest<HTMLButtonElement>("[data-snippet-tab]");
     if (tab) {
       const card = tab.closest(".endpoint-card");
@@ -124,25 +168,7 @@ export function DocsShell({
   function filterEndpoints(event: React.FormEvent<HTMLDivElement>) {
     const input = event.target as HTMLElement;
     if (input.id !== "endpoint-search") return;
-    const term = (input as HTMLInputElement).value.toLowerCase().trim();
-    let visible = 0;
-    for (const card of document.querySelectorAll<HTMLElement>(
-      ".docs-app [data-endpoint-card]",
-    )) {
-      card.hidden = !(card.dataset.search || "").includes(term);
-      if (!card.hidden) visible++;
-    }
-    for (const group of document.querySelectorAll<HTMLElement>(
-      ".docs-app [data-endpoint-group]",
-    )) {
-      group.hidden = !group.querySelector("[data-endpoint-card]:not([hidden])");
-    }
-    const count = document.getElementById("endpoint-count");
-    if (count)
-      count.textContent =
-        visible + (visible === 1 ? " endpoint" : " endpoints");
-    const empty = document.getElementById("no-results");
-    if (empty) empty.hidden = visible !== 0;
+    applyEndpointFilter((input as HTMLInputElement).value.toLowerCase().trim());
   }
 
   return (

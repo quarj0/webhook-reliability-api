@@ -73,28 +73,50 @@ const workspace = `
   </div>
 </div>`;
 
-test("workspace overview stays readable on phones, tablets, short laptops and desktops", async ({ page }) => {
+test("workspace overview stays readable on phones, tablets, short laptops and desktops", async ({
+  page,
+}) => {
   await page.goto("/login");
   for (const [width, height] of [
-    [320, 700], [375, 812], [430, 932], [768, 900], [820, 800],
-    [900, 700], [1024, 768], [1280, 720], [1360, 640], [1366, 768],
-    [1440, 900], [1680, 950], [1920, 1080],
+    [320, 700],
+    [375, 812],
+    [430, 932],
+    [768, 900],
+    [820, 800],
+    [900, 700],
+    [1024, 768],
+    [1280, 720],
+    [1360, 640],
+    [1366, 768],
+    [1440, 900],
+    [1680, 950],
+    [1920, 1080],
   ]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate((html) => { document.body.innerHTML = html; }, workspace);
+    await page.evaluate((html) => {
+      document.body.innerHTML = html;
+    }, workspace);
     const sizes = await page.evaluate(() => {
       const box = (selector: string) =>
         document.querySelector(selector)!.getBoundingClientRect();
       const destination = box(".dashboard-destinations");
       const keys = box(".hs-project-keys");
       const table = document.querySelector(".destination-table")!;
-      const status = document.querySelector(".destination-table th:nth-child(3)")!;
+      const status = document.querySelector(
+        ".destination-table th:nth-child(3)",
+      )!;
       const sidebarBottom = box(".console-sidebar-bottom");
       const nav = box(".console-nav");
       const keyActions = box(".key-row-actions");
       return {
         overflow: document.documentElement.scrollWidth - innerWidth,
-        destination: { x: destination.x, y: destination.y, width: destination.width, bottom: destination.bottom, right: destination.right },
+        destination: {
+          x: destination.x,
+          y: destination.y,
+          width: destination.width,
+          bottom: destination.bottom,
+          right: destination.right,
+        },
         keys: { x: keys.x, y: keys.y, right: keys.right },
         statusWidth: status.getBoundingClientRect().width,
         tableDisplay: getComputedStyle(table).display,
@@ -103,64 +125,170 @@ test("workspace overview stays readable on phones, tablets, short laptops and de
         navBottomY: nav.bottom,
       };
     });
-    expect(sizes.overflow, `horizontal overflow at ${width}x${height}`).toBeLessThanOrEqual(3);
+    expect(
+      sizes.overflow,
+      `horizontal overflow at ${width}x${height}`,
+    ).toBeLessThanOrEqual(3);
     if (width < 1760) {
-      expect(Math.abs(sizes.destination.x - sizes.keys.x), `single column at ${width}`).toBeLessThanOrEqual(3);
-      expect(sizes.keys.y, `API keys follow destinations at ${width}`).toBeGreaterThanOrEqual(sizes.destination.bottom - 2);
+      expect(
+        Math.abs(sizes.destination.x - sizes.keys.x),
+        `single column at ${width}`,
+      ).toBeLessThanOrEqual(3);
+      expect(
+        sizes.keys.y,
+        `API keys follow destinations at ${width}`,
+      ).toBeGreaterThanOrEqual(sizes.destination.bottom - 2);
     } else {
-      expect(sizes.keys.x, "wide desktop should show two balanced columns").toBeGreaterThanOrEqual(sizes.destination.right - 1);
+      expect(
+        sizes.keys.x,
+        "wide desktop should show two balanced columns",
+      ).toBeGreaterThanOrEqual(sizes.destination.right - 1);
     }
     if (width >= 1101 && width < 1760) {
       expect(sizes.tableDisplay, `wide table at ${width}`).toBe("table");
-      expect(sizes.statusWidth, `status column must not split at ${width}`).toBeGreaterThan(70);
+      expect(
+        sizes.statusWidth,
+        `status column must not split at ${width}`,
+      ).toBeGreaterThan(70);
     }
     if (width === 1360) {
-      expect(sizes.sidebarBottomY, "account controls should remain visible on a short laptop screen").toBeLessThanOrEqual(height + 1);
-      expect(sizes.navBottomY, "navigation must not overlap account controls").toBeLessThanOrEqual(sizes.sidebarBottomY);
+      expect(
+        sizes.sidebarBottomY,
+        "account controls should remain visible on a short laptop screen",
+      ).toBeLessThanOrEqual(height + 1);
+      expect(
+        sizes.navBottomY,
+        "navigation must not overlap account controls",
+      ).toBeLessThanOrEqual(sizes.sidebarBottomY);
     }
   }
 });
 
-test("destinations panel keeps rounded borders in both themes and at laptop and mobile sizes", async ({ page }) => {
+test("destinations panel keeps rounded borders in both themes and at laptop and mobile sizes", async ({
+  page,
+}) => {
   await page.goto("/login");
-  for (const [width, height] of [[375, 812], [1366, 768], [1920, 1080]]) {
+  for (const [width, height] of [
+    [375, 812],
+    [1366, 768],
+    [1920, 1080],
+  ]) {
     await page.setViewportSize({ width, height });
-    await page.evaluate((html) => { document.body.innerHTML = html; }, workspace);
+    await page.evaluate((html) => {
+      document.body.innerHTML = html;
+    }, workspace);
     for (const theme of ["light", "dark"]) {
-      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
-      const style = await page.locator(".destination-list-section").evaluate((el) => {
-        const css = getComputedStyle(el);
-        return {
-          borderWidth: css.borderTopWidth,
-          borderRadius: css.borderTopLeftRadius,
-          paddingLeft: css.paddingLeft,
-          background: css.backgroundColor,
-          shadow: css.boxShadow,
-        };
-      });
+      await page.evaluate((value) => {
+        document.documentElement.dataset.theme = value;
+      }, theme);
+      const style = await page
+        .locator(".destination-list-section")
+        .evaluate((el) => {
+          const css = getComputedStyle(el);
+          return {
+            borderWidth: css.borderTopWidth,
+            borderRadius: css.borderTopLeftRadius,
+            paddingLeft: css.paddingLeft,
+            background: css.backgroundColor,
+            shadow: css.boxShadow,
+          };
+        });
       expect(style.borderWidth, `${theme} border at ${width}px`).toBe("1px");
-      expect(style.borderRadius, `${theme} corner at ${width}px`).toBe(width <= 650 ? "12px" : "15px");
-      expect(style.paddingLeft, `${theme} content spacing at ${width}px`).toBe(width <= 650 ? "15px" : "24px");
-      expect(style.background, `${theme} panel background at ${width}px`).not.toBe("rgba(0, 0, 0, 0)");
+      expect(style.borderRadius, `${theme} corner at ${width}px`).toBe(
+        width <= 650 ? "12px" : "15px",
+      );
+      expect(style.paddingLeft, `${theme} content spacing at ${width}px`).toBe(
+        width <= 650 ? "15px" : "24px",
+      );
+      expect(
+        style.background,
+        `${theme} panel background at ${width}px`,
+      ).not.toBe("rgba(0, 0, 0, 0)");
       expect(style.shadow, `${theme} panel shadow at ${width}px`).toBe("none");
     }
   }
 });
 
-test("public routes do not overflow at intermediate laptop widths", async ({ page }) => {
+test("public routes do not overflow at intermediate laptop widths", async ({
+  page,
+}) => {
   // This checks 32 full navigations; slower self-hosted Chromium needs a
   // per-test budget rather than the default 30 seconds.
   test.setTimeout(150_000);
   for (const [width, height] of [
-    [360, 850], [768, 850], [900, 850], [1024, 850],
-    [1360, 640], [1366, 768], [1440, 850], [1920, 850],
+    [360, 850],
+    [768, 850],
+    [900, 850],
+    [1024, 850],
+    [1360, 640],
+    [1366, 768],
+    [1440, 850],
+    [1920, 850],
   ]) {
     await page.setViewportSize({ width, height });
     for (const path of ["/", "/docs", "/login", "/support"]) {
       await page.goto(path);
-      const overflow = await page.evaluate(() =>
-        Math.max(document.documentElement.scrollWidth, document.body.scrollWidth) - innerWidth);
-      expect(overflow, `${path} overflows at ${width}px`).toBeLessThanOrEqual(3);
+      const overflow = await page.evaluate(
+        () =>
+          Math.max(
+            document.documentElement.scrollWidth,
+            document.body.scrollWidth,
+          ) - innerWidth,
+      );
+      expect(overflow, `${path} overflows at ${width}px`).toBeLessThanOrEqual(
+        3,
+      );
+    }
+  }
+});
+
+
+test("workspace panel stacks have a single consistent gap in both themes", async ({ page }) => {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    document.body.innerHTML = '<div class="console-shell"><main class="workspace-main"><div class="workspace-panels"><section class="workspace-card"><h2>Alerts</h2></section><section class="workspace-card"><h2>Recovery</h2></section><section class="workspace-card"><h2>Usage</h2></section></div></main></div>';
+  });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const gaps = await page.locator(".workspace-panels > .workspace-card").evaluateAll(cards =>
+        cards.slice(1).map((card, index) => card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom));
+      expect(gaps).toHaveLength(2);
+      for (const gap of gaps) {
+        expect(gap).toBeGreaterThanOrEqual(13);
+        expect(gap).toBeLessThanOrEqual(19);
+      }
+    }
+  }
+});
+
+
+test("project overview activity, credentials and delete cards do not touch", async ({ page }) => {
+  await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  await page.evaluate(() => {
+    document.body.innerHTML = `
+      <div class="console-shell"><main class="console-main">
+        <div class="project-overview">
+          <section class="content-card activity-card" id="activity"><h2>Recent activity</h2></section>
+          <section class="content-card hs-project-keys" id="keys"><h2>API keys</h2></section>
+          <section class="workspace-card" aria-labelledby="delete-project-heading"><h2 id="delete-project-heading">Delete project</h2></section>
+        </div>
+      </main></div>`;
+  });
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [320, 390, 768, 1366]) {
+      await page.setViewportSize({ width, height: 768 });
+      const gaps = await page.locator(".project-overview > section").evaluateAll(cards =>
+        cards.slice(1).map((card, index) =>
+          card.getBoundingClientRect().top - cards[index].getBoundingClientRect().bottom));
+      expect(gaps).toHaveLength(2);
+      const expected = width <= 650 ? 14 : 18;
+      for (const gap of gaps) expect(Math.abs(gap - expected)).toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 3);
     }
   }
 });

@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { parseEventPage } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
 const allowed = new Set([
-  "q", "status", "event_type", "endpoint", "origin", "source_id",
-  "http_status", "from_date", "to_date", "page",
+  "q",
+  "status",
+  "event_type",
+  "endpoint",
+  "origin",
+  "source_id",
+  "http_status",
+  "from_date",
+  "to_date",
+  "page",
+  "page_size",
 ]);
 
 export async function GET(
@@ -14,7 +25,10 @@ export async function GET(
 ) {
   const { projectId } = await context.params;
   if (!/^[a-f0-9-]{36}$/i.test(projectId))
-    return NextResponse.json({ detail: "Invalid project ID." }, { status: 400 });
+    return NextResponse.json(
+      { detail: "Invalid project ID." },
+      { status: 400 },
+    );
   const token = await sessionToken();
   if (!token)
     return NextResponse.json({ detail: "Not authenticated." }, { status: 401 });
@@ -24,16 +38,17 @@ export async function GET(
       query.set(key, value);
   }
   try {
-    const response = await djangoFetch(
+    const response = await boundedBackendRead(signal => djangoFetch(
       "/control/v1/projects/" + projectId + "/events/?" + query.toString(),
-      {}, token,
-    );
-    if (!response.ok)
+      { signal },
+      token,
+    ), async result => parseEventPage(await result.json()), 5000);
+    if (!response?.ok || !response.data)
       return NextResponse.json(
         { detail: "Unable to load events." },
-        { status: response.status, headers: { "Cache-Control": "no-store" } },
+        { status: response && !response.ok ? response.status : 503, headers: { "Cache-Control": "no-store" } },
       );
-    return NextResponse.json(await response.json(), {
+    return NextResponse.json(response.data, {
       headers: { "Cache-Control": "private, no-store" },
     });
   } catch {

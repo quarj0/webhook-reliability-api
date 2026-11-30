@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { CookieNotice } from "@/components/cookie-notice";
+import { StatusAnnouncement } from "@/components/status-announcement";
 
 export function PublicShell({ children }: { children: ReactNode }) {
   return (
@@ -9,6 +10,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       <a className="skip-link" href="#main">
         Skip to content
       </a>
+      <StatusAnnouncement />
       <header className="site-header">
         <div className="container header-inner">
           <Link href="/" className="site-brand" aria-label="Hookstride home">
@@ -43,13 +45,44 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <Link href="/" className="footer-brand">
               Hookstride<span>.</span>
             </Link>
-            <p>Reliable delivery for the events that matter.</p>
+            <p>Reliable webhook infrastructure for event-driven applications.</p>
+            {/* The footer stays dark in both site themes. Match its background. */}
+            <iframe
+              src="https://status.hookstride.com/badge?theme=dark"
+              title="Hookstride production status"
+              width={250}
+              height={30}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              style={{
+                display: "block",
+                border: 0,
+                colorScheme: "normal",
+                maxWidth: "100%",
+                marginTop: 12,
+                flexShrink: 0,
+              }}
+            />
+            <a
+              className="mt-4 inline-flex"
+              href="https://saasearch.io/product/hookstride?utm_source=badge&utm_medium=referral&utm_campaign=featured_badge&ref=saasearch"
+              target="_blank"
+              rel="noopener"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="https://saasearch.io/api/badge/hookstride?theme=light"
+                alt="Featured on SaaSearch"
+                style={{ height: 48, width: "auto" }}
+              />
+            </a>
           </div>
           <nav aria-label="Resources">
-            <Link href="/how-it-works">What is Hookstride?</Link>
+            <Link href="/how-it-works">How it works</Link>
             <Link href="/integrations">Integrations &amp; routing</Link>
             <Link href="/docs">Developer docs</Link>
-            <Link href="/status">Service status</Link>
+            <a href="https://status.hookstride.com/">Service status</a>
             <Link href="/support">Support</Link>
           </nav>
           <nav aria-label="Legal and policies">

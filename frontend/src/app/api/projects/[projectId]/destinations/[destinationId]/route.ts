@@ -103,8 +103,7 @@ export async function DELETE(
       { method: "DELETE" },
       token,
     );
-    if (response.status === 204)
-      return new NextResponse(null, { status: 204 });
+    if (response.status === 204) return new NextResponse(null, { status: 204 });
     return NextResponse.json(await readResponse(response), {
       status: response.status,
     });
