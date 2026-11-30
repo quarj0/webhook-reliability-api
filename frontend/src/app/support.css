@@ -208,3 +208,7 @@
 .hs-support-history-delete { flex: 0 0 36px; display: grid; place-items: center; border: 1px solid #d6e1da; border-radius: 9px; background: transparent; color: inherit; cursor: pointer; }
 .hs-support-history-clear { padding: 7px 10px; border: 1px solid #d6e1da; border-radius: 7px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
 [data-theme="dark"] :is(.hs-support-history-delete, .hs-support-history-clear) { border-color: #456051; }
+
+.hs-support-unread { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 5px; border-radius: 999px; color: #173d39; background: #fff; font-size: 11px; font-weight: 700; }
+.hs-support-ticket-view .hs-support-messages { min-height: 80px; max-height: 300px; padding-inline: 0; }
+.hs-support-ticket-view details { overflow-wrap: anywhere; }
