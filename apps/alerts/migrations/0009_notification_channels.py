@@ -5,6 +5,17 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def guard_reverse(apps, schema_editor):
+    alias = schema_editor.connection.alias
+    if apps.get_model("alerts", "ProjectNotificationChannel").objects.using(alias).exists():
+        raise RuntimeError("Switch all notification channels to email before rollback.")
+    for name in ("FailureAlertOutbox", "RecoveryAlertOutbox"):
+        if apps.get_model("alerts", name).objects.using(alias).exclude(
+            channel_kind="email", channel_revision__isnull=True,
+        ).filter(status__in=("pending", "sending")).exists():
+            raise RuntimeError("Drain or suppress external notification outboxes before rollback.")
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("alerts", "0008_notification_activity_indexes"),
@@ -32,4 +43,5 @@ class Migration(migrations.Migration):
                 ("channel_revision", models.UUIDField(null=True, blank=True)),
             )
         ],
+        migrations.RunPython(migrations.RunPython.noop, guard_reverse),
     ]
