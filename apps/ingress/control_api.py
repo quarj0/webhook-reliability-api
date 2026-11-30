@@ -16,7 +16,11 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.billing.ingress_capacity import ingress_capacity, lock_ingress_capacity, require_ingress_slot
+from apps.billing.ingress_capacity import (
+    ingress_capacity,
+    lock_ingress_capacity,
+    require_ingress_slot,
+)
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
@@ -298,7 +302,9 @@ class IncomingSourceSecretView(ControlPlaneAuthenticatedView):
             if source.provider == "shopify":
                 _lock_shopify_credentials(project, secret, exclude=source.pk)
             if locked:
-                source = get_object_or_404(IncomingSource.objects.select_for_update(), pk=source.pk, project=project)
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+                )
                 if not source.is_active:
                     require_ingress_slot(project, "source")
             source.signing_secret = secret

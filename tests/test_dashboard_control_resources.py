@@ -109,16 +109,26 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(first.status_code, 201, first.data)
         self.assertEqual(self.client.get(sources).data["capacity"], {"active": 1, "limit": 1})
         self.assertEqual(self.client.post(sources, payload, format="json").status_code, 403)
-        stripe = self.client.post(sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json")
+        stripe = self.client.post(
+            sources, {**payload, "name": "Stripe", "provider": "stripe"}, format="json",
+        )
         self.assertEqual(stripe.status_code, 201, stripe.data)
         secret_url = self.url(f"incoming/sources/{stripe.data['id']}/secret/")
-        self.assertEqual(self.client.post(secret_url, {"signing_secret": "whsec_test"}, format="json").status_code, 403)
+        self.assertEqual(self.client.post(
+            secret_url, {"signing_secret": "whsec_test"}, format="json",
+        ).status_code, 403)
         self.assertFalse(IncomingSource.objects.get(pk=stripe.data["id"]).is_active)
-        route = {"source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*"}
+        route = {
+            "source": first.data["id"], "endpoint": str(self.endpoint.pk), "event_pattern": "*",
+        }
         self.assertEqual(self.client.post(routes, route, format="json").status_code, 201)
         self.assertEqual(self.client.get(routes).data["capacity"], {"active": 1, "limit": 1})
-        self.assertEqual(self.client.post(routes, {**route, "event_pattern": "order.created"}, format="json").status_code, 403)
-        self.assertEqual(self.client.post(self.url("incoming/sources/", self.staging.pk), payload, format="json").status_code, 201)
+        self.assertEqual(self.client.post(
+            routes, {**route, "event_pattern": "order.created"}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.post(
+            self.url("incoming/sources/", self.staging.pk), payload, format="json",
+        ).status_code, 201)
 
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_SOURCE_LIMIT=2,
                        HOOKSTRIDE_FREE_ACTIVE_ROUTE_LIMIT=0)

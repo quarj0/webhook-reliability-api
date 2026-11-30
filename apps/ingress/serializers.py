@@ -48,7 +48,9 @@ class IncomingSourceSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         project = instance.project
         if lock_ingress_capacity(project):
-            instance = get_object_or_404(IncomingSource.objects.select_for_update(), pk=instance.pk, project=project)
+            instance = get_object_or_404(
+                IncomingSource.objects.select_for_update(), pk=instance.pk, project=project,
+            )
             if not instance.is_active and validated_data.get("is_active", False):
                 require_ingress_slot(project, "source")
         return super().update(instance, validated_data)
@@ -188,7 +190,9 @@ class RouteSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         project = instance.source.project
         if lock_ingress_capacity(project):
-            instance = get_object_or_404(EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project)
+            instance = get_object_or_404(
+                EventRoute.objects.select_for_update(), pk=instance.pk, source__project=project,
+            )
             if not instance.is_active and validated_data.get("is_active", False):
                 require_ingress_slot(project, "route")
         return super().update(instance, validated_data)

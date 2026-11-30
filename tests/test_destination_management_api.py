@@ -68,7 +68,9 @@ class DestinationManagementAPITests(TestCase):
     @override_settings(HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=1)
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     @patch("apps.destinations.api_views.require_reachable_destination")
-    def test_active_capacity_rejects_creation_and_resume_but_allows_pause(self, reachable, validate):
+    def test_active_capacity_rejects_creation_and_resume_but_allows_pause(
+        self, reachable, validate,
+    ):
         url = f"/control/v1/projects/{self.project.pk}/destinations/"
         payload = {"name": "Second", "url": "https://receiver.example.org/hook"}
         listing = self.client.get(url)
@@ -78,10 +80,18 @@ class DestinationManagementAPITests(TestCase):
         paused = self.client.post(url, {**payload, "is_active": False}, format="json")
         self.assertEqual(paused.status_code, 201, paused.data)
         second = paused.data["destination"]["id"]
-        self.assertEqual(self.client.patch(self.endpoint_url(endpoint=second), {"is_active": True}, format="json").status_code, 403)
-        self.assertEqual(self.client.patch(self.endpoint_url(), {"name": "Still editable"}, format="json").status_code, 200)
-        self.assertEqual(self.client.patch(self.endpoint_url(), {"is_active": False}, format="json").status_code, 200)
-        self.assertEqual(self.client.patch(self.endpoint_url(endpoint=second), {"is_active": True}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"name": "Still editable"}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"is_active": False}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 200)
         self.assertEqual(self.client.get(url)["X-Hookstride-Active-Destination-Count"], "1")
         other_url = f"/control/v1/projects/{self.staging.pk}/destinations/"
         self.assertEqual(self.client.post(other_url, payload, format="json").status_code, 201)
@@ -258,6 +268,9 @@ class AtomicDestinationCreationTests(TestCase):
         AccountMembership.objects.create(
             account=account, user=self.owner, role=AccountMembership.Role.OWNER,
         )
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="fixture-only", confirmed_at=timezone.now(),
+        )
         _, token = ControlToken.issue(
             user=self.owner, name="Atomic", expires_at=timezone.now() + timedelta(hours=1),
             mfa_verified=True,
@@ -320,6 +333,20 @@ class AtomicDestinationCreationTests(TestCase):
             result = self.client.post(self.url, self.payload, format="json")
             self.assertEqual(result.status_code, 400)
         self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_distinct_go_delivery_project_rejects_atomic_contract(self, validate):
+        with self.settings(
+            GO_DELIVERY_PROJECT_ID=str(self.project.pk),
+            GO_DASHBOARD_PROJECT_ID=str(Account.objects.get(pk=self.project.account_id).pk),
+        ):
+            from apps.destinations.capabilities import atomic_destination_contract_available
+
+            self.assertFalse(atomic_destination_contract_available(self.project))
+            result = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(result.status_code, 400, result.data)
+            self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+            self.assertFalse(EndpointDeliveryContract.objects.filter(endpoint__project=self.project).exists())
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_legacy_create_unchanged_when_contract_not_requested(self, validate):
