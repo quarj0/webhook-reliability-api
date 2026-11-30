@@ -24,6 +24,7 @@ from apps.controlplane.models import (
 )
 from apps.support.api import bucket, safe_text
 from apps.support.diagnostics import classify_delivery_attempt
+from apps.support.lifecycle import conflicting_handover, lock_staff_ticket
 from apps.support.models import SupportTicket, SupportTicketNote
 from apps.support.tasks import enqueue_notifications, new_notification, reply_notification_body
 from apps.webhooks.models import Account, DeliveryAttempt, Event, Project
@@ -192,11 +193,13 @@ class TicketView(StaffOpsView):
         if data["reply"] and not note:
             raise serializers.ValidationError("A customer reply requires a message.")
         with transaction.atomic():
-            ticket = SupportTicket.objects.select_for_update().filter(pk=ticket_id).first()
+            ticket = lock_staff_ticket(ticket_id)
             if not ticket:
                 raise NotFound("Ticket not found.")
             if ticket.updated_at != data["version"]:
                 return Response({"detail": "Ticket changed. Reload before saving."}, status=409)
+            if conflicting_handover(ticket, data.get("status")):
+                return Response({"detail": "Another active ticket handles this chat."}, status=409)
             changes = []
             if "email_required" in data and data["email_required"] != ticket.email_required:
                 if not ticket.in_app or not note or not data["reply"]:

@@ -1,4 +1,5 @@
 """Supervised publication of customer notices, not incident monitoring."""
+
 from datetime import timedelta
 
 from django.db import transaction

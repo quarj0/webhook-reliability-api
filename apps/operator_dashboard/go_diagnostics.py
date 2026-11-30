@@ -1,4 +1,5 @@
 """Read-only bridge to the separately deployed Go history integration."""
+
 from importlib import import_module
 from types import SimpleNamespace
 from uuid import UUID
@@ -67,6 +68,8 @@ def recent(reader, project):
         query_params={}, build_absolute_uri=lambda: "https://ops.hookstride.com/"
     )
     result = reader.event_page(request, project, 20)
+    if not isinstance(result, dict):
+        raise HistoryUnavailable
     records = result.get("results")
     if not isinstance(records, list) or len(records) > 20:
         raise HistoryUnavailable
@@ -75,6 +78,8 @@ def recent(reader, project):
 
 def detail(reader, project, event_id):
     event = reader.event_detail(project, event_id)
+    if not isinstance(event, dict):
+        raise HistoryUnavailable
     summary = event_summary(event)
     if summary["id"] != str(event_id):
         raise HistoryUnavailable

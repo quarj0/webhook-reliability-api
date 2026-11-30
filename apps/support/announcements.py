@@ -1,4 +1,5 @@
 """Authenticated customer communications, independent of the status page."""
+
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response

@@ -45,6 +45,7 @@ from .diagnostics import (
 )
 from .intents import canned_answer, usage_policy_answer
 from .knowledge import retrieve
+from .lifecycle import conflicting_handover, lock_staff_ticket
 from .models import SupportConversation, SupportMessage, SupportTicket, SupportTicketNote
 from .policy import (
     PRIVATE_REPLY,
@@ -758,7 +759,11 @@ class StaffTicketDetailView(APIView):
             return Response({"detail": "A reply needs a message."}, status=400)
         with transaction.atomic():
             # Serialize legacy dashboard writes with the Ops desk versioned writes.
-            ticket = SupportTicket.objects.select_for_update().get(pk=ticket.pk)
+            ticket = lock_staff_ticket(ticket.pk)
+            if ticket is None:
+                raise PermissionDenied("Ticket unavailable.")
+            if conflicting_handover(ticket, data.get("status")):
+                return Response({"detail": "Another active ticket handles this chat."}, status=409)
             if "status" in data and ticket.status != data["status"]:
                 ticket.status = data["status"]
                 fields = ["status", "updated_at"]

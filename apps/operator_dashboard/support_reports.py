@@ -1,4 +1,5 @@
 """Bounded support cohort reporting, not infrastructure monitoring."""
+
 from datetime import timedelta
 
 from django.conf import settings
