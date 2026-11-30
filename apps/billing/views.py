@@ -227,7 +227,7 @@ def paystack_checkout(request, project_id):
 
     reference = "whr_" + secrets.token_hex(16)
     try:
-        record = reserve_checkout(
+        reserve_checkout(
             project, request.user, reference=reference, plan_code=plan_code, plan=plan,
         )
     except ValidationError:
@@ -478,7 +478,7 @@ def _verify_project_payment(request, project, reference):
     except ValueError:
         cache.delete(cache_key)
         messages.error(
-            request, "Paystack verification is temporarily unavailable. We will check again automatically."
+            request, "Paystack verification is unavailable. We will check again automatically."
         )
         return
 

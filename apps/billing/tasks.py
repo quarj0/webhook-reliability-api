@@ -1,5 +1,6 @@
 """Periodic reconciliation for first-party prepaid billing periods."""
 
+from contextlib import suppress
 from datetime import timedelta
 
 from celery import shared_task
@@ -99,10 +100,8 @@ def reconcile_unresolved_payments():
             next_verification_at=timezone.now() + timedelta(minutes=5),
         ):
             continue
-        try:
+        # Transport/verification uncertainty is not a payment failure.
+        with suppress(ValueError):
             _reconcile_verified_payment(reference)
-        except ValueError:
-            # Transport/verification uncertainty is not a payment failure.
-            pass
         checked += 1
     return checked

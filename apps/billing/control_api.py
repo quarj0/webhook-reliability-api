@@ -160,7 +160,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
-        record = reserve_checkout(
+        reserve_checkout(
             project, request.user, reference=reference, plan_code=code, plan=plan,
             auto_renew=serializer.validated_data["auto_renew"],
         )
