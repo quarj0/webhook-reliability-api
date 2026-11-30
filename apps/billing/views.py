@@ -98,6 +98,10 @@ def _project_for_owner(user, project_id):
     )
 
 
+class PaymentConnectionNotEstablished(ValueError):
+    """The provider connection could not be established; no request was sent."""
+
+
 def _paystack(path, *, payload=None):
     secret = settings.PAYSTACK_SECRET_KEY
     if not secret:
@@ -120,6 +124,8 @@ def _paystack(path, *, payload=None):
         if reply.get("status") is not True:
             raise ValueError("Paystack request was not accepted.")
         return reply["data"]
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        raise PaymentConnectionNotEstablished("Payment provider connection unavailable.") from None
     except httpx.HTTPStatusError as exc:
         # Never record the provider response body or Authorization header.
         logger.warning(
