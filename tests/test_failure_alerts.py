@@ -385,10 +385,12 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
             finally:
                 close_old_connections()
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
-        with patch("django.utils.timezone.now", return_value=now):
-            with ThreadPoolExecutor(2) as workers:
-                outcomes = list(workers.map(reserve, [first.pk, second.pk]))
-                self.assertCountEqual(outcomes, [True, False])
+        with (
+            patch("django.utils.timezone.now", return_value=now),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            outcomes = list(workers.map(reserve, [first.pk, second.pk]))
+            self.assertCountEqual(outcomes, [True, False])
         self.assertEqual(
             sum(FailureAlertRateWindow.objects.values_list("reserved_count", flat=True)), 1,
         )
