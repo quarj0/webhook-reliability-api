@@ -12,6 +12,7 @@ function error(detail: string, status: number) {
 async function proxy(request: NextRequest, write: boolean) {
   const id = request.nextUrl.searchParams.get("ticket") ?? "";
   const page = request.nextUrl.searchParams.get("page") ?? "1";
+  const unread = !id && !write && request.nextUrl.searchParams.get("unread") === "1";
   if ((id && !uuid.test(id)) || (write && !id) || !/^\d{1,4}$/.test(page)) {
     return error("Invalid support request.", 400);
   }
@@ -29,11 +30,21 @@ async function proxy(request: NextRequest, write: boolean) {
       try { data = JSON.parse(raw); } catch { return error("Invalid message.", 400); }
       if (!data || typeof data !== "object" || Array.isArray(data)) return error("Invalid message.", 400);
       const input = data as Record<string, unknown>;
-      if (typeof input.message !== "string" || !input.message.trim() || input.message.length > 4000 ||
-          typeof input.version !== "string" || input.version.length > 40) return error("Invalid message.", 400);
-      body = JSON.stringify({message: input.message, version: input.version});
+      const action = input.action ?? "message";
+      const version = typeof input.version === "string" && input.version.length <= 40;
+      if (action === "read" && typeof input.message_id === "string" && /^[1-9]\d{0,18}$/.test(input.message_id)) {
+        body = JSON.stringify({action, message_id: input.message_id});
+      } else if (action === "reopen" && version) {
+        body = JSON.stringify({action, version: input.version});
+      } else if (action === "rate" && version && typeof input.rating === "number" &&
+                 Number.isInteger(input.rating) && input.rating >= 1 && input.rating <= 5) {
+        body = JSON.stringify({action, version: input.version, rating: input.rating});
+      } else if (action === "message" && version && typeof input.message === "string" &&
+                 input.message.trim() && input.message.length <= 4000) {
+        body = JSON.stringify({action, message: input.message, version: input.version});
+      } else return error("Invalid support action.", 400);
     }
-    const path = "/control/v1/support/human/" + (id ? id + "/" : "") + (write ? "" : "?page=" + page);
+    const path = "/control/v1/support/human/" + (id ? id + "/" : "") + (write ? "" : unread ? "?unread=1" : "?page=" + page);
     const response = await djangoFetch(path, write ? {method:"POST", body} : {}, token);
     return NextResponse.json(await readResponse(response), {status: response.status, headers});
   } catch {
