@@ -93,8 +93,9 @@ class FailureAlertTests(TestCase):
         WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
     )
     def test_external_channel_is_write_only_revision_bound_and_scoped(self):
-        from apps.alerts.models import ProjectNotificationChannel
         from apps.alerts.channels import active_channel
+        from apps.alerts.models import ProjectNotificationChannel
+
         url = self.url() + "channel/"
         target = "https://hooks.slack.com/services/T123/B456/Secret123"
         with patch("apps.alerts.channels.validate_public_webhook_url"):
@@ -117,7 +118,10 @@ class FailureAlertTests(TestCase):
                 "secret": "s" * 32}, format="json")
         self.assertEqual(replaced.status_code, 200, replaced.data)
         self.assertFalse(active_channel(outbox))
-        with patch("apps.alerts.tasks.send_external") as send, patch("apps.alerts.tasks._send_email") as email:
+        with (
+            patch("apps.alerts.tasks.send_external") as send,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
             deliver_failure_alerts()
             send.assert_not_called()
             email.assert_not_called()
@@ -128,7 +132,9 @@ class FailureAlertTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.client.put(url, {"kind": "email"}, format="json").status_code, 403)
         self.authenticate(self.owner)
-        self.assertEqual(self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email")
+        self.assertEqual(
+            self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email",
+        )
 
     def test_external_channel_target_rejects_unsafe_syntax(self):
         from apps.alerts.channels import validate_target
@@ -151,7 +157,9 @@ class FailureAlertTests(TestCase):
         import hashlib
         import hmac
         import json
+
         from apps.alerts.channels import send_external
+
         secret = "s" * 32
         with patch("apps.alerts.channels.validate_public_webhook_url"):
             result = self.client.put(self.url() + "channel/", {"kind": "webhook",
@@ -166,7 +174,10 @@ class FailureAlertTests(TestCase):
             kwargs = post.call_args.kwargs
             self.assertEqual(kwargs["proxy"], "http://proxy:3128")
             body, headers = kwargs["body"], kwargs["headers"]
-            signature = hmac.new(secret.encode(), headers["X-Hookstride-Timestamp"].encode() + b"." + body, hashlib.sha256).hexdigest()
+            signature = hmac.new(
+                secret.encode(), headers["X-Hookstride-Timestamp"].encode() + b"." + body,
+                hashlib.sha256,
+            ).hexdigest()
             self.assertEqual(headers["X-Hookstride-Signature"], "sha256=" + signature)
             self.assertEqual(json.loads(body)["id"], str(outbox.pk))
             self.assertNotIn(b"DO_NOT_EMAIL", body)
@@ -224,7 +235,10 @@ class FailureAlertTests(TestCase):
             status="pending", occurred_at=timezone.now(),
         )
         pack = NotificationCreditPack.objects.create(record=charge, quantity=3)
-        payment = {"reference": charge.external_id, "amount": 100, "currency": "GHS", "status": "success"}
+        payment = {
+            "reference": charge.external_id, "amount": 100, "currency": "GHS",
+            "status": "success",
+        }
         with patch("apps.billing.views._paystack", return_value=payment):
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
             self.assertEqual(_reconcile_verified_payment(charge.external_id), "already")
@@ -237,7 +251,9 @@ class FailureAlertTests(TestCase):
         for i in range(2):
             queue_failure(self.failed_event(suffix=f".before.{i}").pk)
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 3)
-        self.assertEqual(self.client.patch(self.url(), {"paid_alerts_enabled": True}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.url(), {"paid_alerts_enabled": True}, format="json",
+        ).status_code, 200)
         for i in range(3):
             event = self.failed_event(suffix=f".paid.{i}")
             queue_failure(event.pk)
@@ -246,7 +262,9 @@ class FailureAlertTests(TestCase):
         self.assertEqual(pack.remaining, 1)
         self.assertEqual(NotificationCreditReservation.objects.count(), 2)
         self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
-        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).paid_reserved_count, 2)
+        self.assertEqual(
+            FailureAlertRateWindow.objects.get(project=self.project).paid_reserved_count, 2,
+        )
         with transaction.atomic():
             self.assertEqual(freeze_refunded_pack(charge), (True, True))
         self.assertEqual(credit_snapshot(self.account.pk)["balance"], 0)
@@ -254,9 +272,10 @@ class FailureAlertTests(TestCase):
     @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
     def test_only_aged_unissued_missing_checkout_can_be_abandoned(self):
         from hashlib import sha256
+
         from apps.alerts.models import NotificationCreditPack
-        from apps.controlplane.models import BillingRecord, ProjectSubscription
         from apps.billing.views import PaymentReferenceNotFound, _reconcile_verified_payment
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
 
         sub, _ = ProjectSubscription.objects.get_or_create(
             project=self.project, defaults={"provider": "direct", "plan_code": "free"},
@@ -268,7 +287,9 @@ class FailureAlertTests(TestCase):
                 status="pending", occurred_at=timezone.now(),
             )
             if old:
-                BillingRecord.objects.filter(pk=charge.pk).update(created_at=timezone.now() - timedelta(hours=25))
+                BillingRecord.objects.filter(pk=charge.pk).update(
+                    created_at=timezone.now() - timedelta(hours=25),
+                )
             NotificationCreditPack.objects.create(record=charge, quantity=10,
                 checkout_issued=issued, provider_key_fingerprint=sha256(key.encode()).hexdigest())
             return charge
@@ -305,7 +326,10 @@ class FailureAlertTests(TestCase):
         consent = {"amount_minor": plan["amount_minor"], "currency": plan["currency"],
                    "owner_id": str(self.owner.pk), "email": self.owner.email,
                    "authorization_code": "AUTH_fixture"}
-        with patch.object(renewal, "renewal_available", return_value=True), patch.object(renewal, "unseal", return_value=consent):
+        with (
+            patch.object(renewal, "renewal_available", return_value=True),
+            patch.object(renewal, "unseal", return_value=consent),
+        ):
             self.assertIsNotNone(renewal.reserve_renewal(sub.pk))
 
     def test_notification_activity_is_bounded_and_owner_scoped(self):
@@ -592,10 +616,12 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
             finally:
                 close_old_connections()
         now = datetime(2026, 11, 20, 10, tzinfo=UTC)
-        with patch("django.utils.timezone.now", return_value=now):
-            with ThreadPoolExecutor(2) as workers:
-                outcomes = list(workers.map(reserve, [first.pk, second.pk]))
-                self.assertCountEqual(outcomes, [True, False])
+        with (
+            patch("django.utils.timezone.now", return_value=now),
+            ThreadPoolExecutor(2) as workers,
+        ):
+            outcomes = list(workers.map(reserve, [first.pk, second.pk]))
+            self.assertCountEqual(outcomes, [True, False])
         self.assertEqual(
             sum(FailureAlertRateWindow.objects.values_list("reserved_count", flat=True)), 1,
         )
