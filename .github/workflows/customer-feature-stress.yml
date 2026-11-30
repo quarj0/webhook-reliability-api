@@ -1,0 +1,54 @@
+name: Isolated combined customer-feature stress verification
+
+on:
+  push:
+    branches: [qa/customer-feature-stress]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-customer-feature-stress
+  cancel-in-progress: true
+
+jobs:
+  customer-feature-stress:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/qa/customer-feature-stress'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 35
+    env:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: "isolated-notification-ci-fixture-not-for-real-data-1234567890"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      HOOKSTRIDE_API_DEV: "0"
+      CACHE_URL: ""
+      DATABASE_URL: ""
+      POSTGRES_CONN_MAX_AGE: "0"
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
+    steps:
+      - name: Verify unprivileged CI account
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: latest-known
+          enable-cache: true
+      - name: Install pinned environment
+        run: |
+          uv python install 3.14.6
+          uv sync --frozen --all-groups
+      - name: Lint and validate migrations
+        run: |
+          uv run ruff check .
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Exercise real slow-header receivers in both worker pools
+        run: uv run pytest -vv tests/test_notification_transport.py
+      - name: Verify resource limits, worker claim locks, billing, routing and notification contention using isolated PostgreSQL 18
+        run: bash scripts/ci/rootless-docker.sh customer-feature-stress

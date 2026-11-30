@@ -4,8 +4,8 @@ set -Eeuo pipefail
 
 mode="$1"
 case "$mode" in
-  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test) ;;
-  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test" >&2; exit 2 ;;
+  main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|customer-feature-stress) ;;
+  *) echo "Usage: $0 main|backend-dev|go-load|go-diagnostics|go-delivery-load|go-reliability-test|customer-feature-stress" >&2; exit 2 ;;
 esac
 
 # Never execute PR code on the persistent runner. The benchmark is manual
@@ -20,7 +20,8 @@ if [[ "$GITHUB_EVENT_NAME" != "$expected_event" || "$GITHUB_REPOSITORY" != "quar
   echo "Refusing a container build for an untrusted event." >&2
   exit 1
 fi
-if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
+if [[ "$mode" == customer-feature-stress && "$GITHUB_REF" != refs/heads/qa/customer-feature-stress ]] ||
+   [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
    [[ "$mode" == backend-dev && "$GITHUB_REF" != refs/heads/backend-dev &&
       "$GITHUB_REF" != refs/heads/ops/staging-ci-optimization &&
       "$GITHUB_REF" != refs/heads/ops/staging-ghcr ]] ||
@@ -206,6 +207,36 @@ echo "Verified rootless Docker with private socket and image storage."
 case "$mode" in
   main)
     docker -H "$DOCKER_HOST" build -t "hookstride-prod-ci:$(git rev-parse --short=12 HEAD)" .
+    ;;
+  customer-feature-stress)
+    # No host PostgreSQL packages or host Docker daemon are required.
+    export POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+    export POSTGRES_DB=hookstride_test POSTGRES_USER=hookstride_test
+    export POSTGRES_HOST=127.0.0.1 POSTGRES_SSLMODE=disable
+    export DATABASE_URL="" POSTGRES_CONN_MAX_AGE=0
+    go_load_db="$(docker -H "$DOCKER_HOST" run -d \
+      --publish 127.0.0.1::5432 \
+      -e POSTGRES_DB -e POSTGRES_USER -e POSTGRES_PASSWORD \
+      --health-cmd 'pg_isready -h 127.0.0.1 -U hookstride_test -d hookstride_test' \
+      --health-interval 1s postgres:18-alpine)"
+    ready=0
+    for _ in {1..60}; do
+      if [[ "$(docker -H "$DOCKER_HOST" inspect --format '{{.State.Health.Status}}' "$go_load_db")" == healthy ]]; then
+        ready=1
+        break
+      fi
+      sleep 1
+    done
+    (( ready == 1 )) || { echo "Disposable PostgreSQL did not become healthy." >&2; exit 1; }
+    binding="$(docker -H "$DOCKER_HOST" port "$go_load_db" 5432/tcp)"
+    [[ "$binding" =~ ^127\.0\.0\.1:([0-9]+)$ ]] || { echo "Unexpected database port binding." >&2; exit 1; }
+    export POSTGRES_PORT="${BASH_REMATCH[1]}"
+    uv run python manage.py shell -c 'from django.db import connection; assert connection.vendor == "postgresql"; assert connection.settings_dict["HOST"] == "127.0.0.1"; connection.ensure_connection(); assert connection.pg_version >= 180000'
+    uv run pytest -vv tests/test_failure_alerts.py::WorkspaceAlertConcurrencyTests \
+      tests/test_tasks.py::DeliveryTaskTests::test_worker_claim_locks_only_event_row_on_postgresql \
+      tests/test_api_key_capacity.py tests/test_destination_management_api.py \
+      tests/test_destination_contracts.py tests/test_hookstride_billing.py \
+      tests/test_universal_ingress.py
     ;;
   go-load|go-diagnostics|go-delivery-load|go-reliability-test)
     # Closed-loop benchmarks with fixture credentials and a
