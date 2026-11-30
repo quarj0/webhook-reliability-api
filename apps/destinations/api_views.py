@@ -80,7 +80,9 @@ class DestinationListView(ControlPlaneAuthenticatedView):
             atomic_destination_contract_available(project)
         ):
             raise serializers.ValidationError({
-                "delivery_contract": "Atomic delivery configuration is unavailable for this project.",
+                "delivery_contract": (
+                    "Atomic delivery configuration is unavailable for this project."
+                ),
             })
         require_reachable_destination(project, serializer.validated_data["url"])
         # Keep the endpoint, contract and response materialization in one transaction.
