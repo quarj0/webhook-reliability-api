@@ -1,0 +1,92 @@
+name: Isolated notification stress verification
+
+on:
+  push:
+    branches: [qa/notification-stress]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hookstride-notification-stress
+  cancel-in-progress: true
+
+jobs:
+  notification-stress:
+    if: github.repository == 'quarj0/webhook-reliability-api' && github.ref == 'refs/heads/qa/notification-stress'
+    runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
+    timeout-minutes: 20
+    env:
+      DJANGO_DEBUG: "1"
+      DJANGO_SECRET_KEY: "isolated-notification-ci-fixture-not-for-real-data-1234567890"
+      DJANGO_ALLOWED_HOSTS: "localhost,127.0.0.1"
+      HOOKSTRIDE_API_DEV: "0"
+      CACHE_URL: ""
+      DATABASE_URL: ""
+      POSTGRES_CONN_MAX_AGE: "0"
+      WEBHOOK_INGRESS_ENCRYPTION_KEY: "a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s="
+    steps:
+      - name: Verify unprivileged CI account
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = "gha-hookstride-ci"
+          if id -nG | tr ' ' '\n' | grep -Eq '^(sudo|docker)$'; then
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+        with:
+          version: latest-known
+          enable-cache: true
+      - name: Install pinned environment
+        run: |
+          uv python install 3.14.6
+          uv sync --frozen --all-groups
+      - name: Lint and validate migrations
+        run: |
+          uv run ruff check .
+          uv run python manage.py makemigrations --check --dry-run
+      - name: Exercise real slow-header receivers in both worker pools
+        run: uv run pytest -vv tests/test_notification_transport.py
+      - name: Start disposable private PostgreSQL cluster
+        run: |
+          set -euo pipefail
+          bindir="$(pg_config --bindir)"
+          test -x "$bindir/initdb"
+          test -x "$bindir/pg_ctl"
+          root="$(mktemp -d "$RUNNER_TEMP/hs-alert-pg.XXXXXXXX")"
+          chmod 700 "$root"
+          printf '%s\n' "$root" > "$RUNNER_TEMP/hs-alert-pg-path"
+          mkdir "$root/socket"
+          "$bindir/initdb" -D "$root/data" -U hookstride_test --auth-local=trust --auth-host=reject --no-locale -E UTF8
+          "$bindir/pg_ctl" -D "$root/data" -l "$root/postgres.log" -o "-c listen_addresses='' -c unix_socket_directories='$root/socket' -c max_connections=40" -w start
+          "$bindir/createdb" -h "$root/socket" -U hookstride_test hookstride_test
+          {
+            echo "POSTGRES_HOST=$root/socket"
+            echo "POSTGRES_DB=hookstride_test"
+            echo "POSTGRES_USER=hookstride_test"
+            echo "POSTGRES_PASSWORD="
+            echo "POSTGRES_PORT=5432"
+          } >> "$GITHUB_ENV"
+      - name: Require actual PostgreSQL and run admission stress tests
+        run: |
+          set -euo pipefail
+          uv run python manage.py shell -c 'from django.db import connection; assert connection.vendor == "postgresql"; connection.ensure_connection(); assert connection.settings_dict["HOST"].startswith("'"$RUNNER_TEMP"'/hs-alert-pg.")'
+          uv run pytest -vv tests/test_failure_alerts.py::WorkspaceAlertConcurrencyTests
+      - name: Stop disposable cluster
+        if: always()
+        run: |
+          set -euo pipefail
+          marker="$RUNNER_TEMP/hs-alert-pg-path"
+          if test -f "$marker"; then
+            root="$(cat "$marker")"
+            case "$root" in "$RUNNER_TEMP"/hs-alert-pg.*) ;; *) exit 1;; esac
+            if test -f "$root/data/postmaster.pid"; then
+              "$(pg_config --bindir)/pg_ctl" -D "$root/data" -m fast -w stop
+            fi
+            rm -rf -- "$root"
+            rm -f -- "$marker"
+          fi
