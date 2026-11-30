@@ -677,17 +677,32 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       json: { detail: "Test checkout unavailable" },
     });
   });
-  page.once("dialog", async (dialog) => {
-    expect(dialog.message().replace(/\s/g, " ")).toContain(
-      "The charge is GHS 99.00",
-    );
-    await dialog.accept();
-  });
-  await page.getByRole("button", { name: "Choose Team" }).click();
-  await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
-  await expect(
-    page.getByText("Test checkout unavailable", { exact: true }),
-  ).toBeVisible();
+  const checkout = page.getByRole("button", { name: "Choose Team" });
+  const verificationUnavailable = page.getByText(
+    "Plan checkout is unavailable until the current price can be verified.",
+    { exact: false },
+  );
+  // Frontend-only branches can run against an older real Django backend.
+  // A missing capability must block checkout, not silently drop the quote.
+  if (await verificationUnavailable.isVisible()) {
+    await expect(checkout).toBeDisabled();
+    expect(checkoutBody).toBeUndefined();
+  } else {
+    page.once("dialog", async (dialog) => {
+      expect(dialog.message().replace(/\s/g, " ")).toContain(
+        "The charge is GHS 99.00",
+      );
+      await dialog.accept();
+    });
+    await checkout.click();
+    await expect.poll(() => checkoutBody).toEqual({
+      plan_code: "team", auto_renew: false,
+      expected_plan_amount_minor: 9900, expected_plan_currency: "GHS",
+    });
+    await expect(
+      page.getByText("Test checkout unavailable", { exact: true }),
+    ).toBeVisible();
+  }
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(
