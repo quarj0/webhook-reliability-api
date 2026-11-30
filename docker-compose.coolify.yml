@@ -9,8 +9,8 @@
 # The only required Coolify Environment Variables are DATABASE_URL,
 # DJANGO_SECRET_KEY and DJANGO_ALLOWED_HOSTS. All other values below are
 # deployment defaults; application-level settings live in config/settings.py.
-# Native Coolify PostgreSQL: set HOOKSTRIDE_DB_NETWORK_NAME=coolify,
-# HOOKSTRIDE_DB_NETWORK_EXTERNAL=true and HOOKSTRIDE_DB_CA_PATH to its public CA.
+# Native Coolify PostgreSQL: set HOOKSTRIDE_DB_NETWORK_EXTERNAL=true
+# and HOOKSTRIDE_DB_CA_PATH to its public CA.
 # Other Linux deployments keep the defaults (host public CA bundle).
 x-app-env: &app-env
   DATABASE_URL: ${DATABASE_URL:?}
@@ -87,7 +87,7 @@ services:
 
   migrate:
     <<: *app
-    networks: [default, coolify_database]
+    networks: [default, coolify]
     volumes:
       - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     restart: "no"
@@ -95,7 +95,7 @@ services:
 
   api:
     <<: *app
-    networks: [default, coolify_database]
+    networks: [default, coolify]
     volumes:
       - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
@@ -203,7 +203,7 @@ services:
       - no-new-privileges:true
     networks:
       proxy_uplink: {}
-      coolify_database: {}
+      coolify: {}
       egress:
         ipv4_address: 10.240.242.4
     # Default verifies SQL/TLS. Idle mode checks the listener here; worker SQL
@@ -217,7 +217,7 @@ services:
 
   delivery-recovery:
     <<: *app
-    networks: [default, coolify_database]
+    networks: [default, coolify]
     volumes:
       - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     environment:
@@ -232,7 +232,7 @@ services:
 
   beat:
     <<: *app
-    networks: [default, coolify_database]
+    networks: [default, coolify]
     volumes:
       - ${HOOKSTRIDE_DB_CA_PATH:-/etc/ssl/certs/ca-certificates.crt}:/run/hookstride-db/ca.crt:ro
     command:
@@ -276,8 +276,7 @@ services:
 networks:
   # Default is a project-scoped bridge, so remote DB users and CI need no
   # pre-existing Coolify network. Opt in to the native DB network at deployment.
-  coolify_database:
-    name: "${HOOKSTRIDE_DB_NETWORK_NAME:-${COMPOSE_PROJECT_NAME}_database_uplink}"
+  coolify:
     external: ${HOOKSTRIDE_DB_NETWORK_EXTERNAL:-false}
   default:
     driver: bridge
