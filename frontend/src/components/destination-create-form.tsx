@@ -437,6 +437,7 @@ export function DestinationCreateForm({
               disabled={
                 busy || interactionLocked || unconfirmed ||
                 checking ||
+                !name.trim() || !isHTTPSReceiverURL(receiverURL) ||
                 !hydrated ||
                 (reachabilityRequired && !feedback?.reachable)
               }

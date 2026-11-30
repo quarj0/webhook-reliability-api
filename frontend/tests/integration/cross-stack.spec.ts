@@ -446,6 +446,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     destinationSetup.getByRole("button", { name: "Check URL" }),
   ).toHaveCount(0);
   await destinationURL.fill("https://");
+  await expect(addDestination).toBeDisabled();
   await destinationURL.fill(pendingURL);
   await expect(reachability).toHaveText("Checking URL…");
   await expect(
@@ -575,7 +576,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     page.getByRole("heading", { name: "Webhook destinations" }),
   ).toBeVisible();
   await expect(page.locator("#integration-code")).toContainText(
-    "https://api-dev.example.test/go/api/v1/events/",
+    "https://api-dev.example.test/api/v1/events/",
   );
   await page.reload();
   await expect(page.getByText("CI Receiver", { exact: true })).toBeVisible();

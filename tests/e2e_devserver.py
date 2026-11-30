@@ -27,6 +27,7 @@ django.setup()
 
 from django.core.exceptions import ValidationError  # noqa: E402
 
+from apps.destinations import reachability  # noqa: E402
 from apps.security import account_erasure_api, passwordless  # noqa: E402
 from apps.webhooks import serializers as webhook_serializers  # noqa: E402
 
@@ -55,6 +56,18 @@ def test_receiver_only(url):
         raise ValidationError("Only the example.test fixture receiver is allowed.")
 
 
+def fixture_probe_enabled(project):
+    # Exercise the dashboard probe capability without enabling Go history or
+    # contacting any external receiver. The real creation path still checks it.
+    return True
+
+
+def fixture_check_destination(project, url, *, force=False):
+    return {"reachable": url == "https://receiver.example.test/webhook"}
+
+
+reachability.probe_enabled = fixture_probe_enabled
+reachability.check_destination = fixture_check_destination
 passwordless._mail = capture_test_code
 account_erasure_api._mail = capture_test_code
 webhook_serializers.validate_public_webhook_url = test_receiver_only
