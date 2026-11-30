@@ -76,3 +76,158 @@ test("authorization rejection clears both reports and disables actions", async (
   assert.equal(nodes["service-kpis"].children.length,0);
   assert.equal(nodes.export.disabled,true);
 });
+
+
+const deskSource = readFileSync(new URL("./public/desk.mjs", import.meta.url), "utf8");
+const deskHtml = readFileSync(new URL("./public/desk.html", import.meta.url), "utf8");
+const ticketId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const operatorId = "42";
+const reportData = {
+  days:7, as_of:analytics.as_of, opened:4, outstanding:2, resolved:2,
+  responded:3, avg_response:300, avg_resolution:1800, timed_resolutions:2,
+  satisfaction:4.5, rated:2,
+};
+const ticket = {
+  id:ticketId, reference:"HS-AAAAAAAAAAAA", subject:"Account issue", email:"customer@example.test",
+  description:"Review account access.", category:"account", priority:"normal", status:"open",
+  assigned_to:1, assigned_to_me:true, in_app:true, email_required:true,
+  recovery_state:"awaiting_evidence", operators:[{id:operatorId,email:"other@example.test"}],
+  can_review_recovery:false, created_at:analytics.as_of, updated_at:analytics.as_of,
+  satisfaction:null, notes:[], conversation:[],
+};
+class DeskNode extends Node {
+  constructor(tag) { super(); this.tag = tag; this.value = ""; this.checked = false; }
+  reset() {}
+  scrollIntoView() {}
+  get elements() {
+    return ["input","select","textarea","button"].flatMap(tag => this.querySelectorAll(tag));
+  }
+}
+const flatten = node => [node, ...node.children.flatMap(flatten)];
+const findText = (node, text) => flatten(node).find(item => item.textContent === text);
+const field = (node, name) => flatten(node).find(item => item.name === name);
+
+function startDesk({ supervisor = false } = {}) {
+  const nodes = Object.fromEntries([...deskHtml.matchAll(/\bid="([^"]+)"/g)]
+    .map(match => [match[1],new DeskNode("div")]));
+  const tabs = ["tickets","customers","announcements","support-reports","audit"]
+    .map(view => Object.assign(new DeskNode("button"),{dataset:{view}}));
+  const calls = [];
+  let denied = false;
+  const notices = [];
+  const document = {
+    getElementById:id => nodes[id],
+    querySelectorAll:() => tabs,
+    createElement:tag => new DeskNode(tag),
+  };
+  class FakeFormData {
+    constructor(form) {
+      this.fields = form.elements.filter(item => item.name && !item.disabled);
+    }
+    get(name) { return this.fields.find(item => item.name === name)?.value ?? null; }
+    *[Symbol.iterator]() { for (const item of this.fields) yield [item.name,item.value]; }
+  }
+  vm.runInNewContext(deskSource,{
+    document, URLSearchParams, AbortController, Date, FormData:FakeFormData,
+    crypto:{randomUUID:()=>ticketId},
+    window:{confirm:()=>true,matchMedia:()=>({matches:false})},
+    fetch:async (path,options) => {
+      const body = options.body ? JSON.parse(options.body) : null;
+      calls.push({path,body});
+      if (denied) return new Response(null,{status:403});
+      if (path.startsWith("/api/support-reports?")) {
+        const days = Number(new URL(path,"https://ops.example.test").searchParams.get("days") || 7);
+        return Response.json({...reportData,days});
+      }
+      if (path.startsWith("/api/announcements")) {
+        if (body?.action === "publish") notices.push({
+          id:body.announcement_id,title:body.title,message:body.message,
+          expires_at:"2099-01-01T00:00:00Z",withdrawn_at:null,
+        });
+        if (body?.action === "withdraw") notices[0].withdrawn_at=analytics.as_of;
+        return Response.json({announcements:notices,next_page:null,can_publish:supervisor});
+      }
+      if (path === "/api/tickets/"+ticketId) return Response.json(ticket);
+      return Response.json({tickets:[ticket],next_page:null});
+    },
+  });
+  return {
+    nodes,calls,notices,tabs,
+    deny:()=>{denied=true;},
+    async tab(name) { tabs.find(item => item.dataset.view === name).listeners.click(); await settle(); },
+    async openTicket() {
+      nodes["desk-list"].querySelector("button").listeners.click();
+      await settle();
+    },
+  };
+}
+
+test("desk exposes report periods and refresh, and clears private content on access rejection", async () => {
+  const app = startDesk();
+  await settle();
+  await app.tab("support-reports");
+  const list = app.nodes["desk-list"];
+  assert.ok(findText(list,"Tickets opened in the last 7 days"));
+  assert.equal(findText(list,"7 days").getAttribute("aria-pressed"),"true");
+  findText(list,"30 days").listeners.click();
+  await settle();
+  assert.equal(findText(list,"30 days").getAttribute("aria-pressed"),"true");
+  assert.ok(app.calls.at(-1).path.includes("days=30"));
+  app.deny();
+  findText(list,"Refresh report").listeners.click();
+  await settle();
+  assert.equal(app.nodes["desk-content"].hidden,true);
+  assert.equal(list.children.length,0);
+  assert.equal(app.nodes["desk-detail"].children.length,0);
+  assert.ok(app.tabs.every(item=>item.disabled));
+});
+
+test("desk transfer and recovery controls retain ticket version and correct reply channel", async () => {
+  const app = startDesk();
+  await settle();
+  await app.openTicket();
+  const detail = app.nodes["desk-detail"];
+  const form = detail.querySelector("form");
+  assert.ok(findText(detail,"Send reply by email"));
+  const channel = field(form,"channel");
+  channel.value = "in_app";
+  channel.listeners.change({target:channel});
+  assert.ok(findText(detail,"Send public reply (in-app; email notification)"));
+  channel.value = "email_required";
+  field(form,"assignee_id").value = operatorId;
+  await form.listeners.submit({preventDefault(){}});
+  const transfer = app.calls.find(call=>call.body)?.body;
+  assert.equal(transfer.assignment,"transfer");
+  assert.equal(transfer.assignee_id,operatorId);
+  assert.equal(transfer.version,ticket.updated_at);
+  assert.equal(transfer.reply,false);
+  assert.equal(field(detail,"recovery_state").querySelectorAll("option")
+    .some(item=>item.value==="review_required"),false);
+});
+
+test("desk announcements are read-only for staff and supervisor publication is plain text", async () => {
+  const staff = startDesk();
+  await settle();
+  await staff.tab("announcements");
+  assert.ok(findText(staff.nodes["desk-detail"],"Only supervisors can publish or withdraw."));
+  assert.equal(staff.nodes["desk-detail"].querySelector("form"),undefined);
+  const app = startDesk({supervisor:true});
+  await settle();
+  await app.tab("announcements");
+  const detail = app.nodes["desk-detail"], list = app.nodes["desk-list"];
+  const form = detail.querySelector("form");
+  form.querySelector("input").value = "Release notice";
+  form.querySelector("textarea").value = "<img src=x onerror=alert(1)>";
+  form.listeners.submit({preventDefault(){}});
+  await settle();
+  const publication = app.calls.find(call=>call.body)?.body;
+  assert.equal(publication.action,"publish");
+  assert.equal(publication.announcement_id,ticketId);
+  assert.equal(publication.message,"<img src=x onerror=alert(1)>");
+  assert.equal(list.querySelectorAll("img").length,0);
+  assert.ok(findText(list,"Release notice · Active"));
+  findText(list,"Withdraw Release notice").listeners.click();
+  await settle();
+  assert.equal(app.calls.filter(call=>call.body).at(-1).body.action,"withdraw");
+  assert.ok(findText(list,"Release notice · Withdrawn"));
+});
