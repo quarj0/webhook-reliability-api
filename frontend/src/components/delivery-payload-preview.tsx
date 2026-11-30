@@ -1,10 +1,29 @@
 "use client";
 
-import { useRef,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { parseDeliveryPreview,previewRequest,type PreviewResult } from "@/lib/delivery-preview";
+import { hasPreviewCapability,parseDeliveryPreview,previewRequest,type PreviewResult } from "@/lib/delivery-preview";
 
-export function DeliveryPayloadPreview({projectId,format,mapping}:{projectId:string;format:string;mapping:string}) {
+type Props={projectId:string;format:string;mapping:string};
+
+export function DeliveryPayloadPreview(props:Props) {
+  const {projectId}=props;
+  const [availableFor,setAvailableFor]=useState<string|null>(null);
+  useEffect(()=>{
+    let active=true;
+    void boundedBackendRead(
+      signal=>fetch("/api/projects/"+projectId+"/delivery-preview",{signal,cache:"no-store"}),
+      r=>r.json(),6000,
+    ).then(result=>{
+      if(active)setAvailableFor(result?.ok&&hasPreviewCapability(result.data)?projectId:null);
+    });
+    return ()=>{active=false;};
+  },[projectId]);
+  if(availableFor!==projectId)return null;
+  return <PreviewEditor key={projectId} {...props}/>;
+}
+
+function PreviewEditor({projectId,format,mapping}:Props) {
   const [sample,setSample]=useState(JSON.stringify({status:"paid",order_id:"example-123",amount:25},null,2));
   const [eventType,setEventType]=useState("order.completed");
   const [result,setResult]=useState<{request:string;data:PreviewResult}|null>(null);
