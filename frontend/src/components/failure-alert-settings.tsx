@@ -96,7 +96,7 @@ export function FailureAlertSettings({
       const result = (await response.json()) as { detail?: string };
       if (!response.ok)
         throw new Error(result.detail || "Could not send a test.");
-      toast.success("Test notification queued for your account email.");
+      toast.success("Test notification queued for the selected channel.");
       if (budget || credits) await refreshBudget();
     } catch (error) {
       toast.error((error as Error).message);
@@ -186,7 +186,7 @@ export function FailureAlertSettings({
               onClick={() => void saveLimit()}>Save limit</button>
           </div>
           <p className="muted text-sm mt-2">
-            Shared across terminal failure, recovery and test emails. New notifications
+            Shared across terminal failure, recovery and test notifications. New notifications
             reserve a slot in the current UTC hour; changing the limit does not reset
             used slots. A test uses one available slot and can be queued at most once per UTC hour. Previously queued notifications and retries may arrive later.
           </p>
@@ -252,7 +252,7 @@ export function FailureAlertSettings({
             disabled={busy}
             onClick={() => void sendTest()}
           >
-            Send a test email
+            Send a test notification
           </button>
         )}
       </div>

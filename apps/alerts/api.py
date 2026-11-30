@@ -14,8 +14,14 @@ from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 
+from .channels import active_channel, channel_defaults
 from .credits import credit_snapshot, paid_admission_available
-from .models import FailureAlertOutbox, FailureAlertPreference, ProjectAlertPolicy
+from .models import (
+    ExternalNotificationTest,
+    FailureAlertOutbox,
+    FailureAlertPreference,
+    ProjectAlertPolicy,
+)
 from .policy import (
     MAX_PER_PROJECT_HOUR,
     included_limit,
@@ -147,10 +153,6 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
         ).filter(project=project, enabled=True, owner=request.user).first()
         if preference is None or not owner_is_verified(preference):
             raise ValidationError({"detail": "Enable alerts for your verified email first."})
-        if not settings.RESEND_API_KEY or not (
-            settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM
-        ):
-            return Response({"detail": "Email delivery is not configured."}, status=503)
         with transaction.atomic():
             # Recheck opt-in under the same preference lock as failure admission.
             current = FailureAlertPreference.objects.select_for_update().select_related(
@@ -158,16 +160,32 @@ class ProjectFailureAlertTestView(ControlPlaneAuthenticatedView):
             ).filter(project=project, enabled=True, owner=request.user).first()
             if current is None or not owner_is_verified(current):
                 raise ValidationError({"detail": "Enable alerts for your verified email first."})
+            selection = channel_defaults(project.pk, current.owner_id)
+            kind = selection.get("channel_kind", "email")
+            candidate = ExternalNotificationTest(
+                project=project, owner=request.user, **selection,
+            )
+            if kind == "email":
+                if not settings.RESEND_API_KEY or not (
+                    settings.SUPPORT_EMAIL_FROM or settings.AUTH_EMAIL_FROM
+                ):
+                    return Response({"detail": "Email delivery is not configured."}, status=503)
+            elif not active_channel(candidate):
+                raise ValidationError({"detail": "Selected notification channel is unavailable."})
             counter, limit = locked_window(project.pk)
             if counter.test_reserved or counter.reserved_count >= limit:
                 return Response({"detail": "Hourly notification allowance reached."}, status=429)
             counter.test_reserved = True
             counter.reserved_count += 1
             counter.save(update_fields=["test_reserved", "reserved_count"])
-            transaction.on_commit(
-                lambda: send_test_failure_alert.delay(
-                    str(project.id), str(request.user.id), counter.pk,
-                ),
-                robust=True,
-            )
-        return Response({"queued": True}, status=status.HTTP_202_ACCEPTED)
+            if kind == "email":
+                transaction.on_commit(
+                    lambda: send_test_failure_alert.delay(
+                        str(project.id), str(request.user.id), counter.pk,
+                    ),
+                    robust=True,
+                )
+            else:
+                candidate.window = counter
+                candidate.save(force_insert=True)
+        return Response({"queued": True, "channel": kind}, status=status.HTTP_202_ACCEPTED)

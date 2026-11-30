@@ -603,6 +603,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.support.tasks.deliver_support_outbox",
         "schedule": 300.0,
     },
+    "deliver-external-notification-tests": {
+        "task": "apps.alerts.tasks.deliver_external_notification_tests",
+        "schedule": 30.0,
+    },
     "deliver-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.deliver_failure_alerts",
         "schedule": 60.0,

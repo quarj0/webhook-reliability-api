@@ -21,7 +21,12 @@ from apps.webhooks.models import DeliveryAttempt, Event
 
 from .channels import active_channel, channel_defaults, send_external
 from .credits import reserve_paid_notification
-from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
+from .models import (
+    ExternalNotificationTest,
+    FailureAlertOutbox,
+    FailureAlertPreference,
+    FailureAlertRateWindow,
+)
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
 
@@ -312,3 +317,51 @@ def send_test_failure_alert(project_id, owner_id, window_id=None):
         response.raise_for_status()
     except httpx.HTTPError as exc:
         logger.warning("Delivery alert test deferred (%s)", type(exc).__name__)
+
+
+@shared_task(ignore_result=True)
+def deliver_external_notification_tests():
+    """Single-attempt tests: never resend an ambiguous external test."""
+    now = timezone.now()
+    expired = now - timedelta(seconds=60)
+    ExternalNotificationTest.objects.filter(
+        status="sending", claimed_at__lte=expired,
+    ).update(status="exhausted")
+    ids = list(ExternalNotificationTest.objects.filter(
+        status="pending",
+    ).order_by("created_at", "pk").values_list("pk", flat=True)[:MAX_BATCH])
+    for pk in ids:
+        with transaction.atomic():
+            row = ExternalNotificationTest.objects.select_for_update().filter(
+                pk=pk, status="pending",
+            ).select_related("window", "project__account", "owner").first()
+            if row is None:
+                continue
+            pref = FailureAlertPreference.objects.filter(
+                project_id=row.project_id, owner_id=row.owner_id, enabled=True,
+            ).select_related("owner", "project__account").first()
+            if (
+                pref is None or not owner_is_verified(pref)
+                or not active_channel(row)
+                or not row.window.window_start <= timezone.now()
+                < row.window.window_start + timedelta(hours=1)
+            ):
+                row.status = "suppressed"
+                row.save(update_fields=["status"])
+                continue
+            row.status = "sending"
+            row.claimed_at = timezone.now()
+            row.save(update_fields=["status", "claimed_at"])
+        try:
+            send_external(row, {
+                "subject": "Hookstride: test notification",
+                "text": "This is a test of your selected alert channel. No webhook failed.",
+            }, kind="notification.test")
+        except (httpx.HTTPError, RuntimeError):
+            ExternalNotificationTest.objects.filter(pk=pk, status="sending").update(
+                status="exhausted",
+            )
+        else:
+            ExternalNotificationTest.objects.filter(pk=pk, status="sending").update(
+                status="sent", sent_at=timezone.now(),
+            )

@@ -136,6 +136,35 @@ class FailureAlertTests(TestCase):
             self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email",
         )
 
+    @override_settings(
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("free",), WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+        RESEND_API_KEY="",
+    )
+    def test_external_channel_test_reserves_once_and_never_falls_back_to_email(self):
+        from apps.alerts.models import ExternalNotificationTest
+        from apps.alerts.tasks import deliver_external_notification_tests
+
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            response = self.client.put(self.url() + "channel/", {
+                "kind": "slack", "url": "https://hooks.slack.com/services/T123/B456/Secret123",
+            }, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 202)
+        self.assertEqual(self.client.post(self.url() + "test/", {}, format="json").status_code, 429)
+        row = ExternalNotificationTest.objects.get(project=self.project)
+        self.assertEqual(row.channel_kind, "slack")
+        with patch("apps.alerts.channels.post_notification", return_value=204) as send:
+            deliver_external_notification_tests()
+            deliver_external_notification_tests()
+        send.assert_called_once()
+        self.assertIn(b"No webhook failed", send.call_args.kwargs["body"])
+        self.assertNotIn(self.owner.email.encode(), send.call_args.kwargs["body"])
+        row.refresh_from_db()
+        self.assertEqual(row.status, "sent")
+
     def test_external_channel_target_rejects_unsafe_syntax(self):
         from apps.alerts.channels import validate_target
         for kind, url in (
