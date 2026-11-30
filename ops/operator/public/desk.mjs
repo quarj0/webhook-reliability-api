@@ -86,7 +86,7 @@ function setView(newView) {
   resetDetail();
   $("ticket-filter").hidden = view !== "tickets";
   $("customer-filter").hidden = view !== "customers";
-  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity","support-reports":"Support performance"}[view];
+  $("desk-title").textContent = {tickets:"Support tickets",customers:"Customers & workspaces",audit:"Operator activity","support-reports":"Support performance",announcements:"Customer announcements"}[view];
   for (const button of document.querySelectorAll("[data-view]")) button.setAttribute("aria-pressed", String(button.dataset.view === view));
   $("ticket-filter").reset(); $("customer-filter").reset();
   loadList();
@@ -106,6 +106,7 @@ async function loadList() {
     if (current.signal.aborted || denied) return;
     list.replaceChildren();
     if (view === "support-reports") { renderReport(data); return; }
+    if (view === "announcements") { renderAnnouncements(data); return; }
     const items = view === "tickets" ? data.tickets : view === "customers" ? data.customers : data.entries;
     for (const item of items) {
       if (view === "tickets") list.append(ticketEntry(item));
@@ -240,6 +241,45 @@ function renderTicket(t) {
     }
   });
   detail.append(form);
+}
+function renderAnnouncements(data) {
+  detail.replaceChildren(el("h2","Customer communications"));
+  empty(detail,"Notices appear on signed-in customer dashboards. Use the existing status page for incidents. Never include customer-specific information or credentials.");
+  for (const item of data.announcements) {
+    const state = item.withdrawn_at ? "Withdrawn" : new Date(item.expires_at) <= new Date() ? "Expired" : "Active";
+    block(list,item.title + " · " + state,item.message + " · Expires " + time(item.expires_at));
+    if (data.can_publish && state === "Active") list.append(action("Withdraw " + item.title, () => {
+      if (window.confirm("Withdraw this customer notice?")) void saveAnnouncement({action:"withdraw",announcement_id:item.id});
+    }));
+  }
+  if (!data.announcements.length) empty(list,"No announcements.");
+  next = data.next_page; $("page-number").textContent = "Page " + page;
+  $("prev-page").disabled = page <= 1; $("next-page").disabled = !next;
+  if (!data.can_publish) {empty(detail,"Only supervisors can publish or withdraw.");return;}
+  const form = el("form",undefined,"desk-update");
+  const title = el("input"); title.required = true; title.maxLength = 120;
+  const message = el("textarea"); message.required = true; message.maxLength = 1000; message.rows = 4;
+  const duration = el("input"); duration.type = "number"; duration.min = "1"; duration.max = "30"; duration.value = "7"; duration.required = true;
+  for (const [name,field] of [["Title",title],["Message (visible to all customers)",message],["Days visible",duration]]) {
+    const wrapper = el("label",name); wrapper.append(field); form.append(wrapper);
+  }
+  form.append(el("button","Publish announcement","primary"));
+  form.addEventListener("submit",event => {
+    event.preventDefault();
+    if (!saving && !denied && window.confirm("Publish this notice to all signed-in customers?")) {
+      void saveAnnouncement({action:"publish",title:title.value.trim(),message:message.value.trim(),duration_days:Number(duration.value)});
+    }
+  });
+  detail.append(form);
+}
+async function saveAnnouncement(body) {
+  if (saving || denied || view !== "announcements") return;
+  saving = true;
+  try {
+    await api("announcements",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    if (!denied) {page=1;await loadList();notice("Announcement updated.");}
+  } catch(error) {if (!denied) notice(error.message + " Refresh before retrying.",true);}
+  finally {saving=false;}
 }
 function renderReport(data) {
   const controls = el("div",undefined,"desk-actions");

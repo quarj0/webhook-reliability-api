@@ -153,3 +153,13 @@ class SupportActionApproval(models.Model):
         indexes = [
             models.Index(fields=["project", "created_at"], name="sup_action_project_idx"),
         ]
+
+
+class SupportAnnouncement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=120)
+    message = models.CharField(max_length=1000)
+    published_at = models.DateTimeField()
+    expires_at = models.DateTimeField(db_index=True)
+    withdrawn_at = models.DateTimeField(null=True, blank=True)
+    published_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)

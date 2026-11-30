@@ -212,3 +212,7 @@
 .hs-support-unread { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding-inline: 5px; border-radius: 999px; color: #173d39; background: #fff; font-size: 11px; font-weight: 700; }
 .hs-support-ticket-view .hs-support-messages { min-height: 80px; max-height: 300px; padding-inline: 0; }
 .hs-support-ticket-view details { overflow-wrap: anywhere; }
+
+.hs-customer-announcements { display: grid; gap: 8px; margin-block-end: 16px; }
+.hs-customer-announcement { border: 1px solid currentColor; border-radius: 8px; padding: 12px; overflow-wrap: anywhere; }
+.hs-customer-announcement p { margin-block: 4px 0; white-space: pre-wrap; }

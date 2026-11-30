@@ -5,6 +5,7 @@ from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspa
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
 from apps.operator_dashboard import desk as operator_desk
+from apps.operator_dashboard.communications import AnnouncementsView
 from apps.operator_dashboard.support_reports import SupportReportView
 from apps.operator_dashboard.views import overview as operator_overview
 
@@ -23,6 +24,7 @@ urlpatterns = [
         operator_desk.EventView.as_view()),
     path("internal/operator/audit/", operator_desk.AuditView.as_view()),
     path("internal/operator/support-reports/", SupportReportView.as_view()),
+    path("internal/operator/announcements/", AnnouncementsView.as_view()),
     path("", home, name="home"),
     path("how-it-works/", how_it_works, name="how-it-works"),
     path("privacy/", privacy, name="privacy"),

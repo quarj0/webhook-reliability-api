@@ -45,6 +45,7 @@ from apps.security.account_security_api import (
 from apps.security.google_api import GoogleTokenView
 from apps.security.mfa_api import MFACompleteView, MFAEnrollmentStartView
 from apps.security.support_api import SupportContactView
+from apps.support.announcements import CustomerAnnouncementsView
 from apps.support.api import (
     StaffTicketDetailView,
     StaffTicketsView,
@@ -131,6 +132,7 @@ urlpatterns = [
     path("support/feedback/", SupportFeedbackView.as_view(), name="support-feedback"),
     path("support/tickets/", SupportTicketView.as_view(), name="support-tickets"),
     path("support/human/", CustomerHumanView.as_view(), name="support-human-list"),
+    path("support/announcements/", CustomerAnnouncementsView.as_view()),
     path(
         "support/human/<uuid:ticket_id>/", CustomerHumanView.as_view(), name="support-human-detail"
     ),

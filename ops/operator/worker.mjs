@@ -7,7 +7,7 @@ const BACKUP_OVERDUE_MS = 27 * 60 * 60 * 1000;
 const DAYS = new Set(["1", "7", "30"]);
 const STATIC = new Map([["/", "/desk.html"], ["/overview", "/index.html"], ["/app.mjs", "/app.mjs"], ["/desk.mjs", "/desk.mjs"], ["/styles.css", "/styles.css"]]);
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports)$");
+const DESK = new RegExp("^/api/(?:tickets(?:/" + UUID + ")?|customers(?:/" + UUID + ")?|projects/" + UUID + "(?:/events/" + UUID + ")?|audit|support-reports|announcements)$");
 const TICKET_WRITE = new RegExp("^/api/tickets/" + UUID + "$");
 
 async function boundedBody(request) {
@@ -36,7 +36,7 @@ async function proxyDesk(request, url, assertion) {
   const headers = { "X-Hookstride-Operator-Assertion": assertion, Accept: "application/json" };
   let body;
   if (request.method === "POST") {
-    if (!TICKET_WRITE.test(url.pathname)) return reply({ error: "method_not_allowed" }, 405);
+    if (!TICKET_WRITE.test(url.pathname) && url.pathname !== "/api/announcements") return reply({ error: "method_not_allowed" }, 405);
     if (request.headers.get("Origin") !== url.origin ||
         request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
       return reply({ error: "invalid_origin_or_content_type" }, 403);
