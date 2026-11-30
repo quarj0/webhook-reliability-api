@@ -17,6 +17,7 @@ from apps.ingress.secrets import encrypt_secret, decrypt_secret
 from apps.webhooks.security import validate_public_webhook_url
 
 from .models import ProjectNotificationChannel
+from .transport import post_notification
 
 KINDS = ("slack", "webhook")
 
@@ -112,10 +113,8 @@ def send_external(outbox, message, *, kind):
                             "X-Hookstride-Signature": "sha256=" + digest})
         # Don't consume or log the response. Never follow redirects or use
         # environment proxies. The CONNECT proxy validates actual DNS/IP.
-        with httpx.stream("POST", url, content=body, headers=headers, timeout=10,
-                          follow_redirects=False, trust_env=False,
-                          proxy=settings.WEBHOOK_EGRESS_PROXY) as response:
-            if not 200 <= response.status_code < 300:
-                raise RuntimeError("notification_receiver_rejected")
+        status = post_notification(url, body=body, headers=headers, proxy=settings.WEBHOOK_EGRESS_PROXY)
+        if not 200 <= status < 300:
+            raise RuntimeError("notification_receiver_rejected")
     except (ValueError, KeyError, TypeError, ImproperlyConfigured, httpx.HTTPError):
         raise RuntimeError("notification_transport_failed") from None
