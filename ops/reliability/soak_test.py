@@ -80,12 +80,7 @@ def run(
         report["elapsed_seconds"] = round(clock() - started, 3)
         # Stop admission pressure on rejection/lost ack, even if the receipt
         # eventually confirmed it. Reconcile before restarting another run.
-        if (
-            result["delivered_confirmed"] != count
-            or result["admission_request_failures"]
-            or result["ambiguous_acceptance"]
-            or result["acceptance_http_failures"]
-        ):
+        if not load_test.strict_stage_passed(result, count):
             report["stop_reason"] = "Admission or confirmation needs review."
             checkpoint(output, report)
             return report
