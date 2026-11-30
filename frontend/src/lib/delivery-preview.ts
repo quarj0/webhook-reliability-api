@@ -19,3 +19,8 @@ export function previewRequest(format:string,mapping:string,eventType:string,sam
     return new TextEncoder().encode(raw).length<=24576?raw:null;
   } catch{return null;}
 }
+
+export function hasPreviewCapability(value:unknown):boolean {
+  return !!value && typeof value==="object" && !Array.isArray(value) &&
+    Object.hasOwn(value,"available") && (value as {available?:unknown}).available===true;
+}
