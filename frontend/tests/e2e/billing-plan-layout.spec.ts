@@ -31,46 +31,53 @@ test("billing upgrade rows remain unboxed and readable on phones", async ({
               </div>
             </article>
           </div>
+          <section class="workspace-card">
+            <div class="workspace-scroll billing-history-scroll">
+              <table class="workspace-table billing-history-table">
+                <thead><tr><th>Date</th><th>Reference</th><th>Status</th></tr></thead>
+                <tbody><tr><td data-label="Date">13 Nov 2026</td><td data-label="Reference"><code>whr_1234567890123456789012345678901234567890</code></td><td data-label="Status"><span class="billing-status billing-status-succeeded">Succeeded</span></td></tr></tbody>
+              </table>
+            </div>
+          </section>
         </main>
       </div>`;
   });
-  for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(
-      page.getByRole("button", { name: "Buy credits" }),
-    ).toBeVisible();
-    const computed = await page.evaluate(() => {
-      const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
-      const button = document.querySelector<HTMLElement>(
-        ".billing-plan-controls .workspace-button",
-      )!;
-      return {
-        viewportWidth: document.documentElement.scrollWidth,
-        shadow: getComputedStyle(row).boxShadow,
-        radius: getComputedStyle(row).borderRadius,
-        background: getComputedStyle(row).backgroundColor,
-        columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
-        buttonClipped: button.scrollWidth > button.clientWidth + 2,
-      };
-    });
-    expect(
-      computed.viewportWidth,
-      "Page overflow at " + width,
-    ).toBeLessThanOrEqual(width + 3);
-    expect(computed.shadow).toBe("none");
-    expect(computed.radius).toBe("0px");
-    expect(computed.background).toBe("rgba(0, 0, 0, 0)");
-    expect(computed.buttonClipped).toBe(false);
-    expect(computed.columns).toBe(width <= 700 ? 1 : 2);
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    for (const width of [320, 360, 390, 430, 700, 768, 1024, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByRole("button", { name: "Buy credits" })).toBeVisible();
+      const computed = await page.evaluate(() => {
+        const row = document.querySelector<HTMLElement>(".billing-plan-row")!;
+        const button = document.querySelector<HTMLElement>(".billing-plan-controls .workspace-button")!;
+        const history = document.querySelector<HTMLElement>(".billing-history-table tbody tr")!;
+        const reference = history.querySelector<HTMLElement>("code")!;
+        return {
+          viewportWidth: document.documentElement.scrollWidth,
+          shadow: getComputedStyle(row).boxShadow,
+          radius: getComputedStyle(row).borderRadius,
+          background: getComputedStyle(row).backgroundColor,
+          columns: getComputedStyle(row).gridTemplateColumns.split(" ").length,
+          buttonClipped: button.scrollWidth > button.clientWidth + 2,
+          buttonWidth: button.getBoundingClientRect().width,
+          controlsWidth: button.parentElement!.getBoundingClientRect().width,
+          historyBackground: getComputedStyle(history).backgroundColor,
+          referenceFits: reference.getBoundingClientRect().right <= history.getBoundingClientRect().right + 2,
+        };
+      });
+      expect(computed.viewportWidth, theme + " overflow at " + width).toBeLessThanOrEqual(width + 3);
+      expect(computed.shadow).toBe("none");
+      expect(computed.radius).toBe("0px");
+      expect(computed.background).toBe("rgba(0, 0, 0, 0)");
+      expect(computed.buttonClipped).toBe(false);
+      expect(computed.columns, theme + " columns at " + width).toBe(width <= 700 ? 1 : 2);
+      if (width <= 700) {
+        expect(computed.buttonWidth).toBeCloseTo(computed.controlsWidth, 0);
+        expect(computed.historyBackground).toBe("rgba(0, 0, 0, 0)");
+        expect(computed.referenceFits).toBe(true);
+      }
+    }
   }
-  await page.evaluate(() => {
-    document.documentElement.dataset.theme = "dark";
-  });
-  const background = await page
-    .locator(".billing-plan-row")
-    .first()
-    .evaluate((node) => getComputedStyle(node).backgroundColor);
-  expect(background).toBe("rgba(0, 0, 0, 0)");
 });
 
 // Guard actual dashboard source as well as the responsive fixture. Public pricing
