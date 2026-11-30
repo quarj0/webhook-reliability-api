@@ -21,6 +21,7 @@ if [[ "$mode" == main && "$GITHUB_REF" != refs/heads/main ]] ||
 fi
 if [[ "$mode" == production-isolation && "$GITHUB_REF" != refs/heads/main &&
       "$GITHUB_REF" != refs/heads/fix/production-worker-isolation &&
+      "$GITHUB_REF" != refs/heads/fix/rootless-ci-socket-path &&
       "$GITHUB_REF" != refs/heads/ops/neon-primary-migration &&
       "$GITHUB_REF" != refs/heads/ops/neon-idle-mode &&
       "$GITHUB_REF" != refs/heads/ops/ci-optimization ]]; then
@@ -94,8 +95,13 @@ fi
 
 umask 077
 base="$(mktemp -d "$RUNNER_TEMP/hsd.XXXXXXXX")"
-mkdir -m 700 -p "$base/run" "$base/data" "$base/exec" "$base/config"
-export XDG_RUNTIME_DIR="$base/run"
+# Keep image layers on the runner filesystem, but use a private short path
+# for Unix sockets (containerd's .ttrpc endpoint has a 104-byte limit).
+runtime_base="$(mktemp -d /tmp/hsd.XXXXXXXX)" || {
+  rmdir "$base"
+  exit 1
+}
+export XDG_RUNTIME_DIR="$runtime_base/run"
 export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
 export DOCKER_CONFIG="$base/config"
 export DOCKER_BUILDKIT=1
@@ -149,6 +155,9 @@ cleanup() {
       status=1
     fi
   fi
+  if [[ "$runtime_base" == /tmp/hsd.* && -d "$runtime_base" && ! -L "$runtime_base" && -O "$runtime_base" ]]; then
+    rm -rf -- "$runtime_base" || status=1
+  fi
   if [[ -n "${slirp_helper_dir:-}" ]]; then
     rm -rf -- "$slirp_helper_dir" || status=1
   fi
@@ -156,13 +165,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+mkdir -m 700 -p "$runtime_base/run" "$runtime_base/exec" "$base/data" "$base/config"
+
 echo "Starting disposable rootless Docker daemon."
 dockerd-rootless.sh \
   --host="$DOCKER_HOST" \
   --data-root="$base/data" \
-  --exec-root="$base/exec" \
+  --exec-root="$runtime_base/exec" \
   --storage-driver=overlay2 \
-  --pidfile="$base/dockerd.pid" \
+  --pidfile="$runtime_base/dockerd.pid" \
   >"$base/dockerd.log" 2>&1 &
 daemon_pid=$!
 
