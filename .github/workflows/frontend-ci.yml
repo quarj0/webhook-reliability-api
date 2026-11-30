@@ -69,6 +69,8 @@ jobs:
         run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
+      - name: Dashboard deployment retry and concurrent recovery regression
+        run: node --test tests/runtime/dashboard-read-retry.test.mjs
       - name: Integrated frontend feature regressions
         run: |
           node --test \
