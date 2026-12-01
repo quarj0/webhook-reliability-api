@@ -199,11 +199,15 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     settings.ACCOUNT_ERASURE_JOURNAL_DSN = dsn
     settings.ACCOUNT_ERASURE_GO_DATABASE_URL = dsn
     settings.ACCOUNT_ERASURE_JOURNAL_KEY = "fixture-journal-key" * 3
+    journal_id = uuid4()
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     user, account, project = customer
     user_id, account_id, project_id = user.pk, account.pk, project.pk
     other_workspace, other_project = uuid4(), uuid4()
     allocation, other_allocation = uuid4(), uuid4()
     with psycopg.connect(dsn) as go:
+        go.execute("CREATE TABLE hookstride_erasure_journal_identity (id uuid PRIMARY KEY)")
+        go.execute("INSERT INTO hookstride_erasure_journal_identity VALUES (%s)", (journal_id,))
         for filename in ["schema.sql", "delivery_schema.sql", "workspace_budget.sql"]:
             go.execute((Path("dataplane") / filename).read_text())
         for workspace, go_project_id, grant in (
@@ -238,6 +242,10 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         target_id=authority, project_ids=[str(project_id)], expires_at=now,
     )
     call_command("process_account_erasure", "--init-journal")
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(uuid4())
+    with pytest.raises(psycopg.OperationalError, match="identity mismatch"):
+        list(journal_entries())
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     client, _ = session(user)
     token = request_link(client)
     assert (
@@ -380,7 +388,7 @@ def test_concurrent_confirmation_accepts_exactly_once(customer):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from django.db import close_old_connections, connection
+    from django.db import close_old_connections, connection, connections
 
     if connection.vendor != "postgresql":
         pytest.skip("Requires PostgreSQL row locking")
@@ -399,7 +407,7 @@ def test_concurrent_confirmation_accepts_exactly_once(customer):
             barrier.wait()
             return contender.post(CONFIRM, payload, format="json").status_code
         finally:
-            close_old_connections()
+            connections.close_all()
 
     with (
         patch("apps.security.account_erasure_api.journal_scope") as journal,

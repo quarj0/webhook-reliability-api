@@ -261,12 +261,17 @@ class OptionalEnvironmentTests(unittest.TestCase):
 
 class ErasureComposeTests(unittest.TestCase):
     def test_erasure_settings_shared_by_api_worker_and_scheduler(self):
-        for name in ("docker-compose.coolify.yml", "docker-compose.coolify.staging.yml"):
+        for name in (
+            "docker-compose.coolify.yml",
+            "docker-compose.coolify.staging.yml",
+            "docker-compose.coolify.staging.registry.yml",
+        ):
             compose = (Path(__file__).resolve().parents[1] / name).read_text()
             for variable, default in (
                 ("ENABLED", "0"),
                 ("JOURNAL_DSN", ""),
                 ("JOURNAL_KEY", ""),
+                ("JOURNAL_ID", ""),
                 ("GO_DATABASE_URL", ""),
                 ("FINANCIAL_RETENTION_DAYS", "0"),
             ):

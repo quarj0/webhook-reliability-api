@@ -1,0 +1,48 @@
+name: Account erasure PostgreSQL regression
+on:
+  push:
+    branches: [feature/erasure-release-safety, backend-dev, main]
+    paths:
+      - 'apps/controlplane/**'
+      - 'apps/security/account_erasure_api.py'
+      - 'apps/billing/**'
+      - 'config/**'
+      - 'tests/test_account_erasure.py'
+      - 'dataplane/*.sql'
+      - '.github/workflows/account-erasure-ci.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-erasure-ci-only
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgresql://ci:synthetic-erasure-ci-only@127.0.0.1:5432/hookstride_ci
+      HOOKSTRIDE_ERASURE_TEST_DATABASE_URL: postgresql://ci:synthetic-erasure-ci-only@127.0.0.1:5432/hookstride_erasure_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - name: Create disposable Go and journal fixture database
+        run: |
+          uv run python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute("CREATE DATABASE hookstride_erasure_test"); c.close()'
+      - name: Test erasure with PostgreSQL row locks and disposable Go schema
+        run: uv run pytest -q -rs tests/test_account_erasure.py
