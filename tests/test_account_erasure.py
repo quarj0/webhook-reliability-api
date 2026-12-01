@@ -322,3 +322,93 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             ).fetchone()
             is None
         )
+
+
+def test_unavailable_journal_rolls_back_confirmation_and_allows_retry(customer):
+    user, account, _ = customer
+    client, session_token = session(user)
+    token = request_link(client)
+    payload = {"browser": BROWSER, "token": token}
+    with patch(
+        "apps.security.account_erasure_api.journal_scope",
+        side_effect=psycopg.OperationalError("fixture journal unavailable"),
+    ):
+        assert client.post(CONFIRM, payload, format="json").status_code == 503
+    user.refresh_from_db()
+    account.refresh_from_db()
+    session_token.refresh_from_db()
+    assert user.is_active and account.is_active and session_token.is_active
+    assert AccountErasure.objects.get(user=user).confirmed_at is None
+    with patch("apps.security.account_erasure_api.journal_scope") as journal:
+        assert client.post(CONFIRM, payload, format="json").status_code == 202
+        journal.assert_called_once()
+    user.refresh_from_db()
+    assert not user.is_active
+
+
+def test_offline_restore_blocks_pending_payment_before_go_mutation(customer):
+    from apps.controlplane.account_erasure_stores import identity_digest
+    from apps.controlplane.management.commands.process_account_erasure import reapply
+
+    user, account, project = customer
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="team", provider="direct"
+    )
+    BillingRecord.objects.create(
+        subscription=subscription,
+        provider="direct",
+        external_id="unsettled-restore-fixture",
+        amount_minor=2500,
+        currency="GHS",
+        status="pending",
+        occurred_at=timezone.now(),
+    )
+    with (
+        patch(
+            "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+        ) as go,
+        pytest.raises(CommandError, match="billing or Go escrow"),
+    ):
+        reapply(user.pk, identity_digest(user.email), [account.pk], [project.pk])
+    go.assert_not_called()
+    assert User.objects.filter(pk=user.pk).exists()
+    assert Account.objects.filter(pk=account.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_confirmation_accepts_exactly_once(customer):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections, connection
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL row locking")
+    user, account, _ = customer
+    client, dashboard_token = session(user)
+    link_token = request_link(client)
+    payload = {"browser": BROWSER, "token": link_token}
+    contenders = 12
+    barrier = Barrier(contenders, timeout=30)
+
+    def confirm():
+        close_old_connections()
+        try:
+            contender = APIClient()
+            contender.force_authenticate(user=user, token=dashboard_token)
+            barrier.wait()
+            return contender.post(CONFIRM, payload, format="json").status_code
+        finally:
+            close_old_connections()
+
+    with (
+        patch("apps.security.account_erasure_api.journal_scope") as journal,
+        ThreadPoolExecutor(max_workers=contenders) as pool,
+    ):
+        results = list(pool.map(lambda _: confirm(), range(contenders)))
+        journal.assert_called_once()
+    assert results.count(202) == 1
+    assert set(results) <= {202, 403, 429}
+    user.refresh_from_db()
+    account.refresh_from_db()
+    assert not user.is_active and not account.is_active

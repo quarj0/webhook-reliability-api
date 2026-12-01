@@ -15,7 +15,6 @@ from apps.controlplane.account_erasure import (
     expired_challenges,
     purge_django,
     unsettled_billing,
-    unsettled_go_escrow,
 )
 from apps.controlplane.account_erasure_stores import (
     go_project_erasure,
@@ -82,8 +81,8 @@ def reapply(user_id, digest, accounts, projects):
     project_ids = set(projects) | set(
         Project.objects.filter(account_id__in=accounts).values_list("id", flat=True)
     )
-    if unsettled_go_escrow(accounts):
-        raise CommandError("Restored Go escrow requires reconciliation before erasure.")
+    if unsettled_billing(accounts):
+        raise CommandError("Restored billing or Go escrow requires reconciliation before erasure.")
     go_project_erasure(list(project_ids), workspaces=list(accounts), purge=True)
     purge_django(user, accounts, project_ids)
 
