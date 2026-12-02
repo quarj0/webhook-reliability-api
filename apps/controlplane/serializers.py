@@ -84,6 +84,7 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
     account_name = serializers.CharField(source="account.name", read_only=True)
     account_slug = serializers.CharField(source="account.slug", read_only=True)
     can_create_project = serializers.SerializerMethodField()
+    project_allowance = serializers.SerializerMethodField()
 
     class Meta:
         model = AccountMembership
@@ -94,15 +95,26 @@ class AccountMembershipSerializer(serializers.ModelSerializer):
             "account_slug",
             "role",
             "can_create_project",
+            "project_allowance",
             "created_at",
         ]
 
-    def get_can_create_project(self, obj: AccountMembership) -> bool:
-        from apps.billing.workspace_entitlements import can_add_project
+    def _project_allowance(self, obj):
+        from apps.billing.workspace_entitlements import workspace_project_allowance
 
+        if not hasattr(self, "_project_allowances"):
+            self._project_allowances = {}
+        if obj.account_id not in self._project_allowances:
+            self._project_allowances[obj.account_id] = workspace_project_allowance(obj.account_id)
+        return self._project_allowances[obj.account_id]
+
+    def get_can_create_project(self, obj: AccountMembership) -> bool:
         return obj.role in {AccountMembership.Role.OWNER, AccountMembership.Role.ADMIN} and (
-            can_add_project(obj.account_id)
+            self._project_allowance(obj).can_create
         )
+
+    def get_project_allowance(self, obj: AccountMembership) -> dict:
+        return self._project_allowance(obj).as_dict()
 
 
 class ControlTokenSerializer(serializers.ModelSerializer):
@@ -145,6 +157,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     subscription = ProjectSubscriptionSerializer(read_only=True)
     destination_reachability = serializers.SerializerMethodField()
     event_api_origin = serializers.SerializerMethodField()
+    atomic_destination_contract = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -160,6 +173,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "subscription",
             "destination_reachability",
             "event_api_origin",
+            "atomic_destination_contract",
             "created_at",
         ]
 
@@ -171,6 +185,11 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         from apps.destinations.reachability import probe_enabled
 
         return probe_enabled(obj)
+
+    def get_atomic_destination_contract(self, obj: Project) -> bool:
+        from apps.destinations.capabilities import atomic_destination_contract_available
+
+        return atomic_destination_contract_available(obj)
 
     def get_event_api_origin(self, obj: Project) -> str:
         from apps.events.go_history import uses_go_history
