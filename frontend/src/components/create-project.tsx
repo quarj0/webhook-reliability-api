@@ -2,10 +2,13 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
-type Workspace = { account_id: string; account_name: string; role: string };
+import { parseProjectAllowance, projectAllowanceText, selectedWorkspace } from "@/lib/project-allowance";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+
+type Workspace = { account_id: string; account_name: string; role: string; can_create_project?: boolean; project_allowance?: unknown };
 
 export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   const router = useRouter();
@@ -13,33 +16,41 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
   const [account, setAccount] = useState(workspaces[0]?.account_id ?? "");
 
   const [busy, setBusy] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const pending = useRef(false);
+  const selected = selectedWorkspace(workspaces, account);
+  const selectedAccount = selected?.account_id ?? "";
+  const allowance = parseProjectAllowance(selected?.project_allowance);
+  const blocked = !selected || selected.can_create_project === false || allowance?.remaining_project_slots === 0;
   if (!workspaces.length) return null;
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending.current || blocked || unconfirmed) return;
+    pending.current = true;
     setBusy(true);
 
     try {
-      const response = await fetch("/api/control/projects", {
+      const response = await boundedBackendRead<{ id?: string }>(signal => fetch("/api/control/projects", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ account_id: account, name }),
-      });
-      const data = (await response.json()) as {
-        id?: string;
-        detail?: string;
-        name?: string[];
-      };
-      if (!response.ok || !data.id) {
-        toast.error(
-          data.detail || data.name?.join(", ") || "Could not create project.",
-        );
+        body: JSON.stringify({ account_id: selectedAccount, name }),
+      }), response => response.json(), 10000);
+      if (response && [400, 401, 403, 404, 409, 429].includes(response.status)) {
+        toast.error(response.status === 403 ? "Project creation is not permitted or your workspace has reached its limit." : "Could not create project. Check your workspace and project name.");
+        router.refresh();
         return;
       }
+      const data = response?.data;
+      if (!response?.ok || typeof data?.id !== "string" ||
+          !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(data.id)) throw new Error("unconfirmed");
       router.push("/dashboard/projects/" + data.id);
       router.refresh();
     } catch {
-      toast.error("Project service unavailable.");
+      setUnconfirmed(true);
+      toast.error("Project creation could not be confirmed. Reload projects before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -62,7 +73,8 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
             <span>Workspace</span>
             <select
               required
-              value={account}
+              disabled={busy || unconfirmed}
+              value={selectedAccount}
               onChange={(event) => setAccount(event.target.value)}
             >
               {workspaces.map((w) => (
@@ -76,6 +88,7 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
             <span>Project name</span>
             <input
               value={name}
+              disabled={busy || unconfirmed}
               maxLength={120}
               placeholder="Staging"
               required
@@ -83,8 +96,10 @@ export function CreateProject({ workspaces }: { workspaces: Workspace[] }) {
             />
           </label>
         </div>
+        {allowance && <p className="workspace-muted" role="status">{projectAllowanceText(allowance)}</p>}
+        {unconfirmed && <p role="alert">Creation unconfirmed. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload projects</button> before trying again.</p>}
         <div className="workspace-actions">
-          <button disabled={busy} type="submit" className="workspace-button">
+          <button disabled={busy || blocked || unconfirmed} type="submit" className="workspace-button">
             {busy ? "Creating…" : "Create project →"}
           </button>
         </div>

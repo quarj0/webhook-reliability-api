@@ -69,6 +69,8 @@ jobs:
         run: node --test tests/runtime/live-account-qa.test.mjs
       - name: Currency and delivery health regression tests
         run: node --test tests/runtime/display-currency*.test.mjs tests/runtime/delivery-health.test.mjs
+      - name: Dashboard deployment retry and concurrent recovery regression
+        run: node --test tests/runtime/dashboard-read-retry.test.mjs
       - name: Integrated frontend feature regressions
         run: |
           node --test \
@@ -81,6 +83,7 @@ jobs:
             tests/runtime/incoming-route-capabilities.test.mjs \
             tests/runtime/alert-allowance.test.mjs \
             tests/runtime/incoming-destination-picker.test.mjs \
+            tests/runtime/project-allowance.test.mjs \
             tests/runtime/api-key-capacity.test.mjs
       - name: Build
         timeout-minutes: 10
