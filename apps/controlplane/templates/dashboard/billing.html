@@ -74,17 +74,10 @@ carry forward until consumed, unless the account is closed or the balance is for
 <section class="workspace-card"><div class="workspace-card-head"><div><h2>Payment history</h2>
 <p>Payment attempts for <strong>{{ project.account.name }} / {{ project.name }}</strong> only. Payments made for another project will appear in that project's own history.</p></div></div>
 {% if records %}<div class="workspace-scroll billing-history-scroll"><table class="workspace-table billing-history-table">
-<thead><tr><th>Date</th><th>Plan</th><th>Reference</th><th>Provider</th><th>Status</th><th>Action</th></tr></thead>
+<thead><tr><th>Date</th><th>Plan</th><th>Reference</th><th>Provider</th><th>Status</th></tr></thead>
 <tbody>{% for payment in records %}
 <tr><td data-label="Date">{{ payment.occurred_at|date:"M j, Y" }}</td><td data-label="Plan">{{ payment.plan_code|title }}</td>
-<td data-label="Reference"><code>{{ payment.external_id }}</code></td><td data-label="Provider">{{ payment.provider|title }}</td><td data-label="Status"><span class="billing-status billing-status-{{ payment.status }}">{{ payment.get_status_display }}</span></td>
-<td data-label="Action">{% if payment.provider == "direct" and payment.status == "pending" or payment.provider == "direct" and payment.status == "failed" %}
-{% if checkout_ready %}
-<form method="post" action="{% url 'console-billing-verify' project.id %}">
-{% csrf_token %}<input type="hidden" name="reference" value="{{ payment.external_id }}">
-<button type="submit" class="workspace-button">Verify with Paystack</button></form>
-{% else %}<span class="workspace-muted">Verification unavailable</span>{% endif %}
-{% else %}<span class="workspace-muted">—</span>{% endif %}</td></tr>{% endfor %}
+<td data-label="Reference"><code>{{ payment.external_id }}</code></td><td data-label="Provider">{{ payment.provider|title }}</td><td data-label="Status"><span class="billing-status billing-status-{{ payment.customer_status }}">{% if payment.customer_status == "review_required" %}Under review{% else %}{{ payment.customer_status|title }}{% endif %}</span></td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<div class="workspace-empty">No payments yet. Your payment history will appear here.</div>{% endif %}
 </section>

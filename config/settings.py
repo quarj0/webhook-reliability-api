@@ -3,6 +3,7 @@ import binascii
 import math
 import os
 from pathlib import Path
+from uuid import UUID
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -542,6 +543,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
         "schedule": 60.0,
     },
+    "reconcile-unresolved-payments": {
+        "task": "apps.billing.tasks.reconcile_unresolved_payments",
+        "schedule": 60.0,
+    },
     "renew-team-periods": {
         "task": "apps.billing.tasks.renew_team_periods",
         "schedule": 300.0,
@@ -629,6 +634,7 @@ WEBHOOK_LOCAL_FORWARDING_ENABLED = env_bool("WEBHOOK_LOCAL_FORWARDING_ENABLED", 
 ACCOUNT_ERASURE_ENABLED = env_bool("HOOKSTRIDE_ACCOUNT_ERASURE_ENABLED", False)
 ACCOUNT_ERASURE_JOURNAL_DSN = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN", "")
 ACCOUNT_ERASURE_JOURNAL_KEY = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY", "")
+ACCOUNT_ERASURE_JOURNAL_ID = env_optional_text("HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID", "")
 ACCOUNT_ERASURE_GO_DATABASE_URL = env_optional_text(
     "HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL", "",
 )
@@ -648,6 +654,10 @@ if ACCOUNT_ERASURE_ENABLED and (
     )
 
 if ACCOUNT_ERASURE_ENABLED:
+    try:
+        UUID(ACCOUNT_ERASURE_JOURNAL_ID)
+    except ValueError:
+        raise ImproperlyConfigured("Account erasure requires a pinned journal UUID.") from None
     CELERY_IMPORTS = (
         *globals().get("CELERY_IMPORTS", ()), "apps.controlplane.account_erasure_tasks",
     )
