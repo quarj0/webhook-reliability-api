@@ -293,6 +293,8 @@ class BillingRecord(models.Model):
     plan_code = models.CharField(max_length=80, blank=True)
     amount_minor = models.PositiveBigIntegerField()
     currency = models.CharField(max_length=3)
+    # Unmarked historical checkout records retain their original calendar-month terms.
+    team_allowance_window = models.CharField(max_length=20, default="calendar_month")
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)

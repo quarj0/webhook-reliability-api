@@ -116,11 +116,16 @@ def workspace_project_allowance(account_id):
     Team takes precedence over Flex, as in the event entitlement. Multiple
     purchases do not multiply infrastructure resource slots.
     """
-    plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
+    subscriptions = tuple(active_paid_subscriptions(account_id))
+    plans = {row.plan_code for row in subscriptions}
     if "team" in plans:
         plan, limit = "team", settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT
     elif "flex" in plans:
         plan, limit = "flex", settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT
+        # An exhausted Flex purchase does not admit additional projects. Keep
+        # the advisory allowance and the transactional creation gate identical.
+        if not any(flex_credits(row) > 0 for row in subscriptions if row.plan_code == "flex"):
+            limit = 1
     else:
         plan, limit = "free", 1
     active = Project.objects.filter(account_id=account_id, is_active=True).count()
