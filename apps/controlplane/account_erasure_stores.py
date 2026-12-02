@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+from uuid import UUID
 
 import psycopg
 from django.conf import settings
@@ -26,8 +27,16 @@ def journal_connection():
     )
 
 
+def verify_journal_identity(connection):
+    """Never write or replay a journal other than the independently pinned one."""
+    rows = connection.execute("SELECT id FROM hookstride_erasure_journal_identity").fetchall()
+    if rows != [(UUID(settings.ACCOUNT_ERASURE_JOURNAL_ID),)]:
+        raise psycopg.OperationalError("Account erasure journal identity mismatch.")
+
+
 def initialize_journal():
     with journal_connection() as connection:
+        verify_journal_identity(connection)
         connection.execute("""
             CREATE TABLE IF NOT EXISTS hookstride_account_erasures (
                 user_id bigint NOT NULL,
@@ -42,6 +51,7 @@ def initialize_journal():
 
 def journal_scope(job):
     with journal_connection() as connection:
+        verify_journal_identity(connection)
         connection.execute(
             """
             INSERT INTO hookstride_account_erasures AS recorded
@@ -70,6 +80,7 @@ def journal_entries():
         journal_connection() as connection,
         connection.cursor(name="account_erasure_restore") as cursor,
     ):
+        verify_journal_identity(connection)
         cursor.execute("""
             SELECT user_id, identity_digest, workspace_ids, project_ids
             FROM hookstride_account_erasures ORDER BY confirmed_at
