@@ -146,6 +146,34 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
     assert request_link(client)
 
 
+def test_unverified_payment_blocks_erasure(customer):
+    user, account, project = customer
+    from apps.controlplane.account_erasure import unsettled_billing
+
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct",
+    )
+    record = BillingRecord.objects.create(
+        subscription=subscription, provider="direct",
+        external_id="whr_unverified_erasure", plan_code="flex",
+        amount_minor=3000, currency="GHS",
+        status=BillingRecord.Status.UNVERIFIED, occurred_at=timezone.now(),
+    )
+    assert unsettled_billing([account.pk])
+    client, _ = session(user)
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
+        sender.assert_not_called()
+    assert not AccountErasure.objects.filter(user=user).exists()
+    record.status = BillingRecord.Status.FAILED
+    record.save(update_fields=["status"])
+    # An old local failure is still ambiguous without provider evidence.
+    assert unsettled_billing([account.pk])
+    record.provider_status = "failed"
+    record.save(update_fields=["provider_status"])
+    assert not unsettled_billing([account.pk])
+
+
 def test_last_owner_must_transfer_shared_workspace(customer):
     user, account, _ = customer
     other = User.objects.create_user(username="member@example.test", email="member@example.test")

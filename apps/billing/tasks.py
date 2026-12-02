@@ -86,7 +86,7 @@ def reconcile_unresolved_payments():
     unresolved = BillingRecord.objects.filter(
         provider=BillingRecord.Provider.DIRECT,
     ).exclude(external_id__startswith=PREFIX).filter(
-        Q(status=BillingRecord.Status.PENDING)
+        Q(status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING])
         | Q(status=BillingRecord.Status.FAILED, provider_status=""),
     ).filter(Q(next_verification_at__isnull=True) | Q(next_verification_at__lte=now))
     # Rotate through references, even during an outage; no row lock is held

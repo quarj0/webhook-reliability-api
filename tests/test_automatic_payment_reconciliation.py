@@ -24,7 +24,7 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.record = BillingRecord.objects.create(
             subscription=self.project.subscription, provider="direct",
             external_id="whr_synthetic_automatic", plan_code="flex",
-            amount_minor=3000, currency="GHS", status="pending", occurred_at=timezone.now(),
+            amount_minor=3000, currency="GHS", status="unverified", occurred_at=timezone.now(),
         )
 
     def payment(self, status):
@@ -126,7 +126,7 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.record.refresh_from_db()
         self.assertIsNotNone(self.record.checkout_absent_at)
         self.assertEqual(self.record.customer_status, "unverified")
-        self.assertEqual(self.record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(self.record.status, BillingRecord.Status.UNVERIFIED)
         self.assertFalse(unresolved_payments_block_renewal(subscription))
         with override_settings(PAYSTACK_SECRET_KEY="sk_test_other_integration"):
             self.assertTrue(unresolved_payments_block_renewal(subscription))

@@ -17,7 +17,7 @@ provider evidence are also rechecked. No live payment is used in validation.
 For a manual initialization that never returned a checkout URL, record a keyed
 integration identity (not the raw API key). After one hour, only an explicit
 missing-reference response from verification under that same integration can
-release the automatic-renewal fence. The reference remains internally pending,
+release the automatic-renewal fence. The reference remains internally unverified,
 customer-visible as unverified, eligible for reconciliation and subject to the
 account-erasure fence. Network errors, historical records without evidence,
 issued checkouts, key changes, and automatic renewal references remain fenced.

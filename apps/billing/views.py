@@ -359,13 +359,18 @@ def _reconcile_verified_payment(reference):
                 return record.provider_status
             record.provider_status = provider_status
             if (
-                record.status == BillingRecord.Status.FAILED
+                record.status in (BillingRecord.Status.UNVERIFIED, BillingRecord.Status.FAILED)
                 and provider_status in ("pending", "ongoing", "processing", "queued")
             ):
                 # Historical local initialization errors are not provider failures.
                 # Restore the unresolved fence and keep the reference in the sweep.
                 lock_workspace(record.subscription.project.account_id)
                 record.status = BillingRecord.Status.PENDING
+                record.save(update_fields=["provider_status", "status"])
+            elif provider_status == "success" and record.status != BillingRecord.Status.UNVERIFIED:
+                # A verified charge is not settled until the entitlement checks pass.
+                lock_workspace(record.subscription.project.account_id)
+                record.status = BillingRecord.Status.UNVERIFIED
                 record.save(update_fields=["provider_status", "status"])
             else:
                 record.save(update_fields=["provider_status"])

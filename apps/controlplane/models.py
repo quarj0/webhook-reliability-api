@@ -278,7 +278,8 @@ class BillingRecord(models.Model):
         DIRECT = "direct", "Direct"
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Pending"
+        UNVERIFIED = "unverified", "Awaiting provider verification"
+        PENDING = "pending", "Paystack pending"
         SUCCEEDED = "succeeded", "Succeeded"
         FAILED = "failed", "Failed"
         ABANDONED = "abandoned", "Abandoned"
