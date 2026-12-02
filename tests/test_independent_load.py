@@ -126,7 +126,9 @@ class StrictStageTests(unittest.TestCase):
         ):
             self.assertFalse(load_test.strict_stage_passed({**baseline, field: 1}, 10000))
         self.assertFalse(
-            load_test.strict_stage_passed({**baseline, "acceptance_http_failures": {"502": 1}}, 10000)
+            load_test.strict_stage_passed(
+                {**baseline, "acceptance_http_failures": {"502": 1}}, 10000
+            )
         )
 
     def test_tail_percentiles_do_not_hide_slowest_requests(self):
