@@ -769,6 +769,9 @@ code {
   padding: 27px;
   margin-top: 22px;
 }
+.console-shell .workspace-panels > .integration-card {
+  margin-block: 0;
+}
 .integration-head {
   align-items: flex-start;
   margin-bottom: 20px;
