@@ -99,44 +99,32 @@ function BillingManagerContent({
       setBusy(false);
     }
   }
-  const [returnStatus, setReturnStatus] = useState("");
-  useEffect(() => {
-    if (!reference) return;
-    const controller = new AbortController();
-    void fetch(base + "/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reference }),
-      signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error("Verification unavailable");
-      const reply = await response.json() as { status?: string };
-      if (controller.signal.aborted) return;
-      setReturnStatus(reply.status || "unverified");
+  async function verify(ref: string) {
+    if (busy) return;
+    setBusy(true);
+    
+    
+    try {
+      const reply = await act("/verify", { reference: ref });
+      const messages: Record<string, string> = {
+        abandoned: "Checkout abandoned. No plan or credits were added.",
+        failed: "Payment failed. No plan or credits were added.",
+        succeeded: "Payment confirmed. Your billing has been updated.",
+        already: "Payment was already applied.",
+        unpaid: "Paystack has not completed this transaction.",
+        pending: "Verification is in progress. Please retry shortly.",
+      };
+      const message = messages[reply.status || ""] || "Payment status: " + (reply.status || "unknown");
+      if (["succeeded", "already"].includes(reply.status || "")) toast.success(message);
+      else if (["failed", "abandoned"].includes(reply.status || "")) toast.error(message);
+      else toast(message);
       router.refresh();
-    }).catch(() => {
-      if (!controller.signal.aborted) setReturnStatus("unverified");
-    });
-    return () => controller.abort();
-  }, [base, reference, router]);
-  const unresolved = initial.records.some((record) =>
-    ["pending", "unverified", "review_required"].includes(record.status));
-  useEffect(() => {
-    if (!unresolved) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
-    }, 15000);
-    return () => window.clearInterval(timer);
-  }, [unresolved, router]);
-  const returnedRecord = initial.records.find((record) => record.reference === reference);
-  const returnedStatus = returnedRecord?.status || returnStatus;
-  const returnMessage = ["succeeded", "already"].includes(returnedStatus)
-    ? "Payment confirmed. Your billing has been updated."
-    : ["failed", "abandoned"].includes(returnedStatus)
-      ? "Payment did not complete. No plan or credits were added."
-      : returnedStatus === "review_required"
-        ? "Payment confirmed by Paystack. Billing is under review."
-        : "We are checking your payment with Paystack automatically.";
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <div className="workspace-panels">
       
@@ -149,7 +137,13 @@ function BillingManagerContent({
             </div>
           </div>
           <div className="workspace-actions">
-            <p role="status">{returnMessage}</p>
+            <button
+              className="workspace-button"
+              disabled={busy}
+              onClick={() => void verify(reference)}
+            >
+              {busy ? "Verifying…" : "Verify payment"}
+            </button>
             <span className="workspace-muted">Reference: {reference}</span>
           </div>
         </section>
@@ -354,7 +348,7 @@ function BillingManagerContent({
                           "billing-status billing-status-" + item.status
                         }
                       >
-                        {item.status === "review_required" ? "Under review" : title(item.status)}
+                        {title(item.status)}
                       </span>
                     </td>
                   </tr>
