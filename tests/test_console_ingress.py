@@ -400,6 +400,34 @@ class DashboardIngressTests(TestCase):
         self.assertNotContains(dashboard, "super-private-receiver-token")
         self.assertNotContains(dashboard, contract.credential_ciphertext)
 
+    def test_fallback_mapping_and_receiver_rotation_respect_project_capability(self):
+        import json
+
+        mapping = {"id": {"coalesce": ["payload.primary", "payload.secondary"], "default": "none"}}
+        data = {
+            "project_id": str(self.project.id),
+            "endpoint_id": str(self.destination.id),
+            "payload_format": "mapped",
+            "field_map": json.dumps(mapping),
+            "auth_mode": "bearer",
+            "credential": "initial-receiver-token",
+        }
+        with override_settings(WEBHOOK_PAYLOAD_FALLBACK_ENABLED=False):
+            response = self.client.post(reverse("console-destination-delivery"), data)
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(EndpointDeliveryContract.objects.exists())
+        with override_settings(WEBHOOK_PAYLOAD_FALLBACK_ENABLED=True):
+            response = self.client.post(reverse("console-destination-delivery"), data)
+            self.assertEqual(response.status_code, 302)
+            contract = EndpointDeliveryContract.objects.get(endpoint=self.destination)
+            self.assertEqual(contract.field_map, mapping)
+            data["credential"] = "rotated-receiver-token"
+            response = self.client.post(reverse("console-destination-delivery"), data)
+            self.assertEqual(response.status_code, 302)
+            contract.refresh_from_db()
+            self.assertEqual(contract.field_map, mapping)
+            self.assertEqual(contract.get_credential(), "rotated-receiver-token")
+
     def test_destination_contract_rejects_cross_tenant_and_bad_mapping(self):
         outside = Account.objects.create(name="Other", slug="other-contract-dashboard")
         project = Project.objects.create(

@@ -1,5 +1,6 @@
 """Strict project-scoped serializers for reusable webhook infrastructure."""
 
+from django.conf import settings
 from django.db import transaction
 from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
@@ -7,6 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.destinations.capabilities import atomic_destination_contract_available
 from apps.webhooks.models import Endpoint
 
 from .delivery_contracts import InvalidDeliveryContract, validate_field_map
@@ -344,7 +346,11 @@ class EndpointDeliveryContractSerializer(serializers.ModelSerializer):
         if not value:
             return {}
         try:
-            return validate_field_map(value)
+            project = self.context.get("delivery_project")
+            return validate_field_map(value, allow_fallback=bool(
+                settings.WEBHOOK_PAYLOAD_FALLBACK_ENABLED and project
+                and atomic_destination_contract_available(project)
+            ))
         except InvalidDeliveryContract as exc:
             raise serializers.ValidationError(str(exc)) from exc
 

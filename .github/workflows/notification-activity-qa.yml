@@ -1,7 +1,7 @@
 name: Notification activity frontend QA
 on:
   push:
-    branches: [feature/qa-notification-channel-activity, feature/qa-notification-history, feature/qa-external-notification-tests]
+    branches: [feature/qa-notification-channel-activity, feature/qa-notification-history, feature/qa-external-notification-tests, feature/qa-bounded-payload-fallback]
     paths:
       - 'frontend/**'
       - '.github/workflows/notification-activity-qa.yml'
