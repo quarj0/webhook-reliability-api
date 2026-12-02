@@ -26,7 +26,14 @@ assert networks["dashboard"]["name"] == args.dashboard_network
 dashboard_members = {
     name for name, service in services.items() if "dashboard" in service.get("networks", {})
 }
+assert networks["erasure-db"]["name"] == "hookstride-staging-erasure-db"
+assert networks["erasure-db"]["external"]
+erasure_members = {
+    name for name, service in services.items() if "erasure-db" in service.get("networks", {})
+}
 if args.django:
+    assert erasure_members == {"worker"}
+    assert set(services["worker"]["networks"]) == {"default", "egress", "erasure-db"}
     assert networks["dashboard"]["internal"]
     assert not networks["dashboard"].get("external", False)
     assert dashboard_members == {"api"}
@@ -46,7 +53,9 @@ assert services["init-schema"].get("restart") == "no", (
 assert set(worker["networks"]) == {"worker-db", "delivery-egress"}
 assert networks["worker-db"]["internal"] and networks["delivery-egress"]["internal"]
 assert networks["control-db"]["internal"]
-assert set(postgres["networks"]) == {"control-db", "worker-db"}
+assert set(postgres["networks"]) == {"control-db", "worker-db", "erasure-db"}
+assert erasure_members == {"postgres"}
+assert postgres["networks"]["erasure-db"]["aliases"] == ["hookstride-go-erasure-postgres"]
 assert set(proxy["networks"]) == {"proxy-uplink", "delivery-egress"}
 assert set(sync["networks"]) == {"control-db", "source-uplink"}
 assert sync["build"]["dockerfile"] == "deploy/go-staging/Dockerfile.sync"

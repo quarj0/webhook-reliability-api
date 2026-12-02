@@ -104,3 +104,24 @@ procedure in staging before enabling them for customers.
 - For a Go pilot with file-based incoming sources, retire its deployment secret
   entries as part of erasure. The database purge cannot remove configuration
   kept in Coolify or third-party provider settings.
+
+## Staging private Go connection
+
+Before deploying either updated staging Compose resource, an operator must
+create `hookstride-staging-erasure-db` as an internal Docker bridge on the
+shared Docker host and verify `Internal=true` and `Driver=bridge`. Both
+build and registry Compose variants reference this pre-existing external
+network, so neither resource owns or removes it. Only the Django Celery
+worker and the authoritative staging Go PostgreSQL service join it. Do not
+publish PostgreSQL ports or attach the Go delivery worker, API, dashboard
+or proxy to this bridge. An existing non-internal bridge is not acceptable.
+
+Use a distinct non-owner LOGIN role with schema USAGE, database CONNECT,
+SELECT on the escrow authority, SELECT/DELETE on the exact purge tables,
+and column UPDATE(active) on projects. Keep the role password private.
+The worker connects to `hookstride-go-erasure-postgres:5432/hookstride_go_staging`.
+This is the existing private staging PostgreSQL transport, not a production
+TLS configuration. Production and offline recovery requirements remain
+unchanged. Verify network membership and read-only database/role/schema
+checks from the worker after both deployments, before enabling erasure.
+The API needs the independent journal, not direct Go database access.
