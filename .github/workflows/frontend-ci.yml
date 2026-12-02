@@ -84,6 +84,8 @@ jobs:
             tests/runtime/alert-allowance.test.mjs \
             tests/runtime/incoming-destination-picker.test.mjs \
             tests/runtime/project-allowance.test.mjs \
+            tests/runtime/activity-read.test.mjs \
+            tests/runtime/payment-status.test.mjs \
             tests/runtime/api-key-capacity.test.mjs
       - name: Build
         timeout-minutes: 10

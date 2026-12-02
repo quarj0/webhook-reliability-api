@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { DeliveryTiming } from "@/components/delivery-timing";
 import { readDeliveryMetrics } from "@/lib/delivery-metrics";
@@ -28,23 +29,17 @@ export default async function AnalyticsPage({
   const projectPath = "/dashboard/projects/" + projectId;
   const analyticsPath = projectPath + "/analytics";
   const base = "/control/v1/projects/" + projectId + "/";
-  const get = (path: string) =>
-    djangoFetch(
-      base + path,
-      {
-        signal: AbortSignal.timeout(3000),
-      },
-      token,
-    ).catch(() => null);
+  const get = <T,>(path: string, parse: (response: Response) => Promise<T>) =>
+    boundedBackendRead(signal => djangoFetch(base + path, { signal }, token), parse, 3000);
   const [projectResponse, statsResponse, metricsResponse] = await Promise.all([
-    get(""),
-    get("delivery-stats/"),
-    get("delivery-metrics/?days=" + windowDays),
+    get<Project>("", response => response.json()),
+    get<DeliveryStats>("delivery-stats/", response => response.json()),
+    get("delivery-metrics/?days=" + windowDays, readDeliveryMetrics),
   ]);
 
   if (projectResponse?.status === 401) redirect("/login");
   if (projectResponse?.status === 404) notFound();
-  if (!projectResponse?.ok) {
+  if (!projectResponse?.ok || !projectResponse.data) {
     return (
       <div className="workspace-main">
         <h1>Analytics</h1>
@@ -57,16 +52,11 @@ export default async function AnalyticsPage({
     );
   }
 
-  const [project, stats, metrics] = await Promise.all([
-    projectResponse.json() as Promise<Project>,
-    statsResponse?.ok
-      ? (statsResponse
-          .json()
-          .catch(() => null) as Promise<DeliveryStats | null>)
-      : null,
-    readDeliveryMetrics(metricsResponse).catch(() => null),
-  ]);
-  const totals = stats?.events;
+  const project = projectResponse.data;
+  const stats = statsResponse?.data;
+  const metrics = metricsResponse?.data ?? null;
+  const rawTotals = stats?.events;
+  const totals = rawTotals && [rawTotals.total, rawTotals.delivered, rawTotals.failed, rawTotals.pending, rawTotals.success_rate].every(value => typeof value === "number" && Number.isFinite(value) && value >= 0) ? rawTotals : null;
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
