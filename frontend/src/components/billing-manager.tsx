@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
-import { PlanFeatures, UsageMeteringNote } from "@/components/plan-features";
+import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/billing-countdown";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -72,6 +72,32 @@ function BillingManagerContent({
   const consentPending = subscription.renewal_consent_pending === true;
   const canOptIn = subscription.auto_renew_available === true && !renewalPending && !consentPending;
   const prepaid = allowance?.allowance_window === "prepaid_period";
+  const calendarAllowance = allowance?.allowance_type === "monthly" &&
+    (allowance.allowance_window === "calendar_month" ||
+      (!allowance.allowance_window && allowance.effective_plan === "free"));
+  const [clock, setClock] = useState<{ now: number; monthEnd: number } | null>(null);
+  useEffect(() => {
+    if (!calendarAllowance && !prepaid) return;
+    const update = () => {
+      const now = Date.now();
+      setClock(previous => ({ now, monthEnd: previous?.monthEnd ?? nextUtcMonth(now) }));
+    };
+    update();
+    const interval = window.setInterval(update, 15_000);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, [calendarAllowance, prepaid]);
+  // A countdown never grants units. At a calendar boundary, refresh the
+  // authoritative balance once rather than displaying a fabricated reset.
+  useEffect(() => {
+    if (!calendarAllowance || !clock || clock.now < clock.monthEnd) return;
+    router.refresh();
+    setClock(previous => previous && ({ ...previous, monthEnd: nextUtcMonth(previous.now) }));
+  }, [calendarAllowance, clock, router]);
+
   async function act(endpoint: string, data: Record<string, string | boolean>) {
     const response = await fetch(base + endpoint, {
       method: "POST",
@@ -241,86 +267,75 @@ function BillingManagerContent({
       )}
       <section className="workspace-card" aria-labelledby="workspace-allowance-heading">
         <div className="workspace-card-head">
-          <div>
-            <h2 id="workspace-allowance-heading">Workspace allowance</h2>
-            {allowance ? (
+          <h2 id="workspace-allowance-heading">Workspace allowance</h2>
+          {allowance && <span className="workspace-badge">{title(allowance.effective_plan)}</span>}
+        </div>
+        {allowance ? (
+          <>
+            {allowance.allowance_type === "monthly" && (
               <>
-                <p>Effective plan: {title(allowance.effective_plan)}</p>
-                {allowance.allowance_type === "monthly" && (
-                  <p>{allowance.events_remaining != null ? `${allowance.events_remaining.toLocaleString()} event units remaining` : allowance.event_quota === null ? "No event cap" : "Balance unavailable"}{allowance.event_quota != null && ` of ${allowance.event_quota.toLocaleString()}`}.</p>
+                <p>
+                  <strong>{allowance.events_remaining != null
+                    ? allowance.events_remaining.toLocaleString()
+                    : allowance.event_quota === null ? "Unlimited" : "Balance unavailable"}</strong>
+                  {allowance.events_remaining != null && (
+                    <> {allowance.event_quota != null && <>of {allowance.event_quota.toLocaleString()} </>}event units remaining</>
+                  )}
+                </p>
+                {allowance.event_quota != null && allowance.event_quota > 0 && allowance.events_remaining != null && (
+                  <meter
+                    className="billing-allowance-meter"
+                    aria-label="Remaining event allowance"
+                    min={0}
+                    max={allowance.event_quota}
+                    value={Math.min(allowance.events_remaining, allowance.event_quota)}
+                  />
+                )}
+                {calendarAllowance && clock && (
+                  <p className="workspace-muted" title={new Date(clock.monthEnd).toLocaleString()}>
+                    Resets {formatAllowanceCountdown(clock.monthEnd, clock.now)}
+                  </p>
                 )}
                 {prepaid && (
                   <div className="billing-periods">
-                    <p>Team allowance is measured per paid 30-day period.</p>
                     {(allowance.team_periods ?? []).map((period, index) => (
-                      <p key={period.start + ":" + index}>
-                        {new Date(period.start).toLocaleString("en-GB", { timeZone: "UTC" })} – {new Date(period.end).toLocaleString("en-GB", { timeZone: "UTC" })} UTC: {period.used.toLocaleString()} used, {period.remaining == null ? "no cap" : period.remaining.toLocaleString() + " remaining"}.
+                      <p className="workspace-muted" key={period.start + ":" + index}>
+                        {period.remaining == null ? "Unlimited" : period.remaining.toLocaleString() + " remaining"} ·{" "}
+                        {clock ? (
+                          <span title={new Date(period.end).toLocaleString()}>
+                            {Date.parse(period.end) <= clock.now
+                              ? "Period ended"
+                              : "Period ends " + formatAllowanceCountdown(Date.parse(period.end), clock.now)}
+                          </span>
+                        ) : "Paid period"}
                       </p>
                     ))}
                   </div>
                 )}
-                {allowance.flex_credits_remaining != null && (
-                  <p>{allowance.flex_credits_remaining.toLocaleString()} Flex credits remaining across the workspace.</p>
-                )}
               </>
-            ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
-          </div>
-        </div>
+            )}
+            {allowance.flex_credits_remaining != null && (
+              <p><strong>{allowance.flex_credits_remaining.toLocaleString()}</strong> Flex credits remaining</p>
+            )}
+            {(allowance.workspace_go_events_reserved ?? 0) > 0 && (
+              <p className="workspace-muted">{allowance.workspace_go_events_reserved!.toLocaleString()} units reserved (already excluded from the remaining balance).</p>
+            )}
+          </>
+        ) : <p>Workspace allowance is unavailable. Check the project overview.</p>}
       </section>
       <section className="workspace-card" aria-labelledby="plan-heading">
         <div className="workspace-card-head">
-          <div>
-            <h2 id="plan-heading">Choose your plan</h2>
-            <p>
-              Checkout is charged in the plan’s settlement currency shown below.
-              Payments are prepaid and processed by Paystack. Team can renew automatically only with explicit opt-in and an eligible card. By purchasing you
-              agree to the{" "}
-              <Link href="/billing-policy" className="underline">
-                Billing and Refund Policy
-              </Link>{" "}
-              and
-              <Link href="/terms" className="underline">
-                {" "}
-                Terms of Service
-              </Link>
-              .
-            </p>
-          </div>
+          <h2 id="plan-heading">Upgrade</h2>
         </div>
         <CurrencyControls />
         <div
           className="workspace-plan-grid billing-plan-options"
-          aria-label="Available plans"
+          aria-label="Upgrade and renewal options"
         >
-          <article className="workspace-plan billing-plan-row">
-            <div className="billing-plan-copy">
-              <span className="kicker">STARTER</span>
-              <h3>Free</h3>
-              <PlanFeatures code="free" />
-            </div>
-            <div className="billing-plan-controls">
-              <strong>
-                <DisplayPrice amount={0} />
-              </strong>
-              {planCode === "free" ? (
-                <span className="workspace-badge">Project plan</span>
-              ) : (
-                <span className="workspace-muted">Included when eligible</span>
-              )}
-            </div>
-          </article>
-          {Object.entries(initial.plans).map(([code, plan]) => (
+          {Object.entries(initial.plans).filter(([code]) => code !== "free").map(([code, plan]) => (
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
-                <span className="kicker">
-                  {code === "team" ? "PREPAID" : "USAGE-BASED"}
-                </span>
                 <h3>{title(code)}</h3>
-                {code === "team" || code === "flex" ? (
-                  <PlanFeatures code={code} plan={plan} />
-                ) : (
-                  <p>{plan.description}</p>
-                )}
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
@@ -357,19 +372,20 @@ function BillingManagerContent({
                       ? "Working…"
                       : plan.billing_kind === "credits"
                         ? "Buy credits →"
-                        : "Choose Team →"}
+                        : planCode === code
+                          ? "Renew Team →"
+                          : "Upgrade to " + title(code) + " →"}
                   </button>
                 )}
               </div>
             </article>
           ))}
         </div>
-        <p className="workspace-note workspace-metering-note">
-          <UsageMeteringNote />{" "}
-          Payment records are project-specific; allowances are workspace-wide.
-          See the{" "}
-          <Link href="/billing-policy">Billing and Refund Policy</Link> and{" "}
-          <Link href="/terms">Terms</Link>.
+        <p className="workspace-muted">
+          By continuing, you agree to the{" "}
+          <Link href="/billing-policy" className="underline">Billing and Refund Policy</Link>
+          {" "}and{" "}
+          <Link href="/terms" className="underline">Terms of Service</Link>.
         </p>
       </section>
       {(initial.refunds ?? []).length > 0 && (

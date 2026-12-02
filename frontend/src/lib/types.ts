@@ -45,6 +45,7 @@ export type Usage = {
     allowance_window?: "prepaid_period" | "calendar_month" | "credits";
     team_periods?: Array<{ start: string; end: string; limit: number | null; used: number; remaining: number | null }>;
     workspace_monthly_events?: number;
+    workspace_go_events_reserved?: number;
     event_quota: number | null;
     events_remaining: number | null;
     flex_credits_remaining: number | null;
