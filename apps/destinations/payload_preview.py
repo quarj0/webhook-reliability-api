@@ -102,7 +102,9 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
                 created_at=PREVIEW_TIME, payload=data["payload"],
             )
             if mode == "mapped":
-                validate_field_map(mapping, allow_fallback=settings.WEBHOOK_PAYLOAD_FALLBACK_ENABLED)
+                validate_field_map(
+                    mapping, allow_fallback=settings.WEBHOOK_PAYLOAD_FALLBACK_ENABLED
+                )
             body = render_body(event, mode, mapping)
             if len(body) > PREVIEW_OUTPUT_BYTES:
                 raise ValueError("Preview output exceeds 64 KiB.")
