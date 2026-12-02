@@ -3,7 +3,7 @@ import uuid
 from django.conf import settings
 from django.db import models
 
-from apps.webhooks.models import Event, Project
+from apps.webhooks.models import Account, Event, Project
 
 
 class FailureAlertPreference(models.Model):
@@ -138,3 +138,9 @@ class ProjectAlertPolicy(models.Model):
                 name="alert_policy_included_range",
             ),
         ]
+
+
+class WorkspaceAlertAdmissionLock(models.Model):
+    """Serialize included notification reservations across a workspace."""
+
+    account = models.OneToOneField(Account, on_delete=models.CASCADE, primary_key=True)
