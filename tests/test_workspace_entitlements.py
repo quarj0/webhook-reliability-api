@@ -65,6 +65,24 @@ class WorkspaceEntitlementTests(TestCase):
         with self.assertRaises(EventCreditsExhausted):
             consume_event_quota(last)
 
+    def test_existing_dated_team_pass_retains_calendar_month_reset(self):
+        from datetime import UTC, datetime
+
+        start = datetime(2026, 11, 29, 12, tzinfo=UTC)
+        grant_test_team(self.workspace, self.project)
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=3)
+        ProjectSubscription.objects.filter(project=self.project).update(
+            current_period_end=start + timedelta(days=30), metadata={},
+        )
+        with patch("django.utils.timezone.now", return_value=start):
+            consume_event_quota(self.project, quantity=3)
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+            self.assertEqual(usage_snapshot(self.project)["allowance_window"], "calendar_month")
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=2)):
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 3)
+            consume_event_quota(self.project)
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 2)
+
     def test_team_period_crosses_month_and_resets_only_at_prepaid_boundary(self):
         from datetime import UTC, datetime
 
@@ -223,7 +241,9 @@ class ActiveProjectLimitTests(TestCase):
 
     def test_flex_and_team_precedence_and_downgrade_do_not_deactivate_existing_projects(self):
         grant_test_team(self.account, self.first)
-        ProjectSubscription.objects.filter(project=self.first).update(plan_code="flex")
+        ProjectSubscription.objects.filter(project=self.first).update(
+            plan_code="flex", metadata={"flex_credits": 1},
+        )
         second = project_for(self.account, "second")
         self.assertFalse(can_add_project(self.account.pk))
         grant_test_team(self.account, second)
@@ -239,6 +259,29 @@ class ActiveProjectLimitTests(TestCase):
         with self.assertRaises(PermissionDenied) as caught:
             project_for(self.account, "blocked")
         self.assertEqual(caught.exception.detail["code"], "FREE_PROJECT_LIMIT")
+
+    def test_exhausted_flex_blocks_additional_projects_but_keeps_existing_active(self):
+        grant_test_team(self.account, self.first)
+        ProjectSubscription.objects.filter(project=self.first).update(
+            plan_code="flex", metadata={"flex_credits": 1},
+        )
+        second = project_for(self.account, "second")
+        ProjectSubscription.objects.filter(project=self.first).update(
+            metadata={"flex_credits": 0},
+        )
+        allowance = workspace_project_allowance(self.account.pk)
+        self.assertEqual((allowance.plan, allowance.limit, allowance.remaining), ("flex", 1, 0))
+        self.assertFalse(allowance.can_create)
+        self.assertFalse(can_add_project(self.account.pk))
+        with self.assertRaises(PermissionDenied):
+            project_for(self.account, "blocked")
+        self.assertTrue(Project.objects.get(pk=second.pk).is_active)
+        ProjectSubscription.objects.filter(project=self.first).update(
+            metadata={"flex_credits": 1},
+        )
+        Project.objects.filter(pk=second.pk).update(is_active=False)
+        self.assertTrue(can_add_project(self.account.pk))
+        project_for(self.account, "replacement")
 
     def test_other_workspace_has_independent_slots(self):
         grant_test_team(self.account, self.first)

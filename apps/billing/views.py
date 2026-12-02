@@ -374,11 +374,21 @@ def _reconcile_verified_payment(reference):
         ):
             logger.error("Verified plan switch conflicts with reserved Flex credits.")
             return "conflict"
+        now = timezone.now()
+        previous_team = subscription.plan_code == "team"
+        previous_end = subscription.current_period_end
+        bounds = period_bounds(subscription, now) if previous_team else None
+        legacy_active = (
+            previous_team and previous_end is not None and previous_end > now and bounds is None
+        )
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
         subscription.status = ProjectSubscription.Status.ACTIVE
         if plan.get("billing_kind") == "credits":
             metadata = dict(subscription.metadata or {})
+            metadata.pop("team_period_start", None)
+            metadata.pop("team_period_used", None)
+            metadata.pop("team_calendar_from", None)
             metadata["flex_credits"] = (
                 int(metadata.get("flex_credits", 0)) + plan["credits_per_purchase"]
             )
@@ -394,16 +404,23 @@ def _reconcile_verified_payment(reference):
                 ]
             )
         else:
-            now = timezone.now()
-            bounds = period_bounds(subscription, now)
             metadata = dict(subscription.metadata or {})
+            # A late legacy payment extends access under its reserved terms.
+            # Never replace already purchased paid-period windows mid-period.
             if bounds:
                 start, _ = bounds
                 metadata["team_period_used"] = period_used(subscription, start)
                 metadata["team_period_start"] = start.isoformat()
-            else:
+                if record.team_allowance_window == "calendar_month":
+                    metadata.setdefault("team_calendar_from", previous_end.isoformat())
+            elif not legacy_active and record.team_allowance_window == "prepaid_period":
+                metadata.pop("team_calendar_from", None)
                 metadata["team_period_used"] = 0
                 metadata["team_period_start"] = now.isoformat()
+            else:
+                metadata.pop("team_period_used", None)
+                metadata.pop("team_period_start", None)
+                metadata.pop("team_calendar_from", None)
             start = max(now, subscription.current_period_end or now)
             subscription.current_period_end = start + TEAM_DURATION
             subscription.metadata = metadata
