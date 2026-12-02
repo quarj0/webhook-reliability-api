@@ -10,6 +10,7 @@ export type DashboardMembership = {
   account_name: string;
   role: string;
   can_create_project?: boolean;
+  project_allowance?: unknown;
 };
 
 type DashboardProfile = {
