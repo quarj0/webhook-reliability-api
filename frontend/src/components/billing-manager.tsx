@@ -14,7 +14,7 @@ import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
-import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage } from "@/lib/payment-status";
+import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -166,27 +166,30 @@ function BillingManagerContent({
   }
   const [returnResult, setReturnResult] = useState<{ reference: string; status: string } | null>(null);
   const [refreshPending, startRefresh] = useTransition();
+  const returnedRecord = initial.records.find((record) => record.reference === reference);
+  const recordFinal = isFinalVerification(returnedRecord?.status);
   useEffect(() => {
-    if (!reference) return;
+    if (!reference || recordFinal) return;
     const controller = new AbortController();
-    // This is a verification of the original reference, not another checkout.
-    // Settlement is idempotent on the server; background reconciliation owns retries.
-    void fetch(base + "/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reference }),
-      signal: controller.signal,
-    }).then(async (response) => {
-      if (!response.ok) throw new Error("Verification unavailable");
+    // Retry only verification of the same reference, never payment initiation.
+    void verifyReturnedPayment(async (signal) => {
+      const response = await fetch(base + "/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reference }),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
+      });
+      if (!response.ok) {
+        return { status: "unverified", retry: response.status === 429 || response.status >= 500 };
+      }
       const reply = await response.json() as { status?: unknown };
-      if (controller.signal.aborted) return;
-      setReturnResult({ reference, status: typeof reply.status === "string" ? reply.status : "unverified" });
+      return { status: typeof reply.status === "string" ? reply.status : "unverified", retry: true };
+    }, controller.signal, status => {
+      setReturnResult({ reference, status });
       router.refresh();
-    }).catch(() => {
-      if (!controller.signal.aborted) setReturnResult({ reference, status: "unverified" });
     });
     return () => controller.abort();
-  }, [base, reference, router]);
+  }, [base, reference, recordFinal, router]);
 
   const unresolved = initial.records.some((record) => isUnresolvedPayment(record.status));
   useEffect(() => {
@@ -197,9 +200,8 @@ function BillingManagerContent({
     return () => window.clearInterval(interval);
   }, [unresolved, refreshPending, router, startRefresh]);
 
-  const returnedRecord = initial.records.find((record) => record.reference === reference);
-  const returnedStatus = returnedRecord?.status ||
-    (returnResult && returnResult.reference === reference ? returnResult.status : undefined);
+  const returnedStatus = recordFinal ? returnedRecord?.status :
+    (returnResult && returnResult.reference === reference ? returnResult.status : returnedRecord?.status);
   const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
