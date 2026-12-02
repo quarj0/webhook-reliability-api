@@ -151,8 +151,12 @@ def execute(
         x.get("acceptance_confirmed") is True or x["result"] == "delivered" for x in samples
     )
     delivered_samples = [x["elapsed_ms"] for x in samples if x["result"] == "delivered"]
-    acceptance_samples = [x["acceptance_elapsed_ms"] for x in samples
-                          if x.get("acceptance_confirmed") is True and x.get("acceptance_elapsed_ms") is not None]
+    acceptance_samples = [
+        x["acceptance_elapsed_ms"]
+        for x in samples
+        if x.get("acceptance_confirmed") is True
+        and x.get("acceptance_elapsed_ms") is not None
+    ]
     return {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).isoformat(),

@@ -96,7 +96,7 @@ def run(api, receiver, destination, key, token, stages, *, opener=None):
         "stages": outcomes,
         "completed_all_stages": len(outcomes) == len(stages)
         and all(load_test.strict_stage_passed(item, stage["total"])
-                for item, stage in zip(outcomes, stages)),
+                for item, stage in zip(outcomes, stages, strict=True)),
         "limits": "At most 5000 synthetic events, 50 offered events/sec and 100 client threads.",
         "interpretation": "Observed confirmation includes receipt polling and retry drain. "
         "HTTP 429 is an admission/throttle result, not proof of worker saturation. "

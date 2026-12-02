@@ -111,13 +111,23 @@ class StrictStageTests(unittest.TestCase):
         for field in baseline:
             for invalid in (None, True, '0', []):
                 with self.subTest(field=field, invalid=invalid):
-                    self.assertFalse(load_test.strict_stage_passed({**baseline, field: invalid}, 10000))
+                    self.assertFalse(
+                        load_test.strict_stage_passed({**baseline, field: invalid}, 10000)
+                    )
             missing = dict(baseline)
             del missing[field]
             self.assertFalse(load_test.strict_stage_passed(missing, 10000))
-        for field in ('receipts_recovering_lost_acceptance', 'failed', 'ambiguous_acceptance', 'unknown_or_pending', 'admission_request_failures'):
+        for field in (
+            "receipts_recovering_lost_acceptance",
+            "failed",
+            "ambiguous_acceptance",
+            "unknown_or_pending",
+            "admission_request_failures",
+        ):
             self.assertFalse(load_test.strict_stage_passed({**baseline, field: 1}, 10000))
-        self.assertFalse(load_test.strict_stage_passed({**baseline, 'acceptance_http_failures': {'502': 1}}, 10000))
+        self.assertFalse(
+            load_test.strict_stage_passed({**baseline, "acceptance_http_failures": {"502": 1}}, 10000)
+        )
 
     def test_tail_percentiles_do_not_hide_slowest_requests(self):
         samples = [1] * 9900 + [100] * 90 + [1000] * 10
