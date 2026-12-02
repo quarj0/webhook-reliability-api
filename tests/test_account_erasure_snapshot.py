@@ -63,7 +63,9 @@ def test_restore_both_pre_erasure_snapshots(settings):
     settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     with psycopg.connect(dsn(JOURNAL_DB)) as journal:
         journal.execute("CREATE TABLE hookstride_erasure_journal_identity (id uuid PRIMARY KEY)")
-        journal.execute("INSERT INTO hookstride_erasure_journal_identity VALUES (%s)", (journal_id,))
+        journal.execute(
+            "INSERT INTO hookstride_erasure_journal_identity VALUES (%s)", (journal_id,),
+        )
     call_command("process_account_erasure", "--init-journal")
 
     def customer(label):
