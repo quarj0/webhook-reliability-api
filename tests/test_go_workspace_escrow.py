@@ -111,6 +111,28 @@ class WorkspaceEscrowTests(WorkspaceEscrowCase):
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["used"], 5)
         self.assertEqual(usage_snapshot(self.project)["team_periods"][0]["remaining"], 5)
 
+    def test_legacy_team_calendar_allowance_retains_old_go_reservation(self):
+        self.subscription.plan_code = "team"
+        self.subscription.current_period_end = self.expires_at + timedelta(days=1)
+        start = self.subscription.current_period_end - timedelta(days=30)
+        self.subscription.metadata = {"team_period_start": start.isoformat(), "team_period_used": 0}
+        self.subscription.save()
+        grant = self.reserve()
+        # Simulate an allocation created by the earlier, unmarked-pass reserve path.
+        self.subscription.metadata = {}
+        self.subscription.save(update_fields=["metadata"])
+        self.assertEqual(usage_snapshot(self.project)["allowance_window"], "calendar_month")
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 3)
+        consume_event_quota(self.sibling, quantity=3)
+        with self.assertRaises(EventQuotaExceeded):
+            consume_event_quota(self.project)
+        go_escrow._publish_open_usage(
+            self.owner.pk, grant.pk, 2, {str(self.project.pk): 2}, timezone.now(),
+        )
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        go_escrow._settle(self.owner.pk, grant.pk, 2, {str(self.project.pk): 2})
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 5)
+
     def test_django_intake_and_reservation_serialize_on_postgresql(self):
         if connection.vendor != "postgresql":
             self.skipTest("Requires PostgreSQL workspace row locks")

@@ -117,6 +117,48 @@ class TeamRenewalTests(TestCase):
         self.assertNotIn("renewal_token", self.sub.metadata)
         self.assertIsNone(reserve_renewal(self.sub.pk))
 
+    def test_legacy_pending_charge_and_early_extension_keep_calendar_reset(self):
+        start = datetime(2026, 11, 29, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=start):
+            record = self.checkout()
+            record.team_allowance_window = "calendar_month"
+            record.save(update_fields=["team_allowance_window"])
+            self.assertEqual(self.verify(record), "succeeded")
+            consume_event_quota(self.project, quantity=100000)
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+            extension = self.checkout(reference="whr_legacy_extension")
+            self.assertEqual(extension.team_allowance_window, "calendar_month")
+            self.assertEqual(self.verify(extension), "succeeded")
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=2)):
+            self.assertEqual(usage_snapshot(self.project)["allowance_window"], "calendar_month")
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 100000)
+            self.sub.refresh_from_db()
+            self.assertNotIn("team_period_start", self.sub.metadata)
+
+    def test_older_legacy_payment_settling_late_preserves_both_windows(self):
+        start = datetime(2026, 11, 29, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=start):
+            old = self.checkout(reference="whr_legacy_pending")
+            old.team_allowance_window = "calendar_month"
+            old.save(update_fields=["team_allowance_window"])
+            newer = self.checkout(reference="whr_newer_prepaid")
+            self.assertEqual(self.verify(newer), "succeeded")
+            self.sub.refresh_from_db()
+            end = self.sub.current_period_end
+            consume_event_quota(self.project, quantity=100000)
+            self.assertEqual(self.verify(old), "succeeded")
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=start + timedelta(days=2)):
+            self.assertEqual(usage_snapshot(self.project)["allowance_window"], "prepaid_period")
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=end):
+            self.assertEqual(usage_snapshot(self.project)["allowance_window"], "calendar_month")
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 100000)
+            consume_event_quota(self.project, quantity=100000)
+        with patch("django.utils.timezone.now", return_value=end + timedelta(days=5)):
+            self.assertEqual(usage_snapshot(self.project)["events_remaining"], 100000)
+
     def test_early_verified_renewal_does_not_refill_current_period(self):
         self.assertEqual(self.verify(self.checkout()), "succeeded")
         consume_event_quota(self.project, quantity=3)

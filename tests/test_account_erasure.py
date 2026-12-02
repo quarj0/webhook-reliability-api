@@ -146,6 +146,34 @@ def test_unsettled_go_allocation_blocks_erasure_before_freeze(customer):
     assert request_link(client)
 
 
+def test_unverified_payment_blocks_erasure(customer):
+    user, account, project = customer
+    from apps.controlplane.account_erasure import unsettled_billing
+
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="flex", provider="direct",
+    )
+    record = BillingRecord.objects.create(
+        subscription=subscription, provider="direct",
+        external_id="whr_unverified_erasure", plan_code="flex",
+        amount_minor=3000, currency="GHS",
+        status=BillingRecord.Status.UNVERIFIED, occurred_at=timezone.now(),
+    )
+    assert unsettled_billing([account.pk])
+    client, _ = session(user)
+    with patch("apps.security.account_erasure_api._mail") as sender:
+        assert client.post(START, {"browser": BROWSER}, format="json").status_code == 400
+        sender.assert_not_called()
+    assert not AccountErasure.objects.filter(user=user).exists()
+    record.status = BillingRecord.Status.FAILED
+    record.save(update_fields=["status"])
+    # An old local failure is still ambiguous without provider evidence.
+    assert unsettled_billing([account.pk])
+    record.provider_status = "failed"
+    record.save(update_fields=["provider_status"])
+    assert not unsettled_billing([account.pk])
+
+
 def test_last_owner_must_transfer_shared_workspace(customer):
     user, account, _ = customer
     other = User.objects.create_user(username="member@example.test", email="member@example.test")
@@ -199,11 +227,15 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
     settings.ACCOUNT_ERASURE_JOURNAL_DSN = dsn
     settings.ACCOUNT_ERASURE_GO_DATABASE_URL = dsn
     settings.ACCOUNT_ERASURE_JOURNAL_KEY = "fixture-journal-key" * 3
+    journal_id = uuid4()
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     user, account, project = customer
     user_id, account_id, project_id = user.pk, account.pk, project.pk
     other_workspace, other_project = uuid4(), uuid4()
     allocation, other_allocation = uuid4(), uuid4()
     with psycopg.connect(dsn) as go:
+        go.execute("CREATE TABLE hookstride_erasure_journal_identity (id uuid PRIMARY KEY)")
+        go.execute("INSERT INTO hookstride_erasure_journal_identity VALUES (%s)", (journal_id,))
         for filename in ["schema.sql", "delivery_schema.sql", "workspace_budget.sql"]:
             go.execute((Path("dataplane") / filename).read_text())
         for workspace, go_project_id, grant in (
@@ -238,6 +270,10 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
         target_id=authority, project_ids=[str(project_id)], expires_at=now,
     )
     call_command("process_account_erasure", "--init-journal")
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(uuid4())
+    with pytest.raises(psycopg.OperationalError, match="identity mismatch"):
+        list(journal_entries())
+    settings.ACCOUNT_ERASURE_JOURNAL_ID = str(journal_id)
     client, _ = session(user)
     token = request_link(client)
     assert (
@@ -322,3 +358,93 @@ def test_external_journal_go_purge_and_restore_guard(customer, settings):
             ).fetchone()
             is None
         )
+
+
+def test_unavailable_journal_rolls_back_confirmation_and_allows_retry(customer):
+    user, account, _ = customer
+    client, session_token = session(user)
+    token = request_link(client)
+    payload = {"browser": BROWSER, "token": token}
+    with patch(
+        "apps.security.account_erasure_api.journal_scope",
+        side_effect=psycopg.OperationalError("fixture journal unavailable"),
+    ):
+        assert client.post(CONFIRM, payload, format="json").status_code == 503
+    user.refresh_from_db()
+    account.refresh_from_db()
+    session_token.refresh_from_db()
+    assert user.is_active and account.is_active and session_token.is_active
+    assert AccountErasure.objects.get(user=user).confirmed_at is None
+    with patch("apps.security.account_erasure_api.journal_scope") as journal:
+        assert client.post(CONFIRM, payload, format="json").status_code == 202
+        journal.assert_called_once()
+    user.refresh_from_db()
+    assert not user.is_active
+
+
+def test_offline_restore_blocks_pending_payment_before_go_mutation(customer):
+    from apps.controlplane.account_erasure_stores import identity_digest
+    from apps.controlplane.management.commands.process_account_erasure import reapply
+
+    user, account, project = customer
+    subscription = ProjectSubscription.objects.create(
+        project=project, plan_code="team", provider="direct"
+    )
+    BillingRecord.objects.create(
+        subscription=subscription,
+        provider="direct",
+        external_id="unsettled-restore-fixture",
+        amount_minor=2500,
+        currency="GHS",
+        status="pending",
+        occurred_at=timezone.now(),
+    )
+    with (
+        patch(
+            "apps.controlplane.management.commands.process_account_erasure.go_project_erasure"
+        ) as go,
+        pytest.raises(CommandError, match="billing or Go escrow"),
+    ):
+        reapply(user.pk, identity_digest(user.email), [account.pk], [project.pk])
+    go.assert_not_called()
+    assert User.objects.filter(pk=user.pk).exists()
+    assert Account.objects.filter(pk=account.pk).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_confirmation_accepts_exactly_once(customer):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from django.db import close_old_connections, connection, connections
+
+    if connection.vendor != "postgresql":
+        pytest.skip("Requires PostgreSQL row locking")
+    user, account, _ = customer
+    client, dashboard_token = session(user)
+    link_token = request_link(client)
+    payload = {"browser": BROWSER, "token": link_token}
+    contenders = 12
+    barrier = Barrier(contenders, timeout=30)
+
+    def confirm():
+        close_old_connections()
+        try:
+            contender = APIClient()
+            contender.force_authenticate(user=user, token=dashboard_token)
+            barrier.wait()
+            return contender.post(CONFIRM, payload, format="json").status_code
+        finally:
+            connections.close_all()
+
+    with (
+        patch("apps.security.account_erasure_api.journal_scope") as journal,
+        ThreadPoolExecutor(max_workers=contenders) as pool,
+    ):
+        results = list(pool.map(lambda _: confirm(), range(contenders)))
+        journal.assert_called_once()
+    assert results.count(202) == 1
+    assert set(results) <= {202, 403, 429}
+    user.refresh_from_db()
+    account.refresh_from_db()
+    assert not user.is_active and not account.is_active

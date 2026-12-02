@@ -42,7 +42,7 @@ class PricingAndMeteringTests(TestCase):
             plan_code="flex",
             amount_minor=3000,
             currency="GHS",
-            status="pending",
+            status="unverified",
             occurred_at=timezone.now(),
         )
         paystack.return_value = {
@@ -132,8 +132,9 @@ class PricingAndMeteringTests(TestCase):
         self.assertContains(response, 'class="workspace-table billing-history-table"')
         self.assertContains(response, 'data-label="Reference"')
         self.assertContains(response, 'data-label="Status"')
-        self.assertContains(response, 'data-label="Action"')
-        self.assertContains(response, "Verify with Paystack")
+        self.assertNotContains(response, 'data-label="Action"')
+        self.assertNotContains(response, "Verify with Paystack")
+        self.assertContains(response, "Unverified")
         self.assertContains(response, 'aria-controls="workspace-navigation"')
         self.assertIsNotNone(finders.find("dashboard/console.js"))
         self.assertIsNotNone(finders.find("dashboard/workspace-pages.css"))
@@ -180,8 +181,9 @@ class PricingAndMeteringTests(TestCase):
         self.assertRedirects(response, url, fetch_redirect_response=False)
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.FAILED,
+            BillingRecord.Status.UNVERIFIED,
         )
+        self.assertEqual(BillingRecord.objects.get().customer_status, "unverified")
         self.assertContains(
             self.client.get(url, secure=True),
             "Paystack checkout. No paid plan was activated",
@@ -205,10 +207,10 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(
             BillingRecord.objects.get().status,
-            BillingRecord.Status.PENDING,
+            BillingRecord.Status.UNVERIFIED,
         )
 
-    def _create_direct_charge(self, project, *, status="pending"):
+    def _create_direct_charge(self, project, *, status="unverified"):
         return BillingRecord.objects.create(
             subscription=project.subscription,
             provider=BillingRecord.Provider.DIRECT,
@@ -301,7 +303,7 @@ class PricingAndMeteringTests(TestCase):
             plan_code="flex",
             amount_minor=3000,
             currency="GHS",
-            status=BillingRecord.Status.PENDING,
+            status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
         )
 
@@ -317,7 +319,7 @@ class PricingAndMeteringTests(TestCase):
         )
         paystack.assert_not_called()
         staging_record.refresh_from_db()
-        self.assertEqual(staging_record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(staging_record.status, BillingRecord.Status.UNVERIFIED)
         production.subscription.refresh_from_db()
         self.assertEqual(production.subscription.plan_code, "free")
         self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
@@ -359,11 +361,12 @@ class PricingAndMeteringTests(TestCase):
         }
         url = f"/app/projects/{project.pk}/billing/"
         response = self.client.get(url, secure=True)
-        self.assertContains(response, "Verify with Paystack")
-        response = self.client.post(
-            url + "verify/", {"reference": record.external_id}, secure=True
-        )
-        self.assertRedirects(response, url, fetch_redirect_response=False)
+        self.assertNotContains(response, "Verify with Paystack")
+        self.assertContains(response, "Unverified")
+        verify.assert_not_called()
+        from apps.billing.tasks import reconcile_unresolved_payments
+
+        self.assertEqual(reconcile_unresolved_payments(), 1)
         record.refresh_from_db()
         project.subscription.refresh_from_db()
         project.refresh_from_db()
@@ -433,7 +436,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(response.status_code, 302)
         record.refresh_from_db()
         project.subscription.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
         self.assertEqual(project.subscription.plan_code, "free")
         self.assertEqual(project.subscription.metadata.get("flex_credits", 0), 0)
 
@@ -457,7 +460,7 @@ class PricingAndMeteringTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertFalse(verify.called)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -478,7 +481,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(response.status_code, 503)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
         verify.side_effect = None
         verify.return_value = {
             "status": "success",
@@ -553,7 +556,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertRedirects(response, url, fetch_redirect_response=False)
         record.refresh_from_db()
-        self.assertEqual(record.status, BillingRecord.Status.PENDING)
+        self.assertEqual(record.status, BillingRecord.Status.UNVERIFIED)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")
@@ -596,7 +599,14 @@ class PricingAndMeteringTests(TestCase):
             force_authenticate(request, user=user)
             response = BillingOverviewView.as_view()(request, project_id=project.pk)
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data["records"][0]["status"], "pending")
+            self.assertEqual(response.data["records"][0]["status"], "unverified")
+        BillingRecord.objects.filter(pk=record.pk).update(
+            provider_status="processing", status=BillingRecord.Status.PENDING,
+        )
+        request = APIRequestFactory().get(path)
+        force_authenticate(request, user=user)
+        response = BillingOverviewView.as_view()(request, project_id=project.pk)
+        self.assertEqual(response.data["records"][0]["status"], "pending")
         verify.assert_not_called()
         record.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.PENDING)
@@ -619,7 +629,12 @@ class PricingAndMeteringTests(TestCase):
             BillingRecord.Status.REFUNDED,
         ):
             record.status = terminal_status
-            record.save(update_fields=["status"])
+            record.provider_status = {
+                BillingRecord.Status.FAILED: "failed",
+                BillingRecord.Status.ABANDONED: "abandoned",
+                BillingRecord.Status.REFUNDED: "success",
+            }[terminal_status]
+            record.save(update_fields=["status", "provider_status"])
             request = APIRequestFactory().post(
                 path, {"reference": record.external_id}, format="json"
             )

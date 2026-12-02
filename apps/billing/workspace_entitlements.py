@@ -121,13 +121,23 @@ def effective_resource_plan(account_id):
 
 
 def workspace_project_allowance(account_id):
-    """Read-only advisory snapshot; enforce creation only under workspace lock."""
-    plan = effective_resource_plan(account_id)
-    limit = {
-        "free": 1,
-        "team": settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT,
-        "flex": settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT,
-    }[plan]
+    """Read-only advisory snapshot; enforce creation only under workspace lock.
+
+    Team takes precedence over Flex, as in the event entitlement. Multiple
+    purchases do not multiply infrastructure resource slots.
+    """
+    subscriptions = tuple(active_paid_subscriptions(account_id))
+    plans = {row.plan_code for row in subscriptions}
+    if "team" in plans:
+        plan, limit = "team", settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT
+    elif "flex" in plans:
+        plan, limit = "flex", settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT
+        # An exhausted Flex purchase does not admit additional projects. Keep
+        # the advisory allowance and the transactional creation gate identical.
+        if not any(flex_credits(row) > 0 for row in subscriptions if row.plan_code == "flex"):
+            limit = 1
+    else:
+        plan, limit = "free", 1
     active = Project.objects.filter(account_id=account_id, is_active=True).count()
     return WorkspaceProjectAllowance(plan, active, limit)
 

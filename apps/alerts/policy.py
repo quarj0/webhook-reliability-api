@@ -2,9 +2,13 @@
 
 from datetime import UTC
 
+from django.conf import settings
+from django.db.models import Q, Sum
 from django.utils import timezone
 
-from .models import FailureAlertRateWindow, ProjectAlertPolicy
+from apps.webhooks.models import Project
+
+from .models import FailureAlertRateWindow, ProjectAlertPolicy, WorkspaceAlertAdmissionLock
 
 DEFAULT_PER_PROJECT_HOUR = 1
 MAX_PER_PROJECT_HOUR = 5
@@ -24,12 +28,64 @@ def locked_policy(project_id):
     return policy
 
 
-def locked_window(project_id):
-    policy = locked_policy(project_id)
-    window_start = timezone.now().astimezone(UTC).replace(
-        minute=0, second=0, microsecond=0,
+def workspace_limits():
+    return (
+        settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR,
+        settings.HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH,
     )
+
+
+def _hour_start():
+    return timezone.now().astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
+
+def _workspace_counts(account_id, hour_start):
+    month_start = hour_start.replace(day=1, hour=0)
+    return FailureAlertRateWindow.objects.filter(
+        project__account_id=account_id,
+        window_start__gte=month_start,
+        window_start__lte=hour_start,
+    ).aggregate(
+        hour=Sum("reserved_count", filter=Q(window_start=hour_start), default=0),
+        month=Sum("reserved_count", default=0),
+    )
+
+
+def workspace_budget_snapshot(account_id):
+    hour_limit, month_limit = workspace_limits()
+    if hour_limit is None and month_limit is None:
+        return None
+    hour_start = _hour_start()
+    counts = _workspace_counts(account_id, hour_start)
+    return {
+        "hour_limit": hour_limit, "hour_reserved": counts["hour"],
+        "month_limit": month_limit, "month_reserved": counts["month"],
+        "hour_start": hour_start.isoformat(),
+        "month_start": hour_start.replace(day=1, hour=0).isoformat(),
+    }
+
+
+def locked_window(project_id):
+    # All producers take the dedicated workspace admission lock before the
+    # project policy and window. No provider I/O occurs inside the transaction.
+    hour_limit, month_limit = workspace_limits()
+    account_id = None
+    if hour_limit is not None or month_limit is not None:
+        account_id = Project.objects.values_list("account_id", flat=True).get(pk=project_id)
+        WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(
+            account_id=account_id,
+        )
+    policy = locked_policy(project_id)
+    window_start = _hour_start()
     counter, _ = FailureAlertRateWindow.objects.select_for_update().get_or_create(
         project_id=project_id, window_start=window_start,
     )
-    return counter, policy.included_per_hour
+    limit = policy.included_per_hour
+    if account_id is not None:
+        counts = _workspace_counts(account_id, window_start)
+        # Existing callers compare reserved_count to this effective threshold
+        # and increment the same locked counter after durable outbox creation.
+        for cap, used in ((hour_limit, counts["hour"]), (month_limit, counts["month"])):
+            if cap is not None:
+                limit = min(limit, counter.reserved_count + max(0, cap - used))
+    return counter, limit
