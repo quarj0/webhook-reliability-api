@@ -281,6 +281,7 @@ class Event(models.Model):
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)
     delivery_lease_until = models.DateTimeField(null=True, blank=True)
+    delivery_publish_after = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
 

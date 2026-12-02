@@ -157,6 +157,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
     subscription = ProjectSubscriptionSerializer(read_only=True)
     destination_reachability = serializers.SerializerMethodField()
     event_api_origin = serializers.SerializerMethodField()
+    atomic_destination_contract = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -172,6 +173,7 @@ class ControlProjectSerializer(serializers.ModelSerializer):
             "subscription",
             "destination_reachability",
             "event_api_origin",
+            "atomic_destination_contract",
             "created_at",
         ]
 
@@ -183,6 +185,11 @@ class ControlProjectSerializer(serializers.ModelSerializer):
         from apps.destinations.reachability import probe_enabled
 
         return probe_enabled(obj)
+
+    def get_atomic_destination_contract(self, obj: Project) -> bool:
+        from apps.destinations.capabilities import atomic_destination_contract_available
+
+        return atomic_destination_contract_available(obj)
 
     def get_event_api_origin(self, obj: Project) -> str:
         from apps.events.go_history import uses_go_history
