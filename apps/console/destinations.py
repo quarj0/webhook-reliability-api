@@ -204,7 +204,8 @@ def configure_destination_delivery(request):
                 endpoint=endpoint
             ).first()
             serializer = EndpointDeliveryContractSerializer(
-                instance=contract, data=data, partial=True
+                instance=contract, data=data, partial=True,
+                context={"delivery_project": project},
             )
             if not serializer.is_valid():
                 errors = "; ".join(
