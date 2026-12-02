@@ -70,3 +70,24 @@ class AutomaticPaymentReconciliationTests(TestCase):
         self.assertEqual(reconcile_unresolved_payments(), 0)
         self.project.subscription.refresh_from_db()
         self.assertEqual(self.project.subscription.plan_code, "free")
+
+    @patch("apps.billing.views._paystack")
+    def test_historical_local_failure_stays_eligible_until_success(self, provider):
+        self.record.status = BillingRecord.Status.FAILED
+        self.record.save(update_fields=["status"])
+        for state in ("pending", "processing", "ongoing", "queued"):
+            self.due()
+            provider.return_value = self.payment(state)
+            self.assertEqual(reconcile_unresolved_payments(), 1)
+            self.record.refresh_from_db()
+            self.assertEqual(self.record.status, BillingRecord.Status.PENDING)
+            self.assertEqual(self.record.customer_status, "pending")
+        self.due()
+        provider.return_value = self.payment("success")
+        self.assertEqual(reconcile_unresolved_payments(), 1)
+        self.record.refresh_from_db()
+        self.assertEqual(self.record.status, BillingRecord.Status.SUCCEEDED)
+        self.due()
+        self.assertEqual(reconcile_unresolved_payments(), 0)
+        self.project.subscription.refresh_from_db()
+        self.assertEqual(self.project.subscription.metadata["flex_credits"], 10000)
