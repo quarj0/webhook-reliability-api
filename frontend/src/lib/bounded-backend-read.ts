@@ -11,6 +11,7 @@ export async function boundedBackendRead<T>(
   fetchResponse: (signal: AbortSignal) => Promise<Response>,
   parse: (response: Response) => Promise<T>,
   timeoutMs = 3000,
+  includeErrorBody = false,
 ): Promise<BackendRead<T> | null> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -23,7 +24,7 @@ export async function boundedBackendRead<T>(
         status: response.status,
         ok: response.ok,
         headers: response.headers,
-        data: response.ok ? await parse(response) : null,
+        data: response.ok ? await parse(response) : includeErrorBody ? await Promise.resolve().then(() => parse(response)).catch(() => null) : null,
       }))
       .catch(() => null);
     return await Promise.race([deadline, read]);

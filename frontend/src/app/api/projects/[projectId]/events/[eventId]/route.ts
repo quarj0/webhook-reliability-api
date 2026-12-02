@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
+import { parseEventDetail } from "@/lib/activity-read";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 
@@ -22,17 +24,17 @@ export async function GET(
       { status: 401, headers },
     );
   try {
-    const response = await djangoFetch(
+    const response = await boundedBackendRead(signal => djangoFetch(
       `/control/v1/projects/${projectId}/events/${eventId}/`,
-      {},
+      { signal },
       token,
-    );
-    if (!response.ok)
+    ), async result => parseEventDetail(await result.json(), eventId), 5000);
+    if (!response?.ok || !response.data)
       return NextResponse.json(
         { detail: "Unable to load event details." },
-        { status: response.status, headers },
+        { status: response && !response.ok ? response.status : 503, headers },
       );
-    return NextResponse.json(await response.json(), { headers });
+    return NextResponse.json(response.data, { headers });
   } catch {
     return NextResponse.json(
       { detail: "Delivery service unavailable." },

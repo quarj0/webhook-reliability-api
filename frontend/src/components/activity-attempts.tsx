@@ -2,11 +2,11 @@
 
 import { useEffect, useState } from "react";
 
+import { attemptBatch, ATTEMPT_BATCH_SIZE, parseEventDetail, readActivity } from "@/lib/activity-read";
 import { inspectorTime, attemptDuration, attemptTimingLabel } from "@/lib/inspector-display";
 import type {
   DeliveryAttempt,
   DeliveryEvent,
-  DeliveryEventDetail,
 } from "@/lib/types";
 
 type Row = Pick<
@@ -34,10 +34,16 @@ export function ActivityAttempts({
       .filter((event) => event.attempt_count > 0)
       .map((event) => [event.id, event.event_type, event.attempt_count]),
   );
+  const [batchIndex, setBatchIndex] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const eligible = events.filter(event => event.attempt_count > 0).length;
+  const batchCount = Math.max(1, Math.ceil(eligible / ATTEMPT_BATCH_SIZE));
+  const index = Math.min(batchIndex, batchCount - 1);
+  const batchKey = snapshot + ":" + index + ":" + retry;
   const [result, setResult] = useState<Result>();
   useEffect(() => {
     const controller = new AbortController();
-    const visible = JSON.parse(snapshot) as [string, string, number][];
+    const visible = attemptBatch(JSON.parse(snapshot) as [string, string, number][], index);
     async function readAttempts() {
       const rows: Row[] = [];
       let unavailable = false;
@@ -51,16 +57,11 @@ export function ActivityAttempts({
             .slice(offset, offset + 4)
             .map(async ([eventId, eventType]) => {
               try {
-                const response = await fetch(
+                const event = await readActivity(
                   `/api/projects/${projectId}/events/${eventId}`,
-                  {
-                    cache: "no-store",
-                    signal: controller.signal,
-                  },
+                  value => parseEventDetail(value, eventId), controller.signal, 5000,
                 );
-                if (!response.ok)
-                  throw new Error("Attempt history unavailable.");
-                const event: DeliveryEventDetail = await response.json();
+                if (!event) throw new Error("Attempt history unavailable.");
                 rows.push(
                   ...event.attempts.map((attempt) => ({
                     eventId,
@@ -81,14 +82,14 @@ export function ActivityAttempts({
       }
       if (!controller.signal.aborted) {
         rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
-        setResult({ snapshot, rows, unavailable });
+        setResult({ snapshot: batchKey, rows, unavailable });
       }
     }
     void readAttempts();
     return () => controller.abort();
-  }, [projectId, snapshot]);
+  }, [projectId, snapshot, index, batchKey]);
 
-  if (result?.snapshot !== snapshot)
+  if (result?.snapshot !== batchKey)
     return (
       <p className="workspace-empty" role="status">
         Loading attempts…
@@ -96,13 +97,18 @@ export function ActivityAttempts({
     );
   return (
     <>
+      {batchCount > 1 && <nav className="workspace-actions" aria-label="Attempt batches">
+        <span className="workspace-muted">Delivery batch {index + 1} of {batchCount} · up to 20 deliveries per batch</span>
+        <button type="button" className="workspace-button workspace-button-alt" disabled={index === 0} onClick={() => setBatchIndex(index - 1)}>Previous batch</button>
+        <button type="button" className="workspace-button workspace-button-alt" disabled={index + 1 >= batchCount} onClick={() => setBatchIndex(index + 1)}>Next batch</button>
+      </nav>}
       {result.unavailable && (
         <p className="workspace-muted" role="status">
-          Some attempts could not be loaded.
+          Some attempts could not be loaded. <button type="button" className="workspace-back" onClick={() => setRetry(n => n + 1)}>Retry batch</button>
         </p>
       )}
       {result.rows.length === 0 ? (
-        <p className="workspace-empty">No attempts on this delivery page.</p>
+        <p className="workspace-empty">{result.unavailable ? "Attempt history unavailable for this batch." : "No attempts in this delivery batch."}</p>
       ) : (
         <div className="inspector-table-scroll">
           <table className="inspector-table">
