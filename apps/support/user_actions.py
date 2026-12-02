@@ -233,7 +233,8 @@ def plan(user, project, action, payload, *, lock=False):
             raise ValidationError("Delivery settings changed. Review again.")
         data = {"payload_format": payload["payload_format"], "field_map": payload["field_map"]}
         serializer = EndpointDeliveryContractSerializer(
-            instance=contract, data=data, partial=contract is not None
+            instance=contract, data=data, partial=contract is not None,
+                context={"delivery_project": project},
         )
         serializer.is_valid(raise_exception=True)
         return Plan(
