@@ -525,7 +525,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
   await contract.getByLabel("Payload format").selectOption("mapped");
   await contract.getByRole("button", { name: "Use example mapping" }).click();
-  await expect(contract.locator("textarea")).toHaveValue(/event\.id/);
+  await expect(contract.getByRole("textbox", { name: /Field map \(JSON\)/ })).toHaveValue(/event\.id/);
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
   await contract.getByLabel("Destination authorization").selectOption("signed");
