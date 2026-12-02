@@ -14,4 +14,14 @@ class Migration(migrations.Migration):
             name="next_verification_at",
             field=models.DateTimeField(blank=True, db_index=True, null=True),
         ),
+        migrations.AddField(
+            model_name="billingrecord",
+            name="unissued_checkout_identity",
+            field=models.CharField(blank=True, default="", max_length=64),
+        ),
+        migrations.AddField(
+            model_name="billingrecord",
+            name="checkout_absent_at",
+            field=models.DateTimeField(blank=True, null=True),
+        ),
     ]
