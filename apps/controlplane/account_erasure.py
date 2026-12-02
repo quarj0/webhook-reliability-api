@@ -81,7 +81,9 @@ def unsettled_billing(accounts):
     return (
         BillingRecord.objects.filter(
             subscription__project__account_id__in=accounts,
-            status=BillingRecord.Status.PENDING,
+        ).filter(
+            Q(status__in=[BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED])
+            | Q(status=BillingRecord.Status.FAILED, provider_status="")
         ).exists()
         or BillingRefund.objects.filter(
             billing_record__subscription__project__account_id__in=accounts,
