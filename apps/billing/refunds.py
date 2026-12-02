@@ -126,7 +126,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 request_refund_seal(workspace_id, record.occurred_at, timezone.now())
             if record.status in (
                 BillingRecord.Status.SUCCEEDED,
-                BillingRecord.Status.PENDING,
+                BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED,
                 BillingRecord.Status.FAILED,
                 BillingRecord.Status.ABANDONED,
             ) and any(
@@ -158,7 +158,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         if record.status not in (
             BillingRecord.Status.SUCCEEDED,
             BillingRecord.Status.REFUNDED,
-            BillingRecord.Status.PENDING,
+            BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED,
             BillingRecord.Status.FAILED,
             BillingRecord.Status.ABANDONED,
         ):
@@ -289,7 +289,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
         # reconciled. It must never receive a second credit from that webhook.
         elif record.status != BillingRecord.Status.REFUNDED:
             if record.status in (
-                BillingRecord.Status.PENDING, BillingRecord.Status.FAILED,
+                BillingRecord.Status.PENDING, BillingRecord.Status.UNVERIFIED, BillingRecord.Status.FAILED,
                 BillingRecord.Status.ABANDONED,
             ) and full_refund:
                 record.status = BillingRecord.Status.REFUNDED
