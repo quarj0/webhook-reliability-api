@@ -18,6 +18,7 @@ on:
       - 'apps/billing/**'
       - 'config/**'
       - 'tests/test_account_erasure.py'
+      - 'tests/test_account_erasure_snapshot.py'
       - 'dataplane/*.sql'
       - '.github/workflows/account-erasure-ci.yml'
 permissions:
@@ -56,3 +57,9 @@ jobs:
           uv run python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute("CREATE DATABASE hookstride_erasure_test"); c.close()'
       - name: Test erasure with PostgreSQL row locks and disposable Go schema
         run: uv run pytest -q -rs tests/test_account_erasure.py tests/test_automatic_payment_reconciliation.py tests/test_provider_payment_status.py tests/test_paystack_refunds.py tests/test_hookstride_billing.py
+      - name: Rehearse pre-erasure Django and Go snapshot restoration
+        env:
+          ERASURE_SNAPSHOT_PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          uv run python -c 'import os, psycopg; c=psycopg.connect(os.environ["DATABASE_URL"], autocommit=True); c.execute("CREATE DATABASE hookstride_erasure_restore_go"); c.execute("CREATE DATABASE hookstride_erasure_restore_journal"); c.close()'
+          uv run pytest -q -rs tests/test_account_erasure_snapshot.py
