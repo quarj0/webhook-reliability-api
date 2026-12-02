@@ -31,9 +31,19 @@ export function mappingMatches(saved: Record<string, unknown>, requested: Record
     if (!left || !right || typeof left !== "object" || typeof right !== "object" ||
         Array.isArray(left) || Array.isArray(right)) return false;
     const l = left as Record<string, unknown>, r = right as Record<string, unknown>;
-    return Object.keys(l).length === 1 && Object.keys(r).length === 1 &&
-      Object.hasOwn(l, "const") && Object.hasOwn(r, "const") &&
-      (l.const === null || ["string", "number", "boolean"].includes(typeof l.const)) &&
-      l.const === r.const;
+    const scalar = (value: unknown) => value === null || ["string", "number", "boolean"].includes(typeof value);
+    if (Object.keys(l).length === 1 && Object.keys(r).length === 1 &&
+        Object.hasOwn(l, "const") && Object.hasOwn(r, "const")) {
+      return scalar(l.const) && l.const === r.const;
+    }
+    const valid = (v: Record<string, unknown>) =>
+      Object.hasOwn(v, "coalesce") && Object.keys(v).every(k => k === "coalesce" || k === "default") &&
+      Array.isArray(v.coalesce) && v.coalesce.length >= 1 && v.coalesce.length <= 4 &&
+      v.coalesce.every(path => typeof path === "string") &&
+      (!Object.hasOwn(v, "default") || scalar(v.default));
+    if (!valid(l) || !valid(r) || Object.hasOwn(l, "default") !== Object.hasOwn(r, "default")
+        || l.default !== r.default) return false;
+    const lp = l.coalesce as string[], rp = r.coalesce as string[];
+    return lp.length === rp.length && lp.every((path, index) => path === rp[index]);
   });
 }

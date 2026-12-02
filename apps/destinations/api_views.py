@@ -81,7 +81,9 @@ class DestinationListView(ControlPlaneAuthenticatedView):
     def post(self, request, project_id):
         project, membership = get_project_membership(request.user, project_id)
         require_role(membership, AccountMembership.Role.DEVELOPER)
-        serializer = DestinationProvisionSerializer(data=request.data)
+        serializer = DestinationProvisionSerializer(
+            data=request.data, context={"delivery_project": project},
+        )
         serializer.is_valid(raise_exception=True)
         if "delivery_contract" in serializer.validated_data and not (
             atomic_destination_contract_available(project)
@@ -208,6 +210,7 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
             instance=contract,
             data=request.data,
             partial=contract is not None,
+            context={"delivery_project": project},
         )
         serializer.is_valid(raise_exception=True)
         contract = serializer.save(endpoint=endpoint)

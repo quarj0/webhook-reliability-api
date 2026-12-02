@@ -1,0 +1,40 @@
+name: Payload fallback release regression
+on:
+  pull_request:
+    branches: [feature/qa-external-notification-tests, backend-dev]
+    paths:
+      - 'apps/**'
+      - 'tests/**'
+      - 'config/**'
+      - '.github/workflows/payload-fallback-release.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: synthetic-fallback-only
+          POSTGRES_DB: hookstride_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d hookstride_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgresql://ci:synthetic-fallback-only@127.0.0.1:5432/hookstride_ci
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d
+      - run: uv python install 3.14.6
+      - run: uv sync --frozen --all-groups
+      - run: uv run pytest -q -rs tests/test_console_ingress.py tests/test_support_user_actions.py tests/test_payload_preview_stress.py tests/test_failure_alerts.py
