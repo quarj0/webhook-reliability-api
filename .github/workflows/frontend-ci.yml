@@ -83,7 +83,8 @@ jobs:
             tests/runtime/incoming-route-capabilities.test.mjs \
             tests/runtime/alert-allowance.test.mjs \
             tests/runtime/incoming-destination-picker.test.mjs \
-            tests/runtime/project-allowance.test.mjs
+            tests/runtime/project-allowance.test.mjs \
+            tests/runtime/activity-read.test.mjs
       - name: Build
         timeout-minutes: 10
         run: pnpm run build
