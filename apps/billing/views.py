@@ -25,7 +25,15 @@ from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.renewal import PREFIX, apply_verified_consent, clear_renewal, reserve_checkout
+from apps.billing.renewal import (
+    PREFIX,
+    apply_verified_consent,
+    checkout_integration_identity,
+    clear_renewal,
+    note_absent_checkout,
+    note_unissued_checkout,
+    reserve_checkout,
+)
 from apps.billing.signatures import verify_paystack_signature
 from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.workspace_entitlements import lock_workspace
@@ -96,6 +104,10 @@ def _project_for_owner(user, project_id):
     )
 
 
+class PaystackReferenceNotFound(ValueError):
+    """Explicit missing-reference response, not a terminal payment status."""
+
+
 def _paystack(path, *, payload=None):
     secret = settings.PAYSTACK_SECRET_KEY
     if not secret:
@@ -119,6 +131,23 @@ def _paystack(path, *, payload=None):
             raise ValueError("Paystack request was not accepted.")
         return reply["data"]
     except httpx.HTTPStatusError as exc:
+        if (
+            payload is None
+            and path.startswith("/transaction/verify/")
+            and exc.response.status_code in (400, 404)
+        ):
+            try:
+                reply = exc.response.json()
+            except ValueError:
+                reply = None
+            if (
+                isinstance(reply, dict)
+                and reply.get("status") is False
+                and reply.get("message") in (
+                    "Transaction reference not found", "Transaction not found",
+                )
+            ):
+                raise PaystackReferenceNotFound("Payment reference absent.") from None
         # Never record the provider response body or Authorization header.
         logger.warning(
             "Paystack API rejected a billing request (HTTP %s).",
@@ -226,6 +255,7 @@ def paystack_checkout(request, project_id):
         return redirect("console-billing", project_id=project.pk)
 
     reference = "whr_" + secrets.token_hex(16)
+    identity = checkout_integration_identity()
     try:
         reserve_checkout(
             project, request.user, reference=reference, plan_code=plan_code, plan=plan,
@@ -252,7 +282,8 @@ def paystack_checkout(request, project_id):
         ):
             logger.error("Paystack returned an invalid checkout destination.")
             raise ValueError("Unexpected checkout destination.")
-    except ValueError, KeyError:
+    except (ValueError, KeyError, TypeError):
+        note_unissued_checkout(reference, identity)
         # A transport error does not establish a provider-side failure.
         # Keep the reserved reference available for read-only reconciliation.
         messages.error(
@@ -284,7 +315,12 @@ def _reconcile_verified_payment(reference):
     if record.status == BillingRecord.Status.REFUNDED:
         return "conflict"
 
-    payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    identity = checkout_integration_identity()
+    try:
+        payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    except PaystackReferenceNotFound:
+        note_absent_checkout(reference, identity)
+        return "unverified"
     with transaction.atomic():
         record = (
             BillingRecord.objects.select_for_update()
@@ -311,6 +347,10 @@ def _reconcile_verified_payment(reference):
                 "Paystack verification details do not match the recorded charge."
             )
             return "mismatch"
+        if record.checkout_absent_at is not None:
+            lock_workspace(record.subscription.project.account_id)
+            record.checkout_absent_at = None
+            record.save(update_fields=["checkout_absent_at"])
         provider_status = payment.get("status")
         if provider_status in ("success", "abandoned", "failed", "pending",
                                "ongoing", "processing", "queued"):
