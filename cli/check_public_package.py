@@ -66,6 +66,15 @@ def check_wheel(path: Path) -> None:
             raise SystemExit("Expected exactly one wheel METADATA file")
 
 
+def metadata_description(raw: bytes) -> str:
+    """Core Metadata stores its description as a UTF-8 body, not MIME text."""
+    normalized = raw.replace(b"\r\n", b"\n")
+    _, separator, body = normalized.partition(b"\n\n")
+    if not separator:
+        raise SystemExit("Package metadata description is missing")
+    return body.decode("utf-8", errors="strict")
+
+
 def main() -> None:
     dist = Path(sys.argv[1] if len(sys.argv) > 1 else "dist")
     wheels = list(dist.glob("*.whl"))
@@ -76,12 +85,14 @@ def main() -> None:
     check_sdist(sdists[0])
     with zipfile.ZipFile(wheels[0]) as archive:
         metadata_name = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
-        metadata = BytesParser(policy=policy.default).parsebytes(archive.read(metadata_name))
-        description = metadata.get_payload()
+        raw_metadata = archive.read(metadata_name)
+        metadata = BytesParser(policy=policy.default).parsebytes(raw_metadata)
+        description = metadata_description(raw_metadata)
         print("Public wheel contents:", ", ".join(archive.namelist()))
     with tarfile.open(sdists[0], "r:gz") as archive:
         info = next(member for member in archive.getmembers() if member.name.endswith("/PKG-INFO"))
-        sdist_metadata = BytesParser(policy=policy.default).parsebytes(archive.extractfile(info).read())
+        raw_sdist_metadata = archive.extractfile(info).read()
+        sdist_metadata = BytesParser(policy=policy.default).parsebytes(raw_sdist_metadata)
         print("Public source distribution contents:", ", ".join(archive.getnames()))
     project = tomllib.loads(Path(__file__).with_name("pyproject.toml").read_text(encoding="utf-8"))["project"]
     for item in (metadata, sdist_metadata):
@@ -89,7 +100,7 @@ def main() -> None:
                                 ("Requires-Python", project["requires-python"])):
             if item[field] != expected:
                 raise SystemExit(f"Package metadata mismatch: {field}")
-    if description != sdist_metadata.get_payload():
+    if description != metadata_description(raw_sdist_metadata):
         raise SystemExit("Wheel and source distribution descriptions differ")
     if description.strip() != Path(__file__).with_name("README.md").read_text(encoding="utf-8").strip():
         raise SystemExit("Built package description differs from reviewed README")
