@@ -318,7 +318,17 @@ def _reconcile_verified_payment(reference):
                     and provider_status in ("pending", "ongoing", "processing", "queued")):
                 return record.provider_status
             record.provider_status = provider_status
-            record.save(update_fields=["provider_status"])
+            if (
+                record.status == BillingRecord.Status.FAILED
+                and provider_status in ("pending", "ongoing", "processing", "queued")
+            ):
+                # Historical local initialization errors are not provider failures.
+                # Restore the unresolved fence and keep the reference in the sweep.
+                lock_workspace(record.subscription.project.account_id)
+                record.status = BillingRecord.Status.PENDING
+                record.save(update_fields=["provider_status", "status"])
+            else:
+                record.save(update_fields=["provider_status"])
         if provider_status in ("abandoned", "failed"):
             local_status = (
                 BillingRecord.Status.ABANDONED
