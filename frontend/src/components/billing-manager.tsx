@@ -199,7 +199,7 @@ function BillingManagerContent({
 
   const returnedRecord = initial.records.find((record) => record.reference === reference);
   const returnedStatus = returnedRecord?.status ||
-    (returnResult?.reference === reference ? returnResult.status : undefined);
+    (returnResult && returnResult.reference === reference ? returnResult.status : undefined);
   const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
