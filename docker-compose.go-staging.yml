@@ -18,7 +18,11 @@ services:
       POSTGRES_USER: hookstride_go
       POSTGRES_DB: hookstride_go_staging
       POSTGRES_PASSWORD: ${HOOKSTRIDE_GO_STAGING_POSTGRES_PASSWORD:?}
-    networks: [control-db, worker-db]
+    networks:
+      control-db: {}
+      worker-db: {}
+      erasure-db:
+        aliases: [hookstride-go-erasure-postgres]
     volumes:
       - go_staging_data:/var/lib/postgresql/data
     healthcheck:
@@ -199,6 +203,10 @@ services:
     restart: unless-stopped
 
 networks:
+  # Operator-created internal bridge; never attach the Go delivery worker.
+  erasure-db:
+    name: hookstride-staging-erasure-db
+    external: true
   control-db:
     internal: true
   worker-db:

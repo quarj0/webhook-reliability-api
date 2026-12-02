@@ -176,6 +176,7 @@ services:
     # The extra internal network connects the worker to a restricted Squid proxy.
     networks:
       default: {}
+      erasure-db: {}
       egress:
         ipv4_address: 10.240.243.2
     depends_on:
@@ -225,6 +226,10 @@ services:
       start_period: 30s
 
 networks:
+  # Operator-created internal bridge shared only with staging Go PostgreSQL.
+  erasure-db:
+    name: hookstride-staging-erasure-db
+    external: true
   default:
     driver: bridge
   # Django starts first and owns this private network. The Go API joins it.
