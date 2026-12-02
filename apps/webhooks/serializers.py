@@ -1,6 +1,10 @@
+from django.db import transaction
+from django.shortcuts import get_object_or_404
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+
+from apps.billing.destination_capacity import lock_destination_capacity, require_destination_slot
 
 from .allowances import usage_snapshot
 from .log_redaction import safe_body, safe_headers, safe_text, safe_url, safe_value
@@ -129,6 +133,26 @@ class EndpointSerializer(serializers.ModelSerializer):
     def validate_url(self, value: str) -> str:
         validate_public_webhook_url(value)
         return value
+
+
+    @transaction.atomic
+    def create(self, validated_data):
+        project = validated_data["project"]
+        if lock_destination_capacity(project) and validated_data.get("is_active", True):
+            require_destination_slot(project)
+        return super().create(validated_data)
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        capacity_enabled = lock_destination_capacity(instance.project)
+        # Always reload under the endpoint lock, even with all limits disabled.
+        # Otherwise a stale status update can restore an old signing secret or URL.
+        current = get_object_or_404(
+            Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
+        )
+        if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
+            require_destination_slot(current.project)
+        return super().update(current, validated_data)
 
 
 class EndpointCreateSerializer(EndpointSerializer):

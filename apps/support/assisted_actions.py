@@ -19,6 +19,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
+from apps.billing.destination_capacity import lock_destination_capacity
 from apps.controlplane.access import ROLE_LEVEL, get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
@@ -519,6 +520,7 @@ def _perform(project, action, payload, *, request=None):
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "one_time_secret": endpoint.signing_secret}
     if action == "destination.update":
+        lock_destination_capacity(project)
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=payload["destination_id"], project=project,
@@ -531,7 +533,7 @@ def _perform(project, action, payload, *, request=None):
             }, partial=True,
         )
         ser.is_valid(raise_exception=True)
-        ser.save()
+        endpoint = ser.save()
         return {"id": str(endpoint.pk), "name": endpoint.name,
                 "url": endpoint.url, "is_active": endpoint.is_active}
     if action == "destination.delete":

@@ -12,6 +12,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_POST
+from rest_framework.exceptions import PermissionDenied
 
 from apps.console.common import _console_action, _incoming_uuid, _render_console
 from apps.ingress.models import EndpointDeliveryContract
@@ -38,7 +39,12 @@ def create_endpoint(request):
             return _render_console(
                 request, project, membership, projects, error=" ".join(errors)
             )
-        endpoint = serializer.save(project=project)
+        try:
+            endpoint = serializer.save(project=project)
+        except PermissionDenied as exc:
+            return _render_console(
+                request, project, membership, projects, error=str(exc.detail["detail"]),
+            )
         return _render_console(
             request,
             project,
@@ -108,8 +114,15 @@ def set_endpoint_status(request):
             pk=_incoming_uuid(request.POST.get("endpoint_id")),
             project=project,
         )
-        endpoint.is_active = state == "active"
-        endpoint.save(update_fields=["is_active", "updated_at"])
+        serializer = EndpointSerializer(
+            endpoint, data={"is_active": state == "active"}, partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            endpoint = serializer.save()
+        except PermissionDenied as exc:
+            messages.error(request, str(exc.detail["detail"]))
+            return redirect(f"/app/?project={project.pk}#destinations")
         messages.success(
             request,
             "Destination enabled." if endpoint.is_active else "Destination paused.",

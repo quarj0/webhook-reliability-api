@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.serializers import EndpointSerializer
 
 
 class DestinationManagementAPITests(TestCase):
@@ -64,6 +65,69 @@ class DestinationManagementAPITests(TestCase):
             f"/control/v1/projects/{project or self.project.pk}/destinations/"
             f"{endpoint or self.destination.pk}/"
         )
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=1)
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    @patch("apps.destinations.api_views.require_reachable_destination")
+    def test_active_capacity_rejects_creation_and_resume_but_allows_pause(
+        self, reachable, validate,
+    ):
+        url = f"/control/v1/projects/{self.project.pk}/destinations/"
+        payload = {"name": "Second", "url": "https://receiver.example.org/hook"}
+        listing = self.client.get(url)
+        self.assertEqual(listing["X-Hookstride-Active-Destination-Count"], "1")
+        self.assertEqual(listing["X-Hookstride-Active-Destination-Limit"], "1")
+        self.assertEqual(self.client.post(url, payload, format="json").status_code, 403)
+        paused = self.client.post(url, {**payload, "is_active": False}, format="json")
+        self.assertEqual(paused.status_code, 201, paused.data)
+        second = paused.data["destination"]["id"]
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 403)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"name": "Still editable"}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(), {"is_active": False}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.patch(
+            self.endpoint_url(endpoint=second), {"is_active": True}, format="json",
+        ).status_code, 200)
+        self.assertEqual(self.client.get(url)["X-Hookstride-Active-Destination-Count"], "1")
+        other_url = f"/control/v1/projects/{self.staging.pk}/destinations/"
+        self.assertEqual(self.client.post(other_url, payload, format="json").status_code, 201)
+
+    @override_settings(HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
+                       HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=None,
+                       HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=None)
+    def test_unconfigured_capacity_preserves_legacy_list_contract(self):
+        response = self.client.get(f"/control/v1/projects/{self.project.pk}/destinations/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("X-Hookstride-Active-Destination-Limit", response)
+        self.assertNotIn("X-Hookstride-Active-Destination-Count", response)
+
+    @override_settings(
+        HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
+        HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=None,
+        HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=None,
+    )
+    def test_stale_status_update_preserves_rotated_secret_and_url(self):
+        stale = Endpoint.objects.get(pk=self.destination.pk)
+        current = Endpoint.objects.get(pk=self.destination.pk)
+        old_secret = current.signing_secret
+        current.signing_secret = "new-fixture-secret-after-rotation"
+        current.url = "https://receiver.example.org/new"
+        current.save(update_fields=["signing_secret", "url", "updated_at"])
+
+        serializer = EndpointSerializer(stale, data={"is_active": False}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        current.refresh_from_db()
+        self.assertFalse(current.is_active)
+        self.assertNotEqual(current.signing_secret, old_secret)
+        self.assertEqual(current.signing_secret, "new-fixture-secret-after-rotation")
+        self.assertEqual(current.url, "https://receiver.example.org/new")
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_can_edit_name_and_https_url_without_rotating_secret(self, validate):

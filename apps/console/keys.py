@@ -8,7 +8,9 @@ from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
+from rest_framework.exceptions import PermissionDenied
 
+from apps.billing.resource_limits import lock_api_key_capacity
 from apps.console.common import (
     _console_action,
     _key_audit,
@@ -41,12 +43,14 @@ def create_key(request):
             return _render_console(
                 request, project, membership, projects, error=str(exc)
             )
-        with transaction.atomic():
-            key, raw_key = APIKey.issue(project=project, name=name)
-            if expires_at:
-                key.expires_at = expires_at
-                key.save(update_fields=["expires_at"])
-            _key_audit(project, request.user, key, "api_key.created")
+        try:
+            with transaction.atomic():
+                key, raw_key = APIKey.issue(project=project, name=name, expires_at=expires_at)
+                _key_audit(project, request.user, key, "api_key.created")
+        except PermissionDenied as exc:
+            return _render_console(
+                request, project, membership, projects, error=str(exc.detail["detail"]),
+            )
         return _render_console(
             request,
             project,
@@ -84,6 +88,7 @@ def rotate_key(request):
                 request, project, membership, projects, error=str(exc)
             )
         with transaction.atomic():
+            lock_api_key_capacity(project)
             old_key = get_object_or_404(
                 APIKey.objects.select_for_update(),
                 pk=request.POST.get("key_id"),
@@ -99,10 +104,14 @@ def rotate_key(request):
                     projects,
                     error="Expired keys cannot be rotated. Create a new key instead.",
                 )
-            new_key, raw_key = APIKey.issue(project=project, name=old_key.name)
-            new_key.expires_at = expiry
-            new_key.save(update_fields=["expires_at"])
-            old_key.revoke()
+            try:
+                new_key, raw_key = APIKey.issue(
+                    project=project, name=old_key.name, replacing=old_key, expires_at=expiry,
+                )
+            except PermissionDenied as exc:
+                return _render_console(
+                    request, project, membership, projects, error=str(exc.detail["detail"]),
+                )
             _key_audit(project, request.user, old_key, "api_key.rotated")
             _key_audit(project, request.user, new_key, "api_key.created")
         return _render_console(

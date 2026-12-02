@@ -110,6 +110,16 @@ class WorkspaceProjectAllowance:
         }
 
 
+def effective_resource_plan(account_id):
+    """Resolve workspace capacity plan without multiplying slots by purchases."""
+    plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
+    if "team" in plans:
+        return "team"
+    if "flex" in plans:
+        return "flex"
+    return "free"
+
+
 def workspace_project_allowance(account_id):
     """Read-only advisory snapshot; enforce creation only under workspace lock.
 

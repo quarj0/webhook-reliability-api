@@ -10,6 +10,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.response import Response
 
+from apps.billing.resource_limits import active_api_key_limit, lock_api_key_capacity
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership, WorkspaceAuditEvent
@@ -26,7 +27,12 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
     def get(self, request, project_id):
         project, _ = get_project_membership(request.user, project_id)
         api_keys = APIKey.objects.filter(project=project).order_by("-created_at")
-        return Response(ControlAPIKeySerializer(api_keys, many=True).data)
+        response = Response(ControlAPIKeySerializer(api_keys, many=True).data)
+        response["Cache-Control"] = "private, no-store"
+        limit = active_api_key_limit(project)
+        if limit is not None:
+            response["X-Hookstride-Active-Api-Key-Limit"] = str(limit)
+        return response
 
     @extend_schema(
         request=APIKeyIssueSerializer, responses={201: APIKeyIssuedResponseSerializer}
@@ -37,17 +43,15 @@ class ProjectAPIKeyListCreateView(ControlPlaneAuthenticatedView):
         serializer = APIKeyIssueSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        api_key, raw_key = APIKey.issue(
-            project=project,
-            name=serializer.validated_data["name"],
-        )
         expires_days = serializer.validated_data.get(
             "expires_days",
             settings.CONTROL_API_KEY_DEFAULT_EXPIRY_DAYS,
         )
-        if expires_days > 0:
-            api_key.expires_at = timezone.now() + timedelta(days=expires_days)
-            api_key.save(update_fields=["expires_at"])
+        api_key, raw_key = APIKey.issue(
+            project=project,
+            name=serializer.validated_data["name"],
+            expires_at=timezone.now() + timedelta(days=expires_days) if expires_days > 0 else None,
+        )
 
         return Response(
             {
@@ -96,6 +100,7 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
         serializer = RotationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
+            lock_api_key_capacity(project)
             old = get_object_or_404(
                 APIKey.objects.select_for_update(),
                 pk=key_id,
@@ -106,13 +111,11 @@ class ProjectAPIKeyRotateView(ControlPlaneAuthenticatedView):
                     {"detail": "Cannot rotate an expired or revoked key."},
                     status=status.HTTP_409_CONFLICT,
                 )
-            new, raw = APIKey.issue(project=project, name=old.name)
             days = serializer.validated_data.get("expires_days")
-            new.expires_at = (
-                timezone.now() + timedelta(days=days) if days else old.expires_at
+            new, raw = APIKey.issue(
+                project=project, name=old.name, replacing=old,
+                expires_at=timezone.now() + timedelta(days=days) if days else old.expires_at,
             )
-            new.save(update_fields=["expires_at"])
-            old.revoke()
             _audit_key(
                 project=project,
                 actor=request.user,
