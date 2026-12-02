@@ -926,7 +926,7 @@
       "method": "GET",
       "path": "/api/v1/destinations/{id}/delivery/",
       "title": "Inspect destination delivery format",
-      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned.",
+      "description": "See how a destination receives JSON and which authentication mode is configured. Secrets are never returned. Control-token alternative: GET /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/ (workspace member; ingress feature must be enabled).",
       "auth": "project",
       "body": null,
       "response": {
@@ -943,7 +943,7 @@
       "method": "PUT",
       "path": "/api/v1/destinations/{id}/delivery/",
       "title": "Configure destination delivery",
-      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature.",
+      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature. Control-token alternative: POST /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/ (developer or higher; ingress feature must be enabled).",
       "auth": "project",
       "body": {
         "payload_format": "mapped",
@@ -1013,7 +1013,7 @@
       "method": "GET",
       "path": "/control/v1/projects/{project_id}/alerts/",
       "title": "Read failure alert preferences",
-      "description": "Workspace owner only. Inspect terminal failure email preference and recent pending or suppressed notices.",
+      "description": "Workspace owner only. Inspect terminal failure email preference and recent pending or suppressed notices. The configured alerts_per_hour is distinct from the universal included ceiling max_alerts_per_hour (5). It shares a UTC-hour admission budget with eligible recovery notices and test email. Availability depends on deployment version.",
       "auth": "control",
       "body": null,
       "response": {
@@ -1022,7 +1022,8 @@
         "recipient_policy": "verified_workspace_owner_only",
         "max_alerts_per_hour": 5,
         "suppressed_last_24h": 0,
-        "pending_last_24h": 0
+        "pending_last_24h": 0,
+        "alerts_per_hour": 1
       },
       "status": 200
     },
@@ -1031,7 +1032,7 @@
       "method": "PUT",
       "path": "/control/v1/projects/{project_id}/alerts/",
       "title": "Set failure alert preferences",
-      "description": "Workspace owner only. Enabling requires a verified owner email. Only the enabled boolean is accepted. This is the terminal-failure alert preference, not recovery alerts.",
+      "description": "Workspace owner only. Enabling requires a verified owner email. Only the enabled boolean is accepted. This is the terminal-failure alert preference, not recovery alerts. Changing opt-in does not reset the current hourly budget or change the configured limit.",
       "auth": "control",
       "body": {
         "enabled": true
@@ -1042,7 +1043,8 @@
         "recipient_policy": "verified_workspace_owner_only",
         "max_alerts_per_hour": 5,
         "suppressed_last_24h": 0,
-        "pending_last_24h": 0
+        "pending_last_24h": 0,
+        "alerts_per_hour": 1
       },
       "status": 200
     },
@@ -1051,13 +1053,66 @@
       "method": "POST",
       "path": "/control/v1/projects/{project_id}/alerts/test/",
       "title": "Queue a test failure alert",
-      "description": "Workspace owner only. Enable alerts for a verified email first. A 202 response confirms queueing, not email delivery. Test requests are rate limited.",
+      "description": "Workspace owner only. Enable alerts for a verified email first. A 202 response confirms queueing, not email delivery. Test requests are rate limited. On deployments supporting configurable alert limits, it consumes one available reservation and is permitted at most once per UTC hour. A 429 response means no test was admitted.",
       "auth": "control",
       "body": null,
       "response": {
         "queued": true
       },
       "status": 202
+    },
+    {
+      "group": "control",
+      "method": "PUT",
+      "path": "/control/v1/projects/{project_id}/recovery-alerts/",
+      "title": "Set recovery alert preferences",
+      "description": "Workspace owner only. Separate opt-in for eligible Go recovery notices; requires verified owner email to enable. Only enabled is accepted. A recovery email does not prove the backlog is fully delivered. Unsupported projects return 404.",
+      "auth": "control",
+      "body": {
+        "enabled": true
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "history_gap": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/recovery-alerts/",
+      "title": "Read recovery alert preferences",
+      "description": "Workspace owner only. Available only for eligible projects with Go recovery alerts enabled; otherwise 404. history_gap indicates earlier observations are no longer available. Recovery notices share the included notification budget with failure alerts and tests.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "enabled": false,
+        "recipient_email": "owner@example.com",
+        "history_gap": false
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "PATCH",
+      "path": "/control/v1/projects/{project_id}/alerts/",
+      "title": "Set included hourly notification limit",
+      "description": "Workspace owner only. Set alerts_per_hour to an integer from 1 to 5, independent of email opt-in. The shared current UTC-hour reservation count does not reset. Already admitted notifications and retries may arrive later. Available on deployments supporting the configurable limit.",
+      "auth": "control",
+      "body": {
+        "alerts_per_hour": 2
+      },
+      "response": {
+        "enabled": true,
+        "recipient_email": "owner@example.com",
+        "recipient_policy": "verified_workspace_owner_only",
+        "max_alerts_per_hour": 5,
+        "suppressed_last_24h": 0,
+        "pending_last_24h": 0,
+        "alerts_per_hour": 2
+      },
+      "status": 200
     },
     {
       "group": "control",

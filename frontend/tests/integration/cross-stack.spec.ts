@@ -722,7 +722,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     );
     await dialog.accept();
   });
-  await page.getByRole("button", { name: "Choose Team" }).click();
+  await page.getByRole("button", { name: "Upgrade to Team" }).click();
   await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
   await expect(
     page.getByText("Test checkout unavailable", { exact: true }),
