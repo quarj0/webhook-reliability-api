@@ -297,6 +297,9 @@ class BillingRecord(models.Model):
     team_allowance_window = models.CharField(max_length=20, default="calendar_month")
     provider_status = models.CharField(max_length=20, blank=True, default="")
     next_verification_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Internal keyed integration identity; never exposed to customers.
+    unissued_checkout_identity = models.CharField(max_length=64, blank=True, default="")
+    checkout_absent_at = models.DateTimeField(null=True, blank=True)
     # Snapshot of the actual Flex credits granted at verified settlement.
     # Historical charges without a snapshot must be reviewed before refunds.
     credits_granted = models.PositiveIntegerField(null=True, blank=True)
