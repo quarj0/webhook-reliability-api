@@ -8,12 +8,13 @@ import {
 } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
+import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage } from "@/lib/payment-status";
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -163,35 +164,43 @@ function BillingManagerContent({
       setBusy(false);
     }
   }
-  async function verify(ref: string) {
-    if (busy) return;
-    setBusy(true);
-
-    try {
-      const reply = await act("/verify", { reference: ref });
-      const messages: Record<string, string> = {
-        abandoned: "Checkout abandoned. No plan or credits were added.",
-        failed: "Payment failed. No plan or credits were added.",
-        succeeded: "Payment confirmed. Your billing has been updated.",
-        already: "Payment was already applied.",
-        unpaid: "Paystack has not completed this transaction.",
-        pending: "Verification is in progress. Please retry shortly.",
-      };
-      const message =
-        messages[reply.status || ""] ||
-        "Payment status: " + (reply.status || "unknown");
-      if (["succeeded", "already"].includes(reply.status || ""))
-        toast.success(message);
-      else if (["failed", "abandoned"].includes(reply.status || ""))
-        toast.error(message);
-      else toast(message);
+  const [returnResult, setReturnResult] = useState<{ reference: string; status: string } | null>(null);
+  const [refreshPending, startRefresh] = useTransition();
+  useEffect(() => {
+    if (!reference) return;
+    const controller = new AbortController();
+    // This is a verification of the original reference, not another checkout.
+    // Settlement is idempotent on the server; background reconciliation owns retries.
+    void fetch(base + "/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference }),
+      signal: controller.signal,
+    }).then(async (response) => {
+      if (!response.ok) throw new Error("Verification unavailable");
+      const reply = await response.json() as { status?: unknown };
+      if (controller.signal.aborted) return;
+      setReturnResult({ reference, status: typeof reply.status === "string" ? reply.status : "unverified" });
       router.refresh();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
+    }).catch(() => {
+      if (!controller.signal.aborted) setReturnResult({ reference, status: "unverified" });
+    });
+    return () => controller.abort();
+  }, [base, reference, router]);
+
+  const unresolved = initial.records.some((record) => isUnresolvedPayment(record.status));
+  useEffect(() => {
+    if (!unresolved || refreshPending) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") startRefresh(() => router.refresh());
+    }, 15000 + Math.floor(Math.random() * 5000));
+    return () => window.clearInterval(interval);
+  }, [unresolved, refreshPending, router, startRefresh]);
+
+  const returnedRecord = initial.records.find((record) => record.reference === reference);
+  const returnedStatus = returnedRecord?.status ||
+    (returnResult?.reference === reference ? returnResult.status : undefined);
+  const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
       {reference && (
@@ -202,13 +211,7 @@ function BillingManagerContent({
             </div>
           </div>
           <div className="workspace-actions">
-            <button
-              className="workspace-button"
-              disabled={busy}
-              onClick={() => void verify(reference)}
-            >
-              {busy ? "Verifying…" : "Verify payment"}
-            </button>
+            <p role="status">{returnMessage}</p>
             <span className="workspace-muted">Reference: {reference}</span>
           </div>
         </section>
@@ -493,7 +496,7 @@ function BillingManagerContent({
                           "billing-status billing-status-" + item.status
                         }
                       >
-                        {title(item.status)}
+                        {paymentStatusLabel(item.status)}
                       </span>
                     </td>
                   </tr>
