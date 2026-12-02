@@ -374,6 +374,16 @@ WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 1000)
+# Independent included operational notification admission caps, disabled by default.
+HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR")
+HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH")
+
+# Blank preserves existing paid-plan project capacity until an explicit rollout.
+HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT")
+HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT")
+for _project_limit in (HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT, HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT):
+    if _project_limit is not None and _project_limit < 1:
+        raise ImproperlyConfigured("Paid active project limits must be positive or blank.")
 
 # Hookstride launch pricing is non-secret configuration. Currency is GHS,
 # amounts are in pesewas and payments are prepaid through Paystack.
@@ -521,6 +531,10 @@ CELERY_BEAT_SCHEDULE = {
     },
     "verify-delivery-worker-heartbeat": {
         "task": "apps.webhooks.tasks.record_worker_heartbeat",
+        "schedule": 60.0,
+    },
+    "reconcile-unresolved-payments": {
+        "task": "apps.billing.tasks.reconcile_unresolved_payments",
         "schedule": 60.0,
     },
     "renew-team-periods": {
