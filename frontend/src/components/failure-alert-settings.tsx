@@ -45,6 +45,8 @@ export function FailureAlertSettings({
       if (!response.ok)
         throw new Error(result.detail || "Could not update alerts.");
       setState(result);
+      setDraftLimit(includedAlertLimit(result.alerts_per_hour, result.max_alerts_per_hour) ?? 1);
+      setLimitUnknown(false);
       toast.success(
         enabled ? "Failure alerts enabled." : "Failure alerts paused.",
       );
@@ -116,8 +118,8 @@ export function FailureAlertSettings({
         fails after retries. Temporary retry failures do not send alerts.
       </p>
       <p className="muted">
-        Recipient: <strong>{state.recipient_email}</strong>. Maximum{" "}
-        {state.max_alerts_per_hour} included notifications per project per hour. No webhook
+        Recipient: <strong style={{ overflowWrap: "anywhere" }}>{state.recipient_email}</strong>.{" "}
+        {currentLimit === null ? "Maximum " + state.max_alerts_per_hour : "Current limit: " + currentLimit + " (maximum " + state.max_alerts_per_hour + ")"} included notifications per project per UTC hour. No webhook
         payloads, signing secrets or receiver responses are emailed.
       </p>
       {currentLimit !== null && (
@@ -138,7 +140,7 @@ export function FailureAlertSettings({
           <p className="muted text-sm mt-2">
             Shared across terminal failure, recovery and test emails. New notifications
             reserve a slot in the current UTC hour; changing the limit does not reset
-            used slots. Previously queued notifications and retries may arrive later.
+            used slots. A test uses one available slot and can be queued at most once per UTC hour. Previously queued notifications and retries may arrive later.
           </p>
           {limitUnknown && <p role="status" className="muted">Limit unconfirmed. Refresh to check the saved setting.</p>}
         </div>

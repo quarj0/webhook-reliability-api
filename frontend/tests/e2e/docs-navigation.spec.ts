@@ -1,0 +1,24 @@
+import { expect, test } from "@playwright/test";
+
+test("documentation search does not hide a directly selected endpoint", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/docs");
+  const search = page.locator("#endpoint-search");
+  await search.fill("no-matching-operation-xyz");
+  await expect(page.locator("#endpoint-count")).toHaveText("0 endpoints");
+  const id = "endpoint-patch-control-v1-projects-project-id-alerts";
+  await page.locator(".nav-endpoint[href='#" + id + "']").click();
+  await expect(page.locator("#" + id)).toBeVisible();
+  await expect(page.locator("#" + id)).toHaveJSProperty("open", true);
+  await expect(search).toHaveValue("");
+});
+
+test("integration links resolve and open the existing documentation cards", async ({ page }) => {
+  await page.goto("/integrations");
+  const fragments = await page.locator('a[href^="/docs#"]').evaluateAll(links =>
+    links.map(link => (link as HTMLAnchorElement).hash.slice(1)));
+  await page.goto("/docs");
+  for (const id of new Set(fragments)) expect(await page.locator("[id=" + JSON.stringify(id) + "]").count(), id).toBe(1);
+  await page.goto("/docs#endpoint-put-api-v1-destinations-id-delivery");
+  await expect(page.locator("#endpoint-put-api-v1-destinations-id-delivery")).toHaveJSProperty("open", true);
+});

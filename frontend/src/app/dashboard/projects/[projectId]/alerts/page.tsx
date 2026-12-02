@@ -11,7 +11,7 @@ import { loadRecoveryAlerts } from "@/lib/recovery-alerts";
 import { sessionToken } from "@/lib/session";
 import type { Project } from "@/lib/types";
 
-export const metadata = { title: "Failure alerts" };
+export const metadata = { title: "Delivery alerts" };
 
 export default async function AlertsPage({
   params,
@@ -74,14 +74,16 @@ export default async function AlertsPage({
           <p className="kicker">PROJECT NOTIFICATIONS</p>
           <h1>Delivery alerts</h1>
           <p>
-            Review delivery failures without repeatedly checking your dashboard.
+            Configure email notifications for permanent delivery failures and eligible destination recovery events.
           </p>
         </div>
       </header>
-      <FailureAlertSettings projectId={projectId} initial={alerts} />
-      {recovery.kind !== "unsupported" && (
-        <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
-      )}
+      <div className="workspace-panels">
+        <FailureAlertSettings projectId={projectId} initial={alerts} />
+        {recovery.kind !== "unsupported" && (
+          <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
+        )}
+      </div>
     </div>
   );
 }
