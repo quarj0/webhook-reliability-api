@@ -125,3 +125,16 @@ TLS configuration. Production and offline recovery requirements remain
 unchanged. Verify network membership and read-only database/role/schema
 checks from the worker after both deployments, before enabling erasure.
 The API needs the independent journal, not direct Go database access.
+
+## Production database topology (release requirement)
+
+Use the existing VPS PostgreSQL application database for both Django and Go,
+with Django tables and the Go `hookstride_data` schema separated by database
+roles and grants. Do not provision another application database for Go.
+Before production promotion, verify schema initialization, restricted roles,
+capacity, application migrations, backup/restore and existing Go data cutover
+against a disposable copy. Never copy staging customer/test data into production.
+The erasure journal remains outside the restorable application snapshot so
+recovery cannot resurrect deleted accounts. The staging bridge above is not a
+production deployment requirement. This document records the requested target;
+it does not perform the production migration or enable erasure.
