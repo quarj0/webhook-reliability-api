@@ -14,6 +14,8 @@ from rest_framework.response import Response
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.renewal import (
     cancel_renewal,
+    checkout_integration_identity,
+    note_unissued_checkout,
     pending_renewal,
     renewal_available,
     reserve_checkout,
@@ -160,6 +162,7 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         reference = "whr_" + secrets.token_hex(16)
+        identity = checkout_integration_identity()
         reserve_checkout(
             project, request.user, reference=reference, plan_code=code, plan=plan,
             auto_renew=serializer.validated_data["auto_renew"],
@@ -188,7 +191,8 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
                 )
             ):
                 raise ValueError("Invalid Paystack checkout URL.")
-        except KeyError, ValueError, TypeError:
+        except (KeyError, ValueError, TypeError):
+            note_unissued_checkout(reference, identity)
             # The checkout request may have reached Paystack. Reconcile its
             # existing reference; never manufacture a provider failure.
             return Response(
