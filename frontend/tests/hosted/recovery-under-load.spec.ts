@@ -159,3 +159,29 @@ test("anonymous recovery access requires authentication", async ({ browser, base
     await context.close();
   }
 });
+
+
+test("synthetic owner configuration screens fit mobile and desktop without mutations", async ({ page }) => {
+  await readOnly(page);
+  const errors: string[] = [];
+  page.on("pageerror", () => errors.push("uncaught client exception"));
+  // The explicitly configured fixture must be owned by the synthetic session.
+  for (const [path, heading] of [
+    [base + "/incoming", "Incoming webhooks"],
+    [base + "/team", "Team & permissions"],
+    [base + "/alerts", "Delivery alerts"],
+    ["/dashboard/account", "Account settings"],
+    ["/dashboard/security", "Authenticator"],
+  ] as const) {
+    await open(page, path, heading);
+    await responsive(page);
+  }
+  await page.goto(base + "/billing", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: /^Billing for / })).toBeVisible();
+  await responsive(page);
+  await page.goto(base + "/destinations/" + destination + "/delivery", { waitUntil: "domcontentloaded" });
+  await expect(page.getByRole("heading", { name: /^(Delivery contract|Delivery settings)$/ })).toBeVisible();
+  await expect(page.getByLabel("Payload format")).toBeVisible();
+  await responsive(page);
+  expect(errors).toEqual([]);
+});
