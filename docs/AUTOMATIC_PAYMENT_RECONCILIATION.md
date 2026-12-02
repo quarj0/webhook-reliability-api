@@ -13,3 +13,14 @@ initiates a charge. Signed webhooks and automatic browser callback verification
 remain supported. The dashboard refreshes visible unresolved history and does
 not offer manual verification buttons. Historical local failed records without
 provider evidence are also rechecked. No live payment is used in validation.
+
+For a manual initialization that never returned a checkout URL, record a keyed
+integration identity (not the raw API key). After one hour, only an explicit
+missing-reference response from verification under that same integration can
+release the automatic-renewal fence. The reference remains internally pending,
+customer-visible as unverified, eligible for reconciliation and subject to the
+account-erasure fence. Network errors, historical records without evidence,
+issued checkouts, key changes, and automatic renewal references remain fenced.
+A matching provider transaction clears the absence marker. Verify this policy
+against Paystack sandbox before release; the grace interval is a conservative
+candidate policy, not a provider guarantee.
