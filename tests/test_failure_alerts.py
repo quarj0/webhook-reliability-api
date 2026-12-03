@@ -118,6 +118,123 @@ class FailureAlertTests(TestCase):
             status=FailureAlertOutbox.Status.SUPPRESSED
         ).count(), 2)
 
+    @override_settings(
+        HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR=2,
+        HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR=2,
+    )
+    def test_paid_credit_pack_is_independent_and_duplicate_safe(self):
+        from apps.alerts.credits import PLAN_CODE, credit_snapshot, freeze_refunded_pack
+        from apps.alerts.models import NotificationCreditPack, NotificationCreditReservation
+        from apps.billing.views import _reconcile_verified_payment
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+        sub, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "free"},
+        )
+        prior = (sub.plan_code, sub.metadata, sub.current_period_end)
+        charge = BillingRecord.objects.create(
+            subscription=sub, provider="direct", external_id="whr_alert_fixture",
+            plan_code=PLAN_CODE, amount_minor=100, currency="GHS",
+            status="pending", occurred_at=timezone.now(),
+        )
+        pack = NotificationCreditPack.objects.create(record=charge, quantity=3)
+        payment = {
+            "reference": charge.external_id, "amount": 100, "currency": "GHS",
+            "status": "success",
+        }
+        with patch("apps.billing.views._paystack", return_value=payment):
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "succeeded")
+            self.assertEqual(_reconcile_verified_payment(charge.external_id), "already")
+        sub.refresh_from_db()
+        self.assertEqual((sub.plan_code, sub.metadata, sub.current_period_end), prior)
+        self.assertEqual(credit_snapshot(self.account.pk)["balance"], 3)
+        self.assertEqual(credit_snapshot(self.foreign.account_id)["balance"], 0)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        for i in range(2):
+            queue_failure(self.failed_event(suffix=f".before.{i}").pk)
+        self.assertEqual(credit_snapshot(self.account.pk)["balance"], 3)
+        self.assertEqual(self.client.patch(
+            self.url(), {"paid_alerts_enabled": True}, format="json",
+        ).status_code, 200)
+        for i in range(3):
+            event = self.failed_event(suffix=f".paid.{i}")
+            queue_failure(event.pk)
+            queue_failure(event.pk)
+        pack.refresh_from_db()
+        self.assertEqual(pack.remaining, 1)
+        self.assertEqual(NotificationCreditReservation.objects.count(), 2)
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+        self.assertEqual(
+            FailureAlertRateWindow.objects.get(project=self.project).paid_reserved_count, 2,
+        )
+        with transaction.atomic():
+            self.assertEqual(freeze_refunded_pack(charge), (True, True))
+        self.assertEqual(credit_snapshot(self.account.pk)["balance"], 0)
+
+    @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
+    def test_only_aged_unissued_missing_checkout_can_be_abandoned(self):
+        from hashlib import sha256
+
+        from apps.alerts.models import NotificationCreditPack
+        from apps.billing.views import PaymentReferenceNotFound, _reconcile_verified_payment
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+        sub, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "free"},
+        )
+        def create_charge(suffix, *, issued=False, old=True, key="sandbox-key"):
+            charge = BillingRecord.objects.create(
+                subscription=sub, provider="direct", external_id="whr_alert_" + suffix,
+                plan_code="notification_credits", amount_minor=100, currency="GHS",
+                status="pending", occurred_at=timezone.now(),
+            )
+            if old:
+                BillingRecord.objects.filter(pk=charge.pk).update(
+                    created_at=timezone.now() - timedelta(hours=25),
+                )
+            NotificationCreditPack.objects.create(record=charge, quantity=10,
+                checkout_issued=issued, provider_key_fingerprint=sha256(key.encode()).hexdigest())
+            return charge
+        eligible = create_charge("eligible")
+        excluded = [create_charge("issued", issued=True), create_charge("recent", old=False),
+                    create_charge("otherkey", key="different-key")]
+        with patch("apps.billing.views._paystack", side_effect=PaymentReferenceNotFound("missing")):
+            self.assertEqual(_reconcile_verified_payment(eligible.external_id), "abandoned")
+            for charge in excluded:
+                with self.assertRaises(PaymentReferenceNotFound):
+                    _reconcile_verified_payment(charge.external_id)
+                charge.refresh_from_db()
+                self.assertEqual(charge.status, "pending")
+
+    @override_settings(PAYSTACK_SECRET_KEY="sandbox-key")
+    def test_pending_notification_pack_does_not_block_renewal(self):
+        from apps.billing import renewal
+        from apps.billing.views import _plan_catalog
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+        plan = _plan_catalog()["team"]
+        sub, _ = ProjectSubscription.objects.get_or_create(
+            project=self.project, defaults={"provider": "direct", "plan_code": "team"},
+        )
+        sub.plan_code = "team"
+        sub.current_period_end = timezone.now() - timedelta(days=1)
+        sub.metadata = {"renewal_token": "fixture"}
+        sub.save()
+        BillingRecord.objects.create(
+            subscription=sub, provider="direct", external_id="whr_alert_pending",
+            plan_code="notification_credits", amount_minor=100, currency="GHS",
+            status="pending", occurred_at=timezone.now(),
+        )
+        consent = {"amount_minor": plan["amount_minor"], "currency": plan["currency"],
+                   "owner_id": str(self.owner.pk), "email": self.owner.email,
+                   "authorization_code": "AUTH_fixture"}
+        with (
+            patch.object(renewal, "renewal_available", return_value=True),
+            patch.object(renewal, "unseal", return_value=consent),
+        ):
+            self.assertIsNotNone(renewal.reserve_renewal(sub.pk))
+
     def test_email_excludes_payload_response_secret_and_endpoint_url(self):
         self.preference.enabled = True
         self.preference.save(update_fields=["enabled"])

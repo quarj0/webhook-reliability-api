@@ -4,10 +4,12 @@ Three published plans are Free, Team, and prepaid usage-based Flex.
 Prices, credits, and quotas always come from trusted server configuration.
 """
 
+import hashlib
 import json
 import logging
 import os
 import secrets
+from datetime import timedelta
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -53,6 +55,8 @@ def _plan_catalog():
     for code, details in plans.items():
         if not isinstance(code, str) or not 1 <= len(code) <= 80:
             raise ValueError("Invalid billing plan code.")
+        if code == "notification_credits":
+            raise ValueError("Notification credit packs are not subscription plans.")
         if not isinstance(details, dict):
             raise ValueError("Invalid billing plan entry.")
         amount = details.get("amount_minor")
@@ -96,6 +100,14 @@ def _project_for_owner(user, project_id):
     )
 
 
+class PaymentConnectionNotEstablished(ValueError):
+    """The provider connection could not be established; no request was sent."""
+
+
+class PaymentReferenceNotFound(ValueError):
+    """Paystack explicitly reports that this verification reference is absent."""
+
+
 def _paystack(path, *, payload=None):
     secret = settings.PAYSTACK_SECRET_KEY
     if not secret:
@@ -118,7 +130,24 @@ def _paystack(path, *, payload=None):
         if reply.get("status") is not True:
             raise ValueError("Paystack request was not accepted.")
         return reply["data"]
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout):
+        raise PaymentConnectionNotEstablished("Payment provider connection unavailable.") from None
     except httpx.HTTPStatusError as exc:
+        if (
+            payload is None and path.startswith("/transaction/verify/")
+            and exc.response.status_code in (400, 404)
+        ):
+            try:
+                error = exc.response.json()
+            except ValueError:
+                error = None
+            if (
+                isinstance(error, dict) and error.get("status") is False
+                and error.get("message") in (
+                    "Transaction reference not found", "Transaction not found",
+                )
+            ):
+                raise PaymentReferenceNotFound("Payment reference not found.") from None
         # Never record the provider response body or Authorization header.
         logger.warning(
             "Paystack API rejected a billing request (HTTP %s).",
@@ -284,7 +313,28 @@ def _reconcile_verified_payment(reference):
     if record.status == BillingRecord.Status.REFUNDED:
         return "conflict"
 
-    payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    try:
+        payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    except PaymentReferenceNotFound:
+        # Never abandon an issued checkout, a recent request, or a transaction
+        # checked with a different Paystack integration key.
+        from apps.alerts.credits import PLAN_CODE
+        from apps.alerts.models import NotificationCreditPack
+        with transaction.atomic():
+            pending = BillingRecord.objects.select_for_update().get(pk=record.pk)
+            if pending.status == BillingRecord.Status.SUCCEEDED:
+                return "already"
+            if pending.status != BillingRecord.Status.PENDING or pending.plan_code != PLAN_CODE:
+                raise
+            pack = NotificationCreditPack.objects.select_for_update().filter(record=pending).first()
+            fingerprint = hashlib.sha256(settings.PAYSTACK_SECRET_KEY.encode()).hexdigest()
+            if (pack is None or pack.checkout_issued or not settings.PAYSTACK_SECRET_KEY
+                    or pack.provider_key_fingerprint != fingerprint
+                    or pending.created_at > timezone.now() - timedelta(hours=24)):
+                raise
+            pending.status = BillingRecord.Status.ABANDONED
+            pending.save(update_fields=["status"])
+            return "abandoned"
     with transaction.atomic():
         record = (
             BillingRecord.objects.select_for_update()
@@ -338,6 +388,10 @@ def _reconcile_verified_payment(reference):
         if provider_status != "success":
             # pending, ongoing and processing are not final payment outcomes.
             return "unpaid"
+        from apps.alerts.credits import PLAN_CODE, settle_credit_pack
+        if record.plan_code == PLAN_CODE:
+            lock_workspace(record.subscription.project.account_id)
+            return settle_credit_pack(record)
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
             record.amount_minor != plan["amount_minor"]

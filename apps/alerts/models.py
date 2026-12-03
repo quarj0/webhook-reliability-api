@@ -25,6 +25,7 @@ class FailureAlertRateWindow(models.Model):
     window_start = models.DateTimeField()
     reserved_count = models.PositiveSmallIntegerField(default=0)
     test_reserved = models.BooleanField(default=False)
+    paid_reserved_count = models.PositiveIntegerField(default=0)
 
     class Meta:
         constraints = [
@@ -130,6 +131,7 @@ class ProjectAlertPolicy(models.Model):
 
     project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
     included_per_hour = models.PositiveSmallIntegerField(default=1)
+    paid_alerts_enabled = models.BooleanField(default=False)
 
     class Meta:
         constraints = [
@@ -144,3 +146,32 @@ class WorkspaceAlertAdmissionLock(models.Model):
     """Serialize included notification reservations across a workspace."""
 
     account = models.OneToOneField(Account, on_delete=models.CASCADE, primary_key=True)
+
+
+class NotificationCreditPack(models.Model):
+    """Immutable purchased quantity with remaining unreserved credits."""
+    record = models.OneToOneField(
+        "controlplane.BillingRecord", on_delete=models.PROTECT, primary_key=True,
+    )
+    quantity = models.PositiveIntegerField()
+    remaining = models.PositiveIntegerField(default=0)
+    frozen = models.BooleanField(default=False)
+    checkout_issued = models.BooleanField(default=False)
+    provider_key_fingerprint = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(quantity__gt=0), name="alert_pack_positive"),
+            models.CheckConstraint(
+                condition=models.Q(remaining__lte=models.F("quantity")),
+                name="alert_pack_remaining_bound",
+            ),
+        ]
+
+
+class NotificationCreditReservation(models.Model):
+    """One immutable paid reservation per durable outbox identity."""
+    outbox_id = models.UUIDField(primary_key=True)
+    pack = models.ForeignKey(NotificationCreditPack, on_delete=models.PROTECT)
+    project_id = models.UUIDField()
+    reserved_at = models.DateTimeField(auto_now_add=True)

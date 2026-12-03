@@ -1,16 +1,21 @@
 """Owner-only, project-isolated payment and subscription Control API."""
 
+import hashlib
 import secrets
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework import serializers, status
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
+from apps.alerts.credits import PLAN_CODE, credit_offer, credit_snapshot
+from apps.alerts.models import NotificationCreditPack
 from apps.billing.go_escrow_balances import outstanding_flex_credits
 from apps.billing.renewal import (
     cancel_renewal,
@@ -18,8 +23,13 @@ from apps.billing.renewal import (
     renewal_available,
     reserve_checkout,
 )
-from apps.billing.views import _paystack, _plan_catalog, _reconcile_verified_payment
-from apps.billing.workspace_entitlements import flex_credits
+from apps.billing.views import (
+    PaymentConnectionNotEstablished,
+    _paystack,
+    _plan_catalog,
+    _reconcile_verified_payment,
+)
+from apps.billing.workspace_entitlements import flex_credits, lock_workspace
 from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import (
     AccountMembership,
@@ -34,6 +44,8 @@ from apps.webhooks.models import Project
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
     auto_renew = serializers.BooleanField(default=False)
+    expected_quantity = serializers.IntegerField(min_value=1, required=False)
+    expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
 
 class VerifySerializer(serializers.Serializer):
@@ -84,6 +96,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     for refund in refunds
                 ],
                 "workspace_allowance": usage_snapshot(project),
+                "notification_credits": credit_snapshot(project.account_id),
                 "subscription": {
                     "plan_code": subscription.plan_code,
                     "provider": subscription.provider,
@@ -122,6 +135,13 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         serializer = CheckoutSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]
+        if code == PLAN_CODE:
+            return self._notification_checkout(request, project, serializer.validated_data)
+        if (
+            "expected_quantity" in serializer.validated_data
+            or "expected_amount_minor" in serializer.validated_data
+        ):
+            raise ValidationError({"detail": "Unexpected notification pack quote."})
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
@@ -199,6 +219,72 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             {"authorization_url": url, "reference": reference},
             status=status.HTTP_201_CREATED,
         )
+
+    def _notification_checkout(self, request, project, data):
+        offer = credit_offer()
+        origin = settings.HOOKSTRIDE_FRONTEND_ORIGIN.rstrip("/")
+        if data["auto_renew"]:
+            raise ValidationError({"detail": "Notification packs are one-time purchases."})
+        if not offer or urlsplit(origin).scheme != "https" or not urlsplit(origin).hostname:
+            return Response({"detail": "Notification credit checkout unavailable."}, status=503)
+        if (
+            data.get("expected_quantity") != offer["quantity"]
+            or data.get("expected_amount_minor") != offer["amount_minor"]
+        ):
+            return Response({
+                "detail": "Notification pack quote changed. Refresh billing before checkout.",
+            }, status=409)
+        reference = "whr_alert_" + secrets.token_hex(16)
+        with transaction.atomic():
+            lock_workspace(project.account_id)
+            subscription = ProjectSubscription.objects.select_for_update().get(project=project)
+            record = BillingRecord.objects.create(
+                subscription=subscription, provider=BillingRecord.Provider.DIRECT,
+                external_id=reference, plan_code=PLAN_CODE,
+                amount_minor=offer["amount_minor"], currency=offer["currency"],
+                status=BillingRecord.Status.PENDING, occurred_at=timezone.now(),
+            )
+            NotificationCreditPack.objects.create(
+                record=record, quantity=offer["quantity"],
+                provider_key_fingerprint=hashlib.sha256(
+                    settings.PAYSTACK_SECRET_KEY.encode(),
+                ).hexdigest(),
+            )
+        try:
+            reply = _paystack("/transaction/initialize", payload={
+                "email": request.user.email, "amount": str(record.amount_minor),
+                "currency": record.currency, "reference": reference,
+                "callback_url": f"{origin}/dashboard/projects/{project.pk}/billing",
+            })
+            url = reply["authorization_url"]
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname or not (
+                parsed.hostname == "paystack.com" or parsed.hostname.endswith(".paystack.com")
+            ) or parsed.username or parsed.password:
+                raise ValueError("Invalid payment destination.")
+        except PaymentConnectionNotEstablished:
+            # No connection was established, so this newly generated reference
+            # was never sent. Do not overwrite a concurrent settlement.
+            BillingRecord.objects.filter(pk=record.pk, status=BillingRecord.Status.PENDING).update(
+                status=BillingRecord.Status.FAILED,
+            )
+            return Response({
+                "detail": "Could not connect to the payment provider. No checkout was created.",
+            }, status=503)
+        except (KeyError, ValueError, TypeError):
+            # Initialization may have succeeded upstream. Preserve the pending
+            # record for later verification; never retry automatically.
+            return Response({
+                "detail": "Checkout not confirmed. Check billing history before retrying.",
+            }, status=503)
+        with transaction.atomic():
+            current = BillingRecord.objects.select_for_update().get(pk=record.pk)
+            if current.status != BillingRecord.Status.PENDING:
+                return Response({
+                    "detail": "Checkout no longer pending. Refresh billing.",
+                }, status=409)
+            NotificationCreditPack.objects.filter(record=current).update(checkout_issued=True)
+        return Response({"authorization_url": url, "reference": reference}, status=201)
 
 
 class BillingRenewalView(ControlPlaneAuthenticatedView):
