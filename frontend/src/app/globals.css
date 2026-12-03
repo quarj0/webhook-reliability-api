@@ -2726,16 +2726,27 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
 .console-shell .billing-refund-table :is(td, th) { overflow-wrap: anywhere; }
 .console-shell .billing-refund-table .billing-status { white-space: nowrap; }
 @media (max-width: 700px) {
-  .console-shell .billing-plan-options .billing-plan-row {
+  .console-shell .billing-plan-options .billing-plan-row,
+  html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
     padding: 15px 0;
   }
   .console-shell .billing-plan-options .billing-plan-controls {
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: 10px;
   }
   .console-shell .billing-plan-options .billing-plan-controls strong {
     font-size: 16px;
+    white-space: normal;
+    max-width: 100%;
+  }
+  .console-shell .billing-plan-options .billing-plan-controls .workspace-button {
+    width: 100%;
+    min-height: 44px;
+    white-space: normal;
   }
   .console-shell .billing-history-table,
   .console-shell .billing-history-table tbody,
@@ -2745,9 +2756,23 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
     width: 100%;
   }
   .console-shell .billing-history-table thead { display: none; }
-  .console-shell .billing-history-table tr {
+  .console-shell .billing-history-scroll {
+    overflow: visible;
+    min-width: 0;
+  }
+  .console-shell .billing-history-table tr,
+  html[data-theme="dark"] .console-shell .billing-history-table tr {
+    box-sizing: border-box;
+    background: transparent;
+    color: var(--ink);
+    border: 0;
     border-bottom: 1px solid var(--line);
-    padding: 12px 0;
+    border-radius: 0;
+    margin: 0;
+    padding: 10px 0;
+  }
+  .console-shell .billing-history-table tr:last-child {
+    border-bottom: 0;
   }
   .console-shell .billing-history-table td {
     display: flex;
@@ -2763,11 +2788,16 @@ html[data-theme="dark"] .console-shell .billing-plan-options .billing-plan-row {
     color: var(--muted);
     font-weight: 600;
     text-align: left;
-    flex-shrink: 0;
+    flex: 0 0 76px;
   }
   .console-shell .billing-history-table td code {
+    min-width: 0;
+    max-width: calc(100% - 88px);
     overflow-wrap: anywhere;
     word-break: break-word;
+  }
+  .console-shell .billing-history-table .billing-status {
+    white-space: nowrap;
   }
 }
 
@@ -3456,6 +3486,15 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
     + :is(.content-card, .workspace-card) {
     margin-block-start: 14px;
   }
+}
+
+/* Billing allowance: the bar represents available units, not confirmed usage. */
+.console-shell .billing-allowance-meter {
+  display: block;
+  width: 100%;
+  height: 10px;
+  margin: 10px 0;
+  accent-color: var(--teal);
 }
 
 /* Compact configuration widgets share one form submit and one contract write. */

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { Bell } from "lucide-react";
 import { LogoutButton } from "@/components/logout-button";
 import type { Project } from "@/lib/types";
 
@@ -12,7 +13,7 @@ type Props = {
   projects?: Project[];
   supportStaff?: boolean;
 };
-type NavItem = { label: string; icon: string; href: string; active?: boolean };
+type NavItem = { label: string; icon: ReactNode; href: string; active?: boolean };
 
 export function DashboardSidebar({
   email,
@@ -70,7 +71,10 @@ export function DashboardSidebar({
       ? [{ label: "Team", icon: "♙", href: projectBase + "/team" }]
       : []),
     ...(projectBase && role === "owner"
-      ? [{ label: "Billing", icon: "▦", href: projectBase + "/billing" }]
+      ? [
+          { label: "Alerts", icon: <Bell size={13} aria-hidden="true" />, href: projectBase + "/alerts" },
+          { label: "Billing", icon: "▦", href: projectBase + "/billing" },
+        ]
       : []),
   ];
   // Account-level pages are not scoped to the open project, so they sit in

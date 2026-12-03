@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { readActivity } from "@/lib/activity-read";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { parseWorkspaceAllowance } from "@/lib/workspace-allowance";
 import { DeliveryHealth } from "@/components/delivery-health";
@@ -49,21 +50,12 @@ export function DeliveryOverview({
       if (!active || document.visibilityState !== "visible" || pending) return;
       const controller = new AbortController();
       pending = controller;
-      const timeout = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const response = await fetch(
-          "/api/projects/" + projectId + "/overview",
-          {
-            cache: "no-store",
-            credentials: "same-origin",
-            signal: controller.signal,
-          },
-        );
-        if (!response.ok) throw new Error("Delivery overview unavailable");
-        const result = (await response.json()) as OverviewSnapshot;
-        if (!result?.usage?.current || !Array.isArray(result.events)) {
-          throw new Error("Invalid delivery overview response");
-        }
+        const result = await readActivity("/api/projects/" + projectId + "/overview", value => {
+          const data = value as OverviewSnapshot | null;
+          return data?.usage?.current && Array.isArray(data.events) ? data : null;
+        }, controller.signal);
+        if (!result) throw new Error("Delivery overview unavailable");
         if (active && !controller.signal.aborted) {
           setSnapshot({
             usage: result.usage,
@@ -76,7 +68,6 @@ export function DeliveryOverview({
         // Keep the last known good stats and activity when a refresh fails.
         if (active) setRefreshFailed(true);
       } finally {
-        window.clearTimeout(timeout);
         if (pending === controller) pending = null;
       }
     };

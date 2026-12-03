@@ -1,8 +1,9 @@
 "use client";
 
 import toast from "react-hot-toast";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
 export type ManagementCredential = {
@@ -46,31 +47,34 @@ export function ManagementTokenManager({
   const [days, setDays] = useState("30");
   const [issued, setIssued] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unknown, setUnknown] = useState(false);
+  const pending = useRef(false);
 
   async function issue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy) return;
+    if (pending.current || issued || unknown) return;
+    pending.current = true;
     setBusy(true);
 
     setIssued("");
     try {
-      const response = await fetch("/api/control/security/management-token", {
+      const response = await boundedBackendRead(signal => fetch("/api/control/security/management-token", {
+        signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           label: label.trim(),
           expires_days: Number(days),
         }),
-      });
-      const body = (await response.json()) as {
+      }), r => r.json(), 10000);
+      const body = response?.data as {
         detail?: string;
         token?: string;
         credential?: ManagementCredential;
       };
-      if (!response.ok || !body.token) {
-        throw new Error(
-          body.detail || "Could not generate the management token.",
-        );
+      if (!response?.ok || typeof body?.token !== "string" || !body.token) {
+        if (response && [400, 401, 403, 404, 429].includes(response.status)) { toast.error("Could not generate the management token."); return; }
+        throw new Error("unconfirmed");
       }
       setIssued(body.token);
       if (body.credential) {
@@ -82,15 +86,17 @@ export function ManagementTokenManager({
           ? "Token created. Store its secret now; it will not be shown again."
           : "Token issued by the older backend. Save it now; history and naming will become available after the backend upgrade.",
       );
-    } catch (err) {
-      toast.error((err as Error).message);
+    } catch {
+      setUnknown(true);
+      toast.error("Token creation could not be confirmed. Reload token history before retrying.");
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
 
   async function revoke(token: ManagementCredential) {
-    if (busy || token.status !== "active") return;
+    if (pending.current || issued || unknown || token.status !== "active") return;
     if (
       !window.confirm(
         "Revoke " +
@@ -99,6 +105,7 @@ export function ManagementTokenManager({
       )
     )
       return;
+    pending.current = true;
     setBusy(true);
 
     try {
@@ -126,12 +133,14 @@ export function ManagementTokenManager({
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
 
   async function loadOlder() {
-    if (busy || !page) return;
+    if (pending.current || issued || unknown || !page) return;
+    pending.current = true;
     setBusy(true);
 
     try {
@@ -164,6 +173,7 @@ export function ManagementTokenManager({
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   }
@@ -176,6 +186,7 @@ export function ManagementTokenManager({
           is upgrading. You can still generate a token and copy it once.
         </p>
       )}
+      {unknown && <p role="alert">Token creation unconfirmed. Reload token history before retrying. <button type="button" className="workspace-back" onClick={() => window.location.reload()}>Reload tokens</button></p>}
       {issued && (
         <OneTimeSecretModal
           secret={issued}
@@ -233,7 +244,7 @@ export function ManagementTokenManager({
             </select>
           </label>
           <div className="workspace-actions management-token-create-actions">
-            <button className="workspace-button" type="submit" disabled={busy}>
+            <button className="workspace-button" type="submit" disabled={busy || unknown || Boolean(issued)}>
               {busy ? "Generating…" : "Generate token →"}
             </button>
           </div>
@@ -308,7 +319,7 @@ export function ManagementTokenManager({
                         <button
                           type="button"
                           className="workspace-button workspace-button-alt management-token-revoke"
-                          disabled={busy}
+                          disabled={busy || unknown || Boolean(issued)}
                           onClick={() => void revoke(token)}
                         >
                           Revoke
@@ -332,7 +343,7 @@ export function ManagementTokenManager({
             <button
               type="button"
               className="workspace-button workspace-button-alt"
-              disabled={busy}
+              disabled={busy || unknown || Boolean(issued)}
               onClick={() => void loadOlder()}
             >
               {busy ? "Loading…" : "Load older tokens"}

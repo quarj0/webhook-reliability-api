@@ -6,6 +6,8 @@ import { ActivityDestinationSetup } from "@/components/activity-destination-setu
 import "@/styles/delivery-inspector.css";
 import { notFound, redirect } from "next/navigation";
 
+import { parseEventPage } from "@/lib/activity-read";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch } from "@/lib/backend";
 import { boundedInspectorJSON, destinationFilterOptions } from "@/lib/inspector-destination-filter";
 import { sessionToken } from "@/lib/session";
@@ -75,30 +77,20 @@ export default async function EventsPage({
   const baseLink = "/dashboard/projects/" + projectId + "/events";
   const optionalJSON = <T,>(path: string): Promise<T | null> =>
     boundedInspectorJSON<T>(signal => djangoFetch(base + path, { signal }, token));
-  const projectRequest = djangoFetch(base, {}, token).catch(() => null);
+  const projectRequest = boundedBackendRead<Project>(signal => djangoFetch(base, { signal }, token), r => r.json(), 5000);
   const destinations = optionalJSON<PageResult<Destination>>("destinations/");
   const sources = optionalJSON<{ sources: IncomingSource[] }>(
     "incoming/sources/",
   );
   const [projectResponse, eventResponse] = await Promise.all([
     projectRequest,
-    djangoFetch(base + "events/?" + search.toString(), {}, token).catch(
-      () => null,
-    ),
+    boundedBackendRead(signal => djangoFetch(base + "events/?" + search.toString(), { signal }, token), async r => parseEventPage(await r.json()), 5000),
   ]);
   if (projectResponse?.status === 401 || eventResponse?.status === 401)
     redirect("/login");
   if (projectResponse?.status === 404) notFound();
-  const [project, events] = await Promise.all([
-    projectResponse?.ok
-      ? (projectResponse.json().catch(() => null) as Promise<Project | null>)
-      : null,
-    eventResponse?.ok
-      ? (eventResponse
-          .json()
-          .catch(() => null) as Promise<PageResult<DeliveryEvent> | null>)
-      : null,
-  ]);
+  const project = projectResponse?.data ?? null;
+  const events = eventResponse?.data ?? null;
   const invalid =
     eventResponse?.status === 400 || eventResponse?.status === 404;
   const forbidden =

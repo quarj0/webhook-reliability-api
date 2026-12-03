@@ -8,6 +8,7 @@ import toast from "react-hot-toast";
 import { JsonPanel } from "@/components/delivery-attempt-timeline";
 import { ReplayButton } from "@/components/replay-button";
 import { attemptDuration, attemptTimingLabel, inspectorTime } from "@/lib/inspector-display";
+import { parseEventDetail, readActivity } from "@/lib/activity-read";
 import type { DeliveryEventDetail } from "@/lib/types";
 
 const sections = ["Request", "Response", "Attempts", "Overview"] as const;
@@ -28,6 +29,7 @@ export function DeliveryInspector({
   const [result, setResult] = useState<
     DeliveryEventDetail | "unavailable" | null
   >(null);
+  const [retry, setRetry] = useState(0);
   const [section, setSection] = useState<(typeof sections)[number]>("Request");
   const [attemptNumber, setAttemptNumber] = useState(initialAttempt);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -48,19 +50,10 @@ export function DeliveryInspector({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api" + detailPath, { signal: controller.signal, cache: "no-store" })
-      .then(async (response) => {
-        if (!response.ok) throw new Error("Could not load delivery details.");
-        return (await response.json()) as DeliveryEventDetail;
-      })
-      .then((detail) => {
-        if (!controller.signal.aborted) setResult(detail);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setResult("unavailable");
-      });
+    void readActivity("/api" + detailPath, value => parseEventDetail(value, eventId), controller.signal)
+      .then(detail => { if (!controller.signal.aborted) setResult(detail ?? "unavailable"); });
     return () => controller.abort();
-  }, [detailPath]);
+  }, [detailPath, eventId, retry]);
 
   const event = result && result !== "unavailable" ? result : null;
   const attempt =
@@ -126,7 +119,7 @@ export function DeliveryInspector({
       <div className="delivery-inspector-content">
         {result === null && <p role="status">Loading delivery details…</p>}
         {result === "unavailable" && (
-          <p role="alert">Could not load delivery details.</p>
+          <div role="alert">Could not load delivery details. <button type="button" className="workspace-button workspace-button-alt" onClick={() => { setResult(null); setRetry(n => n + 1); }}>Retry</button></div>
         )}
         {event && (
           <>

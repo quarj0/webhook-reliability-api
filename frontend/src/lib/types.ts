@@ -35,6 +35,7 @@ export type ApiKey = {
   name: string;
   masked_key: string;
   is_active: boolean;
+  revoked_at?: string | null;
   expires_at: string | null;
   last_used_at: string | null;
   created_at: string;

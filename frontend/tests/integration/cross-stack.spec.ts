@@ -338,7 +338,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
   await page.getByRole("button", { name: "Attempts", exact: true }).click();
   await expect(
-    page.getByText("No attempts on this delivery page."),
+    page.getByText("No attempts in this delivery batch."),
   ).toBeVisible();
   await page.getByRole("button", { name: "Deliveries", exact: true }).click();
   const activityRoute = "**/api/projects/" + projectId + "/events*";
@@ -347,7 +347,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   );
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const staleActivity = page.getByText(
-    "Live updates are unavailable. Showing the last available activity; updates retry automatically.",
+    "Showing the last available activity. Live updates retry automatically.",
   );
   await expect(staleActivity).toBeVisible();
   await expect(
@@ -722,7 +722,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     );
     await dialog.accept();
   });
-  await page.getByRole("button", { name: "Choose Team" }).click();
+  await page.getByRole("button", { name: "Upgrade to Team" }).click();
   await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
   await expect(
     page.getByText("Test checkout unavailable", { exact: true }),
