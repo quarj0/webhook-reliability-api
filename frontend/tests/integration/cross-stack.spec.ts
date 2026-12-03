@@ -268,7 +268,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   }
   await userActions.getByRole("button", { name: "Confirm this action" }).click();
   await expect(userActions.getByText("Event accepted for delivery. Check Activity for the result.", { exact: true })).toBeVisible();
-  await expect(supportPanel).toContainText("999 of 1000 event units remaining");
+  await expect(supportPanel).toContainText("49999 of 50000 event units remaining");
   await page.getByRole("button", { name: "Back to chat", exact: false }).click();
   await page.setViewportSize({ width: 1440, height: 1000 });
 
