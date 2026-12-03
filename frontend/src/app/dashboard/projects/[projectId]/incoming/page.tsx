@@ -5,6 +5,7 @@ import { IncomingManager } from "@/components/incoming-manager";
 import { LocalPreviewGuide } from "@/components/local-preview-guide";
 import { checkLocalPreview } from "@/lib/local-preview";
 import { parseDestinationPage } from "@/lib/destination-pages";
+import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { djangoFetch } from "@/lib/backend";
 import { sessionToken } from "@/lib/session";
 import type { Destination, PageResult, Project } from "@/lib/types";
@@ -139,6 +140,10 @@ export default async function IncomingPage({
         canManage={canManage}
         destinationPage={destinationPage}
         initialSources={sources.sources}
+        initialSourceCapacity={readIngressCapacity(sources)}
+        initialRouteCapacity={readIngressCapacity(routes)}
+        initialBindingCapacity={readIngressCapacity(bindings)}
+        initialRegistrationCapacity={readIngressCapacity(registration)}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
         goCustomEnabled={sources.go_custom_enabled}
         initialRoutes={routes.routes}
