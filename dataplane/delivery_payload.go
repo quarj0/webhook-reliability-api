@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -115,6 +116,81 @@ func deliveryContractJSON(content any) ([]byte, error) {
 	return bytes.TrimSuffix(body.Bytes(), []byte("\n")), nil
 }
 
+// Normalize equivalent decimal spellings independently of the JSONB storage
+// round trip, without converting to float64 or expanding large exponents.
+func canonicalDeliveryNumber(value json.Number) (json.Number, error) {
+	text := string(value)
+	if text == "" {
+		return "", errDeliveryPayloadContract
+	}
+	sign := ""
+	if text[0] == '-' {
+		sign, text = "-", text[1:]
+	}
+	exp := 0
+	if i := strings.IndexAny(text, "eE"); i >= 0 {
+		parsed, err := strconv.ParseInt(text[i+1:], 10, 32)
+		if err != nil {
+			return "", errDeliveryPayloadContract
+		}
+		exp, text = int(parsed), text[:i]
+	}
+	if i := strings.IndexByte(text, '.'); i >= 0 {
+		exp -= len(text) - i - 1
+		text = text[:i] + text[i+1:]
+	}
+	text = strings.TrimLeft(text, "0")
+	if text == "" {
+		return "0", nil
+	}
+	trimmed := strings.TrimRight(text, "0")
+	exp += len(text) - len(trimmed)
+	decimal := len(trimmed) + exp
+	// PostgreSQL numeric has finite digit/scale limits.
+	if decimal > 131072 || exp < -16383 {
+		return "", errDeliveryPayloadContract
+	}
+	switch {
+	case decimal > 0 && decimal <= 21:
+		if decimal >= len(trimmed) {
+			return json.Number(sign + trimmed + strings.Repeat("0", decimal-len(trimmed))), nil
+		}
+		return json.Number(sign + trimmed[:decimal] + "." + trimmed[decimal:]), nil
+	case decimal <= 0 && decimal > -6:
+		return json.Number(sign + "0." + strings.Repeat("0", -decimal) + trimmed), nil
+	default:
+		head := trimmed[:1]
+		if len(trimmed) > 1 {
+			head += "." + trimmed[1:]
+		}
+		return json.Number(sign + head + "e" + strconv.Itoa(decimal-1)), nil
+	}
+}
+
+func normalizeDeliveryNumbers(value any) (any, error) {
+	switch values := value.(type) {
+	case json.Number:
+		return canonicalDeliveryNumber(values)
+	case map[string]any:
+		for key, item := range values {
+			normalized, err := normalizeDeliveryNumbers(item)
+			if err != nil {
+				return nil, err
+			}
+			values[key] = normalized
+		}
+	case []any:
+		for i, item := range values {
+			normalized, err := normalizeDeliveryNumbers(item)
+			if err != nil {
+				return nil, err
+			}
+			values[i] = normalized
+		}
+	}
+	return value, nil
+}
+
 func renderDeliveryPayload(job deliveryJob, contract deliveryPayloadContract) ([]byte, error) {
 	if !contract.valid() || len(job.payload) > 2*maxPayload+deliveryPayloadHeadroom || !utf8.Valid(job.payload) {
 		return nil, errDeliveryPayloadContract
@@ -124,6 +200,10 @@ func renderDeliveryPayload(job deliveryJob, contract deliveryPayloadContract) ([
 	decoder.UseNumber()
 	if decodeOne(decoder, &payload) != nil {
 		return nil, errDeliveryPayloadContract
+	}
+	payload, err := normalizeDeliveryNumbers(payload)
+	if err != nil {
+		return nil, err
 	}
 	metadata := map[string]any{
 		"id": job.id, "type": job.eventType, "created_at": deliveryContractTime(job.createdAt),
@@ -147,6 +227,10 @@ func renderDeliveryPayload(job deliveryJob, contract deliveryPayloadContract) ([
 				decoder.UseNumber()
 				if decodeOne(decoder, &value) != nil {
 					return nil, errDeliveryPayloadContract
+				}
+				value, err = normalizeDeliveryNumbers(value)
+				if err != nil {
+					return nil, err
 				}
 			} else {
 				value = available

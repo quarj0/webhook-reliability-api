@@ -157,6 +157,22 @@ class DestinationManagementAPITests(TestCase):
             self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
         self.assertEqual(calls, ["GET", "POST"])
 
+    def test_go_preview_forwarding_preserves_sample_decimal_lexemes(self):
+        import json
+
+        from apps.destinations.payload_preview import _go_preview_request
+
+        raw = (
+            b'{ "payload_format":"mapped", "field_map":{"value":{"const":1e2}},'
+            b'"payload":{"first":"ignored"}, "event_type":"order.completed",'
+            b'"payload":{"amount":0.1234567890123456789, "other":"payload"} }'
+        )
+        forwarded = _go_preview_request(json.loads(raw), raw)
+        self.assertIn(b'"amount":0.1234567890123456789', forwarded)
+        self.assertIn(b'"const":100.0', forwarded)
+        self.assertNotIn(b'"ignored"', forwarded)
+        self.assertEqual(json.loads(forwarded), json.loads(raw))
+
     def authenticate(self, user):
         _, token = ControlToken.issue(
             user=user,

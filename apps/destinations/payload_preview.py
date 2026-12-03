@@ -36,13 +36,49 @@ class GoPreviewUnavailable(APIException):
     default_detail = "Go delivery preview is temporarily unavailable."
 
 
-def _go_preview(project, method, sample=None):
+def _go_preview_request(sample, raw_request):
+    """Retain sample precision while using the same map values as a Django save."""
+    source = raw_request.decode("utf-8")
+    decoder = json.JSONDecoder(parse_float=str)
+
+    def skip_space(index):
+        while index < len(source) and source[index] in " \t\r\n":
+            index += 1
+        return index
+
+    # The JSON parser has already validated the complete object. Track the
+    # last value for a duplicate key, matching both JSON decoders.
+    offset = skip_space(skip_space(0) + 1)
+    raw_payload = None
+    while offset < len(source) and source[offset] != "}":
+        key, end_key = decoder.raw_decode(source, offset)
+        start = skip_space(skip_space(end_key) + 1)
+        _, end_value = decoder.raw_decode(source, start)
+        if key == "payload":
+            raw_payload = source[start:end_value]
+        offset = skip_space(end_value)
+        if offset >= len(source) or source[offset] != ",":
+            break
+        offset = skip_space(offset + 1)
+    if raw_payload is None:
+        raise ValueError("Sample payload is missing.")
+    options = {key: value for key, value in sample.items() if key != "payload"}
+    prefix = json.dumps(options, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    return (prefix[:-1] + ',"payload":' + raw_payload + "}").encode("utf-8")
+
+
+def _go_preview(project, method, sample=None, *, raw_request=None):
     token = settings.GO_DASHBOARD_READ_TOKEN
     try:
         history_key_digest(token, project.id)
         with _GO_PREVIEW_CLIENT.stream(
-            method, go_api_url("delivery-preview/"), json=sample,
-            headers={"Authorization": f"Bearer {token}", "X-Hookstride-Project": str(project.id)},
+            method, go_api_url("delivery-preview/"),
+            content=_go_preview_request(sample, raw_request) if raw_request is not None else None,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "X-Hookstride-Project": str(project.id),
+                **({"Content-Type": "application/json"} if raw_request is not None else {}),
+            },
         ) as response:
             if response.headers.get("X-Hookstride-Data-Plane") != "go":
                 raise GoPreviewUnavailable
@@ -166,9 +202,10 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
                 "detail": "Invalid or oversized sample payload or field map.",
             }) from None
         if uses_go_history(project):
-            return Response(_go_preview(project, "POST", data), headers={
-                "Cache-Control": "private, no-store",
-            })
+            return Response(
+                _go_preview(project, "POST", data, raw_request=request.body),
+                headers={"Cache-Control": "private, no-store"},
+            )
         return Response({
             "body": body.decode("utf-8"), "bytes": len(body), "payload_format": mode,
             "sample_event_id": str(PREVIEW_ID), "sample_created_at": PREVIEW_TIME.isoformat(),

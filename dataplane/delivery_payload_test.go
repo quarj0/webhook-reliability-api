@@ -151,3 +151,60 @@ func TestGoDeliveryFormatSnapshotRemainsPinnedOnRetry(t *testing.T) {
 		t.Fatalf("retry changed pinned contract: %+v, %v", frozen, err)
 	}
 }
+
+func TestGoRawPreviewMatchesStoredNumericJSON(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	payload := json.RawMessage(`{"value":1e2,"negative":-0,"fraction":0.1234567890123456789}`)
+	key := sha256.Sum256([]byte(tenant.key))
+	if _, _, err := store.accept(ctx, key, acceptance{Deliveries: []delivery{
+		{tenant.endpoints[0], "test.numeric", payload},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	job, err := store.claimDelivery(ctx, destinationScope{tenant.project, tenant.endpoints[0]}, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	contract := deliveryPayloadContract{Format: "raw", FieldMap: map[string]json.RawMessage{}}
+	request, err := signedDeliveryRequest(ctx, deliveryTarget{
+		url: "https://example.com/webhook", secret: []byte("fixture-signing-key"), payloadContract: &contract,
+	}, *job, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(request.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := (api{previewAuthorization: func(context.Context, [32]byte, string) error { return nil }}).routes()
+	req := httptest.NewRequest("POST", "/api/v1/delivery-preview/", strings.NewReader(
+		`{"payload_format":"raw","field_map":{},"event_type":"test.numeric","payload":`+string(payload)+`}`,
+	))
+	req.Header.Set("Authorization", "Bearer whdr_"+strings.Repeat("a", 64))
+	req.Header.Set("X-Hookstride-Project", tenant.project)
+	res := httptest.NewRecorder()
+	handler.ServeHTTP(res, req)
+	var preview struct{ Body string }
+	if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil || res.Code != 200 {
+		t.Fatalf("Go preview rejected fixture: %d %s %v", res.Code, res.Body.String(), err)
+	}
+	if string(body) != `{"fraction":0.1234567890123456789,"negative":0,"value":100}` || string(body) != preview.Body {
+		t.Fatalf("stored delivery %q differs from preview %q", body, preview.Body)
+	}
+}
+
+func TestDeliveryContractRejectsOutOfRangeDecimalWithoutExpansion(t *testing.T) {
+	for _, raw := range []string{`1e131072`, `1e-16384`, `1e9999999999999`, `1e-9999999999999`} {
+		job := deliveryJob{payload: json.RawMessage(raw)}
+		if _, err := renderDeliveryPayload(job, deliveryPayloadContract{Format: "raw"}); !errors.Is(err, errDeliveryPayloadContract) {
+			t.Fatalf("out-of-range exponent accepted: %s, %v", raw, err)
+		}
+	}
+	job := deliveryJob{payload: json.RawMessage(`1e131071`)}
+	body, err := renderDeliveryPayload(job, deliveryPayloadContract{Format: "raw"})
+	if err != nil || string(body) != "1e131071" {
+		t.Fatalf("allowed large exponent expanded or changed: %q %v", body, err)
+	}
+}
