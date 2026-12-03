@@ -35,6 +35,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   const generation = useRef(0);
   const latestRead = useRef<AbortController | null>(null);
   const readMessage = useRef<string | null>(null);
+  const latestPageKey = useRef<string | null>(null);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -52,9 +53,13 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
           if (!cancelled && version === generation.current) {
             setThread(data);
-            // Page offsets shift as new messages arrive; retain already observed messages.
+            // Page offsets shift as new messages arrive. Keep previously seen
+            // messages and restart pagination only if the latest page changes.
+            const pageKey = JSON.stringify(data.messages.map(m => m.id));
+            const shifted = latestPageKey.current !== pageKey;
+            latestPageKey.current = pageKey;
             setOlder(items => [...new Map([...items, ...data.messages].map(m => [m.id, m])).values()]);
-            setOlderPage(current => data.next_page === null ? current ?? null : Math.min(current ?? data.next_page, data.next_page));
+            setOlderPage(current => shifted || current === undefined ? data.next_page : current);
             if (!document.hidden && data.unread && data.last_staff_message_id && readMessage.current !== data.last_staff_message_id) {
               const id = data.last_staff_message_id;
               readMessage.current = id;
@@ -73,6 +78,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
       } catch (e) {
         if (!cancelled && !controller.signal.aborted) {
           setError(e instanceof Error ? e.message : "Support unavailable.");
+          latestPageKey.current = null;
           setThread(null); setTickets([]); setOlder([]); setOlderPage(undefined);
         }
       } finally { if (!cancelled) timer = setTimeout(run, 15000); }
@@ -84,6 +90,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
   function select(id: string) {
     generation.current++;
     readMessage.current = null;
+    latestPageKey.current = null;
     setSelected(id); setThread(null); setOlder([]); setOlderPage(undefined); setDraft(""); setError("");
   }
   async function send(event: FormEvent<HTMLFormElement>) {
