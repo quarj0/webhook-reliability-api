@@ -234,12 +234,12 @@
         },
         "plans": {
           "team": {
-            "amount_minor": 9900,
-            "amount_major": 99,
+            "amount_minor": 19900,
+            "amount_major": 199,
             "currency": "GHS",
             "billing_kind": "period",
-            "monthly_event_quota": 100000,
-            "description": "100,000 event units per 30-day prepaid period."
+            "monthly_event_quota": 250000,
+            "description": "250,000 event units per 30-day prepaid period."
           }
         },
         "records": [],

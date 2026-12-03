@@ -327,7 +327,7 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(record.subscription.project, self.production)
         arguments = provider.call_args.kwargs["payload"]
         self.assertIn(str(self.production.pk), arguments["callback_url"])
-        self.assertEqual(arguments["amount"], "9900")
+        self.assertEqual(arguments["amount"], "19900")
         self.assertEqual(
             self.client.get(self.url("billing/", project=self.foreign.pk)).status_code,
             404,
@@ -349,9 +349,9 @@ class DashboardResourceContractTests(TestCase):
         self.assertEqual(overview.status_code, 200, overview.data)
         self.assertIs(overview.data["plan_quote_verification"], True)
         for quote in (
-            {"expected_plan_amount_minor": 9800, "expected_plan_currency": "GHS"},
-            {"expected_plan_amount_minor": 9900, "expected_plan_currency": "USD"},
-            {"expected_plan_amount_minor": 9900},
+            {"expected_plan_amount_minor": 9900, "expected_plan_currency": "GHS"},
+            {"expected_plan_amount_minor": 19900, "expected_plan_currency": "USD"},
+            {"expected_plan_amount_minor": 19900},
             {"expected_plan_currency": "GHS"},
         ):
             with self.subTest(quote=quote):
@@ -369,14 +369,14 @@ class DashboardResourceContractTests(TestCase):
             self.url("billing/checkout/"),
             {
                 "plan_code": "team",
-                "expected_plan_amount_minor": 9900,
+                "expected_plan_amount_minor": 19900,
                 "expected_plan_currency": "GHS",
             },
             format="json",
         )
         self.assertEqual(response.status_code, 201, response.data)
         provider.assert_called_once()
-        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "9900")
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "19900")
         self.assertEqual(BillingRecord.objects.count(), 1)
 
     @patch("apps.billing.control_api._reconcile_verified_payment")

@@ -24,11 +24,11 @@ class PricingAndMeteringTests(TestCase):
         with patch.dict("os.environ", {"BILLING_PLANS_JSON": ""}):
             plans = _plan_catalog()
         self.assertEqual(set(plans), {"team", "flex"})
-        self.assertEqual(plans["team"]["amount_minor"], 9900)
-        self.assertEqual(plans["team"]["monthly_event_quota"], 100000)
+        self.assertEqual(plans["team"]["amount_minor"], 19900)
+        self.assertEqual(plans["team"]["monthly_event_quota"], 250000)
         self.assertEqual(plans["flex"]["amount_minor"], 3000)
-        self.assertEqual(plans["flex"]["credits_per_purchase"], 10000)
-        self.assertEqual(settings.HOOKSTRIDE_FREE_PLAN["monthly_event_quota"], 1000)
+        self.assertEqual(plans["flex"]["credits_per_purchase"], 25000)
+        self.assertEqual(settings.HOOKSTRIDE_FREE_PLAN["monthly_event_quota"], 50000)
 
     @override_settings(PAYSTACK_SECRET_KEY="ps_test_webhook_secret")
     @patch("apps.controlplane.billing._paystack")
@@ -70,14 +70,14 @@ class PricingAndMeteringTests(TestCase):
         project.subscription.refresh_from_db()
         project.refresh_from_db()
         self.assertEqual(project.subscription.plan_code, "flex")
-        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
         self.assertIsNone(project.monthly_event_quota)
         self.assertIsNone(project.subscription.current_period_end)
         self.assertEqual(BillingRecord.objects.get(pk=record.pk).status, "succeeded")
 
         consume_event_quota(project)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 9999)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 24999)
 
     def test_flex_credits_are_consumed_and_stop_at_zero(self):
         owner = verified_user(email="out-of-credit@example.com", workspace_name="Credit Test")
@@ -119,7 +119,7 @@ class PricingAndMeteringTests(TestCase):
                 f"/app/projects/{project.pk}/billing/", secure=True
             )
         self.assertEqual(response.status_code, 200)
-        for text in ("Free", "Team", "Flex", "GHS 99", "GHS 30", "100000"):
+        for text in ("Free", "Team", "Flex", GHS 199", "GHS 30", "250000"):
             self.assertContains(response, text)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -344,7 +344,7 @@ class PricingAndMeteringTests(TestCase):
         production.subscription.refresh_from_db()
         self.assertEqual(staging_record.status, BillingRecord.Status.SUCCEEDED)
         self.assertEqual(staging_subscription.plan_code, "flex")
-        self.assertEqual(staging_subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(staging_subscription.metadata["flex_credits"], 25000)
         self.assertEqual(production.subscription.plan_code, "free")
         self.assertEqual(production.subscription.metadata.get("flex_credits", 0), 0)
 
@@ -372,7 +372,7 @@ class PricingAndMeteringTests(TestCase):
         project.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
         self.assertEqual(project.subscription.plan_code, "flex")
-        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
         self.assertIsNone(project.monthly_event_quota)
         self.assertEqual(verify.call_count, 1)
 
@@ -381,7 +381,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertRedirects(response, url, fetch_redirect_response=False)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
         self.assertEqual(verify.call_count, 1)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -414,7 +414,7 @@ class PricingAndMeteringTests(TestCase):
         record.refresh_from_db()
         project.subscription.refresh_from_db()
         self.assertEqual(record.status, BillingRecord.Status.SUCCEEDED)
-        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
         self.assertEqual(verify.call_count, 1)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
@@ -497,7 +497,7 @@ class PricingAndMeteringTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         project.subscription.refresh_from_db()
-        self.assertEqual(project.subscription.metadata["flex_credits"], 10000)
+        self.assertEqual(project.subscription.metadata["flex_credits"], 25000)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
     @patch("apps.controlplane.billing._paystack")

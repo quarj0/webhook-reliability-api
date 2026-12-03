@@ -169,7 +169,7 @@ class RefundReconciliationTests(TestCase):
         self.assertEqual(self.record.status, "refunded")
         self.assertEqual(self.subscription.plan_code, "free")
         self.assertEqual(self.subscription.metadata["flex_credits"], 0)
-        self.assertEqual(self.project.monthly_event_quota, 1000)
+        self.assertEqual(self.project.monthly_event_quota, 50000)
         refund = BillingRefund.objects.get()
         self.assertTrue(refund.entitlement_adjusted)
         self.assertFalse(refund.requires_review)

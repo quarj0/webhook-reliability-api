@@ -70,11 +70,11 @@ class UsageAllowanceAPITests(TestCase):
             self.assertEqual(data["events_remaining"], 3)
             self.assertEqual(data["events_ingested"], 1)
 
-    def test_free_monthly_quota_unchanged(self):
+    def test_free_monthly_quota_uses_approved_allowance(self):
         consume_event_quota(self.project, quantity=4)
         data, _ = self.reports(self.project)
-        self.assertEqual(data["event_quota"], 1000)
-        self.assertEqual(data["events_remaining"], 996)
+        self.assertEqual(data["event_quota"], 50000)
+        self.assertEqual(data["events_remaining"], 49996)
         self.assertEqual(data["allowance_window"], "calendar_month")
         self.assertIsNone(data["flex_credits_remaining"])
 
