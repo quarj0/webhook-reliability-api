@@ -35,6 +35,7 @@ from .conversation_assistance import (
     normalize_project_scope,
     project_context,
     readable_lookup_scope,
+    verified_handoff_reply,
     verified_identifier_reply,
     verified_reply,
 )
@@ -448,7 +449,11 @@ class SupportChatView(APIView):
             verified_read_reply(question, project, request.user)
             if not blocked and not summary_mode and request.user.is_authenticated else None
         )
-        intent = billing_read or (
+        handoff = (
+            verified_handoff_reply(question, conv)
+            if not blocked and not summary_mode else None
+        )
+        intent = handoff or billing_read or (
             verified_identifier_reply(
                 question, earlier_user, project, request.user, earlier_answer, conv
             )
@@ -541,6 +546,8 @@ class SupportChatView(APIView):
                             answer.append(value)
                     generated = "".join(answer).strip()
                     result = generated if is_safe_answer(generated) else PRIVATE_REPLY
+                if ui_action not in {None, "ticket", "select_project"}:
+                    ui_action = None
                 if not is_safe_answer(result):
                     result, ui_action = PRIVATE_REPLY, None
                 with transaction.atomic():
