@@ -318,6 +318,40 @@ test("support Markdown renders safely without script execution or external links
   ]);
   await expect(table.getByRole("row")).toHaveCount(3);
   await expect(table).toContainText("Incoming webhook verification");
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    const contrast = await answer.locator("p, h4, li, a, code, th, td").evaluateAll((nodes) => {
+      const rgb = (value: string) => (value.match(/[\d.]+/g) || []).map(Number);
+      const luminance = (channels: number[]) => {
+        const linear = channels.slice(0, 3).map((channel) => {
+          const c = channel / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+      };
+      return nodes.map((node) => {
+        const foreground = rgb(getComputedStyle(node).color);
+        let background: number[] = [];
+        for (let current: Element | null = node; current; current = current.parentElement) {
+          const candidate = rgb(getComputedStyle(current).backgroundColor);
+          if (candidate.length === 3 || candidate[3] === 1) {
+            background = candidate;
+            break;
+          }
+        }
+        const a = luminance(foreground);
+        const b = luminance(background);
+        return { text: node.textContent?.slice(0, 60), ratio: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) };
+      });
+    });
+    for (const item of contrast) {
+      expect(Number.isFinite(item.ratio), theme + ": " + item.text).toBe(true);
+      expect(item.ratio, theme + ": " + item.text).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+
   await expect(answer.locator("svg")).toHaveCount(0);
   await page.setViewportSize({ width: 360, height: 800 });
   const tableBounds = await answer
@@ -762,7 +796,7 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
     .getByRole("textbox", { name: "Your support question" })
     .fill("I need human support");
   await page.getByRole("button", { name: "Send question" }).click();
-  await page.getByRole("button", { name: "Contact a person" }).click();
+  await page.getByRole("button", { name: "Contact our support team" }).click();
   await expect(page.getByText(/conversation will be linked/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Details" })).toContainText(
     "linked support conversation",
@@ -1520,7 +1554,7 @@ test("a failed saved-project check cannot silently start a public conversation",
   const question = page.getByRole("textbox", { name: "Your support question" });
   await expect(
     page.getByRole("alert").filter({
-      hasText: "Could not verify your saved project.",
+      hasText: "We couldn’t verify your saved project.",
     }),
   ).toBeVisible();
   await expect(question).toBeDisabled();

@@ -3502,3 +3502,14 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
 .delivery-setup-widget h3 { margin: 0 0 6px; font-size: 15px; }
 .delivery-setup-widget p { margin: 0; }
 @media (max-width: 650px) { .delivery-setup-widget { padding: 12px; margin-bottom: 12px; } }
+
+/* Contrast for public preview metadata and dashboard controls on light surfaces. */
+html:not([data-theme="dark"]) .public-site :is(.preview-kicker, .preview-event small, .preview-caption) { color: #526873; }
+html:not([data-theme="dark"]) .public-site .preview-live { color: #286b5c; }
+html:not([data-theme="dark"]) .public-site .hero h1 em { color: #a6442e; }
+html:not([data-theme="dark"]) .public-site :is(.feature-symbol, .section-intro code) { color: #a6442e; }
+html:not([data-theme="dark"]) .public-site .status-pill { color: #11613f; }
+html[data-theme="dark"] .public-site .section-intro code { background: #3c302b; color: #ffb199; }
+html[data-theme="dark"] .public-site .feature-symbol { color: #ffb199; }
+html:not([data-theme="dark"]) :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #526873; opacity: 1; }
+html[data-theme="dark"] :is(.console-shell .workspace-field, .auth-page .auth-card, .public-site .contact-form) :is(input, textarea)::placeholder { color: #a5bbc6; opacity: 1; }
