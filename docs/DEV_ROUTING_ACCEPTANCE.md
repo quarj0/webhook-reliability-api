@@ -2,7 +2,9 @@
 
 Django is the control plane; Go is the target inbound/outbound data plane. Do not activate the legacy Django event-processing flag to satisfy Go acceptance. The production definitions and the application default remain unchanged. Use the separate Go capability flag only after verifying the deployed Go evaluator and synchronized configuration. Existing environment overrides take precedence. Ingress must already be enabled and its encryption and egress protections configured. The Go runtime must be the only processor for the tested project.
 
-After deploying the exact reviewed backend and frontend development heads:
+**Blocked:** Steps 2–3 require the Go typed predicate evaluator, control-plane synchronization and reviewed capability activation (#497). Step 4 requires Go delivery-format and preview parity; the legacy Django preview is not acceptance. Do not run these steps against unsupported projects or treat a missing control as a test pass.
+
+After deploying the exact reviewed backend and frontend development heads and satisfying each prerequisite:
 1. Confirm migrations, API readiness, and worker health. Use a synthetic project that supports rule-based incoming routing and the supported delivery contract.
 2. Confirm the source listing returns advanced_conditions: true. Create all/any conditions through Incoming, and inspect the saved rules. Submit signed synthetic matching and nonmatching events; verify no misroutes, cross-project access or duplicate deliveries.
 3. Verify eq on number, boolean, string and null; exists for explicit null and absent fields. Reject invalid structures, overlapping legacy selectors, forbidden paths and over-limit conditions.
