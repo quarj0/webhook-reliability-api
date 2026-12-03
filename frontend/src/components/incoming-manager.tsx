@@ -2,13 +2,14 @@
 
 import toast from "react-hot-toast";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
+import { readIngressCapacity, type IngressCapacity } from "@/lib/ingress-capacity";
 import Link from "next/link";
 import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -55,6 +56,7 @@ const providers = [
 type Provider = (typeof providers)[number]["value"];
 type Reply = {
   detail?: unknown;
+  code?: string;
   id?: string;
   signing_secret?: string;
   key?: string;
@@ -62,6 +64,8 @@ type Reply = {
   default_route?: IncomingRoute;
   ingest_origin?: string;
   runtime?: IncomingSource["runtime"];
+  advanced_conditions?: boolean;
+  conditions?: unknown;
 };
 function responseError(body: Reply): string {
   if (typeof body.detail === "string") return body.detail;
@@ -75,6 +79,10 @@ export function IncomingManager({
   canManage,
   destinationPage,
   initialSources,
+  initialSourceCapacity = null,
+  initialRouteCapacity = null,
+  initialBindingCapacity = null,
+  initialRegistrationCapacity = null,
   shopifyIngestOrigin,
   goCustomEnabled,
   initialRoutes,
@@ -85,6 +93,10 @@ export function IncomingManager({
   canManage: boolean;
   destinationPage: PageResult<Destination>;
   initialSources: IncomingSource[];
+  initialSourceCapacity?: IngressCapacity | null;
+  initialRouteCapacity?: IngressCapacity | null;
+  initialBindingCapacity?: IngressCapacity | null;
+  initialRegistrationCapacity?: IngressCapacity | null;
   shopifyIngestOrigin?: string;
   goCustomEnabled?: boolean;
   initialRoutes: IncomingRoute[];
@@ -92,6 +104,16 @@ export function IncomingManager({
   initialKeys: IncomingRegistrationKey[];
 }) {
   const [sources, setSources] = useState(initialSources);
+  const [sourceCapacity, setSourceCapacity] = useState(initialSourceCapacity);
+  const [routeCapacity, setRouteCapacity] = useState(initialRouteCapacity);
+  const [bindingCapacity, setBindingCapacity] = useState(initialBindingCapacity);
+  const [registrationCapacity, setRegistrationCapacity] = useState(initialRegistrationCapacity);
+  const [bindingCapacityKnown, setBindingCapacityKnown] = useState(initialBindingCapacity !== null);
+  const [registrationCapacityKnown, setRegistrationCapacityKnown] = useState(initialRegistrationCapacity !== null);
+  const [sourceCapacityKnown, setSourceCapacityKnown] = useState(initialSourceCapacity !== null);
+  const [routeCapacityKnown, setRouteCapacityKnown] = useState(initialRouteCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
   const [routes, setRoutes] = useState(initialRoutes);
   const [bindings, setBindings] = useState(initialBindings);
   const [keys, setKeys] = useState(initialKeys);
@@ -112,7 +134,13 @@ export function IncomingManager({
   const [matchValue, setMatchValue] = useState("");
   const selected = sources.find((item) => item.id === sourceId);
   const routeMode = sourceRouteMode(selected);
-  const ruleFields = routeFields(selected, pattern, matchPath, matchValue);
+  const [advanced, setAdvanced] = useState(false);
+  const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
+  const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
+  const advancedAvailable = routeMode === "conditional" && selected?.advanced_conditions === true;
+  const conditions = advanced && advancedAvailable ? parseRouteConditions(conditionText) : null;
+  const basicFields = routeFields(selected, pattern, advanced ? "" : matchPath, advanced ? "" : matchValue);
+  const ruleFields = advanced ? (conditions && basicFields ? {...basicFields, conditions} : null) : basicFields;
   const [reference, setReference] = useState("");
   const [keyName, setKeyName] = useState("");
   const [expiresDays, setExpiresDays] = useState("90");
@@ -130,6 +158,34 @@ export function IncomingManager({
     process.env.NEXT_PUBLIC_HOOKSTRIDE_INGEST_ORIGIN?.replace(/\/$/, "");
   const goRuleOnly =
     provider === "shopify" || (goCustomEnabled && provider === "custom");
+
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacityLoading(true);
+    setSourceCapacity(null);
+    setRouteCapacity(null);
+    setBindingCapacity(null);
+    setRegistrationCapacity(null);
+    async function read(resource: "sources" | "routes" | "bindings" | "registration-keys") {
+      try {
+        const response = await fetch(root + resource, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+        return response.ok ? readIngressCapacity(await response.json()) : null;
+      } catch {
+        return null;
+      }
+    }
+    const [source, route, binding, registration] = await Promise.all([read("sources"), read("routes"), read("bindings"), read("registration-keys")]);
+    if (generation !== capacityGeneration.current) return;
+    setSourceCapacity(source);
+    setRouteCapacity(route);
+    setBindingCapacity(binding);
+    setRegistrationCapacity(registration);
+    if (binding) setBindingCapacityKnown(true);
+    if (registration) setRegistrationCapacityKnown(true);
+    if (source) setSourceCapacityKnown(true);
+    if (route) setRouteCapacityKnown(true);
+    setCapacityLoading(false);
+  }
 
   async function copySourceId(id: string) {
     try {
@@ -170,7 +226,11 @@ export function IncomingManager({
       body: JSON.stringify(payload),
     });
     const body = (await response.json()) as Reply;
-    if (!response.ok) throw new Error(responseError(body));
+    if (!response.ok) {
+      if (["PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT", "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT"].some(code => code === body.code))
+        void refreshCapacity();
+      throw new Error(responseError(body));
+    }
     return body;
   }
 
@@ -203,6 +263,7 @@ export function IncomingManager({
         created_at: new Date().toISOString(),
         ingest_origin: response.ingest_origin,
         runtime: response.runtime,
+        advanced_conditions: response.advanced_conditions === true,
       };
       setSources((old) => [connection, ...old]);
       setNewSource(connection);
@@ -214,9 +275,11 @@ export function IncomingManager({
       setPattern("*");
       setMatchPath("");
       setMatchValue("");
+      setAdvanced(false);
       setSourceName("");
       setSecret("");
       setReferencePath("");
+      if (sourceCapacityKnown || routeCapacityKnown) void refreshCapacity();
       toast.success(
         provider === "stripe" && !secret
           ? "Source created inactive. Set the provider secret after registering its ingest URL."
@@ -243,6 +306,7 @@ export function IncomingManager({
         ),
       );
       toast.success("Provider verification secret saved and source activated.");
+      if (sourceCapacityKnown) void refreshCapacity();
       setNewProviderSecret("");
       setEditingSource(null);
     } catch (e) {
@@ -254,7 +318,7 @@ export function IncomingManager({
 
   async function createRoute(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || !canManage || !ruleFields || !selectedDestination?.is_active) return;
+    if (busy || routeUnconfirmed || !canManage || !ruleFields || !selectedDestination?.is_active) return;
     setBusy(true);
 
     try {
@@ -263,7 +327,10 @@ export function IncomingManager({
         endpoint: destinationId,
         ...ruleFields,
       });
-      if (!result.id) throw new Error("No route was returned.");
+      if (!result.id || (advanced && (!conditions || !routeConditionsMatch(conditions, result.conditions)))) {
+        setRouteUnconfirmed(true);
+        throw new Error("Route creation could not be confirmed. Reload before trying again.");
+      }
       setRoutes((old) => [
         ...old,
         {
@@ -276,7 +343,9 @@ export function IncomingManager({
       ]);
       setMatchPath("");
       setMatchValue("");
+      setAdvanced(false);
       toast.success("Event route created.");
+      if (routeCapacityKnown) void refreshCapacity();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -296,7 +365,7 @@ export function IncomingManager({
         reference,
       });
       if (!result.id) throw new Error("No binding was returned.");
-      setBindings((old) => [
+      setBindings((old) => old.some(item => item.id === result.id) ? old : [
         ...old,
         {
           id: result.id!,
@@ -306,6 +375,7 @@ export function IncomingManager({
         },
       ]);
       setReference("");
+      if (bindingCapacityKnown) void refreshCapacity();
       toast.success("Reference registered for this source.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -346,6 +416,7 @@ export function IncomingManager({
         },
       ]);
       setKeyName("");
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration credential issued.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -365,6 +436,7 @@ export function IncomingManager({
           item.id === key.id ? { ...item, is_active: false } : item,
         ),
       );
+      if (registrationCapacityKnown) void refreshCapacity();
       toast.success("Registration key revoked.");
     } catch (e) {
       toast.error((e as Error).message);
@@ -389,6 +461,27 @@ export function IncomingManager({
   };
   return (
     <div className="workspace-panels">
+      {(sourceCapacityKnown || routeCapacityKnown || bindingCapacityKnown || registrationCapacityKnown) && (
+        <section className="workspace-card" aria-labelledby="ingress-capacity-heading">
+          <div className="workspace-card-head">
+            <h2 id="ingress-capacity-heading">Incoming capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || busy || Boolean(newCredential)} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
+          </div>
+          <div role="status">
+            {sourceCapacityKnown && <p>Active sources: {capacityLoading ? "Refreshing…" : sourceCapacity ? `${sourceCapacity.active} of ${sourceCapacity.limit} · ${Math.max(0, sourceCapacity.limit - sourceCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {routeCapacityKnown && <p>Active event routes: {capacityLoading ? "Refreshing…" : routeCapacity ? `${routeCapacity.active} of ${routeCapacity.limit} · ${Math.max(0, routeCapacity.limit - routeCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <div role="status">
+            {bindingCapacityKnown && <p>Stored reference bindings: {capacityLoading ? "Refreshing…" : bindingCapacity ? `${bindingCapacity.active} of ${bindingCapacity.limit} · ${Math.max(0, bindingCapacity.limit - bindingCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+            {registrationCapacityKnown && <p>Active unexpired registration keys: {capacityLoading ? "Refreshing…" : registrationCapacity ? `${registrationCapacity.active} of ${registrationCapacity.limit} · ${Math.max(0, registrationCapacity.limit - registrationCapacity.active)} remaining` : "Capacity unavailable"}</p>}
+          </div>
+          <p>Reference retries do not use another slot. Expired or revoked registration credentials release their slots.</p>
+          <p>Creating a connection with a default destination also uses a route slot. An inactive Stripe connection requires an active source slot when you configure its provider secret.</p>
+        </section>
+      )}
       <nav aria-label="Set up a connection" className="incoming-setup-flow">
         <a href="#incoming-source">
           <span className="incoming-flow-index">01</span>
@@ -740,6 +833,7 @@ export function IncomingManager({
                     setPattern("*");
                     setMatchPath("");
                     setMatchValue("");
+      setAdvanced(false);
                   }}
                 >
                   <option value="">Select a source</option>
@@ -771,7 +865,17 @@ export function IncomingManager({
                       onChange={e => setPattern(e.target.value)} placeholder="task.* or sensor.*" />
                   )}
                 </label>
-                {routeMode === "conditional" && <>
+                {advancedAvailable && <label className="basis-full flex gap-2 items-center">
+                  <input type="checkbox" checked={advanced} disabled={busy} onChange={e => setAdvanced(e.target.checked)} />
+                  Use advanced conditions
+                </label>}
+                {advanced && advancedAvailable && <label className="basis-full">
+                  <span className="mb-2 block text-sm">Conditions (JSON)</span>
+                  <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy} onChange={e => setConditionText(e.target.value)} />
+                  <span className="workspace-muted text-sm">Combine 1–5 rules using all or any. Operators: eq (typed scalar), exists (field present).</span>
+                  {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
+                </label>}
+                {routeMode === "conditional" && !advanced && <>
                 <label className="min-w-40 flex-1">
                   <span className="mb-2 block text-sm">
                     Match JSON path (optional)
@@ -797,7 +901,7 @@ export function IncomingManager({
                 </>}
                 {routeMode !== "conditional" && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
                 <button
-                  disabled={busy || !destinationId || !ruleFields}
+                  disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}
                   className="workspace-button"
                 >
                   Add event route
@@ -905,7 +1009,7 @@ export function IncomingManager({
                     {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === r.endpoint)?.name ||
                       r.endpoint}
                   </td>
-                  <td>{r.event_pattern}</td>
+                  <td>{r.event_pattern}{r.conditions && typeof r.conditions === "object" && Object.keys(r.conditions).length > 0 ? <details><summary>Advanced conditions</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre></details> : null}</td>
                 </tr>
               ))}
               {routes.length === 0 && (

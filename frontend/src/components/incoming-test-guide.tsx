@@ -72,6 +72,8 @@ export function IncomingTestGuide({
     source && ingestOrigin
       ? ingestOrigin + "/ingest/v1/" + source.id + "/"
       : "";
+  const hasAdvanced = matchingRoutes.some(route => route.conditions != null &&
+    (typeof route.conditions !== "object" || Object.keys(route.conditions).length > 0));
   const eventType = sampleEventType(matchingRoutes);
   const selector = matchingRoutes.find((r) => r.is_active && r.match_path);
   const referenceBinding = matchingBindings[0];
@@ -144,6 +146,7 @@ export function IncomingTestGuide({
           </p>
         </div>
       </div>
+      {hasAdvanced && <p role="status" className="workspace-note">This destination has advanced route conditions. The example is a starting point only: adjust the JSON event to satisfy the saved conditions before signing and sending it. A successful ingestion alone does not prove that a route matched.</p>}
       <div
         className="incoming-readiness"
         aria-label="Connection test readiness"
