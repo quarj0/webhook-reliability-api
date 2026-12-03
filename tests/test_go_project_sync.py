@@ -500,6 +500,7 @@ def test_dashboard_managed_source_routes_only_through_go(
     import hmac
 
     settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
     settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(bytes(range(32))).decode()
     monkeypatch.setenv(
         "HOOKSTRIDE_GO_INBOUND_CONFIG_KEY", base64.b64encode(b"i" * 32).decode()
@@ -545,6 +546,24 @@ def test_dashboard_managed_source_routes_only_through_go(
     else:
         secret = source.json()["signing_secret"]
     assert secret not in control.get(sources).content.decode()
+    if provider == "custom":
+        from apps.ingress.models import EventRoute
+        assert source.json()["advanced_conditions"] is True
+        EventRoute.objects.filter(source_id=source.json()["id"]).delete()
+        route = control.post(
+            f"/control/v1/projects/{project.id}/incoming/routes/",
+            {
+                "source": source.json()["id"], "endpoint": str(endpoint.id),
+                "event_pattern": "hookstride.synthetic.*",
+                "conditions": {"mode": "all", "rules": [
+                    {"path": "test", "op": "eq", "value": True},
+                    {"path": "id", "op": "exists"},
+                ]},
+            }, format="json",
+        )
+        assert route.status_code == 201, route.json()
+    else:
+        assert source.json()["advanced_conditions"] is False
     path = "/ingest/v1/" + source.json()["id"] + "/"
     assert control.post(path, {}, format="json").status_code == 404
     path = "/go" + path

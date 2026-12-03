@@ -10,6 +10,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Q
 
 from apps.ingress.models import EventRoute, IncomingSource
+from apps.ingress.route_conditions import validate_conditions
 
 logger = logging.getLogger(__name__)
 
@@ -42,16 +43,20 @@ def seal_managed_sources(project_id, key):
         endpoint__project_id=project_id,
         match_path="",
         match_value="",
-        conditions={},
-        condition_signature="",
     ).filter(
         ~Q(source__provider="shopify") | Q(event_pattern__in=("*", "shopify.event")),
     ).order_by("source_id", "event_pattern", "endpoint_id")
     by_source = {}
-    for source, pattern, destination in routes.values_list(
-        "source_id", "event_pattern", "endpoint_id",
+    for source, pattern, destination, conditions in routes.values_list(
+        "source_id", "event_pattern", "endpoint_id", "conditions",
     ):
-        by_source.setdefault(source, set()).add((pattern, str(destination)))
+        route = {"event_pattern": pattern, "destination": str(destination)}
+        if conditions:
+            # Never discard a typed predicate or downgrade it to an unconditional
+            # route. An old data-plane binary rejects the new object safely.
+            route["conditions"] = validate_conditions(conditions)
+        canonical = json.dumps(route, sort_keys=True, separators=(",", ":"))
+        by_source.setdefault(source, set()).add(canonical)
     for source in sources:
         destinations = by_source.get(source.id)
         if not destinations and source.provider == IncomingSource.Provider.SHOPIFY:
@@ -72,8 +77,7 @@ def seal_managed_sources(project_id, key):
                 "provider": source.provider,
                 "secret": secret,
                 "routes": [
-                    {"event_pattern": pattern, "destination": destination}
-                    for pattern, destination in sorted(destinations or ())
+                    json.loads(route) for route in sorted(destinations or ())
                 ],
             }
         ).encode()
