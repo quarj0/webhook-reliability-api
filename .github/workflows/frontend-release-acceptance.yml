@@ -1,0 +1,37 @@
+name: Frontend release acceptance
+on:
+  pull_request:
+    branches: [frontend-dev]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/frontend-release-acceptance.yml'
+permissions:
+  contents: read
+concurrency:
+  group: frontend-release-acceptance-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  isolated-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.7
+          run_install: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+      - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs tests/runtime/api-key-capacity.test.mjs
+      - run: pnpm run build
+      - run: pnpm run build:vinext
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm run e2e
