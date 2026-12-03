@@ -265,7 +265,8 @@ jobs:
   deploy-staging:
     name: Deploy verified backend-dev commit to Coolify
     needs: [api, docker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.repository == 'quarj0/webhook-reliability-api'
+    # An operator can fence ordinary staging deployments during the API-slot rehearsal.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/backend-dev' && github.repository == 'quarj0/webhook-reliability-api' && vars.HOOKSTRIDE_STAGING_CUTOVER_REHEARSAL != 'true'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     environment: staging
     concurrency:
