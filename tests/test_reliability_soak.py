@@ -38,7 +38,13 @@ def test_soak_paces_batches_persists_progress_and_stops_on_ambiguous_admission(t
     def execute(*args, **kwargs):
         calls.append(now[0])
         return {
+            "total": kwargs["total"],
+            "accepted": kwargs["total"],
             "delivered_confirmed": kwargs["total"],
+            "failed": 0,
+            "unknown_or_pending": 0,
+            "receipts_recovering_lost_acceptance": 0,
+            "acceptance_error_reasons": {},
             "admission_request_failures": 0,
             "ambiguous_acceptance": 0,
             "acceptance_http_failures": {},
@@ -67,7 +73,7 @@ def test_soak_paces_batches_persists_progress_and_stops_on_ambiguous_admission(t
 
     def ambiguous(*args, **kwargs):
         data = execute(*args, **kwargs)
-        data["admission_request_failures"] = 1
+        data["receipts_recovering_lost_acceptance"] = 1
         return data
 
     result = soak.run(

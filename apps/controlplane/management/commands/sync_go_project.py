@@ -37,8 +37,10 @@ class Command(BaseCommand):
         if empty_scope:
             if not allow_idle:
                 raise CommandError("Specify --project or --projects.")
-            if (os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
-                    or os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS") not in (None, "", "{}")):
+            if (
+                os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKEN")
+                or os.environ.get("HOOKSTRIDE_GO_DASHBOARD_READ_TOKENS") not in (None, "", "{}")
+            ):
                 raise CommandError("Clear project history tokens before selecting idle mode.")
             project_ids, history_keys = [], {}
         else:
@@ -88,7 +90,9 @@ class Command(BaseCommand):
                     if result.disabled_reason:
                         if allow_idle and result.disabled_reason == PROJECT_UNAVAILABLE:
                             # sync_project has already committed the scoped deactivation.
-                            self.stdout.write(f"Go project {project_id} unavailable; left disabled.")
+                            self.stdout.write(
+                                f"Go project {project_id} unavailable; left disabled."
+                            )
                             continue
                         failures.append(result.disabled_reason)
                         continue

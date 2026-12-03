@@ -13,7 +13,6 @@ from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound
 from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
-
 PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
 
 
