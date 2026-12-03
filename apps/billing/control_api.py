@@ -41,9 +41,45 @@ from apps.webhooks.allowances import usage_snapshot
 from apps.webhooks.models import Project
 
 
+def _resource_limits_catalog():
+    """Use the enforcement modules themselves; absent branches report unknown."""
+    from importlib import import_module
+
+    from apps.billing import workspace_entitlements
+
+    plans = ("free", "team", "flex")
+    catalog = {plan: {"active_projects": 1 if plan == "free" else None} for plan in plans}
+    if hasattr(workspace_entitlements, "workspace_project_allowance"):
+        for plan in ("team", "flex"):
+            catalog[plan]["active_projects"] = getattr(
+                settings, f"HOOKSTRIDE_{plan.upper()}_ACTIVE_PROJECT_LIMIT", None,
+            )
+    readers = (
+        ("active_api_keys", "resource_limits", "_api_key_limits", ()),
+        ("active_destinations", "destination_capacity", "_limits", ()),
+        ("active_sources", "ingress_capacity", "_limits", ("source",)),
+        ("active_routes", "ingress_capacity", "_limits", ("route",)),
+        ("reference_bindings", "reference_capacity", "_limits", ("reference_binding",)),
+        ("registration_keys", "reference_capacity", "_limits", ("registration_key",)),
+    )
+    for name, module, reader, args in readers:
+        full_name = f"apps.billing.{module}"
+        try:
+            limits = getattr(import_module(full_name), reader)(*args)
+        except ModuleNotFoundError as exc:
+            if exc.name != full_name:
+                raise
+            limits = {}
+        for plan in plans:
+            catalog[plan][name] = limits.get(plan)
+    return catalog
+
+
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
     auto_renew = serializers.BooleanField(default=False)
+    expected_plan_amount_minor = serializers.IntegerField(min_value=0, required=False)
+    expected_plan_currency = serializers.CharField(min_length=3, max_length=3, required=False)
     expected_quantity = serializers.IntegerField(min_value=1, required=False)
     expected_amount_minor = serializers.IntegerField(min_value=100, required=False)
 
@@ -113,6 +149,8 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": _plan_catalog(),
+                "resource_limits": _resource_limits_catalog(),
+                "plan_quote_verification": True,
                 "records": [
                     {
                         "reference": record.external_id,
@@ -136,6 +174,11 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         serializer.is_valid(raise_exception=True)
         code = serializer.validated_data["plan_code"]
         if code == PLAN_CODE:
+            if (
+                "expected_plan_amount_minor" in serializer.validated_data
+                or "expected_plan_currency" in serializer.validated_data
+            ):
+                raise ValidationError({"detail": "Unexpected subscription quote."})
             return self._notification_checkout(request, project, serializer.validated_data)
         if (
             "expected_quantity" in serializer.validated_data
@@ -145,6 +188,15 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
+        quote = serializer.validated_data
+        if (
+            ("expected_plan_amount_minor" in quote or "expected_plan_currency" in quote)
+            and (quote.get("expected_plan_amount_minor") != plan["amount_minor"]
+                 or quote.get("expected_plan_currency") != plan["currency"])
+        ):
+            return Response({
+                "detail": "Plan quote changed. Refresh billing before purchasing.",
+            }, status=409)
         subscription = project.subscription
         if subscription.provider not in (
             ProjectSubscription.Provider.DIRECT,

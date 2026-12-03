@@ -51,6 +51,8 @@ class FailureAlertOutbox(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
+    channel_kind = models.CharField(max_length=16, default="email", db_default="email")
+    channel_revision = models.UUIDField(null=True, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
@@ -78,7 +80,8 @@ class FailureAlertOutbox(models.Model):
         indexes = [
             models.Index(
                 fields=["status", "next_attempt_at"], name="alert_outbox_due_idx"
-            )
+            ),
+            models.Index(fields=["project", "created_at"], name="alert_failure_proj_time"),
         ]
 
 
@@ -96,6 +99,8 @@ class RecoveryAlertOutbox(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     recipient_email = models.EmailField(max_length=254)
+    channel_kind = models.CharField(max_length=16, default="email", db_default="email")
+    channel_revision = models.UUIDField(null=True, blank=True)
     sequence = models.PositiveBigIntegerField()
     destination_id = models.UUIDField()
     kind = models.CharField(max_length=24)
@@ -123,6 +128,7 @@ class RecoveryAlertOutbox(models.Model):
         ]
         indexes = [
             models.Index(fields=["status", "next_attempt_at"], name="alert_recovery_due_idx"),
+            models.Index(fields=["project", "created_at"], name="alert_recovery_proj_time"),
         ]
 
 
@@ -175,3 +181,15 @@ class NotificationCreditReservation(models.Model):
     pack = models.ForeignKey(NotificationCreditPack, on_delete=models.PROTECT)
     project_id = models.UUIDField()
     reserved_at = models.DateTimeField(auto_now_add=True)
+
+
+class ProjectNotificationChannel(models.Model):
+    """One selected external delivery channel; email remains the default."""
+    project = models.OneToOneField(Project, on_delete=models.CASCADE, primary_key=True)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    kind = models.CharField(
+        max_length=16, choices=[("slack", "Slack"), ("webhook", "Custom webhook")],
+    )
+    revision = models.UUIDField(default=uuid.uuid4, editable=False)
+    ciphertext = models.TextField()
+    updated_at = models.DateTimeField(auto_now=True)

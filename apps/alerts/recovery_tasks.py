@@ -15,6 +15,7 @@ from django.utils.dateparse import parse_datetime
 from apps.events import go_history
 from apps.webhooks.models import Endpoint
 
+from .channels import active_channel, channel_defaults, send_external
 from .credits import reserve_paid_notification
 from .models import (
     FailureAlertOutbox,
@@ -123,11 +124,15 @@ def reconcile_preference(preference):
                 project_id=current.project_id, sequence=sequence,
                 defaults={
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
+                    **channel_defaults(current.project_id, current.owner_id),
                     "destination_id": destination, "kind": kind, "observed_at": observed,
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not suppressed:
+            if created and not active_channel(outbox):
+                outbox.status = Status.SUPPRESSED
+                outbox.save(update_fields=["status"])
+            elif created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
             elif created:
@@ -242,6 +247,7 @@ def deliver_recovery_alerts():
             if (pref is None or not pref.enabled or not available(pref.project)
                     or pref.owner_id != notice.owner_id or not owner_is_verified(pref)
                     or notice.recipient_email.casefold() != pref.owner.email.strip().casefold()
+                    or not active_channel(notice)
                     or pref.enabled_at is None or notice.observed_at < pref.enabled_at
                     or notice.observed_at < now - MAX_NOTICE_AGE
                     or not Endpoint.objects.filter(
@@ -267,11 +273,14 @@ def deliver_recovery_alerts():
         ).exists():
             continue
         try:
-            send_recovery_email(notice)
+            if notice.channel_kind == "email":
+                send_recovery_email(notice)
+            else:
+                send_external(notice, safe_recovery_message(notice), kind=notice.kind)
             sent = True
         except (httpx.HTTPError, RuntimeError):
             sent = False
-            logger.warning("Recovery notification email deferred")
+            logger.warning("Recovery notification deferred")
         with transaction.atomic():
             current = RecoveryAlertOutbox.objects.select_for_update().filter(
                 pk=notice_id, lease_id=claim,
@@ -337,10 +346,14 @@ def reconcile_terminal_preference(preference):
                 project_id=current.project_id, go_event_id=event_id,
                 defaults={
                     "owner": current.owner, "recipient_email": current.owner.email.strip(),
+                    **channel_defaults(current.project_id, current.owner_id),
                     "status": Status.SUPPRESSED if suppressed else Status.PENDING,
                 },
             )
-            if created and not suppressed:
+            if created and not active_channel(outbox):
+                outbox.status = Status.SUPPRESSED
+                outbox.save(update_fields=["status"])
+            elif created and not suppressed:
                 counter.reserved_count += 1
                 counter.save(update_fields=["reserved_count"])
             elif created:

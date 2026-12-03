@@ -86,6 +86,103 @@ class FailureAlertTests(TestCase):
             status=state,
         )
 
+    @override_settings(
+        HOOKSTRIDE_SLACK_ALERT_PLANS=("free",),
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",),
+        WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+    )
+    def test_external_channel_is_write_only_revision_bound_and_scoped(self):
+        from apps.alerts.channels import active_channel
+        from apps.alerts.models import ProjectNotificationChannel
+
+        url = self.url() + "channel/"
+        target = "https://hooks.slack.com/services/T123/B456/Secret123"
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            created = self.client.put(url, {"kind": "slack", "url": target}, format="json")
+        self.assertEqual(created.status_code, 200, created.data)
+        self.assertEqual(created.data["selected"], "slack")
+        self.assertNotIn(target, str(created.data))
+        config = ProjectNotificationChannel.objects.get(project=self.project)
+        self.assertNotIn("Secret123", config.ciphertext)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        outbox = FailureAlertOutbox.objects.get(project=self.project)
+        self.assertEqual(outbox.channel_revision, config.revision)
+        self.assertEqual(outbox.channel_kind, "slack")
+        self.assertTrue(active_channel(outbox))
+        self.assertEqual(FailureAlertRateWindow.objects.get(project=self.project).reserved_count, 1)
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            replaced = self.client.put(url, {"kind": "webhook", "url": "https://example.net/alerts",
+                "secret": "s" * 32}, format="json")
+        self.assertEqual(replaced.status_code, 200, replaced.data)
+        self.assertFalse(active_channel(outbox))
+        with (
+            patch("apps.alerts.tasks.send_external") as send,
+            patch("apps.alerts.tasks._send_email") as email,
+        ):
+            deliver_failure_alerts()
+            send.assert_not_called()
+            email.assert_not_called()
+        outbox.refresh_from_db()
+        self.assertEqual(outbox.status, "suppressed")
+        self.assertEqual(self.client.get(self.url(self.foreign.pk) + "channel/").status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.assertEqual(self.client.put(url, {"kind": "email"}, format="json").status_code, 403)
+        self.authenticate(self.owner)
+        self.assertEqual(
+            self.client.put(url, {"kind": "email"}, format="json").data["selected"], "email",
+        )
+
+    def test_external_channel_target_rejects_unsafe_syntax(self):
+        from apps.alerts.channels import validate_target
+        for kind, url in (
+            ("slack", "https://hooks.slack.com.evil.example/services/T/B/S"),
+            ("slack", "https://hooks.slack.com/services/T/B/S?secret=1"),
+            ("webhook", "http://example.net/"),
+            ("webhook", "https://127.0.0.1/"),
+            ("webhook", "https://example.net:8443/"),
+            ("webhook", "https://user:secret@example.net/"),
+        ):
+            with self.subTest(kind=kind, url=url), self.assertRaises(ValueError):
+                validate_target(kind, url, resolve_dns=False)
+
+    @override_settings(
+        HOOKSTRIDE_WEBHOOK_ALERT_PLANS=("free",), WEBHOOK_EGRESS_PROXY="http://proxy:3128",
+        WEBHOOK_INGRESS_ENCRYPTION_KEY="a2tra2tra2tra2tra2tra2tra2tra2tra2tra2tra2s=",
+    )
+    def test_custom_notification_signs_safe_body_and_does_not_read_response(self):
+        import hashlib
+        import hmac
+        import json
+
+        from apps.alerts.channels import send_external
+
+        secret = "s" * 32
+        with patch("apps.alerts.channels.validate_public_webhook_url"):
+            result = self.client.put(self.url() + "channel/", {"kind": "webhook",
+                "url": "https://example.net/alerts", "secret": secret}, format="json")
+        self.assertEqual(result.status_code, 200, result.data)
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        queue_failure(self.failed_event().pk)
+        outbox = FailureAlertOutbox.objects.get(project=self.project)
+        with patch("apps.alerts.channels.post_notification", return_value=204) as post:
+            send_external(outbox, _safe_message(outbox), kind="delivery.failed")
+            kwargs = post.call_args.kwargs
+            self.assertEqual(kwargs["proxy"], "http://proxy:3128")
+            body, headers = kwargs["body"], kwargs["headers"]
+            signature = hmac.new(
+                secret.encode(), headers["X-Hookstride-Timestamp"].encode() + b"." + body,
+                hashlib.sha256,
+            ).hexdigest()
+            self.assertEqual(headers["X-Hookstride-Signature"], "sha256=" + signature)
+            self.assertEqual(json.loads(body)["id"], str(outbox.pk))
+            self.assertNotIn(b"DO_NOT_EMAIL", body)
+            self.assertNotIn(self.owner.email.encode(), body)
+
     def test_off_by_default_and_nonterminal_events_are_silent(self):
         terminal = self.failed_event()
         pending = self.failed_event(state=Event.Status.PENDING, suffix=".pending")
@@ -234,6 +331,23 @@ class FailureAlertTests(TestCase):
             patch.object(renewal, "unseal", return_value=consent),
         ):
             self.assertIsNotNone(renewal.reserve_renewal(sub.pk))
+
+    def test_notification_activity_is_bounded_and_owner_scoped(self):
+        self.preference.enabled = True
+        self.preference.save(update_fields=["enabled"])
+        for i in range(2):
+            queue_failure(self.failed_event(suffix=f".digest.{i}").pk)
+        response = self.client.get(self.url() + "activity/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(len(response.data["hours"]), 24)
+        self.assertEqual(response.data["totals"]["pending"], 1)
+        self.assertEqual(response.data["totals"]["suppressed"], 1)
+        self.assertEqual(response.data["by_kind"]["failure"]["pending"], 1)
+        self.assertEqual(response.data["by_kind"]["recovery"]["pending"], 0)
+        self.assertNotIn("DO_NOT_EMAIL", str(response.data))
+        self.assertEqual(self.client.get(self.url(self.foreign.pk) + "activity/").status_code, 404)
+        self.authenticate(self.viewer)
+        self.assertEqual(self.client.get(self.url() + "activity/").status_code, 403)
 
     def test_email_excludes_payload_response_secret_and_endpoint_url(self):
         self.preference.enabled = True
@@ -511,6 +625,96 @@ class WorkspaceAlertConcurrencyTests(TransactionTestCase):
         self.assertEqual(
             sum(FailureAlertRateWindow.objects.values_list("reserved_count", flat=True)), 1,
         )
+
+
+    @override_settings(
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR=4,
+        HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH=100,
+        HOOKSTRIDE_PAID_ALERTS_PER_PROJECT_HOUR=3,
+        HOOKSTRIDE_PAID_ALERTS_PER_WORKSPACE_HOUR=12,
+    )
+    def test_paid_pack_contention_across_six_projects_and_duplicate_events(self):
+        """192 admission attempts cannot spend a seven-credit pack twice."""
+        if connection.vendor != "postgresql":
+            self.skipTest("Paid admission contention requires PostgreSQL.")
+        from apps.alerts.models import (
+            NotificationCreditPack,
+            NotificationCreditReservation,
+            ProjectAlertPolicy,
+        )
+        from apps.controlplane.models import BillingRecord, ProjectSubscription
+
+        account = Account.objects.create(name="Paid load", slug="paid-load")
+        owner = get_user_model().objects.create_user(
+            username="paid-load@example.net", email="paid-load@example.net",
+        )
+        AccountMembership.objects.create(
+            account=account, user=owner, role=AccountMembership.Role.OWNER,
+        )
+        projects = [
+            Project.objects.create(account=account, name=f"Project {i}", slug=f"project-{i}")
+            for i in range(6)
+        ]
+        subscription, _ = ProjectSubscription.objects.get_or_create(
+            project=projects[0], defaults={"provider": "direct", "plan_code": "free"},
+        )
+        original_plan = (subscription.plan_code, subscription.metadata)
+        charge = BillingRecord.objects.create(
+            subscription=subscription, provider="direct", external_id="whr_alert_load",
+            plan_code="notification_credits", amount_minor=100, currency="GHS",
+            status="succeeded", occurred_at=timezone.now(),
+        )
+        pack = NotificationCreditPack.objects.create(record=charge, quantity=7, remaining=7)
+        endpoints = []
+        for project in projects:
+            FailureAlertPreference.objects.create(project=project, owner=owner, enabled=True)
+            ProjectAlertPolicy.objects.create(project=project, paid_alerts_enabled=True)
+            endpoints.append(Endpoint.objects.create(
+                project=project, name="Fixture", url="https://receiver.example.net/hook",
+            ))
+        events = [
+            Event.objects.create(
+                endpoint=endpoints[i % len(endpoints)], event_type=f"load.{i}",
+                status=Event.Status.FAILED, payload={},
+            )
+            for i in range(96)
+        ]
+        event_ids = [event.pk for event in events]
+        attempts = event_ids + event_ids
+        barrier = Barrier(12)
+
+        def admit(item):
+            index, event_id = item
+            close_old_connections()
+            try:
+                if index < 12:
+                    barrier.wait(timeout=15)
+                queue_failure(event_id)
+            finally:
+                close_old_connections()
+
+        now = datetime(2026, 11, 20, 10, tzinfo=UTC)
+        with (
+            patch("django.utils.timezone.now", return_value=now),
+            ThreadPoolExecutor(max_workers=12) as workers,
+        ):
+            list(workers.map(admit, enumerate(attempts), timeout=120))
+
+        pack.refresh_from_db()
+        subscription.refresh_from_db()
+        self.assertEqual(pack.remaining, 0)
+        self.assertEqual((subscription.plan_code, subscription.metadata), original_plan)
+        reservations = NotificationCreditReservation.objects.filter(pack=pack)
+        self.assertEqual(reservations.count(), 7)
+        self.assertEqual(reservations.values("outbox_id").distinct().count(), 7)
+        counters = list(FailureAlertRateWindow.objects.filter(project__account=account))
+        self.assertEqual(sum(row.reserved_count for row in counters), 4)
+        self.assertEqual(sum(row.paid_reserved_count for row in counters), 7)
+        self.assertTrue(all(row.paid_reserved_count <= 3 for row in counters))
+        outbox = FailureAlertOutbox.objects.filter(project__account=account)
+        self.assertEqual(outbox.count(), 96)
+        self.assertEqual(outbox.filter(status=FailureAlertOutbox.Status.PENDING).count(), 11)
+        self.assertEqual(outbox.filter(status=FailureAlertOutbox.Status.SUPPRESSED).count(), 85)
 
 
 if __name__ == "__main__":
