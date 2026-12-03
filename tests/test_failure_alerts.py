@@ -302,7 +302,9 @@ class FailureAlertTests(TestCase):
         eligible = create_charge("eligible")
         excluded = [create_charge("issued", issued=True), create_charge("recent", old=False),
                     create_charge("otherkey", same_key=False)]
-        with patch("apps.billing.views._paystack", side_effect=PaystackReferenceNotFound("missing")):
+        with patch(
+            "apps.billing.views._paystack", side_effect=PaystackReferenceNotFound("missing")
+        ):
             for charge in [eligible, *excluded]:
                 self.assertEqual(_reconcile_verified_payment(charge.external_id), "unverified")
                 charge.refresh_from_db()
