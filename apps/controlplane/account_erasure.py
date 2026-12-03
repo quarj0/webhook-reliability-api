@@ -178,6 +178,10 @@ def retain_financial_records(accounts):
                     },
                 },
             )
+    from apps.alerts.models import NotificationCreditPack, NotificationCreditReservation
+    packs = NotificationCreditPack.objects.filter(record__in=payments)
+    NotificationCreditReservation.objects.filter(pack__in=packs).delete()
+    packs.delete()
     BillingRefund.objects.filter(billing_record__in=payments).delete()
     payments.delete()
 

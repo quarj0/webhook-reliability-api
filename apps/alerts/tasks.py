@@ -19,6 +19,8 @@ from apps.controlplane.models import AccountMembership
 from apps.events import go_history
 from apps.webhooks.models import DeliveryAttempt, Event
 
+from .channels import active_channel, channel_defaults, send_external
+from .credits import reserve_paid_notification
 from .models import FailureAlertOutbox, FailureAlertPreference, FailureAlertRateWindow
 from .policy import MAX_PER_PROJECT_HOUR as MAX_PER_PROJECT_HOUR
 from .policy import locked_window
@@ -67,15 +69,21 @@ def queue_failure(event_id):
                 "project_id": event.endpoint.project_id,
                 "owner": preference.owner,
                 "recipient_email": preference.owner.email.strip(),
+                **channel_defaults(event.endpoint.project_id, preference.owner_id),
                 "status": (
                     FailureAlertOutbox.Status.SUPPRESSED
                     if suppressed else FailureAlertOutbox.Status.PENDING
                 ),
             },
         )
-        if created and not suppressed:
+        if created and not active_channel(outbox):
+            outbox.status = FailureAlertOutbox.Status.SUPPRESSED
+            outbox.save(update_fields=["status"])
+        elif created and not suppressed:
             counter.reserved_count += 1
             counter.save(update_fields=["reserved_count"])
+        elif created:
+            reserve_paid_notification(counter, outbox)
         return created
 
 
@@ -168,11 +176,19 @@ def deliver_failure_alerts():
                 pref is None or not owner_is_verified(pref)
                 or outbox.recipient_email.casefold() != pref.owner.email.strip().casefold()
                 or (outbox.go_event_id and not go_terminal_alerts_enabled(outbox.project))
+                or not active_channel(outbox)
             ):
                 outbox.status = FailureAlertOutbox.Status.SUPPRESSED
                 outbox.lease_id = None
                 outbox.lease_until = None
                 outbox.save(update_fields=["status", "lease_id", "lease_until"])
+                continue
+            if outbox.attempts >= MAX_SEND_ATTEMPTS:
+                outbox.status = FailureAlertOutbox.Status.EXHAUSTED
+                outbox.lease_id = None
+                outbox.lease_until = None
+                outbox.next_attempt_at = None
+                outbox.save(update_fields=["status", "lease_id", "lease_until", "next_attempt_at"])
                 continue
             claim = uuid.uuid4()
             outbox.status = FailureAlertOutbox.Status.SENDING
@@ -186,11 +202,14 @@ def deliver_failure_alerts():
         ).exists():
             continue
         try:
-            _send_email(outbox)
+            if outbox.channel_kind == "email":
+                _send_email(outbox)
+            else:
+                send_external(outbox, _safe_message(outbox), kind="delivery.failed")
             accepted = True
         except (httpx.HTTPError, RuntimeError) as exc:
             accepted = False
-            logger.warning("Delivery alert email deferred (%s)", type(exc).__name__)
+            logger.warning("Delivery alert notification deferred (%s)", type(exc).__name__)
         with transaction.atomic():
             current = FailureAlertOutbox.objects.select_for_update().get(pk=outbox_id)
             if current.lease_id != claim:
