@@ -87,6 +87,79 @@ class DashboardResourceContractTests(TestCase):
         self.client = APIClient()
         self.as_user(self.owner)
 
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_rule_conditions_are_typed_and_fail_closed(self):
+        from apps.ingress.models import EventRoute
+        from apps.ingress.verification import matches_route
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Advanced", provider="custom",
+            routing="rules", signing_secret="test-only",
+        )
+        rules = [{"path": "order.paid", "op": "eq", "value": True},
+                 {"path": "order.id", "op": "exists"}]
+        data = {"source": str(source.pk), "endpoint": str(self.endpoint.pk),
+                "event_pattern": "*", "conditions": {"mode": "all", "rules": rules}}
+        result = self.client.post(self.url("incoming/routes/"), data, format="json")
+        self.assertEqual(result.status_code, 201, result.data)
+        route = EventRoute.objects.get(pk=result.data["id"])
+        self.assertTrue(matches_route(route, {"order": {"paid": True, "id": None}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": 1, "id": "a"}}, "order.paid"))
+        self.assertFalse(matches_route(route, {"order": {"paid": True}}, "order.paid"))
+        with override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=False):
+            self.assertFalse(matches_route(
+                route, {"order": {"paid": True, "id": "a"}}, "order.paid",
+            ))
+            route.is_active = False
+            route.save(update_fields=["is_active"])
+        data["conditions"] = {"mode": "all", "rules": [{"path": "constructor", "op": "exists"}]}
+        self.assertEqual(self.client.post(
+            self.url("incoming/routes/"), data, format="json",
+        ).status_code, 400)
+
+    @override_settings(WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED=True)
+    def test_advanced_routes_block_go_transition_and_schema_rollback(self):
+        import importlib
+        import json
+
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from django.apps import apps
+        from django.core.exceptions import ValidationError
+        from django.db import connection
+
+        from apps.controlplane.go_inbound_sync import seal_managed_sources
+        from apps.ingress.models import EventRoute
+
+        source = IncomingSource.objects.create(
+            project=self.production, name="Conditional", provider="custom",
+            routing="rules", signing_secret="test-secret-long-enough",
+        )
+        rule = EventRoute.objects.create(
+            source=source, endpoint=self.endpoint,
+            conditions={
+                "mode": "all", "rules": [{"path": "order.paid", "op": "eq", "value": True}],
+            },
+        )
+        source.go_managed = True
+        with self.assertRaises(ValidationError):
+            source.save(update_fields=["go_managed"])
+        source.refresh_from_db()
+        self.assertFalse(source.go_managed)
+
+        migration = importlib.import_module("apps.ingress.migrations.0008_route_conditions")
+        with self.assertRaises(RuntimeError):
+            migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+        # A bulk write bypasses model guards; Go projection must still exclude the rule.
+        IncomingSource.objects.filter(pk=source.pk).update(go_managed=True)
+        key = b"k" * 32
+        configs = dict(seal_managed_sources(self.production.pk, key))
+        sealed = configs[source.pk]
+        aad = f"hookstride:go-inbound:v1:{self.production.pk}:{source.pk}".encode("ascii")
+        config = json.loads(AESGCM(key).decrypt(sealed[:12], sealed[12:], aad))
+        self.assertEqual(config["routes"], [])
+        rule.delete()
+        migration.guard_reverse(apps, type("Editor", (), {"connection": connection})())
+
     def as_user(self, user):
         _, token = ControlToken.issue(
             user=user,
@@ -348,6 +421,47 @@ class DashboardResourceContractTests(TestCase):
         )
         self.assertEqual(
             resolve_destinations(source, "invoice.failed", {}, ""), set()
+        )
+
+    @override_settings(HOOKSTRIDE_FREE_REFERENCE_BINDING_LIMIT=1,
+                       HOOKSTRIDE_FREE_REGISTRATION_KEY_LIMIT=1)
+    def test_reference_caps_preserve_retries_and_expired_or_revoked_slots(self):
+        from apps.ingress.models import ReferenceRegistrationKey
+        source = IncomingSource.objects.create(
+            project=self.production, name="Ref", provider="custom",
+            routing="reference", reference_path="data.reference", signing_secret="fixture-secret",
+        )
+        bindings = self.url("incoming/bindings/")
+        keys = self.url("incoming/registration-keys/")
+        binding = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk), "reference": "order-1",
+        }
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 201)
+        self.assertEqual(self.client.post(bindings, binding, format="json").status_code, 200)
+        denied = self.client.post(bindings, {**binding, "reference": "order-2"}, format="json")
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(self.client.get(bindings).data["capacity"], {"active": 1, "limit": 1})
+        payload = {
+            "source": str(source.pk), "endpoint": str(self.endpoint.pk),
+            "name": "app", "expires_days": 7,
+        }
+        first = self.client.post(keys, payload, format="json")
+        self.assertEqual(first.status_code, 201, first.data)
+        self.assertEqual(self.client.post(keys, payload, format="json").status_code, 403)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 1, "limit": 1})
+        ReferenceRegistrationKey.objects.filter(pk=first.data["id"]).update(
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        second = self.client.post(keys, payload, format="json")
+        self.assertEqual(second.status_code, 201, second.data)
+        revoke = self.client.post(
+            self.url(f"incoming/registration-keys/{second.data['id']}/revoke/"), {}, format="json",
+        )
+        self.assertEqual(revoke.status_code, 200)
+        self.assertEqual(self.client.get(keys).data["capacity"], {"active": 0, "limit": 1})
+        self.assertEqual(
+            self.client.get(self.url("incoming/bindings/", self.staging.pk)).data["capacity"],
+            {"active": 0, "limit": 1},
         )
 
     def test_incoming_source_route_bindings_and_project_permissions(self):

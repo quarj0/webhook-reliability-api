@@ -16,6 +16,7 @@ from apps.destinations.api_views import (
     DestinationRotateSecretView,
 )
 from apps.destinations.go_test import GoDestinationTestView
+from apps.destinations.payload_preview import DeliveryPayloadPreviewView
 from apps.destinations.reachability import DestinationProbeView
 from apps.destinations.recovery_health import DestinationRecoveryHealthView
 from apps.events.api_views import (
@@ -294,6 +295,10 @@ urlpatterns = [
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/health/",
         DestinationRecoveryHealthView.as_view(),
         name="control-destination-recovery-health",
+    ),
+    path(
+        "projects/<uuid:project_id>/delivery-preview/",
+        DeliveryPayloadPreviewView.as_view(), name="control-delivery-payload-preview",
     ),
     path(
         "projects/<uuid:project_id>/destinations/<uuid:destination_id>/delivery/",

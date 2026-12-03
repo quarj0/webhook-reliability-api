@@ -15,11 +15,11 @@ from django.views.decorators.http import require_POST
 from rest_framework.exceptions import PermissionDenied
 
 from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.reference_capacity import get_or_create_binding
 from apps.console.common import _console_action, _incoming_uuid, _render_console
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
-    ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
@@ -34,6 +34,7 @@ def _capacity_console_action(request, *, action):
         except PermissionDenied as exc:
             if not isinstance(exc.detail, dict) or exc.detail.get("code") not in (
                 "PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT",
+                "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT",
             ):
                 raise
             messages.error(request, str(exc.detail["detail"]))
@@ -298,7 +299,7 @@ def create_incoming_binding(request):
                 error="Enter an event reference up to 255 characters.",
             )
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=source,
                 reference=reference,
                 defaults={"endpoint": endpoint},
