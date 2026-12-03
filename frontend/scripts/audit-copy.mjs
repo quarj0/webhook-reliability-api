@@ -84,9 +84,12 @@ expectIncludes("src/app/billing-policy/page.tsx", "Existing Team purchases retai
 expectIncludes("src/app/billing-policy/page.tsx", "Paid notification usage requires explicit opt-in");
 expectIncludes("src/app/billing-policy/page.tsx", "applicable plan catalog and workspace entitlement");
 const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx"), "utf8");
-if (/\b(?:1,000|10,000|100,000|GHS 99|GHS 30)\b/.test(billingPolicy)) {
-  failures.push("Billing policy must not hardcode mutable plan prices or event allowances.");
+if (/\b(?:1,000|10,000|100,000|GHS 99)\b/.test(billingPolicy)) {
+  failures.push("Billing policy contains superseded launch pricing or allowances.");
 }
+expectIncludes("src/app/billing-policy/page.tsx", "50,000 event units per calendar month");
+expectIncludes("src/app/billing-policy/page.tsx", "GHS 199 for 250,000 event units");
+expectIncludes("src/app/billing-policy/page.tsx", "GHS 30 for a bundle of 25,000 Flex credits");
 expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
 expectIncludes("src/app/privacy/page.tsx", "Where account deletion is enabled");
 expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");

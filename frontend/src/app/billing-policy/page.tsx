@@ -49,6 +49,9 @@ export default function BillingPolicyPage() {
           </li>
         </ul>
         <p>
+          The standard revised offers are 50,000 event units per calendar
+          month on Free, GHS 199 for 250,000 event units per Team paid
+          30-day period, and GHS 30 for a bundle of 25,000 Flex credits.
           Current prices, event allowances, project and integration limits,
           and available notification offers are determined by the applicable
           plan catalog and workspace entitlement. See the plan offer and

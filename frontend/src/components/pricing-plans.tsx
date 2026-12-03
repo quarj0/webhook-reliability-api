@@ -37,7 +37,7 @@ export function PricingPlans() {
               <span className="eyebrow">FOR TEAMS</span>
               <h3>Team</h3>
               <p className="pricing-price">
-                <DisplayPrice amount={99} /> <small>/ 30 days</small>
+                <DisplayPrice amount={199} /> <small>/ 30 days</small>
               </p>
               <PlanFeatures code="team" />
               <a className="text-link" href="/login">

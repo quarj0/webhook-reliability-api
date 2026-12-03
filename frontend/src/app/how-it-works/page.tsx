@@ -465,11 +465,11 @@ export default function HowPage() {
               <details>
                 <summary>What does each plan include?</summary>
                 <p>
-                  Free includes 1,000 workspace event units per calendar month,
+                  Free includes 50,000 workspace event units per calendar month,
                   one active project, no team invitations and 7 days of
-                  terminal delivery history. Team is GHS 99 for a 30-day
-                  pass with 100,000 event units per paid period and 90 days of
-                  history. Flex is GHS 30 per 10,000 prepaid credits with
+                  terminal delivery history. Team is GHS 199 for a 30-day
+                  pass with 250,000 event units per paid period and 90 days of
+                  history. Flex is GHS 30 per 25,000 prepaid credits with
                   30 days of history. Team and Flex support additional
                   projects and invitations. Active Flex credits carry forward.
                   Team offers optional card-based renewal; Free and Flex do not renew automatically.{" "}
