@@ -215,7 +215,7 @@ export default function IntegrationsPage() {
               routing rules and field mapping remain deliberately constrained.
               Feature availability and destination limits depend on your
               project and deployment. Shopify uses event subscriptions;
-              event-only Custom connections do not support JSON-field filtering.
+              Custom connections expose JSON conditions only when their source advertises the capability.
             </p>
           </section>
 

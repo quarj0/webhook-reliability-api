@@ -1288,7 +1288,7 @@
       "method": "POST",
       "path": "/control/v1/projects/{project_id}/incoming/routes/",
       "title": "Create an incoming routing rule",
-      "description": "Developer or higher. Source and active destination must belong to the project. The conditions object supports all/any, 1–5 rules, eq typed scalar or exists. A source must advertise advanced_conditions: true; Go-managed sources are not eligible. Invalid, unsupported or duplicate rules return 400.",
+      "description": "Developer or higher. Source and active destination must belong to the project. The conditions object supports all/any, 1–5 rules, eq typed scalar or exists. A source must advertise advanced_conditions: true; Capability is runtime- and source-dependent; managed Custom sources require a compatible Go runtime and deployment activation. Invalid, unsupported or duplicate rules return 400.",
       "auth": "control",
       "body": {
         "source": "SOURCE_UUID",

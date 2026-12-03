@@ -137,7 +137,7 @@ export function IncomingManager({
   const [advanced, setAdvanced] = useState(false);
   const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
   const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
-  const advancedAvailable = routeMode === "conditional" && selected?.advanced_conditions === true;
+  const advancedAvailable = (routeMode === "conditional" || routeMode === "event") && selected?.advanced_conditions === true;
   const conditions = advanced && advancedAvailable ? parseRouteConditions(conditionText) : null;
   const basicFields = routeFields(selected, pattern, advanced ? "" : matchPath, advanced ? "" : matchValue);
   const ruleFields = advanced ? (conditions && basicFields ? {...basicFields, conditions} : null) : basicFields;
