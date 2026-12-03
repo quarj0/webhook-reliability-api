@@ -890,17 +890,18 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     ).deletion_link;
     const other = await browser.newContext({ ignoreHTTPSErrors: true });
     try {
-      await other.addCookies([browserSession!]);
       const copied = await other.newPage();
       await copied.goto(deletionLink);
-      await copied
-        .getByRole("button", { name: "Permanently delete my account" })
-        .click();
+      await expect(copied).toHaveURL(/\/account\/deletion\/confirm/);
       await expect(
         copied
           .getByRole("region", { name: "Confirm account deletion" })
           .getByRole("alert"),
       ).toContainText("original signed-in browser");
+      await expect(copied.getByRole("button", { name: "Permanently delete my account" })).toHaveCount(0);
+      await other.addCookies([browserSession!]);
+      await copied.goto(deletionLink);
+      await expect(copied.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("original signed-in browser");
     } finally {
       await other.close();
     }
@@ -908,9 +909,9 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await page
       .getByRole("button", { name: "Permanently delete my account" })
       .click();
-    await expect(page.getByRole("status")).toContainText(
-      "Account deletion is queued",
-    );
+    await expect(page).toHaveURL(/\/account\/deletion\/complete/);
+    await expect(page.getByRole("status")).toContainText("Account deletion is queued");
+    expect((await page.context().cookies()).some(c => c.name === "hookstride_web_session")).toBe(false);
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/login/);
   }
