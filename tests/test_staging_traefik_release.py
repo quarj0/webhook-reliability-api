@@ -75,3 +75,72 @@ def test_unknown_route_is_not_overwritten(tmp_path):
     with pytest.raises(ReleaseError, match="Unknown managed route"):
         tx.switch("blue")
     assert tx.route.read_text() == "unknown"
+
+
+@pytest.mark.parametrize("target", ["blue", None])
+def test_emergency_switch_away_from_unhealthy_active_slot(tmp_path, target):
+    tx = fixture(tmp_path)
+    tx.switch("green")
+    tx.accept = Mock(side_effect=lambda slot: (
+        pytest.fail("Outgoing route must not be probed") if slot == "green" else None
+    ))
+    tx.check.reset_mock()
+    tx.switch(target, emergency=True)
+    tx.check.assert_called_once_with(target)
+    tx.accept.assert_called_once_with(target)
+    assert route.slot_for(route.read_route(tx.route), tx.tls) == target
+    assert not tx.journal.exists()
+
+
+def test_emergency_rejects_unhealthy_destination(tmp_path):
+    tx = fixture(tmp_path)
+    tx.switch("green")
+    tx.check = Mock(side_effect=ReleaseError("destination unavailable"))
+    with pytest.raises(ReleaseError, match="destination unavailable"):
+        tx.switch("blue", emergency=True)
+    assert route.slot_for(route.read_route(tx.route), tx.tls) == "green"
+    assert not tx.journal.exists()
+
+
+def test_emergency_same_slot_still_requires_public_health(tmp_path):
+    tx = fixture(tmp_path)
+    tx.switch("green")
+    tx.accept = Mock(side_effect=ReleaseError("unhealthy"))
+    with pytest.raises(ReleaseError, match="unhealthy"):
+        tx.switch("green", emergency=True)
+    assert not tx.journal.exists()
+
+
+def test_explicit_completion_of_interrupted_emergency_switch(tmp_path):
+    tx = fixture(tmp_path)
+    old, new = (route.route_config(slot, tx.tls) for slot in ("green", "blue"))
+    route.write_route(tx.journal, json.dumps({"version": 1, "old": old, "new": new}))
+    route.write_route(tx.route, old)
+    def check(slot):
+        if slot == "green":
+            raise ReleaseError("unhealthy previous slot")
+    tx.check = Mock(side_effect=check)
+    with pytest.raises(ReleaseError, match="unhealthy previous"):
+        tx.recover()
+    assert tx.journal.exists()
+    tx.recover(complete=True)
+    assert route.read_route(tx.route) == new and not tx.journal.exists()
+
+
+def test_emergency_failed_post_switch_gate_retains_recovery_journal(tmp_path):
+    tx = fixture(tmp_path)
+    tx.switch("green")
+    tx.accept = Mock(side_effect=ReleaseError("public verification failed"))
+    with pytest.raises(ReleaseError, match="Rollback failed"):
+        tx.switch("blue", emergency=True)
+    assert tx.journal.exists()
+    tx.accept = Mock()
+    tx.recover(complete=True)
+    tx.accept.assert_called_once_with("blue")
+    assert not tx.journal.exists()
+
+
+def test_complete_requires_pending_transaction(tmp_path):
+    tx = fixture(tmp_path)
+    with pytest.raises(ReleaseError, match="No pending transaction"):
+        tx.recover(complete=True)

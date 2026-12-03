@@ -2,6 +2,7 @@
 """Guarded staging-only Traefik route switch. Retain the original Coolify API and both slots."""
 import argparse
 import fcntl
+import ipaddress
 import json
 import os
 import tempfile
@@ -183,6 +184,18 @@ def wait(slot, token, *, direct=False):
 
 
 def check_candidate(slot, token):
+    if slot is None:
+        # Detach targets the original Coolify API, not the current public route.
+        source = slots.live_source()
+        address = ipaddress.IPv4Address(
+            source["NetworkSettings"]["Networks"][slots.PROJECT]["IPAddress"]
+        )
+        slots.require(address.is_private and not address.is_loopback,
+                      "Unexpected original API address.")
+        origin = f"http://{address}:8000"
+        probe(origin, "/ready/", None, None, direct=True)
+        probe(origin, "/control/v1/me/", token, None, direct=True)
+        return
     slots.check_slot(slot)
     data = slots.inspect("container", slots.slot_name(slot))
     slots.require(slots.PROJECT in data["NetworkSettings"]["Networks"],
@@ -195,9 +208,10 @@ class Transaction:
         self.route, self.journal, self.tls = route, journal, tls
         self.check, self.accept = check, accept
 
-    def recover(self):
+    def recover(self, *, complete=False):
         raw = read_route(self.journal)
         if raw is None:
+            slots.require(not complete, "No pending transaction to complete.")
             self.accept(slot_for(read_route(self.route), self.tls))
             return
         state = json.loads(raw)
@@ -205,25 +219,27 @@ class Transaction:
                       and type(state["version"]) is int and state["version"] == 1
                       and state["old"] != state["new"], "Invalid cutover journal.")
         old = slot_for(state["old"], self.tls)
-        slot_for(state["new"], self.tls)
+        new = slot_for(state["new"], self.tls)
         slots.require(read_route(self.route) in (state["old"], state["new"]),
                       "Managed route changed during interrupted cutover.")
-        if old is not None:
-            self.check(old)
-        write_route(self.route, state["old"])
-        self.accept(old)
+        destination = new if complete else old
+        self.check(destination)
+        write_route(self.route, state["new"] if complete else state["old"])
+        self.accept(destination)
         write_route(self.journal, None)
 
-    def switch(self, target):
+    def switch(self, target, *, emergency=False):
         slots.require(read_route(self.journal) is None, "Recover interrupted cutover first.")
         previous = read_route(self.route)
         old = slot_for(previous, self.tls)
-        self.accept(old)
-        if target is not None:
-            self.check(target)
         candidate = route_config(target, self.tls) if target is not None else None
         if candidate == previous:
+            self.accept(old)
             return
+        if not emergency:
+            self.accept(old)
+        # Both a slot and the original API must be directly verified before switching.
+        self.check(target)
         write_route(self.journal, json.dumps({"version": 1, "old": previous, "new": candidate}),
                     mode=0o600)
         try:
@@ -243,7 +259,15 @@ def main():
     parser.add_argument("action", choices=("preflight", "switch", "detach", "recover"))
     parser.add_argument("--slot", choices=("blue", "green"))
     parser.add_argument("--deployments-fenced", action="store_true")
+    parser.add_argument("--emergency", action="store_true",
+                        help="Allow switching away from an unhealthy public route")
+    parser.add_argument("--complete-pending", action="store_true",
+                        help="Explicitly complete the verified pending destination")
     args = parser.parse_args()
+    if args.emergency and args.action not in {"switch", "detach"}:
+        parser.error("--emergency is only valid with switch or detach")
+    if args.complete_pending and args.action != "recover":
+        parser.error("--complete-pending is only valid with recover")
     try:
         slots.require(os.geteuid() == 0, "Use a private root operator session.")
         tls = topology()
@@ -266,9 +290,9 @@ def main():
             tx = Transaction(ROUTE, JOURNAL, tls, lambda slot: check_candidate(slot, token),
                              lambda slot: wait(slot, token))
             if args.action == "recover":
-                tx.recover()
+                tx.recover(complete=args.complete_pending)
             else:
-                tx.switch(args.slot)
+                tx.switch(args.slot, emergency=args.emergency)
         print("Staging route verified. Retain all API containers until drain is proven.")
     except slots.ReleaseError as exc:
         parser.exit(1, str(exc) + "\n")

@@ -92,6 +92,21 @@ it. If the process is interrupted or rollback cannot be verified:
 
     python3 -m scripts.staging_traefik_release recover --deployments-fenced
 
+If a previously accepted slot becomes unhealthy, an explicit emergency switch
+or detach bypasses only the outgoing public health gate. The destination
+(including the original Coolify API on detach) must pass direct verification
+and the new public route must still pass authenticated and Go checks:
+
+    python3 -m scripts.staging_traefik_release switch --slot blue --emergency --deployments-fenced
+    python3 -m scripts.staging_traefik_release detach --emergency --deployments-fenced
+
+Ordinary recover restores the previous route. If that destination is now
+unhealthy, keep the pending journal and all containers. An operator can
+explicitly finish the recorded replacement after it passes direct and public
+checks, without replacing the journal with an unrelated transaction:
+
+    python3 -m scripts.staging_traefik_release recover --complete-pending --deployments-fenced
+
 Retain both slots and the original Coolify API during all operations. To
 return to the existing Coolify route:
 
