@@ -65,7 +65,7 @@ export function NotificationChannelSettings({projectId, initial}: {projectId:str
           <button className="workspace-button" disabled={!state.available.includes(kind)||busy||unknown} type="submit">{busy?"Saving…":"Save notification channel"}</button>
         </fieldset>
       </form>
-      <p className="workspace-muted text-sm">The same verified owner who configures an external channel must enable the alert types below. The existing test email uses an included slot and tests email only. External delivery is retried with the same notification ID; your custom receiver should deduplicate it.</p>
+      <p className="workspace-muted text-sm">The same verified owner who configures an external channel must enable the alert types below. The test notification uses one included slot and tests the selected channel. External delivery is retried with the same notification ID; your custom receiver should deduplicate it.</p>
       {unknown&&<p role="alert">Channel save or refresh is unconfirmed. Refresh before editing.</p>}
     </>}
   </section>;

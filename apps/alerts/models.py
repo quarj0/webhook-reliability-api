@@ -193,3 +193,23 @@ class ProjectNotificationChannel(models.Model):
     revision = models.UUIDField(default=uuid.uuid4, editable=False)
     ciphertext = models.TextField()
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class ExternalNotificationTest(models.Model):
+    """One durable external test per included project-hour test reservation."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    window = models.OneToOneField(FailureAlertRateWindow, on_delete=models.CASCADE)
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    channel_kind = models.CharField(max_length=16)
+    channel_revision = models.UUIDField()
+    status = models.CharField(
+        max_length=16, choices=FailureAlertOutbox.Status.choices,
+        default=FailureAlertOutbox.Status.PENDING,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["status", "created_at"], name="alert_test_due_idx")]

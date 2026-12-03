@@ -235,6 +235,27 @@ class SupportUserActionTests(TestCase):
             self.post("preview", self.body("destination.delivery", payload)).status_code, 400
         )
 
+    def test_fallback_delivery_mapping_uses_authorized_project_capability(self):
+        contract = EndpointDeliveryContract.objects.create(
+            endpoint=self.endpoint, payload_format="envelope", auth_mode="signed"
+        )
+        mapping = {"id": {"coalesce": ["payload.primary", "payload.secondary"], "default": "none"}}
+        body = self.body("destination.delivery", {
+            "destination_id": str(self.endpoint.pk),
+            "payload_format": "mapped",
+            "field_map": mapping,
+            "expected_payload_format": "envelope",
+            "expected_field_map": {},
+        })
+        with override_settings(WEBHOOK_PAYLOAD_FALLBACK_ENABLED=False):
+            self.assertEqual(self.post("preview", body).status_code, 400)
+        with override_settings(WEBHOOK_PAYLOAD_FALLBACK_ENABLED=True):
+            approved = self.approve(body)
+            self.assertEqual(self.post("confirm", approved).status_code, 200)
+        contract.refresh_from_db()
+        self.assertEqual(contract.field_map, mapping)
+        self.assertEqual(contract.auth_mode, "signed")
+
     def test_member_change_uses_owner_boundary_and_rechecks_stale_role(self):
         user = get_user_model().objects.create_user(
             username="member@example.test", email="member@example.test"

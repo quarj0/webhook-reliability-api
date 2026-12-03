@@ -1,9 +1,10 @@
 "use client";
 import { useRef, useState } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
-import { parseNotificationActivity, statuses, type NotificationActivity } from "@/lib/notification-activity";
+import { activityChannels, parseNotificationActivity, statuses, type NotificationActivity } from "@/lib/notification-activity";
 
 const labels = {pending: "Queued", sending: "Sending", sent: "Sent", suppressed: "Suppressed", exhausted: "Exhausted"};
+const channelLabels = {email: "Email", slack: "Slack", webhook: "Custom webhook", unknown: "Unknown"};
 export function NotificationActivityCard({projectId, initial}: {projectId: string; initial: NotificationActivity | null}) {
   const [data, setData] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -29,6 +30,28 @@ export function NotificationActivityCard({projectId, initial}: {projectId: strin
       <div className="workspace-form-grid">{statuses.map(status => <div key={status}><strong>{labels[status]}</strong><p>{data.totals[status].toLocaleString()}</p></div>)}</div>
       <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th scope="col">Type</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead>
         <tbody>{(["failure","recovery"] as const).map(kind => <tr key={kind}><th scope="row">{kind === "failure" ? "Failure" : "Recovery"}</th>{statuses.map(s => <td key={s}>{data.by_kind[kind][s].toLocaleString()}</td>)}</tr>)}</tbody></table></div>
+      {data.by_channel && <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <caption className="text-left">By reserved notification channel</caption>
+          <thead><tr><th scope="col">Channel</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead>
+          <tbody>{activityChannels.filter(channel => channel !== "unknown" || statuses.some(s => data.by_channel![channel][s] > 0)).map(channel =>
+            <tr key={channel}><th scope="row">{channelLabels[channel]}</th>{statuses.map(s => <td key={s}>{data.by_channel![channel][s].toLocaleString()}</td>)}</tr>
+          )}</tbody>
+        </table>
+      </div>}
+      {data.recent && <details><summary>Recent notifications</summary>
+        <p className="workspace-muted">Latest 25 recorded failure or recovery notifications in this window. No payloads or credentials are shown.</p>
+        {data.recent.items.length ? <div className="overflow-x-auto"><table className="w-full text-sm">
+          <thead><tr><th scope="col">Created (UTC)</th><th scope="col">Type</th><th scope="col">Channel</th><th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Sent (UTC)</th></tr></thead>
+          <tbody>{data.recent.items.map(row => <tr key={row.id}>
+            <td>{new Date(row.created_at).toISOString().slice(0,19).replace("T"," ")}</td>
+            <td>{row.kind === "failure" ? "Failure" : "Recovery"}</td>
+            <td>{channelLabels[row.channel]}</td><td>{labels[row.status]}</td>
+            <td>{row.attempts.toLocaleString()}</td>
+            <td>{row.sent_at ? new Date(row.sent_at).toISOString().slice(0,19).replace("T"," ") : "—"}</td>
+          </tr>)}</tbody></table></div> : <p>No recorded notifications in this window.</p>}
+        {data.recent.has_more && <p className="workspace-muted">Older records are not included in this recent list.</p>}
+      </details>}
       <details><summary>Hourly breakdown (UTC)</summary><div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr><th scope="col">Hour</th>{statuses.map(s => <th scope="col" key={s}>{labels[s]}</th>)}</tr></thead><tbody>{data.hours.map(h => <tr key={h.start}><th scope="row">{new Date(h.start).toISOString().slice(5,16).replace("T"," ")}</th>{statuses.map(s => <td key={s}>{h.counts[s].toLocaleString()}</td>)}</tr>)}</tbody></table></div></details>
     </> : <p role="status" className="workspace-muted">Activity is unavailable.</p>}
     {stale && <p role="status" className="workspace-muted">Refresh failed. {data ? "Showing the previous snapshot." : "Try again later."}</p>}

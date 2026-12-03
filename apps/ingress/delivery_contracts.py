@@ -27,7 +27,22 @@ def _segments(value, *, maximum=6):
     return parts
 
 
-def validate_field_map(value):
+def _source_path(value):
+    parts = _segments(value, maximum=8)
+    if value not in EVENT_FIELDS and parts[0] != "payload":
+        raise InvalidDeliveryContract(
+            "Source must be event.id, event.type, event.created_at or payload.*."
+        )
+
+
+def _scalar(literal):
+    if literal is not None and type(literal) not in (str, int, float, bool):
+        raise InvalidDeliveryContract("Only scalar JSON constants are allowed.")
+    if isinstance(literal, str) and len(literal) > 255:
+        raise InvalidDeliveryContract("Constant text is too long.")
+
+
+def validate_field_map(value, *, allow_fallback=False):
     """Accept only simple bounded data projections; never interpreted expressions."""
     if not isinstance(value, dict) or not 1 <= len(value) <= 24:
         raise InvalidDeliveryContract("Mapping needs 1 to 24 destination fields.")
@@ -42,17 +57,20 @@ def validate_field_map(value):
                 )
         output_paths.append(target)
         if isinstance(expression, str):
-            parts = _segments(expression, maximum=8)
-            if expression not in EVENT_FIELDS and parts[0] != "payload":
-                raise InvalidDeliveryContract(
-                    "Source must be event.id, event.type, event.created_at or payload.*."
-                )
+            _source_path(expression)
         elif isinstance(expression, dict) and set(expression) == {"const"}:
-            literal = expression["const"]
-            if literal is not None and type(literal) not in (str, int, float, bool):
-                raise InvalidDeliveryContract("Only scalar JSON constants are allowed.")
-            if isinstance(literal, str) and len(literal) > 255:
-                raise InvalidDeliveryContract("Constant text is too long.")
+            _scalar(expression["const"])
+        elif allow_fallback and isinstance(expression, dict) and set(expression) in (
+            {"coalesce"}, {"coalesce", "default"},
+        ):
+            sources = expression["coalesce"]
+            if not isinstance(sources, list) or not 1 <= len(sources) <= 4:
+                raise InvalidDeliveryContract("Coalesce needs 1 to 4 source paths.")
+            for source in sources:
+                _source_path(source)
+            if len(set(sources)) != len(sources):
+                raise InvalidDeliveryContract("Coalesce paths must be distinct.")
+            _scalar(expression.get("default"))
         else:
             raise InvalidDeliveryContract(
                 "Map each field to a source path or scalar constant."
@@ -84,7 +102,8 @@ def render_body(event, payload_format="envelope", field_map=None):
     elif payload_format == "raw":
         content = event.payload
     elif payload_format == "mapped":
-        mapping = validate_field_map(field_map)
+        # Existing immutable snapshots must retain their meaning after disabling admission.
+        mapping = validate_field_map(field_map, allow_fallback=True)
         available = {
             "event": {
                 "id": str(event.id),
@@ -95,11 +114,17 @@ def render_body(event, payload_format="envelope", field_map=None):
         }
         content = {}
         for key, expression in mapping.items():
-            value = (
-                _get(available, expression.split("."))
-                if isinstance(expression, str)
-                else expression["const"]
-            )
+            if isinstance(expression, str):
+                value = _get(available, expression.split("."))
+            elif "const" in expression:
+                value = expression["const"]
+            else:
+                value = expression.get("default")
+                for source in expression["coalesce"]:
+                    candidate = _get(available, source.split("."))
+                    if candidate is not None:
+                        value = candidate
+                        break
             target = content
             parts = key.split(".")
             for segment in parts[:-1]:
