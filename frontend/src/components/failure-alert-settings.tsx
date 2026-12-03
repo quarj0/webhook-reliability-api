@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { parseNotificationCredits } from "@/lib/notification-credits";
 import { useRef, useState } from "react";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { alertLimitConfirmed, includedAlertLimit, parseWorkspaceNotificationBudget } from "@/lib/alert-allowance";
@@ -14,6 +16,8 @@ export type FailureAlertState = {
   suppressed_last_24h: number;
   pending_last_24h: number;
   workspace_notification_budget?: unknown;
+  notification_credits?: unknown;
+  paid_alerts_enabled?: boolean;
 };
 
 export function FailureAlertSettings({
@@ -32,9 +36,11 @@ export function FailureAlertSettings({
   const [draftLimit, setDraftLimit] = useState(currentLimit ?? 1);
   const root = "/api/projects/" + projectId + "/alerts";
   const budget = parseWorkspaceNotificationBudget(state.workspace_notification_budget);
+  const credits = parseNotificationCredits(state.notification_credits);
+  const [paidUnknown, setPaidUnknown] = useState(false);
 
   async function refreshBudget() {
-    const response = await boundedBackendRead<{ workspace_notification_budget: unknown }>(
+    const response = await boundedBackendRead<{ workspace_notification_budget: unknown; notification_credits?: unknown; paid_alerts_enabled?: boolean }>(
       signal => fetch(root, { signal, cache: "no-store" }), result => result.json(), 5000,
     );
     if (!response?.ok || !response.data || !Object.hasOwn(response.data, "workspace_notification_budget")) {
@@ -43,7 +49,11 @@ export function FailureAlertSettings({
     }
     const raw = response.data.workspace_notification_budget;
     if (raw !== null && !parseWorkspaceNotificationBudget(raw)) { setBudgetUnknown(true); return; }
-    setState(previous => ({ ...previous, workspace_notification_budget: raw }));
+    const freshCredits = parseNotificationCredits(response.data.notification_credits);
+    const paid = response.data.paid_alerts_enabled;
+    if (credits && (!freshCredits || typeof paid !== "boolean")) { setBudgetUnknown(true); return; }
+    setState(previous => ({ ...previous, workspace_notification_budget: raw, ...(freshCredits && typeof paid === "boolean" ? { notification_credits: freshCredits, paid_alerts_enabled: paid } : {}) }));
+    if (freshCredits) setPaidUnknown(false);
     setBudgetUnknown(false);
   }
 
@@ -87,13 +97,30 @@ export function FailureAlertSettings({
       if (!response.ok)
         throw new Error(result.detail || "Could not send a test.");
       toast.success("Test notification queued for your account email.");
-      if (budget) await refreshBudget();
+      if (budget || credits) await refreshBudget();
     } catch (error) {
       toast.error((error as Error).message);
     } finally {
       pending.current = false;
       setBusy(false);
     }
+  }
+
+  async function setPaid(enabled: boolean) {
+    if (pending.current || paidUnknown || !credits) return;
+    if (enabled && !window.confirm("Use prepaid notification credits when the included allowance is exhausted? Each newly queued extra notification reserves one credit. No automatic purchases.")) return;
+    pending.current = true; setBusy(true);
+    try {
+      const response = await boundedBackendRead<{ paid_alerts_enabled?: unknown; notification_credits?: unknown }>(
+        signal => fetch(root, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ paid_alerts_enabled: enabled }), signal }),
+        r => r.json(), 6000,
+      );
+      const snapshot = parseNotificationCredits(response?.data?.notification_credits);
+      if (!response?.ok || response.data?.paid_alerts_enabled !== enabled || !snapshot) throw new Error("unconfirmed");
+      setState(previous => ({ ...previous, paid_alerts_enabled: enabled, notification_credits: snapshot }));
+      toast.success(enabled ? "Paid overflow enabled." : "Paid overflow paused.");
+    } catch { setPaidUnknown(true); toast.error("Preference unconfirmed. Refresh before changing it again."); }
+    finally { pending.current = false; setBusy(false); }
   }
 
   async function saveLimit() {
@@ -111,7 +138,7 @@ export function FailureAlertSettings({
       const result: unknown = await response.json();
       if (!alertLimitConfirmed(result, draftLimit)) throw new Error("unconfirmed");
       setState(previous => ({ ...previous, alerts_per_hour: draftLimit }));
-      if (budget) await refreshBudget();
+      if (budget || credits) await refreshBudget();
       toast.success("Hourly notification limit saved.");
     } catch {
       setLimitUnknown(true);
@@ -182,6 +209,25 @@ export function FailureAlertSettings({
           try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
         }}>Refresh budget</button>
       </section>}
+      {credits && (credits.paid_admission_available || credits.balance > 0 || state.paid_alerts_enabled === true) && (
+        <section className="delivery-setup-widget my-3" aria-label="Paid notification credits">
+          <h3>Paid notification overflow</h3>
+          <p><strong>{credits.balance.toLocaleString()}</strong> workspace credits remaining</p>
+          <p className="muted text-sm">Only newly queued extra notifications reserve paid credits, after included limits. No automatic purchases. Reserved credits are not restored on delivery retries or suppression.</p>
+          {credits.paid_admission_available && <p className="muted text-sm">Extra reservations per UTC hour: up to {credits.project_hour_limit} per project and {credits.workspace_hour_limit} across the workspace.</p>}
+          <div className="workspace-actions">
+            <button className="workspace-button workspace-button-alt" disabled={busy || paidUnknown || (!credits.paid_admission_available && !state.paid_alerts_enabled)} onClick={() => void setPaid(!state.paid_alerts_enabled)}>
+              {state.paid_alerts_enabled ? "Pause paid overflow" : "Enable paid overflow"}
+            </button>
+            <button className="workspace-button workspace-button-alt" disabled={busy} onClick={async () => {
+              if (pending.current) return; pending.current = true; setBusy(true);
+              try { await refreshBudget(); } finally { pending.current = false; setBusy(false); }
+            }}>Refresh credits</button>
+            <Link className="workspace-back" href={"/dashboard/projects/" + projectId + "/billing"}>Buy notification credits</Link>
+          </div>
+          <p role="status" className="muted">{paidUnknown || budgetUnknown ? "Snapshot or preference unconfirmed. Refresh to reconcile." : state.paid_alerts_enabled ? "Paid overflow opted in." : "Paid overflow off."}</p>
+        </section>
+      )}
       <p className="muted">
         Last 24 hours: {state.pending_last_24h} queued,{" "}
         {state.suppressed_last_24h} suppressed by preferences or limits. Inspect
