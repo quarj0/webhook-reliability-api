@@ -9,6 +9,9 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
   const [error, setError] = useState("");
+  const [eligibility, setEligibility] = useState<"checking" | "ready" | "blocked">(
+    confirm ? "checking" : "ready",
+  );
 
   useEffect(() => {
     if (confirm && window.location.hash) {
@@ -20,10 +23,36 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
         window.location.pathname,
       );
     }
+    if (!confirm) return;
+    const controller = new AbortController();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token.current)) {
+      setError("Open a valid deletion link from your email.");
+      setEligibility("blocked");
+      return;
+    }
+    fetch("/api/account/deletion/confirm", {
+      cache: "no-store",
+      signal: controller.signal,
+    }).then((response) => {
+      if (controller.signal.aborted) return;
+      if (response.ok) {
+        setEligibility("ready");
+      } else {
+        setError(response.status === 403
+          ? "Open the link in the original signed-in browser. This link cannot be used here."
+          : "Could not verify this browser. Reopen the link from your email to retry.");
+        setEligibility("blocked");
+      }
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setError("Could not verify this browser. Reopen the link from your email to retry.");
+      setEligibility("blocked");
+    });
+    return () => controller.abort();
   }, [confirm]);
 
   async function submit() {
-    if (inFlight.current) return;
+    if (inFlight.current || eligibility !== "ready") return;
     if (confirm && !token.current) {
       setError("Open the deletion link from your email to continue.");
       return;
@@ -43,9 +72,16 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
       const result = await response.json();
       if (response.status !== 202) {
         setError(result.detail || "Could not complete the request.");
+        if (confirm && [400, 401, 403, 404].includes(response.status)) {
+          setEligibility("blocked");
+        }
         return;
       }
       token.current = "";
+      if (confirm) {
+        window.location.replace("/account/deletion/complete");
+        return;
+      }
       setDone(true);
     } catch {
       setError("Could not connect to Hookstride. Try again.");
@@ -54,6 +90,14 @@ export function AccountDeletion({ confirm = false }: { confirm?: boolean }) {
       setBusy(false);
     }
   }
+
+  if (confirm && eligibility === "checking") return <p role="status">Verifying browser…</p>;
+  if (confirm && eligibility === "blocked") return (
+    <>
+      <p className="error" role="alert">{error}</p>
+      <Link href="/">Return to Hookstride</Link>
+    </>
+  );
 
   if (done) {
     return confirm ? (
