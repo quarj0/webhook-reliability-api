@@ -323,7 +323,7 @@ test("support Markdown renders safely without script execution or external links
       document.documentElement.dataset.theme = value;
     }, theme);
     const contrast = await answer.locator("p, h4, li, a, code, th, td").evaluateAll((nodes) => {
-      const rgb = (value: string) => (value.match(/[\\d.]+/g) || []).map(Number);
+      const rgb = (value: string) => (value.match(/[\d.]+/g) || []).map(Number);
       const luminance = (channels: number[]) => {
         const linear = channels.slice(0, 3).map((channel) => {
           const c = channel / 255;
@@ -347,6 +347,7 @@ test("support Markdown renders safely without script execution or external links
       });
     });
     for (const item of contrast) {
+      expect(Number.isFinite(item.ratio), theme + ": " + item.text).toBe(true);
       expect(item.ratio, theme + ": " + item.text).toBeGreaterThanOrEqual(4.5);
     }
   }
@@ -795,7 +796,7 @@ test("human escalation from chat opens a reviewable ticket linked to conversatio
     .getByRole("textbox", { name: "Your support question" })
     .fill("I need human support");
   await page.getByRole("button", { name: "Send question" }).click();
-  await page.getByRole("button", { name: "Contact a person" }).click();
+  await page.getByRole("button", { name: "Contact our support team" }).click();
   await expect(page.getByText(/conversation will be linked/)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Details" })).toContainText(
     "linked support conversation",
@@ -1553,7 +1554,7 @@ test("a failed saved-project check cannot silently start a public conversation",
   const question = page.getByRole("textbox", { name: "Your support question" });
   await expect(
     page.getByRole("alert").filter({
-      hasText: "Could not verify your saved project.",
+      hasText: "Unable to verify your saved project.",
     }),
   ).toBeVisible();
   await expect(question).toBeDisabled();
