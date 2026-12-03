@@ -82,6 +82,11 @@ expectIncludes("src/app/billing-policy/page.tsx", "14 calendar days");
 expectIncludes("src/app/billing-policy/page.tsx", "Paystack");
 expectIncludes("src/app/billing-policy/page.tsx", "Existing Team purchases retain the allowance window promised when purchased");
 expectIncludes("src/app/billing-policy/page.tsx", "Paid notification usage requires explicit opt-in");
+expectIncludes("src/app/billing-policy/page.tsx", "applicable plan catalog and workspace entitlement");
+const billingPolicy = readFileSync(join(root, "src/app/billing-policy/page.tsx"), "utf8");
+if (/\b(?:1,000|10,000|100,000|GHS 99|GHS 30)\b/.test(billingPolicy)) {
+  failures.push("Billing policy must not hardcode mutable plan prices or event allowances.");
+}
 expectIncludes("src/app/data-processing/page.tsx", "7 days on Free, 30 days on Flex and 90 days on Team");
 expectIncludes("src/app/privacy/page.tsx", "Where account deletion is enabled");
 expectIncludes("src/app/cookies/page.tsx", "Temporary browser session storage");

@@ -29,32 +29,31 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per workspace each calendar month. One active
-            project, 7 days of terminal delivery logs, and no team invitations.
+            <strong>Free:</strong> a no-charge event allowance per workspace,
+            resetting each calendar month. The current allowance and resource
+            limits are shown in the applicable plan and workspace settings.
           </li>
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
-            fixed event allowance, currently 100,000 accepted event units
-            per workspace per paid period. Includes additional
-            projects, team invitations, and 90 days of terminal delivery logs.
+            fixed event allowance per workspace per paid period, subject to
+            the purchased entitlement. Includes paid workspace features and
+            applicable resource and retention limits.
           </li>
           <li>
-            <strong>Flex:</strong> prepaid blocks of event credits, currently
-            10,000 credits per bundle. Unused credits carry forward while your
+            <strong>Flex:</strong> prepaid blocks of event credits in the
+            quantity shown at checkout. Unused credits carry forward while your
             eligible Flex account remains active and are consumed when a new
             event is accepted or a replay is chargeable. The workspace shares
-            its credits across projects and includes team invitations and 30
-            days of terminal delivery logs.
+            its credits across projects and includes paid workspace features
+            and applicable resource and retention limits.
           </li>
         </ul>
         <p>
-          The published default prices are GHS 99 per Team period and GHS 30 per
-          Flex bundle. Notification credit offers, where available, are shown
-          separately at checkout. These are the standard catalog settings, not a substitute
-          for checking the actual amount shown by your project at checkout. Any
-          applicable taxes, processor charges or price changes will be displayed
-          before payment where required.
+          Current prices, event allowances, project and integration limits,
+          and available notification offers are determined by the applicable
+          plan catalog and workspace entitlement. See the plan offer and
+          verified checkout for current amounts and quantities. Changes to
+          future offers do not alter the terms of a completed purchase.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">

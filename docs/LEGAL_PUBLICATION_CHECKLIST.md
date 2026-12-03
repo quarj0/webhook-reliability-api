@@ -58,7 +58,10 @@ publishing; do not represent implementation review as legal approval.
    users or overseas infrastructure.
 5. **Pricing**: verify the deployment's actual Team and Flex plan catalog.
    The backend supports `BILLING_PLANS_JSON` overrides, so published
-   GHS 99, GHS 30 and quotas may not match runtime prices automatically.
+   prices and quotas may not match runtime prices automatically. Public
+   policy text must not hardcode mutable commercial quantities. Verify
+   CONTROL_DEFAULT_EVENT_QUOTA, BILLING_PLANS_JSON and actual resource
+   limits against public offers and authenticated checkout before launch.
 6. **Refund commitment**: the drafted public policy offers a request window
    of 14 calendar days for an UNUSED Team/credit purchase. This is a
    proposed commercial policy, not a feature currently automated in
