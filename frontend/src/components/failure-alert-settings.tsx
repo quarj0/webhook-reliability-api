@@ -162,13 +162,13 @@ export function FailureAlertSettings({
         <span className="pill">{state.enabled ? "Enabled" : "Off"}</span>
       </div>
       <p>
-        Email your verified workspace-owner address when an event permanently
+        Notify the verified workspace owner through the selected channel when an event permanently
         fails after retries. Temporary retry failures do not send alerts.
       </p>
       <p className="muted">
-        Recipient: <strong style={{ overflowWrap: "anywhere" }}>{state.recipient_email}</strong>.{" "}
+        Email recipient: <strong style={{ overflowWrap: "anywhere" }}>{state.recipient_email}</strong>.{" "}
         {currentLimit === null ? "Maximum " + state.max_alerts_per_hour : "Current limit: " + currentLimit + " (maximum " + state.max_alerts_per_hour + ")"} included notifications per project per UTC hour. No webhook
-        payloads, signing secrets or receiver responses are emailed.
+        payloads, signing secrets or receiver responses are included.
       </p>
       {currentLimit !== null && (
         <div className="my-3">

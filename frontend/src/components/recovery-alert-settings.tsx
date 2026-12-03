@@ -46,14 +46,14 @@ export function RecoveryAlertSettings({ projectId, initial }: {
         <span className="pill">{state ? (state.enabled ? "Enabled" : "Off") : "Unavailable"}</span>
       </div>
       <p>
-        These optional emails are separate from permanent failure alerts. They do
+        These optional notifications are separate from permanent failure alerts. They do
         not include webhook contents, and a recovery notice does not mean the entire
-        backlog has been delivered. Both alert types share the project email limit.
+        backlog has been delivered. Both alert types share the project notification limit.
       </p>
       {state ? (
         <>
           <p className="muted" style={{ overflowWrap: "anywhere" }}>
-            Recipient: <strong>{state.recipient_email}</strong> (verified workspace owner).
+            Email recipient: <strong>{state.recipient_email}</strong> (verified workspace owner).
           </p>
           {state.history_gap && (
             <p role="status" className="muted">
