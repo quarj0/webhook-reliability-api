@@ -254,7 +254,6 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   ).toHaveValue("10");
 
   await page.goto(deliveryLogs);
-  await page.waitForLoadState("networkidle");
   await expect(
     page.getByRole("heading", { name: "Delivery inspector", exact: true }),
   ).toBeVisible();
