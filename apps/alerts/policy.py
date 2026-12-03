@@ -70,7 +70,8 @@ def locked_window(project_id):
     # project policy and window. No provider I/O occurs inside the transaction.
     hour_limit, month_limit = workspace_limits()
     account_id = None
-    if hour_limit is not None or month_limit is not None:
+    from .credits import paid_admission_available
+    if hour_limit is not None or month_limit is not None or paid_admission_available():
         account_id = Project.objects.values_list("account_id", flat=True).get(pk=project_id)
         WorkspaceAlertAdmissionLock.objects.select_for_update().get_or_create(
             account_id=account_id,
@@ -81,7 +82,7 @@ def locked_window(project_id):
         project_id=project_id, window_start=window_start,
     )
     limit = policy.included_per_hour
-    if account_id is not None:
+    if account_id is not None and (hour_limit is not None or month_limit is not None):
         counts = _workspace_counts(account_id, window_start)
         # Existing callers compare reserved_count to this effective threshold
         # and increment the same locked counter after durable outbox creation.

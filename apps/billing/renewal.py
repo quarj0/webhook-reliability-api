@@ -65,6 +65,8 @@ def unresolved_payments_block_renewal(subscription):
     records = subscription.billing_records.filter(
         status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     )
+    # Notification packs are independent of the event-plan renewal entitlement.
+    records = records.exclude(plan_code="notification_credits")
     identity = checkout_integration_identity()
     if identity:
         records = records.exclude(
