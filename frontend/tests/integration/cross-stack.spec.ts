@@ -525,7 +525,29 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
   await contract.getByLabel("Payload format").selectOption("mapped");
   await contract.getByRole("button", { name: "Use example mapping" }).click();
-  await expect(contract.getByRole("textbox", { name: /Field map \(JSON\)/ })).toHaveValue(/event\.id/);
+  await expect(contract.getByRole("textbox", { name: /^Field map \(JSON\)/ })).toHaveValue(/event\.id/);
+  const sample = contract.getByRole("textbox", { name: "Sample JSON payload" });
+  await expect(sample).toBeVisible();
+  await sample.fill('{"status":"paid","order_id":"synthetic-fixture"}');
+  const previewResponse = page.waitForResponse(response =>
+    response.url().endsWith("/delivery-preview") && response.request().method() === "POST");
+  await contract.getByRole("button", { name: "Preview JSON" }).click();
+  const rendered = await previewResponse;
+  expect(rendered.status()).toBe(200);
+  const preview = await rendered.json();
+  expect(JSON.parse(preview.body)).toMatchObject({
+    id: preview.sample_event_id, status: "paid",
+  });
+  expect(preview.bytes).toBe(Buffer.byteLength(preview.body, "utf8"));
+  await expect(contract.getByText(/exact rendered body/)).toBeVisible();
+  await sample.fill('{"status":"refunded"}');
+  await expect(contract.getByText("Inputs changed. Generate a new preview.")).toBeVisible();
+  const afterPreview = await page.request.get("/api/control/projects/" + projectId +
+    "/destinations/" + createdDestination.destination!.id! + "/delivery");
+  expect(afterPreview.status()).toBe(200);
+  expect(await afterPreview.json()).toMatchObject({
+    payload_format: "envelope", auth_mode: "signed", field_map: {},
+  });
   await contract.getByLabel("Destination authorization").selectOption("bearer");
   await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
   await contract.getByLabel("Destination authorization").selectOption("signed");
