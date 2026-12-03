@@ -194,7 +194,10 @@ function BillingManagerContent({
       });
       if (response.status === 409) {
         toast.error("Quote changed. Refresh billing before purchasing.");
-        router.refresh(); return;
+        router.refresh();
+        paidCheckoutPending.current = false;
+        setBusy(false);
+        return;
       }
       const result = await response.json();
       if (!response.ok || typeof result.authorization_url !== "string") throw new Error("unconfirmed");
@@ -206,7 +209,10 @@ function BillingManagerContent({
     } catch {
       setPaidCheckoutUnknown(true);
       toast.error("Checkout not confirmed. Check billing history before trying again.");
-    } finally { paidCheckoutPending.current = false; setBusy(false); }
+      setBusy(false);
+      // The checkout may exist; keep the ref locked until a new page reconciles it.
+    }
+    // On success, navigation is asynchronous. Do not unlock before unload.
   }
 
   async function cancelRenewal() {
