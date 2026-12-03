@@ -228,6 +228,12 @@ def main():
                 and not STATE.stat().st_mode & 0o077, "Private root state required.")
         with (STATE / "release.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(not (STATE / "traefik.pending.json").exists(),
+                    "Recover the public route transaction before slot operations.")
+            if args.action in {"prepare", "stop"}:
+                require(not Path("/data/coolify/proxy/dynamic/"
+                                 "hookstride-staging-api-cutover.yaml").exists(),
+                        "Detach the managed public route before slot preparation or stop.")
             if args.action == "prepare":
                 require(not (STATE / "proxy/cutover.pending.json").exists(),
                         "Recover pending cutover before preparing another slot.")

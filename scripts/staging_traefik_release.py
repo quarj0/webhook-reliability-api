@@ -51,7 +51,7 @@ def router_tls(source):
         if key == prefix + ".tls.certresolver":
             tls["certResolver"] = value
         elif key == prefix + ".tls.options":
-            tls["options"] = value
+            tls["options"] = value if value == "default" or "@" in value else value + "@docker"
         elif key == prefix + ".tls":
             slots.require(value.lower() == "true", "Django TLS is not enabled.")
         elif key.startswith(prefix + ".tls."):
@@ -260,6 +260,9 @@ def main():
                       and not stat.st_mode & 0o077, "Private root state required.")
         with (slots.STATE / "release.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if args.action != "recover":
+                slots.require(not (slots.STATE / "proxy/cutover.pending.json").exists(),
+                              "Recover the loopback cutover before switching public traffic.")
             tx = Transaction(ROUTE, JOURNAL, tls, lambda slot: check_candidate(slot, token),
                              lambda slot: wait(slot, token))
             if args.action == "recover":
