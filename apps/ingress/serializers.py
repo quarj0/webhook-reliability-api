@@ -18,6 +18,7 @@ from .models import (
     ReferenceBinding,
     new_source_secret,
 )
+from .route_conditions import advanced_route_available, validate_conditions
 from .verification import valid_event_pattern, valid_match_path
 
 
@@ -122,6 +123,7 @@ class RouteSerializer(serializers.ModelSerializer):
             "event_pattern",
             "match_path",
             "match_value",
+            "conditions",
             "is_active",
             "created_at",
         ]
@@ -175,6 +177,22 @@ class RouteSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"match_path": "Use simple dotted JSON field names."}
             )
+        try:
+            conditions = validate_conditions(
+                attrs.get("conditions", getattr(self.instance, "conditions", {}))
+            )
+        except ValueError as exc:
+            raise serializers.ValidationError({"conditions": str(exc)}) from exc
+        if conditions and (
+            path or value or not source
+            or (attrs.get("is_active", getattr(self.instance, "is_active", True))
+                and not advanced_route_available(source))
+        ):
+            raise serializers.ValidationError({
+                "conditions": (
+                    "Advanced conditions are not supported for this source or legacy selector."
+                ),
+            })
         return attrs
 
 

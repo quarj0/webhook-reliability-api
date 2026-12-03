@@ -62,7 +62,24 @@ class IncomingSource(models.Model):
         instance._loaded_signing_secret = instance.__dict__.get("signing_secret")
         return instance
 
+    def clean(self):
+        super().clean()
+        self._check_advanced_routes()
+
+    def _check_advanced_routes(self):
+        if (
+            not self._state.adding and (self.uses_go or self.routing != self.Routing.RULES)
+            and self.routes.exclude(conditions={}, condition_signature="").exists()
+        ):
+            raise ValidationError(
+                "Remove or convert advanced routes before changing source runtime or routing mode."
+            )
+
+    @transaction.atomic
     def save(self, *args, **kwargs):
+        if not self._state.adding:
+            type(self).objects.select_for_update().filter(pk=self.pk).first()
+            self._check_advanced_routes()
         # Always encrypt a new/changed credential, regardless of its prefix.
         # Saving unrelated fields must not encrypt persisted ciphertext again.
         fields = kwargs.get("update_fields")
@@ -98,6 +115,8 @@ class EventRoute(models.Model):
     event_pattern = models.CharField(max_length=160, default="*")
     match_path = models.CharField(max_length=160, blank=True)
     match_value = models.CharField(max_length=255, blank=True)
+    conditions = models.JSONField(default=dict, blank=True)
+    condition_signature = models.CharField(max_length=64, default="", blank=True, editable=False)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -111,6 +130,7 @@ class EventRoute(models.Model):
                     "event_pattern",
                     "match_path",
                     "match_value",
+                    "condition_signature",
                 ],
                 name="uniq_ing_route_selector",
             )
@@ -125,6 +145,32 @@ class EventRoute(models.Model):
             raise ValidationError(
                 "Route source and endpoint must belong to the same project."
             )
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        from .route_conditions import (
+            advanced_route_available,
+            condition_signature,
+            validate_conditions,
+        )
+        try:
+            self.conditions = validate_conditions(self.conditions)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        if self.conditions:
+            self.source = IncomingSource.objects.select_for_update().get(pk=self.source_id)
+        if self.conditions and (
+            self.match_path or self.match_value
+            or (self.is_active and not advanced_route_available(self.source))
+        ):
+            raise ValidationError(
+                "Advanced conditions require an eligible Django rule source and no legacy selector."
+            )
+        self.condition_signature = condition_signature(self.conditions)
+        fields = kwargs.get("update_fields")
+        if fields is not None and "conditions" in fields:
+            kwargs["update_fields"] = set(fields) | {"condition_signature"}
+        return super().save(*args, **kwargs)
 
 
 class ReferenceBinding(models.Model):

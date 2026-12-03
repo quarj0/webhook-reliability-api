@@ -42,6 +42,8 @@ def seal_managed_sources(project_id, key):
         endpoint__project_id=project_id,
         match_path="",
         match_value="",
+        conditions={},
+        condition_signature="",
     ).filter(
         ~Q(source__provider="shopify") | Q(event_pattern__in=("*", "shopify.event")),
     ).order_by("source_id", "event_pattern", "endpoint_id")
