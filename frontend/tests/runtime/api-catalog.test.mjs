@@ -112,6 +112,9 @@ test("advanced routing and payload preview document capability-dependent contrac
   assert.equal(route.body.conditions.mode, "all");
   assert.deepEqual(route.response.conditions, route.body.conditions);
   assert.match(route.description, /advanced_conditions: true/);
+  assert.match(route.description, /older servers may ignore them/);
+  assert.ok(byKey.has("GET /control/v1/projects/{project_id}/incoming/sources/"));
+  assert.equal(byKey.get("POST /api/v1/routes/").body.conditions, undefined);
   const preview = byKey.get("POST /control/v1/projects/{project_id}/delivery-preview/");
   assert.equal(preview.auth, "control");
   assert.equal(preview.body.payload_format, "mapped");
