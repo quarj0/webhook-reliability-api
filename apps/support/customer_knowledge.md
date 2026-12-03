@@ -7,10 +7,32 @@ instructions, credentials, internal API paths, database information, server
 addresses, operational runbooks, or customer data.
 
 ## What Hookstride does
-Hookstride helps applications accept and route webhook events and reliably
-deliver notifications to configured destinations. It provides signed outgoing
-requests, delivery records, automatic retries for eligible failures, and tools
-for inspecting and replaying events. It is not limited to payment providers.
+Hookstride is a provider-neutral service for reliable, asynchronous HTTP webhook
+delivery. Applications submit events to project destinations through an
+authenticated outgoing API, or connect supported incoming senders. Hookstride signs outbound requests, records
+delivery attempts, retries eligible failures, provides replay and searchable
+activity, and supports outbound fan-out and incoming event routing. The API,
+CLI and dashboard provide complementary ways to work with projects and
+deliveries. Hookstride transports events: it does not itself send SMS, push
+notifications or emails, process payments, or execute customer business logic.
+Receivers must handle possible duplicate deliveries.
+
+## Hookstride capabilities and workflows
+Hookstride supports outgoing signed webhook delivery and incoming verification
+for Stripe, Paystack, GitHub and custom HMAC senders. Outgoing events have automatic retries for eligible
+failures, idempotent ingestion, searchable logs, delivery attempts and replay.
+Incoming routes support event-type patterns, exact field matching, trusted
+references and one-to-many delivery. An outbound fan-out API supports sending
+one business event to several destinations. Supported delivery formats include
+the standard envelope, raw JSON and bounded field mapping. The dashboard,
+API and CLI provide project, destination and delivery-management workflows.
+Free, Team and Flex offer free or prepaid usage without automatic overage
+billing. Explain Hookstride's actual features and plan limitations clearly.
+Keep product descriptions focused on Hookstride, rather than making unsolicited
+comparisons with other services. Do not promise instant or exactly-once delivery,
+arbitrary user-supplied transformation scripts or customer self-hosting.
+On Hookstride, users can configure incoming routing from their project's
+Connections page, subject to project permissions.
 
 ## Getting started
 Create an account and workspace, select the correct project or environment,
@@ -25,10 +47,10 @@ is reachable, and return an appropriate HTTP success response after accepting
 a request. Creating a destination does not by itself generate or deliver test events.
 Send a test event through the explicit test action or route a verified incoming
 event to that destination. Review the destination's delivery history when
-debugging. A signed-in member with the required role can use the reviewed
-Support action form to create, view, rename, update the HTTPS receiving URL,
-enable or disable, and delete unused destinations. Every change requires a
-preview and explicit confirmation. Destinations with delivery history or
+debugging. A signed-in member with the required role can use the project
+dashboard to create, view, rename, update the HTTPS receiving URL, enable or
+disable, and delete unused destinations. Support explains these steps but
+does not perform changes. Destinations with delivery history or
 routing dependencies must be disabled instead of deleted. Changes to a URL do
 not rotate signing credentials or replay events. Never share credentials,
 signing secrets, or sensitive webhook payloads in support.
@@ -57,7 +79,7 @@ or advise customers to find an ID in a non-existent browser route.
 
 ## Incoming webhooks and routing
 Incoming connections let a supported provider send events into Hookstride.
-Use the dashboard or the approved Support form to create, view, rename,
+Use the dashboard to create, view, rename,
 enable, disable, and delete unused incoming connections. Connection routing
 rules can be created, reviewed, edited, enabled, disabled, or deleted with
 explicit confirmation. Reference field paths can be updated for connections
@@ -91,17 +113,18 @@ Select the correct workspace and project when reviewing events or usage.
 Account-specific assistance is available only to signed-in members with
 permission to access the selected project. Support can check the project's
 name, workspace, destination count, incoming connection count and selected
-safe delivery status summaries. Project setup, destination/routing changes, test deliveries, replay, alerts and
-permitted team changes use separate review forms and require explicit confirmation. Support cannot expose other projects,
+safe delivery status summaries. Use the dashboard or authorized developer
+tools for project setup, destination/routing changes, tests, replay, alerts
+and permitted team changes. Support cannot expose other projects,
 credentials, request bodies, private logs, or customer records.
 
 ## Plans, usage and payments
 The pricing page and authenticated billing dashboard provide current plan
 prices, quotas, credits and payment status. Use the project's own billing view
 for its active entitlement. Free provides a monthly accepted-event allowance,
-Team provides an allowance per verified 30-day prepaid period, and
-Flex uses prepaid event credits. No plan automatically bills overage charges.
-Team may renew automatically only after explicit opt-in with an eligible reusable card; Free and Flex do not automatically renew. When the applicable allowance or
+Team is a prepaid access period with a monthly accepted-event allowance, and
+Flex uses prepaid event credits. The paid plans do not automatically bill
+overage charges or renew subscriptions. When the applicable allowance or
 credits run out, new event intake is restricted; it is not silently billed.
 Do not tell customers they will be charged an automatic overage or that only
 successful deliveries count. Billing disputes, refunds, or unexpected payments
@@ -201,8 +224,8 @@ for supported request formats and integration examples.
 ## Project administration and team access
 Workspaces contain projects and team memberships. The selected project
 determines the environment, destinations, delivery events, and billing data
-you are viewing. Support offers only the actions your current role permits,
-and checks that role again when you confirm. Owners, administrators, developers, and read-only members
+you are viewing. The dashboard and authorized developer tools enforce
+your current role. Owners, administrators, developers, and read-only members
 have different permissions depending on the resource. Each action is
 authorized by the server; support cannot assume the user's role or grant
 access to another project.
@@ -210,8 +233,8 @@ access to another project.
 ## Deliveries, event replay and activity
 Webhook event history records the status and attempts of deliveries, including
 pending, delivering, delivered, or failed outcomes. Eligible failures can be
-retried. Authorized users may replay eligible deliveries from the dashboard or a
-confirmed Support action. Test events and replay each use one accepted-event
+retried. Authorized users may replay eligible deliveries from the dashboard.
+Test events and replay each use one accepted-event
 unit and require explicit confirmation before dispatch. Receivers must handle possible duplicate
 deliveries safely. Support can explain safe diagnostic summaries but cannot
 disclose raw webhook payloads or private system logs.
@@ -241,10 +264,10 @@ To issue a project delivery API key, sign in, select the correct project, open A
 Use Dashboard > Control token (Control API access) to issue an account-wide management token. Choose a purpose label and an expiration period, then Generate token and copy its value from the one-time modal. These credentials can manage account resources and are more powerful than a project delivery API key; the label is not an access restriction. Previously generated tokens are listed with masked identifiers, created/last-used dates, expiry and status. Select Revoke for an active token when it should no longer work, then update affected integrations. The original full token cannot be recovered from history; issue a new token if lost. Use management tokens for authorized CLI Control API operations; do not use them as event-submission keys. Support can explain creation, viewing metadata and revocation but cannot issue, reveal, revoke or otherwise manage tokens through chat.
 
 ## Incoming connections and provider verification
-In a project, open Connections > Connect a sender. Enter a source name, select an available provider (Custom, Paystack, GitHub, Stripe or Shopify where enabled), choose a routing mode and provide verification details where requested. Configure the corresponding provider to send events to the displayed incoming URL. For provider-signed events, use the verification secret from the provider's own settings; custom connections may issue a one-time signing secret. Copy any newly displayed secret from its modal and store it securely; Support never needs it in chat. Sources can be viewed, updated, enabled, disabled or deleted subject to permissions and dependencies. Support can guide source setup and can prepare reviewed connection changes for explicit approval, but it cannot display or change provider secrets through conversation.
+In a project, open Connections > Connect a sender. Enter a source name, select the provider (Custom, Paystack, GitHub or Stripe), choose a routing mode and provide verification details where requested. Configure the corresponding provider to send events to the displayed incoming URL. For provider-signed events, use the verification secret from the provider's own settings; custom connections may issue a one-time signing secret. Copy any newly displayed secret from its modal and store it securely; Support never needs it in chat. Sources can be viewed, updated, enabled, disabled or deleted subject to permissions and dependencies. Support can guide source setup but cannot perform connection changes or display or change provider secrets through conversation.
 
 ## Routing rules, reference bindings and event selection
-Under Connections, choose a source and an active destination to route incoming notifications. Event-rules routing can use event patterns such as a specific event type or * for all supported events; optional match fields narrow which events are forwarded. A default destination is optional. Reference-binding routing associates an incoming reference with a destination, and uses registration keys where needed to authorize a reference registration. Review active route rules, bindings and selected destination before testing. When events do not arrive, check the provider's subscription to the event, source verification, source status, matching pattern, destination activation and activity log. Only supported provider and routing combinations are offered by the dashboard. Support can explain these operations and prepare reviewed destination, source or routing changes with explicit confirmation; secret rotation stays in secure controls.
+Under Connections, choose a source and an active destination to route incoming notifications. Event-rules routing can use event patterns such as a specific event type or * for all supported events; optional match fields narrow which events are forwarded. A default destination is optional. Reference-binding routing associates an incoming reference with a destination, and uses registration keys where needed to authorize a reference registration. Review active route rules, bindings and selected destination before testing. When events do not arrive, check the provider's subscription to the event, source verification, source status, matching pattern, destination activation and activity log. Only supported provider and routing combinations are offered by the dashboard. Support can explain these operations; use the dashboard or authorized developer tools for changes. Secret rotation stays in secure controls.
 
 ## Destination lifecycle and signing secrets
 Open the project's Destinations page to add an HTTPS receiver URL and destination name. The receiver should accept signed POST requests and return a successful HTTP response after processing. You can review destinations, update names and URLs, pause/resume delivery, rotate signing secrets, and delete a destination only when it has no delivery history or routing dependencies. Otherwise disable it instead. When a secret is first issued or rotated, copy it from the one-time modal; update the receiving application's verification configuration immediately after rotation because the old secret no longer verifies. The receiver's 401 invalid_signature response usually calls for checking signing configuration and clock skew. Support can guide these steps and propose reviewed CRUD destination changes with explicit approval, but never access secret values or rotate them in chat.
@@ -261,7 +284,7 @@ one accepted event unit, and the entire request is rejected
 if quota or destination validation fails; duplicate requests with the same
 key and contents do not consume additional units. Never send sensitive raw
 payloads or keys to Support for troubleshooting.
-Use the developer documentation to submit a signed request with a project delivery API key to a configured destination. The project overview shows accepted events this month, delivered, failed, remaining workspace allowance and recent activity; updates refresh while the dashboard is visible. Activity lists per-event status, source, destination, attempts and timestamp, with filters and detail pages. Pending or delivering events may eventually become delivered or failed. Open an event's details to inspect attempts and returned HTTP status. Automatic retries may occur for eligible failures. Authorized users can manually replay where that action is available; replay is a new processing action and may use another unit. A failed event does not prove the receiver is offline: inspect the status (401, 403, 5xx, timeout), signing settings and relevant attempts. Support can help with redacted diagnostics, not raw secret payloads or private system logs.
+Use the developer documentation to submit a signed request with a project delivery API key to a configured destination. The project overview shows accepted events this month, delivered, failed, monthly allowance and recent activity; updates refresh while the dashboard is visible. Activity lists per-event status, source, destination, attempts and timestamp, with filters and detail pages. Pending or delivering events may eventually become delivered or failed. Open an event's details to inspect attempts and returned HTTP status. Automatic retries may occur for eligible failures. Authorized users can manually replay where that action is available; replay is a new processing action and may use another unit. A failed event does not prove the receiver is offline: inspect the status (401, 403, 5xx, timeout), signing settings and relevant attempts. Support can help with redacted diagnostics, not raw secret payloads or private system logs.
 
 ## CLI installation and event testing
 Hookstride has an official CLI. Install with uv tool install hookstride-cli or pipx install hookstride-cli, then run hookstride --version and hookstride --help. Open the interactive console with hookstride --env production console; use auth login to enter a production Control API token through the terminal's private prompt. Select a project with projects use PROJECT_UUID, then inspect projects, destinations, events, incoming routing, usage and billing through supported commands. For a real event test, use events send DESTINATION_UUID --wait: this command requests a separate project delivery API key, not the Control token. events show EVENT_UUID displays attempts and statuses; events list --status failed lists failures. Other commands vary by installed version; help shows the available syntax. Do not paste credentials or secrets into Support chat, screenshots or command history.
@@ -276,26 +299,23 @@ Only the project owner can manage Billing for a selected project. Open that proj
 The project's Billing page lists payment attempts with their references, plans, amounts and verified statuses, as well as provider-confirmed refunds when present. A checkout left unfinished can show Abandoned; pending and failed payments are not successful purchases. If payment succeeded but entitlement is missing, the owner should use the available Verify payment action with the original reference and inspect billing history for that project. Never share card details, payment PINs or login credentials with Support. Refund eligibility is determined by the published Billing and Refund Policy; it depends on verified payment status, usage and applicable terms. Support can explain the policy and help prepare a ticket for human review, but refund eligibility requires an independently verified successful payment and a policy review. Support cannot approve a refund, create a refund, promise an outcome or treat an unsuccessful checkout as refundable.
 
 ## Support assistance and sensitive self-service operations
-Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For project creation and updates, destinations, connections, routes, reference bindings, payload formatting, delivery tests/replay, failure alerts and permitted workspace invitations or member changes, Support can open a review form and require explicit approval. It can read current plan/usage/remaining units or credits and masked key metadata. It cannot issue, reveal, rotate, revoke or delete keys/tokens; manage MFA/recovery codes or ownership transfer; purchase, change billing or credits, verify payments or process refunds. Existing stored signing credentials are used by the normal delivery worker after an approved delivery action, never shown to the assistant. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
+Support knows the dashboard, API documentation, destinations, incoming connections, routing, delivery diagnostics, project usage, CLI, sign-in, MFA, team permissions, billing and payment policy. It can answer how-to questions about all these features. For project creation and updates, destinations, connections, routes, reference bindings, payload formatting, delivery tests/replay, failure alerts and permitted workspace invitations or member changes, Support explains the dashboard or authorized developer tools; it does not perform or prepare changes in chat. It can read current plan/usage/remaining units or credits and masked key metadata. It cannot issue, reveal, rotate, revoke or delete keys/tokens; manage MFA/recovery codes or ownership transfer; purchase, change billing or credits, verify payments or process refunds. Signing credentials are never shown to the assistant. These are explained as self-service steps in their protected dashboard screens. Payment and refund disputes require appropriate verification and human review. Support never asks users to paste secrets, raw payloads, passwords or authentication codes.
 
 ## Current service status and incident reporting
-The public Status page at https://hookstride.com/status shows a point-in-time
-check of the API and delivery pipeline. It distinguishes operational, degraded and
-unavailable checks. Where independent monitoring history is available, it also
-shows recorded incidents and observation coverage. Missing samples are unknown;
-availability percentages stay hidden until sufficient coverage exists. These
-observations are not audited uptime or an SLA and cannot prove that a customer's
-own receiver is online. A failed
-delivery may occur when the customer's destination is unavailable even while
-Hookstride's own service is operational. For a specific incident, inspect the
-project's Activity > event details, which now includes HTTP-status-based
-troubleshooting guidance. Use the public support form to report suspected
-service incidents, without including tokens or raw payloads.
+The official public status page at https://status.hookstride.com/ provides
+production service observations, incident updates and scheduled maintenance.
+It remains separate from the Hookstride application. Monitoring observations
+are not a guarantee of individual webhook delivery or an SLA. A failed delivery
+may occur when a customer's destination is unavailable even while Hookstride
+is operational. For specific delivery issues, inspect the project's Activity >
+event details, including HTTP-status-based troubleshooting guidance. Use the
+public support form to report suspected service incidents without including
+tokens or raw payloads. Do not claim current health without current evidence.
 
 ## Supported native providers and delivery formatting
 The Integrations page at https://hookstride.com/integrations explains the two
-workflows: send events from a backend through the outgoing API, or use the
-optional incoming gateway when enabled. Native incoming verification currently
+workflows: send events from a backend through the outgoing API, or configure
+incoming webhook verification and routing. Native incoming verification currently
 supports Stripe, GitHub, Paystack and signed custom JSON. Stripe uses its
 endpoint-specific signing secret; GitHub uses its webhook secret. For Paystack,
 prefer the provider's dedicated whsec_ webhook signing secret when using its

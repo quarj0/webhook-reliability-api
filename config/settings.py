@@ -67,6 +67,23 @@ def env_optional_text(name: str, default: str) -> str:
 
 DEBUG = env_bool("DJANGO_DEBUG", True)
 
+HOOKSTRIDE_OPS_ACCESS_ISSUER = os.getenv("HOOKSTRIDE_OPS_ACCESS_ISSUER", "").strip().rstrip("/")
+HOOKSTRIDE_OPS_ACCESS_AUD = os.getenv("HOOKSTRIDE_OPS_ACCESS_AUD", "").strip()
+HOOKSTRIDE_OPS_OPERATOR_EMAILS = frozenset(
+    email.strip().casefold()
+    for email in os.getenv("HOOKSTRIDE_OPS_OPERATOR_EMAILS", "").split(",")
+    if email.strip()
+)
+try:
+    HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = frozenset(
+        UUID(value.strip())
+        for value in os.getenv("HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS", "").split(",")
+        if value.strip()
+    )
+except ValueError:
+    # A typo in optional reporting configuration should only disable reports.
+    HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS = None
+
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY")
 if not SECRET_KEY:
     if DEBUG:
@@ -118,6 +135,7 @@ INSTALLED_APPS = [
     "apps.billing",
     "apps.ingress",
     "apps.support",
+    "apps.operator_dashboard",
 ]
 
 # Exact trusted reverse-proxy peers and upstream proxy ranges only. Empty

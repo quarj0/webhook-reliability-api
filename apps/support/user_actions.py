@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.alerts.api import ProjectFailureAlertsView, ProjectFailureAlertTestView
+from apps.billing.workspace_entitlements import workspace_project_allowance
 from apps.controlplane.access import get_project_membership, require_role
 from apps.controlplane.models import AccountMembership, WorkspaceInvitation
 from apps.controlplane.serializers import ProjectCreateSerializer, ProjectUpdateSerializer
@@ -127,6 +128,14 @@ def plan(user, project, action, payload, *, lock=False):
         data = _validated(ProjectCreateSerializer, payload)
         if Project.objects.filter(account_id=member.account_id, slug=data["slug"]).exists():
             raise ValidationError("A project with this slug already exists.")
+        allowance = workspace_project_allowance(member.account_id)
+        if not allowance.can_create:
+            raise PermissionDenied({
+                "detail": "This workspace has reached its active project limit.",
+                "code": (
+                    "FREE_PROJECT_LIMIT" if allowance.plan == "free" else "WORKSPACE_PROJECT_LIMIT"
+                ),
+            })
         return Plan(
             {
                 "workspace": member.account.name,

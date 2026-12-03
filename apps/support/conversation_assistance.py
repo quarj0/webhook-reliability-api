@@ -139,26 +139,31 @@ def _record_project_scope(conversation, projects):
         conversation.save(update_fields=["lookup_context"])
 
 
-def readable_lookup_scope(user, conversation):
-    """Fail closed when memberships backing stored tenant answers are gone."""
-    state = conversation.lookup_context if isinstance(conversation.lookup_context, dict) else {}
-    raw_ids = state.get("authorized_project_ids", [])
-    if raw_ids:
-        if (not getattr(user, "is_authenticated", False)
-            or not isinstance(raw_ids, list)
-            or len(raw_ids) > 1000
-            or any(not isinstance(value, str) for value in raw_ids)):
-            return False
-        ids = set(raw_ids)
-        accessible_count = Project.objects.filter(
-            pk__in=ids, is_active=True, account__is_active=True,
-            account__memberships__user=user,
-            account__memberships__is_active=True,
-        ).distinct().count()
-        return accessible_count == len(ids)
+def normalize_project_scope(raw_ids):
+    """Validate bounded, stored project provenance without trusting malformed JSON."""
+    if not isinstance(raw_ids, list) or len(raw_ids) > 1000:
+        return None
+    try:
+        if any(not isinstance(value, str) for value in raw_ids):
+            return None
+        return sorted({str(uuid.UUID(value)) for value in raw_ids})
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def conversation_project_scope(conversation):
+    """Return the complete recorded project scope, or None when unverifiable."""
+    if not isinstance(conversation.lookup_context, dict):
+        return None
+    raw_ids = conversation.lookup_context.get("authorized_project_ids", [])
+    ids = normalize_project_scope(raw_ids)
+    if ids is None:
+        return None
+    if conversation.project_id:
+        ids = sorted(set(ids) | {str(conversation.project_id)})
     # Legacy unscoped ID answers predate provenance and cannot be
     # independently reauthorized: refuse their replay, not all public chat.
-    if conversation.user_id and conversation.project_id is None:
+    if not ids and conversation.user_id and conversation.project_id is None:
         sensitive = (
             Q(content__icontains="Project ID:")
             | Q(content__icontains="Source ID:")
@@ -167,8 +172,29 @@ def readable_lookup_scope(user, conversation):
             | Q(content__icontains="Which source in")
         )
         if conversation.messages.filter(role="assistant").filter(sensitive).exists():
-            return False
-    return True
+            return None
+    return ids if len(ids) <= 1000 else None
+
+
+def readable_project_scope(user, raw_ids):
+    ids = normalize_project_scope(raw_ids)
+    if ids is None:
+        return False
+    if not ids:
+        return True
+    if not getattr(user, "is_authenticated", False):
+        return False
+    accessible_count = Project.objects.filter(
+        pk__in=ids, is_active=True, account__is_active=True,
+        account__memberships__user=user,
+        account__memberships__is_active=True,
+    ).distinct().count()
+    return accessible_count == len(ids)
+
+
+def readable_lookup_scope(user, conversation):
+    """Fail closed when memberships backing stored tenant answers are gone."""
+    return readable_project_scope(user, conversation_project_scope(conversation))
 
 
 def _save_lookup(conversation, kind=None, items=(), project_id=None):
@@ -369,9 +395,44 @@ def verified_identifier_reply(
     return _choose_source(selected, conversation, question)
 
 
+def verified_handoff_reply(question, conversation=None):
+    """Human and ticket requests take priority over other assistance."""
+    text = _normalize_product_words(question)
+    if re.search(
+        r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
+        r"talk to (?:a |an )?(?:person|human|agent)|"
+        r"someone from support|live agent|"
+        r"(?:create|open|submit|raise|file)\s+(?:a\s+)?(?:support\s+)?ticket)\b",
+        text,
+    ):
+        _save_lookup(conversation)
+        return (
+            "Of course. I can help you send this conversation to our support "
+            "team. Review the issue summary and submit the ticket when you're ready.",
+            "ticket",
+        )
+    if re.search(
+        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
+    ) and re.search(
+        r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
+        r"get|start|how)\b", text,
+    ):
+        _save_lookup(conversation)
+        return (
+            "I can help you submit a refund or payment dispute ticket for "
+            "human review. Review the details before sending. I cannot issue "
+            "refunds or change billing from this chat.",
+            "ticket",
+        )
+    return None
+
+
 def verified_reply(question, previous_user_question, project, user=None):
-    """Return (answer, safe UI action), or None to use documentation/model."""
+    """Return guidance or a ticket/read-only project selection action."""
     text = _normalize_product_words(question).strip()
+    handoff = verified_handoff_reply(question)
+    if handoff:
+        return handoff
     if user is not None and getattr(user, "is_authenticated", False):
         billing_reply = verified_read_reply(question, project, user)
         if billing_reply:
@@ -381,48 +442,21 @@ def verified_reply(question, previous_user_question, project, user=None):
     instructions = bool(re.search(r"\b(?:how|explain|documentation|instructions|guide)\b", text))
     if not instructions and re.search(r"\b(?:create|add|start)\b.{0,30}\bproject\b", text):
         return (
-            "I can help create a project in a workspace you administer. "
-            "Open project assistance and choose Create another project, or "
-            "choose Create a project from the project picker. "
-            "Review the workspace and confirm; no purchase is made.",
-            "project_actions" if project is not None else "select_project",
+            "To create a project, open Dashboard and choose Create project in "
+            "your workspace. Support can explain the steps, but cannot make "
+            "account changes from a chat instruction.",
+            None,
         )
     if not instructions and re.search(
         r"\b(?:send|replay|invite|remove|change|enable|disable|resend|revoke|register|update)\b"
         r".{0,60}\b(?:test event|event|delivery|member|invitation|role|alert|reference|"
         r"payload format|slug)\b", text,
     ):
-        missing = _project_required(project)
-        if missing:
-            return missing
         return (
-            "Open Project assistance to choose the permitted action and review its exact effect. "
-            "Nothing changes until you confirm. Test events and replay each use one event unit; "
-            "keys and billing remain read-only.", "project_actions",
-        )
-
-    if re.search(
-        r"\b(?:human(?:\s+(?:help|support|agent))?|real person|"
-        r"talk to (?:a |an )?(?:person|human|agent)|"
-        r"someone from support|live agent)\b", text,
-    ):
-        return (
-            "Of course. I can help you send this conversation to our support "
-            "team. Review the issue summary and submit the ticket when you're ready.",
-            "ticket",
-        )
-
-    if re.search(
-        r"\b(?:refund|chargeback|payment\s+dispute|disputed\s+charge)\b", text,
-    ) and re.search(
-        r"\b(?:request|need|want|can|help|issue|open|create|submit|process|"
-        r"get|start|how)\b", text,
-    ):
-        return (
-            "I can help you submit a refund or payment dispute ticket for "
-            "human review. Review the details before sending. I cannot issue "
-            "refunds or change billing from this chat.",
-            "ticket",
+            "Use the relevant project dashboard or authorized CLI operation for "
+            "that change. Support can explain the steps and troubleshoot, but "
+            "cannot make account changes from a chat instruction.",
+            None,
         )
 
     if re.search(
@@ -452,8 +486,8 @@ def verified_reply(question, previous_user_question, project, user=None):
         return (
             f"I checked {project_context(project)}: **{total} destinations**, "
             f"including **{active} active**. You can view the configured "
-            "destinations in Project assistance.",
-            "project_actions",
+            "destinations in the project dashboard.",
+            None,
         )
 
     if re.search(
@@ -470,8 +504,8 @@ def verified_reply(question, previous_user_question, project, user=None):
         return (
             f"I checked {project_context(project)}: **{sources.count()} incoming "
             f"connections**, including **{sources.filter(is_active=True).count()} "
-            "active**. Open Project assistance to review them.",
-            "project_actions",
+            "active**. Open Connections to review them.",
+            None,
         )
 
     if re.search(
@@ -493,9 +527,9 @@ def verified_reply(question, previous_user_question, project, user=None):
         failures = events.filter(status=Event.Status.FAILED).count()
         return (
             f"For {project_context(project)}, I found **{failures} failed "
-            f"delivery events** {period}. Open Project assistance for recent "
+            f"delivery events** {period}. Open Activity for recent "
             "delivery statuses and troubleshooting hints.",
-            "project_actions",
+            None,
         )
 
     topic = _topic(question)
@@ -510,38 +544,17 @@ def verified_reply(question, previous_user_question, project, user=None):
         r"^how\s+(?:do|can|should|would)\s+i\b", text,
     ))
     if topic and (_is_action_request(question) or deictic) and not asks_for_instructions:
-        missing = _project_required(project)
-        if missing:
+        if topic == "destination":
             return (
-                "I can help prepare that, but first open the relevant project in "
-                "your dashboard. I cannot make account changes from a chat "
-                "instruction alone.",
-                "select_project",
-            )
-        if topic == "destination" and re.search(
-            r"\b(?:edit|update|change|replace|switch|correct|fix|modify)\b", text,
-        ):
-            return (
-                f"Yes. I can help edit the receiving endpoint in "
-                f"{project_context(project)}. Select the destination, review "
-                "its existing and proposed HTTPS URLs, and confirm the change. "
-                "Nothing is changed until you approve.",
-                "destination_edit",
-            )
-        if (topic == "destination" and re.search(
-            r"\b(?:add|create|set\s*up|configure)\b", text,
-        )) or (topic == "destination" and deictic and not _is_action_request(question)):
-            return (
-                f"Yes. I can prepare a destination in {project_context(project)}. "
-                "Add its name and HTTPS receiver URL, review the details, and "
-                "confirm creation. Nothing is created by this message.",
-                "destination",
+                "Open the relevant project and select Destinations to add or "
+                "edit the receiving HTTPS endpoint. I can explain the steps "
+                "but cannot make account changes from a chat instruction.",
+                None,
             )
         return (
-            f"I can help manage that in {project_context(project)}. "
-            "Open Project assistance, choose the operation, review its exact "
-            "changes, and confirm. Your permissions are checked again before "
-            "anything changes.",
-            "project_actions",
+            "Open the project's Connections page to configure incoming "
+            "connections or routing. I can explain the steps but cannot make "
+            "account changes from a chat instruction.",
+            None,
         )
     return None

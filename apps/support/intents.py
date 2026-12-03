@@ -12,10 +12,9 @@ INTRO = (
     "codes, team permissions, subscriptions, payments, usage allowances, "
     "and refund policies. I can explain those secure self-service steps "
     "but cannot perform sensitive changes or ask for your credentials.\n\n"
-    "I can read current allowance, credits and masked key details. For project "
-    "setup, destinations, routing, delivery tests, replay, alerts and permitted "
-    "team changes, I can prepare reviewed actions for your confirmation. "
-    "I can also help you create a support ticket for a human review. "
+    "I can check authorized usage and delivery status, explain self-service "
+    "steps, and help you create a support ticket for human review. "
+    "Project and account changes stay in the dashboard, API or CLI. "
     "What would you like help with?"
 )
 CLI_HELP = (
@@ -37,9 +36,9 @@ CLI_HELP = (
     "and credential controls that the CLI does not currently perform."
 )
 ACTION_HELP = (
-    "Yes. I can help prepare a destination or connection change in the selected "
-    "project. Open a project dashboard, then ask me what you want to configure. "
-    "I'll open a reviewable form, and you'll confirm before anything changes."
+    "I can explain how to configure destinations or connections in your "
+    "project dashboard. Support cannot make account changes from a chat "
+    "instruction. If you are blocked, I can help you create a support ticket."
 )
 
 PROJECT_ID_HELP = (

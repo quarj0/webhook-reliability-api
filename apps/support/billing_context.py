@@ -65,8 +65,8 @@ def verified_read_reply(question, project, user):
     ).first()
     if re.search(r"\b(?:payment|transaction|receipt|refund)\w*\b", text):
         summary += (
-            " The workspace owner can review recorded payments in Project assistance."
+            " The workspace owner can review recorded payments in Billing."
             if membership and membership.role == AccountMembership.Role.OWNER
             else " Payment history is restricted to the workspace owner."
         )
-    return summary, "project_actions"
+    return summary, None

@@ -15,6 +15,11 @@ x-app-env: &app-env
   DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?}
   DJANGO_DEBUG: "0"
   HOOKSTRIDE_FRONTEND_ORIGIN: "${HOOKSTRIDE_FRONTEND_ORIGIN:-https://hookstride.com}"
+  # Staff Access credentials are deployment security configuration, not commercial settings.
+  HOOKSTRIDE_OPS_ACCESS_ISSUER: "${HOOKSTRIDE_OPS_ACCESS_ISSUER:-}"
+  HOOKSTRIDE_OPS_ACCESS_AUD: "${HOOKSTRIDE_OPS_ACCESS_AUD:-}"
+  HOOKSTRIDE_OPS_OPERATOR_EMAILS: "${HOOKSTRIDE_OPS_OPERATOR_EMAILS:-}"
+  HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS: "${HOOKSTRIDE_OPS_TEST_WORKSPACE_IDS:-}"
   # Django config/settings.py owns proxy trust, HTTPS, cookies and HSTS defaults.
   POSTGRES_CONN_MAX_AGE: "0"
   # Coolify may create optional variables with empty values. The :- fallback

@@ -1,0 +1,17 @@
+{
+  "name": "hookstride-operator",
+  "account_id": "85a25b3446dd4c84f0d6be45e505eb0d",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-11-10",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "ops.hookstride.com", "custom_domain": true }],
+  "assets": {
+    "directory": "./public",
+    "html_handling": "none",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "r2_buckets": [{ "binding": "BACKUPS", "bucket_name": "hookstride-backups" }],
+  "observability": { "enabled": false }
+}
