@@ -87,10 +87,7 @@ def validation_scope(changes, ref, event):
     return full
 
 
-def changed_files():
-    base = subprocess.check_output(
-        ["git", "merge-base", "HEAD", "refs/remotes/origin/main"], text=True
-    ).strip()
+def diff_paths(base):
     raw = subprocess.check_output(
         ["git", "diff", "--name-status", "--no-renames", "-z", base, "HEAD"]
     )
@@ -102,6 +99,22 @@ def changed_files():
     return list(zip(fields[0:-1:2], fields[1:-1:2], strict=True))
 
 
+def changed_files():
+    base = subprocess.check_output(
+        ["git", "merge-base", "HEAD", "refs/remotes/origin/main"], text=True
+    ).strip()
+    changes = diff_paths(base)
+    # A revert can disappear from the cumulative diff against main. Include
+    # the actual push delta too, and fall back to full CI if it is unavailable.
+    if os.environ.get("GITHUB_EVENT_NAME") == "push":
+        event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
+        before = event.get("before", "")
+        if not isinstance(before, str) or not re.fullmatch(r"[a-f0-9]{40}", before):
+            raise ValueError("Missing push base")
+        if before != "0" * 40:
+            changes.extend(diff_paths(before))
+    return list(dict.fromkeys(changes))
+
 def main():
     try:
         changes = changed_files()
@@ -111,7 +124,7 @@ def main():
             os.environ.get("GITHUB_EVENT_NAME", ""),
         )
         # Verify each selected spec actually exists at this checkout.
-        if e2e_only and not all(Path(p).is_file() for s, p in changes if p.startswith("frontend/")):
+        if e2e_only and not all(Path(p).is_file() for _, p in changes if p.startswith("frontend/")):
             backend, frontend, integration, e2e_only, patterns = True, True, True, False, []
     except (OSError, ValueError, subprocess.CalledProcessError):
         backend, frontend, integration, e2e_only, patterns = True, True, True, False, []
