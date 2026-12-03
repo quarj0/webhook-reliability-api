@@ -212,8 +212,8 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   const currency = page.getByRole("combobox", { name: "Display currency" });
   await expect(currency).toBeVisible();
   await currency.selectOption("USD");
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
-  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
   await page.reload();
   await expect(currency).toHaveValue("USD");
   let checkoutBody: unknown;
@@ -222,7 +222,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
     await route.fulfill({ status: 503, json: { detail: "Test checkout unavailable" } });
   });
   page.once("dialog", async dialog => {
-    expect(dialog.message().replace(/\s/g, " ")).toContain("The charge is GHS 99.00");
+    expect(dialog.message().replace(/\s/g, " ")).toContain("The charge is GHS 199.00");
     await dialog.accept();
   });
   await page.getByRole("button", { name: "Choose Team" }).click();
@@ -254,7 +254,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   // Exact allowance facts and confirmed Support actions use the real backend.
   await supportQuestion.fill("How many event units are left in my plan?");
   await page.getByRole("button", { name: "Send question" }).click();
-  await expect(supportPanel).toContainText("1,000 event units remaining", { timeout: 15_000 });
+  await expect(supportPanel).toContainText("50,000 event units remaining", { timeout: 15_000 });
   await page.getByRole("button", { name: "Project assistance", exact: true }).click();
   const userActions = page.getByRole("region", { name: "More confirmed actions" });
   await expect(userActions).toBeVisible();
