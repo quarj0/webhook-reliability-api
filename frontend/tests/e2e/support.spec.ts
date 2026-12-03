@@ -1067,7 +1067,9 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   let rating: number | null = null;
   let version = "2026-11-30T04:00:00Z";
   let unread = true;
+  let unreadStatus = 200;
   let posted = 0;
+  await page.clock.install();
   const messages = [{id: "1", role: "human", content: "We are investigating your issue.", created_at: version}];
   const ticket = () => ({
     id, reference, subject: "Delivery assistance", status, email_required: emailRequired,
@@ -1099,7 +1101,10 @@ test("human support thread keeps ticket reference, replies, reopening and email 
       }
       await route.fulfill({json:ticket()});
     } else if (url.searchParams.has("unread")) {
-      await route.fulfill({json:{unread_count:unread ? 1 : 0}});
+      await route.fulfill({
+        status: unreadStatus,
+        json: unreadStatus === 200 ? { unread_count: unread ? 1 : 0 } : {},
+      });
     } else if (url.searchParams.has("ticket")) {
       await route.fulfill({json:{...ticket(),description:"Please investigate my delivery.",
         transcript:[{id:"original",role:"user",content:"My delivery failed.",created_at:"2026-11-30T03:59:00Z"}],
@@ -1122,7 +1127,17 @@ test("human support thread keeps ticket reference, replies, reopening and email 
     await page.setViewportSize({width,height:768});
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(3);
   }
-  await widget.getByRole("textbox",{name:"Message to your support agent"}).fill("Thank you for checking.");
+  const reply = widget.getByRole("textbox", { name: "Message to your support agent" });
+  await reply.fill("Thank you for checking.");
+  unreadStatus = 503;
+  const temporaryFailure = page.waitForResponse(
+    (response) => response.url().endsWith("/api/support/human?unread=1") && response.status() === 503,
+  );
+  await page.clock.runFor(31000);
+  await (await temporaryFailure).finished();
+  await page.clock.runFor(1000);
+  await expect(widget.getByText(reference, { exact: true })).toBeVisible();
+  await expect(reply).toHaveValue("Thank you for checking.");
   await widget.getByRole("button",{name:"Send message",exact:true}).click();
   await expect(widget.getByText("Thank you for checking.")).toBeVisible();
   expect(posted).toBe(1);
@@ -1137,6 +1152,16 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await widget.getByRole("button",{name:"Refresh",exact:true}).click();
   await expect(widget.getByRole("link",{name:"support@hookstride.com"})).toHaveAttribute("href","mailto:support@hookstride.com?subject="+reference);
   await expect(widget.getByRole("textbox",{name:"Message to your support agent"})).toHaveCount(0);
+
+  unreadStatus = 401;
+  const authLoss = page.waitForResponse(
+    (response) => response.url().endsWith("/api/support/human?unread=1") && response.status() === 401,
+  );
+  await page.clock.runFor(31000);
+  await authLoss;
+  await expect(widget.getByRole("link", { name: "support@hookstride.com" })).toHaveCount(0);
+  await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
+  await expect(widget.getByRole("button", { name: /Request human support/ })).toBeVisible();
 });
 
 test("support ignores legacy management suggestions and offers human help", async ({page}) => {

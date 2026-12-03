@@ -176,19 +176,24 @@ export function SupportWidget() {
             cache: "no-store",
             signal: controller.signal,
           });
-          const data = response.ok
-            ? ((await response.json()) as { unread_count?: unknown } | null)
-            : null;
-          const count = data?.unread_count;
-          if (!cancelled) {
-            setUnreadCount(
-              typeof count === "number" && Number.isSafeInteger(count) && count >= 0
-                ? count
-                : null,
-            );
+          if (response.ok) {
+            const data = (await response.json().catch(() => null)) as {
+              unread_count?: unknown;
+            } | null;
+            const count = data?.unread_count;
+            if (!cancelled) {
+              const valid =
+                typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+              setUnreadCount(valid ? count : null);
+              if (!valid) setHumanTicket(null);
+            }
+          } else if (!cancelled && [401, 403, 404, 410].includes(response.status)) {
+            // Authorization or the inbox endpoint was removed; close the thread.
+            setUnreadCount(null);
+            setHumanTicket(null);
           }
         } catch {
-          if (!cancelled) setUnreadCount(null);
+          // A transient fetch failure must not unmount a verified thread or its draft.
         }
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
