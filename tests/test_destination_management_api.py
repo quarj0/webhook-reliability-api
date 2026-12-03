@@ -11,6 +11,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
 from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.serializers import EndpointSerializer
 
 
 class DestinationManagementAPITests(TestCase):
@@ -104,6 +105,29 @@ class DestinationManagementAPITests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("X-Hookstride-Active-Destination-Limit", response)
         self.assertNotIn("X-Hookstride-Active-Destination-Count", response)
+
+    @override_settings(
+        HOOKSTRIDE_FREE_ACTIVE_DESTINATION_LIMIT=None,
+        HOOKSTRIDE_TEAM_ACTIVE_DESTINATION_LIMIT=None,
+        HOOKSTRIDE_FLEX_ACTIVE_DESTINATION_LIMIT=None,
+    )
+    def test_stale_status_update_preserves_rotated_secret_and_url(self):
+        stale = Endpoint.objects.get(pk=self.destination.pk)
+        current = Endpoint.objects.get(pk=self.destination.pk)
+        old_secret = current.signing_secret
+        current.signing_secret = "new-fixture-secret-after-rotation"
+        current.url = "https://receiver.example.org/new"
+        current.save(update_fields=["signing_secret", "url", "updated_at"])
+
+        serializer = EndpointSerializer(stale, data={"is_active": False}, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        current.refresh_from_db()
+        self.assertFalse(current.is_active)
+        self.assertNotEqual(current.signing_secret, old_secret)
+        self.assertEqual(current.signing_secret, "new-fixture-secret-after-rotation")
+        self.assertEqual(current.url, "https://receiver.example.org/new")
 
     @patch("apps.webhooks.serializers.validate_public_webhook_url")
     def test_can_edit_name_and_https_url_without_rotating_secret(self, validate):

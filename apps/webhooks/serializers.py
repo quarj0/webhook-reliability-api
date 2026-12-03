@@ -144,13 +144,13 @@ class EndpointSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        if not lock_destination_capacity(instance.project):
-            return super().update(instance, validated_data)
-        # Read the current state after the shared lock, not the pre-validation snapshot.
+        capacity_enabled = lock_destination_capacity(instance.project)
+        # Always reload under the endpoint lock, even with all limits disabled.
+        # Otherwise a stale status update can restore an old signing secret or URL.
         current = get_object_or_404(
             Endpoint.objects.select_for_update(), pk=instance.pk, project_id=instance.project_id
         )
-        if not current.is_active and validated_data.get("is_active", False):
+        if capacity_enabled and not current.is_active and validated_data.get("is_active", False):
             require_destination_slot(current.project)
         return super().update(current, validated_data)
 

@@ -15,7 +15,13 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 
 from .models import FailureAlertOutbox, FailureAlertPreference
-from .policy import MAX_PER_PROJECT_HOUR, included_limit, locked_policy, locked_window
+from .policy import (
+    MAX_PER_PROJECT_HOUR,
+    included_limit,
+    locked_policy,
+    locked_window,
+    workspace_budget_snapshot,
+)
 from .tasks import owner_is_verified, send_test_failure_alert
 
 
@@ -45,6 +51,7 @@ class ProjectFailureAlertsView(ControlPlaneAuthenticatedView):
             "recipient_policy": "verified_workspace_owner_only",
             "max_alerts_per_hour": MAX_PER_PROJECT_HOUR,
             "alerts_per_hour": included_limit(project.pk),
+            "workspace_notification_budget": workspace_budget_snapshot(project.account_id),
             "suppressed_last_24h": summary.filter(
                 status=FailureAlertOutbox.Status.SUPPRESSED
             ).count(),
