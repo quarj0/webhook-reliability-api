@@ -339,14 +339,24 @@ test("support offers help once per session and respects dismissal", async ({
   await expect(
     page.getByRole("button", { name: "Open Hookstride Support" }),
   ).toBeVisible();
-  // runFor permits hydration effects to schedule the timer before advancing it.
-  await page.clock.runFor(16000);
-  // First-visit information takes priority; the suggestion appears after acknowledgement.
+  // The notice must be hydrated before testing its interaction with the timer.
   const notice = page.getByRole("complementary", {
     name: "Cookie information",
   });
   await expect(notice).toBeVisible();
-  await expect(page.getByText("Do you need help?")).toBeHidden();
+  await page.bringToFront();
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  // Wait for the actual suggestion to be mounted, advancing the browser clock
+  // while hydration effects settle. A hidden assertion alone also passes when
+  // the suggestion has never been rendered.
+  await page.clock.runFor(16000);
+  const suggestion = page.locator(".hs-support-nudge");
+  await expect.poll(async () => {
+    await page.clock.runFor(1000);
+    return suggestion.count();
+  }, { timeout: 10000 }).toBe(1);
+  // First-visit information takes priority over the mounted suggestion.
+  await expect(suggestion).toBeHidden();
   await notice.getByRole("button", { name: "Got it" }).click();
   await expect(page.getByText("Do you need help?")).toBeVisible();
   await page

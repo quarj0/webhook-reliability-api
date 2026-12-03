@@ -6,6 +6,7 @@ import {
   readDeliveryMetrics,
   type DeliveryMetrics,
 } from "@/lib/delivery-metrics";
+import { parseActiveApiKeyLimit } from "@/lib/api-key-capacity";
 import { KeyManager } from "@/components/key-manager";
 import { DeliveryOverview } from "@/components/delivery-overview";
 import { DeleteProject } from "@/components/delete-project";
@@ -46,7 +47,15 @@ export default async function ProjectPage({
     return result?.data ?? null;
   };
   const usage = optional<Usage>("usage/", (result) => result.json());
-  const keys = optional<ApiKey[]>("api-keys/", (result) => result.json());
+  const keys = optional("api-keys/", async result => {
+    const rows: unknown = await result.json();
+    if (!Array.isArray(rows)) return null;
+    return {
+      rows: rows as ApiKey[],
+      limit: parseActiveApiKeyLimit(result.headers.get("X-Hookstride-Active-Api-Key-Limit")),
+      observedAt: Date.now(),
+    };
+  });
   const events = optional<PageResult<DeliveryEvent>>(
     "events/?page_size=6",
     (result) => result.json(),
@@ -209,14 +218,16 @@ async function ProjectKeys({
   canManage,
 }: {
   projectId: string;
-  keys: Promise<ApiKey[] | null>;
+  keys: Promise<{ rows: ApiKey[]; limit: number | null; observedAt: number } | null>;
   canManage: boolean;
 }) {
   const result = await keys;
-  return Array.isArray(result) ? (
+  return result ? (
     <KeyManager
       projectId={projectId}
-      initialKeys={result}
+      initialKeys={result.rows}
+      activeLimit={result.limit}
+      observedAt={result.observedAt}
       canManage={canManage}
     />
   ) : (

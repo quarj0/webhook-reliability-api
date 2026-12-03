@@ -862,7 +862,7 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       await expect(copied.getByRole("button", { name: "Permanently delete my account" })).toHaveCount(0);
       await other.addCookies([browserSession!]);
       await copied.goto(deletionLink);
-      await expect(copied.getByRole("alert")).toContainText("original signed-in browser");
+      await expect(copied.getByRole("region", { name: "Confirm account deletion" }).getByRole("alert")).toContainText("original signed-in browser");
     } finally {
       await other.close();
     }
