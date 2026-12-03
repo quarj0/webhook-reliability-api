@@ -508,7 +508,46 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
   expect(destinationShown?.trim() === createdDestination.signing_secret).toBe(
     true,
   );
+  const contractURL = "**/api/control/projects/" + projectId + "/destinations/" +
+    createdDestination.destination!.id! + "/delivery";
+  // A temporary read failure must not fabricate an envelope or start a test.
+  await page.route(contractURL, route => route.fulfill({
+    status: 503, json: { detail: "Fixture: settings unavailable." },
+  }));
   await destinationSecret.getByRole("button", { name: "Done" }).click();
+  const unavailable = page.getByRole("region", { name: "Configure destination delivery" });
+  await expect(unavailable.getByRole("status")).toContainText("could not be confirmed");
+  await expect(page.getByRole("region", { name: "Test destination" })).toHaveCount(0);
+  await page.unroute(contractURL);
+  await unavailable.getByRole("button", { name: "Retry settings" }).click();
+  const contract = page.getByRole("region", { name: "Delivery format & authentication" });
+  await expect(contract.getByLabel("Payload format")).toHaveValue("envelope");
+  await contract.getByLabel("Payload format").selectOption("mapped");
+  await contract.getByRole("button", { name: "Use example mapping" }).click();
+  await expect(contract.locator("textarea")).toHaveValue(/event\.id/);
+  await contract.getByLabel("Destination authorization").selectOption("bearer");
+  await expect(contract.getByLabel("Receiver credential")).toHaveJSProperty("required", true);
+  await contract.getByLabel("Destination authorization").selectOption("signed");
+  // Keep this fixture's existing signed envelope contract for subsequent tests.
+  await contract.getByLabel("Payload format").selectOption("envelope");
+  const [savedContract] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith("/delivery") &&
+      response.request().method() === "POST"),
+    contract.getByRole("button", { name: "Save and continue to test →" }).click(),
+  ]);
+  expect(savedContract.status()).toBe(200);
+  const confirmedContract = await savedContract.json();
+  expect(confirmedContract).toMatchObject({
+    endpoint: createdDestination.destination!.id,
+    payload_format: "envelope", auth_mode: "signed", field_map: {},
+    credential_configured: false,
+  });
+  const persistedContract = await page.request.get("/api/control/projects/" + projectId +
+    "/destinations/" + createdDestination.destination!.id! + "/delivery");
+  expect(persistedContract.status()).toBe(200);
+  expect(await persistedContract.json()).toMatchObject({
+    payload_format: "envelope", auth_mode: "signed", credential_configured: false,
+  });
   const testDestination = page.getByRole("region", {
     name: "Test destination",
   });

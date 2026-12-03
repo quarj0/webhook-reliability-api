@@ -5,6 +5,7 @@ import toast from "react-hot-toast";
 import { Fragment, FormEvent, useState } from "react";
 import Link from "next/link";
 
+import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
 import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation } from "@/lib/destination-pages";
@@ -50,6 +51,7 @@ export function DestinationManager({
   const pageCount = destinationPageCount(total);
   const [secret, setSecret] = useState("");
   const [testing, setTesting] = useState<Destination | null>(null);
+  const [configuring, setConfiguring] = useState<Destination | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editUrl, setEditUrl] = useState("");
@@ -58,10 +60,10 @@ export function DestinationManager({
   const sampleDestination = items.find((item) => item.is_active);
   const base = "/api/projects/" + projectId + "/destinations";
   const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
-  const navigationLocked = busy || creating || Boolean(secret || testing || editingId);
+  const navigationLocked = busy || creating || Boolean(secret || testing || configuring || editingId);
 
   function startEdit(item: Destination) {
-    if (creating || busy || secret || testing) return;
+    if (creating || busy || secret || testing || configuring) return;
     setSecret("");
     setEditingId(item.id);
     setEditName(item.name);
@@ -203,7 +205,7 @@ export function DestinationManager({
         <OneTimeSecretModal
           secret={secret}
           title="Save your signing secret"
-          description="This secret is shown only once. Store it in your receiving backend, never your frontend."
+          description={configuring ? "Step 02: save this one-time signing secret in your receiving backend. Select Done to configure delivery." : "This secret is shown only once. Store it in your receiving backend, never your frontend."}
           copyLabel="Copy secret"
           onDone={() => setSecret("")}
         />
@@ -212,12 +214,12 @@ export function DestinationManager({
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
-          interactionLocked={Boolean(editingId || busy || secret || testing)}
+          interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
           onBusyChange={setCreating}
           onCreated={(destination, signingSecret) => {
             // Defensive reset: an inserted row may evict the last edited row.
             setEditingId(null);
-            setTesting(destination);
+            setConfiguring(destination);
             setItems((previous) => {
               const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
               return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
@@ -226,6 +228,11 @@ export function DestinationManager({
             setSecret(signingSecret);
           }}
         />
+      )}
+      {configuring && !secret && (
+        <DestinationSetupContract key={configuring.id} projectId={projectId} destination={configuring}
+          onContinue={() => { setTesting(configuring); setConfiguring(null); }}
+          onFinishLater={() => setConfiguring(null)} />
       )}
       {testing && !secret && (
         <DestinationTestStep
@@ -275,7 +282,7 @@ export function DestinationManager({
                       </td>
                       <td data-label="Actions">
                         <div className="workspace-actions workspace-row-actions destination-actions">
-                          <Link
+                          {!navigationLocked && <Link
                             className="destination-action"
                             href={
                               "/dashboard/projects/" +
@@ -286,8 +293,8 @@ export function DestinationManager({
                             }
                           >
                             Delivery settings ↗
-                          </Link>
-                          {recoveryHealthAvailable && (
+                          </Link>}
+                          {recoveryHealthAvailable && !navigationLocked && (
                             <Link
                               className="destination-action"
                               href={`/dashboard/projects/${projectId}/destinations/${item.id}/health`}
@@ -301,7 +308,7 @@ export function DestinationManager({
                                 <button
                                   type="button"
                                   className="destination-action"
-                                  disabled={busy || Boolean(testing)}
+                                  disabled={navigationLocked}
                                   onClick={() => setTesting(item)}
                                 >
                                   Test receiver
@@ -310,7 +317,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy || creating || Boolean(secret || testing)}
+                                disabled={busy || creating || Boolean(secret || testing || configuring)}
                                 aria-expanded={editingId === item.id}
                                 onClick={() =>
                                   editingId === item.id
@@ -323,7 +330,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action"
-                                disabled={busy}
+                                disabled={navigationLocked}
                                 onClick={() => void toggle(item)}
                               >
                                 {item.is_active ? "Pause" : "Resume"}
@@ -331,7 +338,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action destination-action-danger"
-                                disabled={busy}
+                                disabled={navigationLocked}
                                 onClick={() => void rotate(item)}
                               >
                                 Rotate secret
@@ -339,7 +346,7 @@ export function DestinationManager({
                               <button
                                 type="button"
                                 className="destination-action destination-action-danger"
-                                disabled={busy}
+                                disabled={navigationLocked}
                                 onClick={() => void remove(item)}
                               >
                                 Delete
@@ -436,7 +443,7 @@ export function DestinationManager({
           </nav>
         )}
       </section>
-      {sampleDestination && apiOrigin && !testing && (
+      {sampleDestination && apiOrigin && !testing && !configuring && (
         <DestinationTestExample
           apiOrigin={apiOrigin}
           destinationId={sampleDestination.id}

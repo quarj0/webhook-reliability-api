@@ -173,6 +173,7 @@ export function DestinationCreateForm({
     <section className="workspace-card" aria-labelledby={titleId}>
       <div className="workspace-card-head">
         <div>
+          <p className="incoming-section-label">STEP 01 · RECEIVER</p>
           <h2 id={titleId}>Add a destination</h2>
           <p>Choose where to receive webhooks.</p>
         </div>
@@ -356,9 +357,10 @@ export function DestinationCreateForm({
             )}
           </div>
           <p className="workspace-muted workspace-full">
-            Save the signing secret after creation. Configure your receiver to
-            verify the signature, then send a test event and check Delivery
-            logs. Hookstride retries temporary delivery failures.
+            Next, save your one-time signing secret, configure the delivery format
+            and authentication where supported, then send a signed test. Your
+            destination is created before these settings can be saved; do not
+            send application events to it until setup is complete.
           </p>
           <div className="workspace-actions workspace-full">
             <button

@@ -3496,3 +3496,9 @@ html[data-theme="dark"] .currency-option.is-selected { background: var(--teal); 
   margin: 10px 0;
   accent-color: var(--teal);
 }
+
+/* Compact configuration widgets share one form submit and one contract write. */
+.delivery-setup-widget { min-inline-size: 0; margin: 0 0 16px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
+.delivery-setup-widget h3 { margin: 0 0 6px; font-size: 15px; }
+.delivery-setup-widget p { margin: 0; }
+@media (max-width: 650px) { .delivery-setup-widget { padding: 12px; margin-bottom: 12px; } }
