@@ -248,11 +248,20 @@ def reserve_renewal(subscription_id):
             sub.save(update_fields=["metadata", "updated_at"])
             return None
         plan = _plan_catalog().get("team")
+        # A pre-snapshot consent predates the quota field. The expiry task
+        # preserves the purchased quota before resetting the operational one.
+        metadata = sub.metadata or {}
+        missing = object()
+        purchased = consent.get("monthly_event_quota", missing)
+        if purchased is missing:
+            purchased = metadata.get("team_purchased_quota", missing)
+        if purchased is missing and sub.status == ProjectSubscription.Status.ACTIVE:
+            purchased = sub.project.monthly_event_quota
+        # Already-expired legacy rows with no trustworthy quota need fresh consent.
         if (
             not plan or consent.get("amount_minor") != plan["amount_minor"]
             or consent.get("currency") != plan["currency"]
-            or consent.get("monthly_event_quota", sub.project.monthly_event_quota)
-            != plan["monthly_event_quota"]
+            or purchased is missing or purchased != plan["monthly_event_quota"]
             or not still_owner(sub, consent["owner_id"], consent["email"])
         ):
             clear_renewal(sub)

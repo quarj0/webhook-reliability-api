@@ -104,7 +104,9 @@ trusted catalog amount, currency, billing kind and event quantity in the
 existing BillingRecord. Settlement and refund reconciliation use those
 reserved terms; a catalog edit cannot reprice the payment or enlarge its
 credit grant. New renewal consent is bound to the purchased quota as well
-as the price. Older consent is checked against the existing purchased quota.
+as the price. Older consent is checked against the purchased quota preserved
+at settlement or before expiry resets operational capacity. Already-expired
+legacy rows without a trustworthy recorded quota require fresh consent.
 An unresolved Team checkout prevents a new checkout with a different quota
 on that subscription. An active Team pass still cannot be extended with a
 different allowance until expiry. Unsnapshotted historical references

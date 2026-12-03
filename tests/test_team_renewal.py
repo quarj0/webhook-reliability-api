@@ -58,6 +58,28 @@ class TeamRenewalTests(TestCase):
         self.sub.current_period_end = timezone.now() - timedelta(seconds=1)
         self.sub.save(update_fields=["current_period_end"])
 
+    def test_legacy_consent_survives_expiry_task_before_renewal(self):
+        from apps.billing.renewal import seal, unseal
+        from apps.billing.tasks import expire_direct_billing_periods
+
+        self.assertEqual(self.verify(self.checkout(True)), "succeeded")
+        self.sub.refresh_from_db()
+        metadata = dict(self.sub.metadata)
+        consent = unseal(metadata["renewal_token"])
+        consent.pop("monthly_event_quota")
+        metadata.pop("team_purchased_quota")
+        metadata["renewal_token"] = seal(consent)
+        self.sub.metadata = metadata
+        self.sub.save(update_fields=["metadata"])
+        self.expire()
+        self.assertEqual(expire_direct_billing_periods(), 1)
+        self.assertEqual(expire_direct_billing_periods(), 0)
+        self.sub.refresh_from_db()
+        self.assertEqual(
+            self.sub.metadata["team_purchased_quota"], self.plan["monthly_event_quota"],
+        )
+        self.assertIsNotNone(reserve_renewal(self.sub.pk))
+
     def test_reserved_team_terms_survive_catalog_edit(self):
         from django.conf import settings
 

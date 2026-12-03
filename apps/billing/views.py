@@ -467,6 +467,7 @@ def _reconcile_verified_payment(reference):
             metadata.pop("team_period_start", None)
             metadata.pop("team_period_used", None)
             metadata.pop("team_calendar_from", None)
+            metadata.pop("team_purchased_quota", None)
             metadata["flex_credits"] = (
                 int(metadata.get("flex_credits", 0)) + plan["credits_per_purchase"]
             )
@@ -499,6 +500,7 @@ def _reconcile_verified_payment(reference):
                 metadata.pop("team_period_used", None)
                 metadata.pop("team_period_start", None)
                 metadata.pop("team_calendar_from", None)
+            metadata["team_purchased_quota"] = plan["monthly_event_quota"]
             start = max(now, subscription.current_period_end or now)
             subscription.current_period_end = start + TEAM_DURATION
             subscription.metadata = metadata
