@@ -52,6 +52,7 @@ class DestinationManagementAPITests(TestCase):
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True, GO_DELIVERY_PROJECT_ID="", GO_DASHBOARD_PROJECT_ID="",
+        WEBHOOK_PAYLOAD_FALLBACK_ENABLED=False,
     )
     def test_payload_preview_matches_renderer_without_creating_delivery(self):
         from types import SimpleNamespace
@@ -72,7 +73,11 @@ class DestinationManagementAPITests(TestCase):
         contracts = EndpointDeliveryContract.objects.count()
         capability = self.client.get(url)
         self.assertEqual(capability.status_code, 200)
-        self.assertEqual(capability.data, {"available": True})
+        self.assertEqual(capability.data, {"available": True, "fallback_available": False})
+        with self.settings(WEBHOOK_PAYLOAD_FALLBACK_ENABLED=True):
+            enabled = self.client.get(url)
+            self.assertEqual(enabled.status_code, 200)
+            self.assertEqual(enabled.data, {"available": True, "fallback_available": True})
         result = self.client.post(url, sample, format="json")
         self.assertEqual(result.status_code, 200, result.data)
         event = SimpleNamespace(

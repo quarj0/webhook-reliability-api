@@ -16,7 +16,7 @@ from apps.controlplane.base import ControlPlaneAuthenticatedView
 from apps.controlplane.models import AccountMembership
 from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
 from apps.events.go_history import uses_go_history
-from apps.ingress.delivery_contracts import render_body
+from apps.ingress.delivery_contracts import render_body, validate_field_map
 from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 PREVIEW_REQUEST_BYTES = 24 * 1024
@@ -57,7 +57,10 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
     @extend_schema(responses={200: dict})
     def get(self, request, project_id):
         self._project(request, project_id)
-        return Response({"available": True}, headers={"Cache-Control": "private, no-store"})
+        return Response({
+            "available": True,
+            "fallback_available": settings.WEBHOOK_PAYLOAD_FALLBACK_ENABLED,
+        }, headers={"Cache-Control": "private, no-store"})
 
     @extend_schema(request={"application/json": dict}, responses={200: dict})
     def post(self, request, project_id):
@@ -98,6 +101,10 @@ class DeliveryPayloadPreviewView(ControlPlaneAuthenticatedView):
                 id=PREVIEW_ID, event_type=data["event_type"],
                 created_at=PREVIEW_TIME, payload=data["payload"],
             )
+            if mode == "mapped":
+                validate_field_map(
+                    mapping, allow_fallback=settings.WEBHOOK_PAYLOAD_FALLBACK_ENABLED
+                )
             body = render_body(event, mode, mapping)
             if len(body) > PREVIEW_OUTPUT_BYTES:
                 raise ValueError("Preview output exceeds 64 KiB.")

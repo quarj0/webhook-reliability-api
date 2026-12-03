@@ -531,6 +531,7 @@ HOOKSTRIDE_FLEX_REFERENCE_BINDING_LIMIT = env_optional_int(
 HOOKSTRIDE_FLEX_REGISTRATION_KEY_LIMIT = env_optional_int("HOOKSTRIDE_FLEX_REGISTRATION_KEY_LIMIT")
 
 WEBHOOK_INGRESS_ENABLED = env_optional_bool("WEBHOOK_INGRESS_ENABLED", False)
+WEBHOOK_PAYLOAD_FALLBACK_ENABLED = env_optional_bool("WEBHOOK_PAYLOAD_FALLBACK_ENABLED", False)
 WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED = env_optional_bool(
     "WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED", False,
 )
@@ -602,6 +603,10 @@ CELERY_BEAT_SCHEDULE = {
     "deliver-support-notifications": {
         "task": "apps.support.tasks.deliver_support_outbox",
         "schedule": 300.0,
+    },
+    "deliver-external-notification-tests": {
+        "task": "apps.alerts.tasks.deliver_external_notification_tests",
+        "schedule": 30.0,
     },
     "deliver-opted-in-failure-alerts": {
         "task": "apps.alerts.tasks.deliver_failure_alerts",
