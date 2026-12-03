@@ -3,6 +3,7 @@
 import toast from "react-hot-toast";
 
 import { FormEvent, useRef, useState } from "react";
+import { DeliveryPayloadPreview } from "@/components/delivery-payload-preview";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { mappingMatches, needsReceiverCredential, parseDeliveryContract, type DeliveryContract } from "@/lib/delivery-contract";
 
@@ -145,6 +146,7 @@ export function DeliveryContractForm({
               <button type="button" className="workspace-button workspace-button-alt" onClick={() => setMapping(JSON.stringify({ id: "event.id", status: "payload.status", source: { const: "hookstride" } }, null, 2))}>Use example mapping</button>
             </label>
           )}
+          <DeliveryPayloadPreview projectId={projectId} format={format} mapping={mapping} />
         </fieldset>
         <fieldset disabled={busy || unconfirmed} className="workspace-form-grid delivery-setup-widget">
           <div className="workspace-full"><h3>04 · Receiver authentication</h3><p className="workspace-muted">HMAC is always applied. Add receiver authentication only if needed.</p></div>

@@ -142,6 +142,8 @@ export default async function IncomingPage({
         initialSources={sources.sources}
         initialSourceCapacity={readIngressCapacity(sources)}
         initialRouteCapacity={readIngressCapacity(routes)}
+        initialBindingCapacity={readIngressCapacity(bindings)}
+        initialRegistrationCapacity={readIngressCapacity(registration)}
         shopifyIngestOrigin={sources.shopify_ingest_origin}
         goCustomEnabled={sources.go_custom_enabled}
         initialRoutes={routes.routes}

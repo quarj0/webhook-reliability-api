@@ -124,7 +124,7 @@ export async function GET(
   });
   // Only expose the optional capacity snapshot, not arbitrary upstream list data.
   if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
-      parts[2] === "incoming" && (parts[3] === "sources" || parts[3] === "routes")) {
+      parts[2] === "incoming" && ["sources", "routes", "bindings", "registration-keys"].includes(parts[3])) {
     const token = await sessionToken();
     if (!token) return reply({ detail: "Not authenticated." }, 401);
     const result = await boundedBackendRead(
