@@ -5,6 +5,9 @@ import {
   FailureAlertSettings,
   type FailureAlertState,
 } from "@/components/failure-alert-settings";
+import { NotificationActivityCard } from "@/components/notification-activity";
+import { parseNotificationActivity } from "@/lib/notification-activity";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { RecoveryAlertSettings } from "@/components/recovery-alert-settings";
 import { djangoFetch } from "@/lib/backend";
 import { loadRecoveryAlerts } from "@/lib/recovery-alerts";
@@ -58,9 +61,10 @@ export default async function AlertsPage({
   }
   // The optional recovery feature must not break existing failure alerts.
   // A 404 is the backend eligibility decision, not an implied disabled state.
-  const recovery = await loadRecoveryAlerts(signal =>
-    djangoFetch(root + "recovery-alerts/", { signal }, token),
-  );
+  const [recovery, activity] = await Promise.all([
+    loadRecoveryAlerts(signal => djangoFetch(root + "recovery-alerts/", {signal}, token)),
+    boundedBackendRead(signal => djangoFetch(root + "alerts/activity/", {signal}, token), r => r.json(), 4000),
+  ]);
   return (
     <div className="workspace-main">
       <header className="workspace-heading">
@@ -80,6 +84,7 @@ export default async function AlertsPage({
       </header>
       <div className="workspace-panels">
         <FailureAlertSettings projectId={projectId} initial={alerts} />
+        {activity?.status !== 404 && <NotificationActivityCard projectId={projectId} initial={parseNotificationActivity(activity?.data)} />}
         {recovery.kind !== "unsupported" && (
           <RecoveryAlertSettings projectId={projectId} initial={recovery.kind === "ready" ? recovery.state : null} />
         )}

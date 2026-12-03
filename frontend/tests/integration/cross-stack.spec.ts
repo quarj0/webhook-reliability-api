@@ -677,14 +677,25 @@ test("real Next.js and Django login, MFA, project and incoming-webhook integrati
       json: { detail: "Test checkout unavailable" },
     });
   });
+  const checkout = page.getByRole("button", { name: "Choose Team" });
+  const verificationUnavailable = page.getByText(
+    "Plan checkout is unavailable until the current price can be verified.",
+    { exact: false },
+  );
+  // This integration branch contains the verified backend contract.
+  await expect(verificationUnavailable).toBeHidden();
+  await expect(checkout).toBeEnabled();
   page.once("dialog", async (dialog) => {
     expect(dialog.message().replace(/\s/g, " ")).toContain(
       "The charge is GHS 99.00",
     );
     await dialog.accept();
   });
-  await page.getByRole("button", { name: "Choose Team" }).click();
-  await expect.poll(() => checkoutBody).toEqual({ plan_code: "team" });
+  await checkout.click();
+  await expect.poll(() => checkoutBody).toEqual({
+    plan_code: "team", auto_renew: false,
+    expected_plan_amount_minor: 9900, expected_plan_currency: "GHS",
+  });
   await expect(
     page.getByText("Test checkout unavailable", { exact: true }),
   ).toBeVisible();

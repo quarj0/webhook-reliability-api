@@ -24,6 +24,8 @@ from apps.webhooks.models import Project
 
 class CheckoutSerializer(serializers.Serializer):
     plan_code = serializers.CharField(max_length=80)
+    expected_plan_amount_minor = serializers.IntegerField(min_value=0, required=False)
+    expected_plan_currency = serializers.CharField(min_length=3, max_length=3, required=False)
 
 
 class VerifySerializer(serializers.Serializer):
@@ -83,6 +85,7 @@ class BillingOverviewView(ControlPlaneAuthenticatedView):
                     ),
                 },
                 "plans": _plan_catalog(),
+                "plan_quote_verification": True,
                 "records": [
                     {
                         "reference": record.external_id,
@@ -108,6 +111,15 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
         plan = _plan_catalog().get(code)
         if not plan:
             raise ValidationError({"plan_code": "Unknown plan."})
+        quote = serializer.validated_data
+        if (
+            ("expected_plan_amount_minor" in quote or "expected_plan_currency" in quote)
+            and (quote.get("expected_plan_amount_minor") != plan["amount_minor"]
+                 or quote.get("expected_plan_currency") != plan["currency"])
+        ):
+            return Response({
+                "detail": "Plan quote changed. Refresh billing before purchasing.",
+            }, status=409)
         subscription = project.subscription
         if subscription.provider not in (
             ProjectSubscription.Provider.DIRECT,
