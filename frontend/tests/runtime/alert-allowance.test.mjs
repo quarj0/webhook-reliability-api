@@ -9,7 +9,7 @@ const source = readFileSync(new URL("../../src/lib/alert-allowance.ts", import.m
 const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
 const m = { exports: {} };
 vm.runInNewContext(compiled, { exports: m.exports, module: m, require });
-const { includedAlertLimit, alertLimitConfirmed } = m.exports;
+const { includedAlertLimit, alertLimitConfirmed, parseWorkspaceNotificationBudget } = m.exports;
 test("only an explicit supported integer limit enables the new setting", () => {
   for (const value of [undefined, null, "1", true, 0, 6, 1.5]) assert.equal(includedAlertLimit(value, 5), null);
   for (let value = 1; value <= 5; value++) assert.equal(includedAlertLimit(value, 5), value);
@@ -27,4 +27,14 @@ test("alert navigation is grouped with owner actions, and notifications use the 
   assert.match(sidebar, /projectBase && role === "owner"\s*\? \[\s*\{ label: "Alerts"/);
   assert.match(page, /className="workspace-panels">\s*<FailureAlertSettings[\s\S]*?<RecoveryAlertSettings/);
   assert.match(css, /\.console-shell \.workspace-panels > \.integration-card \{\s*margin-block: 0;/);
+});
+
+test("workspace notification budget supports optional caps and over-limit snapshots", () => {
+  const value = { hour_limit: 5, hour_reserved: 7, month_limit: 100, month_reserved: 25,
+    hour_start: "2026-11-29T20:00:00+00:00", month_start: "2026-11-01T00:00:00+00:00" };
+  assert.equal(parseWorkspaceNotificationBudget(value).hour_reserved, 7);
+  assert.equal(parseWorkspaceNotificationBudget({...value, hour_limit: null}).hour_limit, null);
+  assert.equal(parseWorkspaceNotificationBudget({...value, hour_limit: 0}).hour_limit, 0);
+  for (const bad of [undefined, {}, {...value, hour_reserved: -1}, {...value, month_reserved: 1}, {...value, hour_limit: "5"}, {...value, hour_start: "unknown"}])
+    assert.equal(parseWorkspaceNotificationBudget(bad), null);
 });
