@@ -9,7 +9,7 @@ import { Code2, CreditCard, Github, ShoppingBag, Wallet } from "lucide-react";
 
 import { IncomingDestinationPicker } from "@/components/incoming-destination-picker";
 import { singleDestination } from "@/lib/incoming-destination-picker";
-import { parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
+import { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeFields, sourceRouteMode } from "@/lib/incoming-route-capabilities";
 import { IncomingTestGuide } from "@/components/incoming-test-guide";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -137,7 +137,10 @@ export function IncomingManager({
   const [advanced, setAdvanced] = useState(false);
   const [conditionText, setConditionText] = useState('{"mode":"all","rules":[{"path":"data.status","op":"eq","value":"confirmed"}]}');
   const [routeUnconfirmed, setRouteUnconfirmed] = useState(false);
-  const advancedAvailable = (routeMode === "conditional" || routeMode === "event") && selected?.advanced_conditions === true;
+  const advancedAvailable = advancedRouteAvailable(selected);
+  const [editingRoute, setEditingRoute] = useState<string | null>(null);
+  const [editedConditionText, setEditedConditionText] = useState("");
+  const parsedEditConditions = parseRouteConditions(editedConditionText);
   const conditions = advanced && advancedAvailable ? parseRouteConditions(conditionText) : null;
   const basicFields = routeFields(selected, pattern, advanced ? "" : matchPath, advanced ? "" : matchValue);
   const ruleFields = advanced ? (conditions && basicFields ? {...basicFields, conditions} : null) : basicFields;
@@ -219,9 +222,10 @@ export function IncomingManager({
   async function act(
     route: string,
     payload: Record<string, unknown>,
+    method: "POST" | "PATCH" = "POST",
   ): Promise<Reply> {
     const response = await fetch(root + route, {
-      method: "POST",
+      method,
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
@@ -348,6 +352,27 @@ export function IncomingManager({
       if (routeCapacityKnown) void refreshCapacity();
     } catch (e) {
       toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRouteConditions(event: FormEvent<HTMLFormElement>, routeId: string) {
+    event.preventDefault();
+    if (busy || !canManage || routeUnconfirmed || !parsedEditConditions) return;
+    setBusy(true);
+    try {
+      const result = await act("routes/" + routeId + "/conditions", { conditions: parsedEditConditions }, "PATCH");
+      if (result.id !== routeId || !routeConditionsMatch(parsedEditConditions, result.conditions)) {
+        setRouteUnconfirmed(true);
+        throw new Error("The route update could not be confirmed. Reload before trying again.");
+      }
+      setRoutes((old) => old.map((route) => route.id === routeId
+        ? { ...route, conditions: parsedEditConditions } : route));
+      setEditingRoute(null);
+      toast.success("Route conditions saved. They take effect after the next routing sync.");
+    } catch (error) {
+      toast.error((error as Error).message);
     } finally {
       setBusy(false);
     }
@@ -899,7 +924,8 @@ export function IncomingManager({
                   />
                 </label>
                 </>}
-                {routeMode !== "conditional" && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
+                {routeMode !== "conditional" && !advancedAvailable && <p className="workspace-muted text-sm basis-full">This connection currently routes by event type. JSON field matching is not available for this source.</p>}
+                {routeMode === "shopify" && advancedAvailable && <p className="workspace-muted text-sm basis-full">Shopify conditions use fields in the signed JSON body, not topic headers. To restrict the default destination, edit its existing rule below.</p>}
                 <button
                   disabled={busy || routeUnconfirmed || !destinationId || !ruleFields}
                   className="workspace-button"
@@ -1000,18 +1026,52 @@ export function IncomingManager({
               </tr>
             </thead>
             <tbody>
-              {routes.map((r) => (
+              {routes.map((r) => {
+                const routeSource = sources.find((source) => source.id === r.source);
+                const editable = canManage && r.is_active && !r.match_path && !r.match_value &&
+                  routeSource?.runtime === "go" && advancedRouteAvailable(routeSource);
+                const hasConditions = r.conditions && typeof r.conditions === "object" &&
+                  Object.keys(r.conditions).length > 0;
+                return (
                 <tr key={r.id}>
                   <td>
-                    {sources.find((s) => s.id === r.source)?.name || r.source}
+                    {routeSource?.name || r.source}
                   </td>
                   <td>
                     {[selectedDestination, defaultDestination, ...destinations].find((d) => d?.id === r.endpoint)?.name ||
                       r.endpoint}
                   </td>
-                  <td>{r.event_pattern}{r.conditions && typeof r.conditions === "object" && Object.keys(r.conditions).length > 0 ? <details><summary>Advanced conditions</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre></details> : null}</td>
+                  <td>
+                    {r.event_pattern}
+                    {hasConditions ? <details><summary>Advanced conditions</summary><pre className="whitespace-pre-wrap break-all">{JSON.stringify(r.conditions, null, 2)}</pre></details> : null}
+                    {editable && (editingRoute === r.id ? (
+                      <form onSubmit={(event) => saveRouteConditions(event, r.id)} className="mt-3 space-y-2">
+                        <label className="block">
+                          <span className="mb-2 block text-sm">Conditions (JSON)</span>
+                          <textarea className="field w-full font-mono" rows={5} maxLength={4096}
+                            value={editedConditionText} disabled={busy}
+                            onChange={(event) => setEditedConditionText(event.target.value)} />
+                        </label>
+                        <button type="submit" className="workspace-button" disabled={busy || routeUnconfirmed || !parsedEditConditions}>
+                          Save conditions
+                        </button>
+                        <button type="button" className="workspace-button ml-2" disabled={busy} onClick={() => setEditingRoute(null)}>
+                          Cancel
+                        </button>
+                      </form>
+                    ) : (
+                      <button type="button" className="workspace-button mt-2 block" disabled={busy || routeUnconfirmed}
+                        onClick={() => {
+                          setEditedConditionText(hasConditions ? JSON.stringify(r.conditions, null, 2) : "");
+                          setEditingRoute(r.id);
+                        }}>
+                        {hasConditions ? "Edit conditions" : "Add conditions"}
+                      </button>
+                    ))}
+                  </td>
                 </tr>
-              ))}
+                );
+              })}
               {routes.length === 0 && (
                 <tr>
                   <td className="muted" colSpan={3}>

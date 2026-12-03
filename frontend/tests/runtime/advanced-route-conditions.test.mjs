@@ -7,7 +7,16 @@ const m = { exports: {} };
 vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../../src/lib/incoming-route-capabilities.ts", import.meta.url), "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText, { exports: m.exports, module: m });
-const { parseRouteConditions, routeConditionsMatch } = m.exports;
+const { advancedRouteAvailable, parseRouteConditions, routeConditionsMatch, routeFields } = m.exports;
+test("managed Shopify exposes typed predicates only when advertised by the source", () => {
+  const source = { provider: "shopify", runtime: "go", routing: "rules" };
+  assert.equal(advancedRouteAvailable(source), false);
+  assert.equal(advancedRouteAvailable({ ...source, advanced_conditions: true }), true);
+  assert.equal(advancedRouteAvailable({ ...source, routing: "reference", advanced_conditions: true }), false);
+  assert.equal(routeFields(source, "orders/create", "", ""), null);
+  assert.equal(routeFields(source, "shopify.event", "topic", "orders/create").match_path, "");
+});
+
 test("advanced predicates are confirmed structurally, independent of rule order", () => {
   const rule = { path: "data.paid", op: "eq", value: true };
   const exists = { path: "data.id", op: "exists" };
