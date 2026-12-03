@@ -52,7 +52,9 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
           const data = await load<Thread>("ticket=" + encodeURIComponent(selected), controller.signal);
           if (!cancelled && version === generation.current) {
             setThread(data);
-            setOlderPage(current => current === undefined ? data.next_page : current);
+            // Page offsets shift as new messages arrive; retain already observed messages.
+            setOlder(items => [...new Map([...items, ...data.messages].map(m => [m.id, m])).values()]);
+            setOlderPage(current => data.next_page === null ? current ?? null : Math.min(current ?? data.next_page, data.next_page));
             if (!document.hidden && data.unread && data.last_staff_message_id && readMessage.current !== data.last_staff_message_id) {
               const id = data.last_staff_message_id;
               readMessage.current = id;
@@ -71,7 +73,7 @@ export function HumanSupportThread({ initialTicket, onBack }: { initialTicket: s
       } catch (e) {
         if (!cancelled && !controller.signal.aborted) {
           setError(e instanceof Error ? e.message : "Support unavailable.");
-          setThread(null); setTickets([]); setOlder([]);
+          setThread(null); setTickets([]); setOlder([]); setOlderPage(undefined);
         }
       } finally { if (!cancelled) timer = setTimeout(run, 15000); }
     };
