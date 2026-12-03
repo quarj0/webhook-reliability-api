@@ -54,7 +54,7 @@ def validation_scope(changes, ref, event):
         event != "push"
         or not ref.startswith("refs/heads/")
         or ref in FULL_BRANCHES
-        or ref.startswith(("refs/heads/release/", "refs/heads/ops/"))
+        or ref.startswith(("refs/heads/release/", "refs/heads/ops/", "refs/heads/qa/"))
         or not changes
         or any(status not in {"A", "M", "D"} for status, _ in changes)
     ):
@@ -114,6 +114,7 @@ def changed_files():
         if before != "0" * 40:
             changes.extend(diff_paths(before))
     return list(dict.fromkeys(changes))
+
 
 def main():
     try:
