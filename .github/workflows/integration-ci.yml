@@ -1,19 +1,5 @@
 name: Django and Next.js integration
 on:
-  push:
-    branches: ['**', '!main', '!ops/ci-optimization']
-    paths:
-      - 'apps/**'
-      - 'config/**'
-      - 'frontend/**'
-      - '!frontend/tests/e2e/**/*.spec.ts'
-      - 'manage.py'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.python-version'
-      - 'tests/e2e_devserver.py'
-      - '.github/workflows/integration-ci.yml'
-
   workflow_dispatch:
   workflow_call:
 
