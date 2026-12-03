@@ -5,14 +5,6 @@ from types import SimpleNamespace
 from uuid import UUID
 
 import httpx
-from apps.controlplane.access import get_project_membership, require_role
-from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.go_history_key import history_key_digest
-from apps.controlplane.models import AccountMembership
-from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
-from apps.events.go_history import go_api_url, uses_go_history
-from apps.ingress.delivery_contracts import render_body, validate_field_map
-from apps.webhooks.payloads import encode_json_payload, validate_event_type
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import Http404
@@ -21,7 +13,15 @@ from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.go_history_key import history_key_digest
+from apps.controlplane.models import AccountMembership
 from apps.destinations.capabilities import go_destination_payload_available
+from apps.events.delivery_plane import DjangoDeliveryDisabled, require_django_delivery
+from apps.events.go_history import go_api_url, uses_go_history
+from apps.ingress.delivery_contracts import render_body, validate_field_map
+from apps.webhooks.payloads import encode_json_payload, validate_event_type
 
 PREVIEW_REQUEST_BYTES = 24 * 1024
 PREVIEW_PAYLOAD_BYTES = 16 * 1024

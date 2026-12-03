@@ -3,14 +3,15 @@
 from datetime import timedelta
 from unittest.mock import patch
 
-from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
-from apps.ingress.models import EndpointDeliveryContract
-from apps.webhooks.models import Account, Endpoint, Event, Project
-from apps.webhooks.serializers import EndpointSerializer
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+
+from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.ingress.models import EndpointDeliveryContract
+from apps.webhooks.models import Account, Endpoint, Event, Project
+from apps.webhooks.serializers import EndpointSerializer
 
 
 class DestinationManagementAPITests(TestCase):
@@ -56,9 +57,8 @@ class DestinationManagementAPITests(TestCase):
     def test_payload_preview_matches_renderer_without_creating_delivery(self):
         from types import SimpleNamespace
 
-        from apps.ingress.delivery_contracts import render_body
-
         from apps.destinations.payload_preview import PREVIEW_ID, PREVIEW_TIME
+        from apps.ingress.delivery_contracts import render_body
 
         url = f"/control/v1/projects/{self.project.pk}/delivery-preview/"
         sample = {
@@ -102,7 +102,6 @@ class DestinationManagementAPITests(TestCase):
         self.authenticate(self.viewer)
         self.assertEqual(self.client.post(url, sample, format="json").status_code, 403)
         self.assertEqual(self.client.get(url).status_code, 403)
-
 
     @override_settings(
         WEBHOOK_INGRESS_ENABLED=True,

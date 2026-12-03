@@ -4,11 +4,12 @@ import os
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.core.exceptions import ImproperlyConfigured, ValidationError
+
 from apps.ingress.delivery_contracts import validate_field_map
 from apps.webhooks.security import validate_public_webhook_url
 from apps.webhooks.signing_secrets import decrypt_signing_secret
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.core.exceptions import ImproperlyConfigured, ValidationError
 
 
 def delivery_config_key(value: str) -> bytes:
@@ -64,7 +65,7 @@ def seal_destinations(
                     ))
                 ):
                     raise ValueError
-            except (ValueError, ImproperlyConfigured)  :
+            except (ValueError, ImproperlyConfigured):
                 raise ValidationError("A Go destination delivery contract is invalid.") from None
             config.update(
                 payload_contract={"payload_format": mode, "field_map": mapping},
