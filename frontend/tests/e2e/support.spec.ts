@@ -983,6 +983,48 @@ test("saved-project validation blocks premature project selection", async ({
   await expect(page.locator(".hs-support")).toHaveAttribute("data-scope", id);
 });
 
+for (const unreadStatus of [404, 200]) {
+  test(`support falls back to regular tickets on an incompatible inbox (${unreadStatus})`, async ({
+    page,
+  }) => {
+    const ticketId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const reference = "HS-LEGACY123456";
+    let inboxRequests = 0;
+    await page.route("**/api/support/ai**", (route) =>
+      route.fulfill({
+        json: {
+          conversation: "legacy-chat",
+          human_ticket_id: ticketId,
+          messages: [{ id: "recent", role: "user", content: "A delivery failed." }],
+        },
+      }),
+    );
+    await page.route("**/api/support/human?**", async (route) => {
+      const url = new URL(route.request().url());
+      if (!url.searchParams.has("unread")) inboxRequests++;
+      await route.fulfill({
+        status: unreadStatus,
+        json: unreadStatus === 404 ? { detail: "Not found." } : { unread_count: "0" },
+      });
+    });
+    await page.route("**/api/support/tickets", (route) =>
+      route.fulfill({ status: 201, json: { reference, status: "open" } }),
+    );
+    await page.goto("/support");
+    const probe = page.waitForResponse("**/api/support/human?unread=1");
+    await page.getByRole("button", { name: "Open Hookstride Support" }).click();
+    expect((await probe).status()).toBe(unreadStatus);
+    const widget = page.getByRole("dialog", { name: "Hookstride Support" });
+    await expect(widget.getByText("A delivery failed.")).toBeVisible();
+    await expect(widget.getByRole("button", { name: /My support tickets/ })).toHaveCount(0);
+    await widget.getByRole("button", { name: /Request human support/ }).click();
+    await widget.getByRole("textbox", { name: "Subject" }).fill("Delivery assistance");
+    await widget.getByRole("button", { name: "Create ticket" }).click();
+    await expect(widget.getByText(reference, { exact: true })).toBeVisible();
+    expect(inboxRequests).toBe(0);
+  });
+}
+
 test("human support thread keeps ticket reference, replies, reopening and email escalation connected", async ({ page }) => {
   const id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
   const reference = "HS-AAAAAAAAAAAA";
@@ -1034,6 +1076,7 @@ test("human support thread keeps ticket reference, replies, reopening and email 
   await page.getByRole("button",{name:"Open Hookstride Support"}).click();
   const widget = page.getByRole("dialog", { name: "Hookstride Support" });
   await expect(widget.getByText("My delivery failed.")).toBeVisible();
+  await expect(widget.getByRole("button", { name: /My support tickets/ })).toBeVisible();
   await widget.getByRole("button",{name:/Need a person.*Request human support/}).click();
   await expect(widget.getByRole("checkbox",{name:/Attach this conversation/})).toBeChecked();
   await widget.getByRole("textbox",{name:"Subject"}).fill("Delivery assistance");

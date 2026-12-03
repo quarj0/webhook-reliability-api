@@ -54,7 +54,8 @@ serialize_project = ControlProjectSerializer.to_representation
 def project_with_fixture_probe(self, project):
     data = serialize_project(self, project)
     # Chromium mocks the probe for this disposable project; never contact a receiver.
-    if project.slug == "support-first":
+    dashboard_fixture_name = "Staging" + "UnbrokenProjectName" * 5
+    if project.slug == "support-first" or project.name == dashboard_fixture_name:
         data["destination_reachability"] = True
         data["event_api_origin"] = "https://api-dev.example.test/go"
     return data

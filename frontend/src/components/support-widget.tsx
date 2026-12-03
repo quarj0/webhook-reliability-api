@@ -155,8 +155,13 @@ export function SupportWidget() {
   const [open, setOpen] = useState(false);
   const [showNudge, setShowNudge] = useState(false);
   const [showTicket, setShowTicket] = useState(false);
-  const [humanTicket, setHumanTicket] = useState<string | null>(null);
-  const [unreadSupport, setUnreadSupport] = useState(0);
+  const [linkedHumanTicket, setHumanTicket] = useState<string | null>(null);
+  // A valid authenticated unread response doubles as a compatibility probe.
+  // Older backends can still accept regular support tickets, but have no inbox.
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
+  const humanSupportAvailable = unreadCount !== null;
+  const humanTicket = humanSupportAvailable ? linkedHumanTicket : null;
+  const unreadSupport = unreadCount ?? 0;
   const dashboardPage = Boolean(pathname?.startsWith("/dashboard"));
   useEffect(() => {
     let cancelled = false;
@@ -167,21 +172,31 @@ export function SupportWidget() {
       if ((dashboardPage || open) && !document.hidden) {
         controller = new AbortController();
         try {
-          const response = await fetch("/api/support/human?unread=1", {cache: "no-store", signal: controller.signal});
+          const response = await fetch("/api/support/human?unread=1", {
+            cache: "no-store",
+            signal: controller.signal,
+          });
+          const data = response.ok
+            ? ((await response.json()) as { unread_count?: unknown } | null)
+            : null;
+          const count = data?.unread_count;
           if (!cancelled) {
-            if (response.ok) {
-              const data = (await response.json()) as {unread_count?: number};
-              if (!cancelled) setUnreadSupport(Math.max(0, data.unread_count ?? 0));
-            } else if ([401,403].includes(response.status)) setUnreadSupport(0);
+            setUnreadCount(
+              typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+                ? count
+                : null,
+            );
           }
-        } catch { /* Keep the last known count on a temporary network failure. */ }
+        } catch {
+          if (!cancelled) setUnreadCount(null);
+        }
       }
       if (!cancelled) timer = setTimeout(refresh, 30000);
     };
     if (dashboardPage || open) void refresh();
     else {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Clear private badge outside the authenticated dashboard.
-      setUnreadSupport(0);
+      setUnreadCount(null);
     }
     return () => { cancelled = true; controller?.abort(); clearTimeout(timer); };
   }, [dashboardPage, open, pathname]);
@@ -566,7 +581,7 @@ export function SupportWidget() {
         const problem = (await response.json().catch(() => ({}))) as {
           detail?: string;
         };
-        if (response.status === 409) setHumanTicket("");
+        if (response.status === 409 && humanSupportAvailable) setHumanTicket("");
         throw new Error(problem.detail || "Support could not answer.");
       }
       const reader = response.body.getReader();
@@ -720,7 +735,10 @@ export function SupportWidget() {
         throw new Error(data.detail || "Could not create the ticket.");
       }
       setTicketReference(data.reference);
-      if (data.in_app && data.ticket_id) { setShowTicket(false); setHumanTicket(data.ticket_id); }
+      if (humanSupportAvailable && data.in_app && data.ticket_id) {
+        setShowTicket(false);
+        setHumanTicket(data.ticket_id);
+      }
       toast.success("Support ticket created");
     } catch (error) {
       toast.error(
@@ -1161,7 +1179,15 @@ export function SupportWidget() {
                 </button>
               </form>
               <div className="hs-support-quick-actions">
-                <button type="button" disabled={busy || ticketBusy} onClick={() => setHumanTicket("")}>My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}</button>
+                {humanSupportAvailable && (
+                  <button
+                    type="button"
+                    disabled={busy || ticketBusy}
+                    onClick={() => setHumanTicket("")}
+                  >
+                    My support tickets{unreadSupport > 0 ? " (" + unreadSupport + " new)" : ""}
+                  </button>
+                )}
                 {!projectId && (
                   <button
                     type="button"
