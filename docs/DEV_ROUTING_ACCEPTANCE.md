@@ -1,6 +1,6 @@
 # Development routing acceptance
 
-Development Compose definitions pass WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED (default 1). The production definitions and the application default remain unchanged. Existing environment overrides take precedence. Ingress must already be enabled and its encryption and egress protections configured. The advanced flag is shared by the API and worker environment.
+Django is the control plane; Go is the target inbound/outbound data plane. Development Compose definitions pass WEBHOOK_ADVANCED_ROUTE_CONDITIONS_ENABLED (default 0) for explicit legacy comparison only. Enabling legacy processing is not Go acceptance. The production definitions and the application default remain unchanged. Existing environment overrides take precedence. Ingress must already be enabled and its encryption and egress protections configured. The advanced flag is shared by the API and worker environment.
 
 After deploying the exact reviewed backend and frontend development heads:
 1. Confirm migrations, API readiness, and worker health. Use a synthetic project that supports rule-based incoming routing and the supported delivery contract.
