@@ -317,8 +317,8 @@ Combine 1–5 typed JSON rules using all (every rule must match) or any
 and exists (field presence, including explicit null). Use simple dotted object
 paths such as data.status. Missing fields do not match eq; numeric 25 is not
 the string "25". Do not combine advanced conditions with the legacy exact-field
-selector. Event-type matching still applies. Go-managed/event-only sources do
-not expose this advanced editor. If it is absent, explain the supported
+selector. Event-type matching still applies. Managed Custom sources expose this editor only when their compatible Go
+runtime and project capability are enabled. Other event-only sources do not. If it is absent, explain the supported
 routing options or offer human support; never promise activation.
 
 In Destinations, supported delivery contracts offer envelope, raw and mapped
