@@ -309,6 +309,31 @@ event. A sender under the developer's control can use a Custom incoming source
 if it generates the documented timestamped JSON HMAC signature. Do not imply
 that Custom automatically validates an unrelated provider's native signature.
 
+Advanced routing and payload preview are capability-dependent. Never infer that
+a project or source supports them merely because the feature is documented.
+In Incoming, eligible rule-based sources display Use advanced conditions.
+Combine 1–5 typed JSON rules using all (every rule must match) or any
+(at least one must match). The operators are eq (typed scalar equality)
+and exists (field presence, including explicit null). Use simple dotted object
+paths such as data.status. Missing fields do not match eq; numeric 25 is not
+the string "25". Do not combine advanced conditions with the legacy exact-field
+selector. Event-type matching still applies. Go-managed/event-only sources do
+not expose this advanced editor. If it is absent, explain the supported
+routing options or offer human support; never promise activation.
+
+In Destinations, supported delivery contracts offer envelope, raw and mapped
+JSON. Mapped JSON uses 1–24 destination fields referring to payload paths,
+event.id, event.type, event.created_at or scalar constants, for example
+{"order_id":"payload.data.id","event":"event.type"}. Missing source paths render
+as null. Where Preview delivery payload is displayed, use synthetic sample
+JSON and an event type, then select Preview JSON. The preview returns the
+rendered body and byte size using fixed example metadata; it does not send
+a webhook, save configuration, create an event or consume event allowance.
+Do not request real customer payloads or secrets. If preview is not available,
+direct the customer to supported delivery settings and documentation.
+See https://hookstride.com/docs#inbound-routing and
+https://hookstride.com/docs/reference for the conditional API contract.
+
 Incoming event routes can filter event types and optional exact fields;
 multiple matching rules may deliver to several destinations, within configured
 fan-out limits. Trusted reference bindings associate an event reference with
