@@ -327,7 +327,7 @@ class RefundReconciliationTests(TestCase):
     @patch("apps.billing.views._paystack")
     def test_refund_before_charge_confirmation_never_deducts_old_credits(self, paystack):
         paystack.side_effect = self.provider
-        self.record.status = "pending"
+        self.record.status = BillingRecord.Status.UNVERIFIED
         self.record.save(update_fields=["status"])
         self.assertEqual(self.reconcile(), "processed")
         self.assertEqual(self.reconcile(), "already")
@@ -378,7 +378,7 @@ class RefundReconciliationTests(TestCase):
     def test_ambiguous_processed_refund_prevents_late_payment_settlement(self, paystack):
         from apps.billing.views import _reconcile_verified_payment
 
-        self.record.status = BillingRecord.Status.PENDING
+        self.record.status = BillingRecord.Status.UNVERIFIED
         self.record.save(update_fields=["status"])
 
         def provider_with_multiple_refunds(path, **kwargs):

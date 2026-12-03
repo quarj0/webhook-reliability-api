@@ -5,17 +5,74 @@ never charged again automatically. A disabled renewal cannot be re-enabled
 by a late checkout callback.
 """
 import hashlib
+import hmac
 import json
+from datetime import timedelta
 
 from cryptography.fernet import Fernet, InvalidToken
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
+from apps.billing.team_periods import period_bounds
 from apps.billing.workspace_entitlements import lock_workspace
 from apps.controlplane.models import AccountMembership, BillingRecord, ProjectSubscription
 
 PREFIX = "whr_renew_"
+
+
+def checkout_integration_identity():
+    """Compare configuration without persisting a raw Paystack key."""
+    key = settings.PAYSTACK_SECRET_KEY
+    if not key:
+        return ""
+    return hmac.new(
+        settings.SECRET_KEY.encode(),
+        b"paystack-checkout-v1:" + key.encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def note_unissued_checkout(reference, identity):
+    """Only called when the initialization path never returned a checkout URL."""
+    if identity and not reference.startswith(PREFIX):
+        BillingRecord.objects.filter(
+            provider=BillingRecord.Provider.DIRECT,
+            external_id=reference, status=BillingRecord.Status.UNVERIFIED,
+            provider_status="",
+        ).update(unissued_checkout_identity=identity)
+
+
+def note_absent_checkout(reference, identity):
+    """A delayed, explicit same-integration absence is not a payment failure."""
+    if not identity or reference.startswith(PREFIX):
+        return
+    with transaction.atomic():
+        record = BillingRecord.objects.select_for_update().filter(
+            provider=BillingRecord.Provider.DIRECT, external_id=reference,
+            status=BillingRecord.Status.UNVERIFIED, provider_status="",
+            unissued_checkout_identity=identity,
+            created_at__lte=timezone.now() - timedelta(hours=1),
+        ).first()
+        if record is not None and identity == checkout_integration_identity():
+            lock_workspace(record.subscription.project.account_id)
+            record.checkout_absent_at = timezone.now()
+            record.save(update_fields=["checkout_absent_at"])
+
+
+def unresolved_payments_block_renewal(subscription):
+    records = subscription.billing_records.filter(
+        status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
+    )
+    identity = checkout_integration_identity()
+    if identity:
+        records = records.exclude(
+            Q(checkout_absent_at__isnull=False, unissued_checkout_identity=identity,
+              provider_status="")
+            & ~Q(external_id__startswith=PREFIX)
+        )
+    return records.exists()
 
 
 def cipher():
@@ -60,7 +117,8 @@ def cancel_renewal(project):
 
 def pending_renewal(subscription):
     return subscription.billing_records.filter(
-        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+        external_id__startswith=PREFIX,
+        status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     ).exists()
 
 
@@ -78,8 +136,15 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
         record = BillingRecord.objects.create(
             subscription=sub, provider=BillingRecord.Provider.DIRECT,
             external_id=reference, plan_code=plan_code, amount_minor=plan["amount_minor"],
-            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
+            team_allowance_window=(
+                "calendar_month" if sub.plan_code == "team"
+                and sub.current_period_end and sub.current_period_end > timezone.now()
+                and (period_bounds(sub, timezone.now()) is None
+                     or (sub.metadata or {}).get("team_calendar_from"))
+                else "prepaid_period" if plan_code == "team" else "calendar_month"
+            ),
         )
         if auto_renew:
             sub.metadata = {
@@ -161,7 +226,7 @@ def reserve_renewal(subscription_id):
             sub.save(update_fields=["metadata", "updated_at"])
             return None
         # Do not race an existing manual checkout or uncertain prior charge.
-        if sub.billing_records.filter(status=BillingRecord.Status.PENDING).exists():
+        if unresolved_payments_block_renewal(sub):
             return None
         reference = PREFIX + hashlib.sha256(f"{sub.pk}:{end.isoformat()}".encode()).hexdigest()[:40]
         if sub.billing_records.filter(external_id=reference).exists():
@@ -169,8 +234,13 @@ def reserve_renewal(subscription_id):
         BillingRecord.objects.create(
             subscription=sub, provider=BillingRecord.Provider.DIRECT,
             external_id=reference, plan_code="team", amount_minor=plan["amount_minor"],
-            currency=plan["currency"], status=BillingRecord.Status.PENDING,
+            currency=plan["currency"], status=BillingRecord.Status.UNVERIFIED,
             occurred_at=timezone.now(),
+            team_allowance_window=(
+                "prepaid_period" if (sub.metadata or {}).get("team_period_start")
+                and not (sub.metadata or {}).get("team_calendar_from")
+                else "calendar_month"
+            ),
         )
         return {
             "reference": reference, "email": consent["email"],
@@ -185,7 +255,8 @@ def run_renewals():
     if not renewal_available():
         return 0
     pending = list(BillingRecord.objects.filter(
-        external_id__startswith=PREFIX, status=BillingRecord.Status.PENDING,
+        external_id__startswith=PREFIX,
+        status__in=[BillingRecord.Status.UNVERIFIED, BillingRecord.Status.PENDING],
     ).order_by("created_at").values_list("external_id", flat=True)[:100])
     for reference in pending:
         try:

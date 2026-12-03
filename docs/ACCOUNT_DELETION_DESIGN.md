@@ -71,7 +71,12 @@ procedure in staging before enabling them for customers.
 - Configure the trusted HTTPS frontend origin and a separate PostgreSQL
   erasure journal. Supply its DSN and a stable dedicated HMAC key through
   `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_DSN` and
-  `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY`. Keep the journal and key outside
+  `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_KEY`. Provision the separate identity table
+  `hookstride_erasure_journal_identity (id uuid PRIMARY KEY)` with exactly one
+  independently recorded UUID before initialization. Pin it using
+  `HOOKSTRIDE_ACCOUNT_ERASURE_JOURNAL_ID`. The runtime and recovery roles must
+  have read-only access to the identity table. Initialization, confirmation and
+  offline replay reject missing or mismatched identities. Keep the journal and key outside
   Django and Go database snapshots, with independent operational backups.
 - Configure `HOOKSTRIDE_ACCOUNT_ERASURE_GO_DATABASE_URL` for the Go database
   that stores the projects eligible for erasure and initialize its current

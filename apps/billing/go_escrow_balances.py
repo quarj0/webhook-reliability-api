@@ -49,6 +49,20 @@ def team_escrow(subscription_id, start):
     )
 
 
+def calendar_team_escrow(subscription_ids, month):
+    """Deduct pre-existing Go grants in the calendar month they can spend in."""
+    observed = Coalesce("observed_consumed", 0, output_field=BigIntegerField())
+    balances = WorkspaceGoAllocation.objects.filter(
+        subscription_id__in=subscription_ids,
+        source=WorkspaceGoAllocation.Source.TEAM,
+        month=month,
+    ).aggregate(
+        held=Sum(_held_units() - observed, default=0),
+        spent=Sum(Coalesce("consumed", "observed_consumed"), default=0),
+    )
+    return balances["held"] + balances["spent"]
+
+
 def escrow_requires_refund_review(workspace_id, purchase_at):
     return WorkspaceGoAllocation.objects.filter(workspace_id=workspace_id).filter(
         Q(consumed__isnull=True) | Q(consumed__gt=0, expires_at__gt=purchase_at)

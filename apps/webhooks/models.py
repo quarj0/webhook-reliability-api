@@ -5,7 +5,7 @@ import uuid
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 
@@ -76,7 +76,28 @@ class APIKey(models.Model):
         ordering = ["-created_at"]
 
     @classmethod
-    def issue(cls, *, project: Project, name: str) -> tuple[APIKey, str]:
+    @transaction.atomic
+    def issue(
+        cls, *, project: Project, name: str, expires_at=None, replacing=None,
+    ) -> tuple[APIKey, str]:
+        from rest_framework.exceptions import PermissionDenied
+
+        from apps.billing.resource_limits import lock_api_key_capacity, require_api_key_slot
+
+        lock_api_key_capacity(project)
+        if replacing is None:
+            require_api_key_slot(project)
+        else:
+            # Capacity-neutral replacement; independently verify the locked key.
+            old = cls.objects.select_for_update().filter(
+                pk=replacing.pk, project_id=project.pk,
+            ).first()
+            if old is None or not old.is_usable():
+                raise PermissionDenied({
+                    "detail": "Cannot replace an expired, revoked or foreign API key.",
+                    "code": "API_KEY_REPLACEMENT_INVALID",
+                })
+            old.revoke()
         raw_key, prefix, digest = generate_api_key_material()
         api_key = cls.objects.create(
             project=project,
@@ -84,6 +105,7 @@ class APIKey(models.Model):
             prefix=prefix,
             key_hash=digest,
             last_four=raw_key[-4:],
+            expires_at=expires_at,
         )
         return api_key, raw_key
 
@@ -259,6 +281,7 @@ class Event(models.Model):
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     delivery_lease_id = models.UUIDField(null=True, blank=True, editable=False)
     delivery_lease_until = models.DateTimeField(null=True, blank=True)
+    delivery_publish_after = models.DateTimeField(null=True, blank=True, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
 

@@ -25,7 +25,15 @@ from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
-from apps.billing.renewal import PREFIX, apply_verified_consent, clear_renewal, reserve_checkout
+from apps.billing.renewal import (
+    PREFIX,
+    apply_verified_consent,
+    checkout_integration_identity,
+    clear_renewal,
+    note_absent_checkout,
+    note_unissued_checkout,
+    reserve_checkout,
+)
 from apps.billing.signatures import verify_paystack_signature
 from apps.billing.team_periods import TEAM_DURATION, period_bounds, period_used
 from apps.billing.workspace_entitlements import lock_workspace
@@ -96,6 +104,10 @@ def _project_for_owner(user, project_id):
     )
 
 
+class PaystackReferenceNotFound(ValueError):
+    """Explicit missing-reference response, not a terminal payment status."""
+
+
 def _paystack(path, *, payload=None):
     secret = settings.PAYSTACK_SECRET_KEY
     if not secret:
@@ -119,6 +131,23 @@ def _paystack(path, *, payload=None):
             raise ValueError("Paystack request was not accepted.")
         return reply["data"]
     except httpx.HTTPStatusError as exc:
+        if (
+            payload is None
+            and path.startswith("/transaction/verify/")
+            and exc.response.status_code in (400, 404)
+        ):
+            try:
+                reply = exc.response.json()
+            except ValueError:
+                reply = None
+            if (
+                isinstance(reply, dict)
+                and reply.get("status") is False
+                and reply.get("message") in (
+                    "Transaction reference not found", "Transaction not found",
+                )
+            ):
+                raise PaystackReferenceNotFound("Payment reference absent.") from None
         # Never record the provider response body or Authorization header.
         logger.warning(
             "Paystack API rejected a billing request (HTTP %s).",
@@ -226,8 +255,9 @@ def paystack_checkout(request, project_id):
         return redirect("console-billing", project_id=project.pk)
 
     reference = "whr_" + secrets.token_hex(16)
+    identity = checkout_integration_identity()
     try:
-        record = reserve_checkout(
+        reserve_checkout(
             project, request.user, reference=reference, plan_code=plan_code, plan=plan,
         )
     except ValidationError:
@@ -252,9 +282,10 @@ def paystack_checkout(request, project_id):
         ):
             logger.error("Paystack returned an invalid checkout destination.")
             raise ValueError("Unexpected checkout destination.")
-    except ValueError, KeyError:
-        record.status = BillingRecord.Status.FAILED
-        record.save(update_fields=["status"])
+    except (ValueError, KeyError, TypeError):
+        note_unissued_checkout(reference, identity)
+        # A transport error does not establish a provider-side failure.
+        # Keep the reserved reference available for read-only reconciliation.
         messages.error(
             request,
             "We couldn't start the Paystack checkout. No paid plan was activated. "
@@ -284,7 +315,12 @@ def _reconcile_verified_payment(reference):
     if record.status == BillingRecord.Status.REFUNDED:
         return "conflict"
 
-    payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    identity = checkout_integration_identity()
+    try:
+        payment = _paystack(f"/transaction/verify/{quote(reference, safe='')}")
+    except PaystackReferenceNotFound:
+        note_absent_checkout(reference, identity)
+        return "unverified"
     with transaction.atomic():
         record = (
             BillingRecord.objects.select_for_update()
@@ -311,7 +347,33 @@ def _reconcile_verified_payment(reference):
                 "Paystack verification details do not match the recorded charge."
             )
             return "mismatch"
+        if record.checkout_absent_at is not None:
+            lock_workspace(record.subscription.project.account_id)
+            record.checkout_absent_at = None
+            record.save(update_fields=["checkout_absent_at"])
         provider_status = payment.get("status")
+        if provider_status in ("success", "abandoned", "failed", "pending",
+                               "ongoing", "processing", "queued"):
+            if (record.provider_status in ("failed", "abandoned")
+                    and provider_status in ("pending", "ongoing", "processing", "queued")):
+                return record.provider_status
+            record.provider_status = provider_status
+            if (
+                record.status in (BillingRecord.Status.UNVERIFIED, BillingRecord.Status.FAILED)
+                and provider_status in ("pending", "ongoing", "processing", "queued")
+            ):
+                # Historical local initialization errors are not provider failures.
+                # Restore the unresolved fence and keep the reference in the sweep.
+                lock_workspace(record.subscription.project.account_id)
+                record.status = BillingRecord.Status.PENDING
+                record.save(update_fields=["provider_status", "status"])
+            elif provider_status == "success" and record.status != BillingRecord.Status.UNVERIFIED:
+                # A verified charge is not settled until the entitlement checks pass.
+                lock_workspace(record.subscription.project.account_id)
+                record.status = BillingRecord.Status.UNVERIFIED
+                record.save(update_fields=["provider_status", "status"])
+            else:
+                record.save(update_fields=["provider_status"])
         if provider_status in ("abandoned", "failed"):
             local_status = (
                 BillingRecord.Status.ABANDONED
@@ -336,8 +398,10 @@ def _reconcile_verified_payment(reference):
                 subscription.save(update_fields=["metadata", "updated_at"])
             return provider_status
         if provider_status != "success":
-            # pending, ongoing and processing are not final payment outcomes.
-            return "unpaid"
+            # Only Paystack may establish a pending transaction.
+            return "unpaid" if provider_status in (
+                "pending", "ongoing", "processing", "queued",
+            ) else "unverified"
         plan = _plan_catalog().get(record.plan_code)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
@@ -374,11 +438,21 @@ def _reconcile_verified_payment(reference):
         ):
             logger.error("Verified plan switch conflicts with reserved Flex credits.")
             return "conflict"
+        now = timezone.now()
+        previous_team = subscription.plan_code == "team"
+        previous_end = subscription.current_period_end
+        bounds = period_bounds(subscription, now) if previous_team else None
+        legacy_active = (
+            previous_team and previous_end is not None and previous_end > now and bounds is None
+        )
         subscription.provider = ProjectSubscription.Provider.DIRECT
         subscription.plan_code = record.plan_code
         subscription.status = ProjectSubscription.Status.ACTIVE
         if plan.get("billing_kind") == "credits":
             metadata = dict(subscription.metadata or {})
+            metadata.pop("team_period_start", None)
+            metadata.pop("team_period_used", None)
+            metadata.pop("team_calendar_from", None)
             metadata["flex_credits"] = (
                 int(metadata.get("flex_credits", 0)) + plan["credits_per_purchase"]
             )
@@ -394,16 +468,23 @@ def _reconcile_verified_payment(reference):
                 ]
             )
         else:
-            now = timezone.now()
-            bounds = period_bounds(subscription, now)
             metadata = dict(subscription.metadata or {})
+            # A late legacy payment extends access under its reserved terms.
+            # Never replace already purchased paid-period windows mid-period.
             if bounds:
                 start, _ = bounds
                 metadata["team_period_used"] = period_used(subscription, start)
                 metadata["team_period_start"] = start.isoformat()
-            else:
+                if record.team_allowance_window == "calendar_month":
+                    metadata.setdefault("team_calendar_from", previous_end.isoformat())
+            elif not legacy_active and record.team_allowance_window == "prepaid_period":
+                metadata.pop("team_calendar_from", None)
                 metadata["team_period_used"] = 0
                 metadata["team_period_start"] = now.isoformat()
+            else:
+                metadata.pop("team_period_used", None)
+                metadata.pop("team_period_start", None)
+                metadata.pop("team_calendar_from", None)
             start = max(now, subscription.current_period_end or now)
             subscription.current_period_end = start + TEAM_DURATION
             subscription.metadata = metadata
@@ -444,7 +525,7 @@ def _verify_project_payment(request, project, reference):
     cache_key = f"hookstride:billing:verify:{record.pk}"
     if not cache.add(cache_key, 1, timeout=15):
         messages.info(
-            request, "Verification is already in progress. Try again shortly."
+            request, "Verification is already in progress. It will update automatically."
         )
         return
     try:
@@ -452,7 +533,7 @@ def _verify_project_payment(request, project, reference):
     except ValueError:
         cache.delete(cache_key)
         messages.error(
-            request, "Paystack verification is temporarily unavailable. Retry later."
+            request, "Paystack verification is unavailable. We will check again automatically."
         )
         return
 
@@ -461,7 +542,7 @@ def _verify_project_payment(request, project, reference):
     elif result == "unpaid":
         messages.warning(
             request,
-            "Paystack has not confirmed this transaction yet. Try again shortly.",
+            "Paystack has not confirmed this transaction yet. We will check again automatically.",
         )
     elif result == "abandoned":
         messages.info(request, "Checkout was abandoned. No plan or credits were added.")
