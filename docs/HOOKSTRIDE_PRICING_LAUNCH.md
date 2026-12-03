@@ -97,6 +97,20 @@ price and limits. Do not advertise advanced feature restrictions that are
 not yet enforced. Confirm existing billing/retention and capacity tests,
 including public pricing and deployed backend agreement, before promotion.
 
+## Reserved purchase compatibility
+
+New manual and automatic event-plan checkout reservations snapshot the exact
+trusted catalog amount, currency, billing kind and event quantity in the
+existing BillingRecord. Settlement and refund reconciliation use those
+reserved terms; a catalog edit cannot reprice the payment or enlarge its
+credit grant. New renewal consent is bound to the purchased quota as well
+as the price. Older consent is checked against the existing purchased quota.
+An unresolved Team checkout prevents a new checkout with a different quota
+on that subscription. An active Team pass still cannot be extended with a
+different allowance until expiry. Unsnapshotted historical references
+continue to require the compatibility cutover procedure above. Do not
+guess historical quantities or backfill them from the new catalog.
+
 ## Credit implementation
 
 Flex credits are stored in `ProjectSubscription.metadata.flex_credits`.

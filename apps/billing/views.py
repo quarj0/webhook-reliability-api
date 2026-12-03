@@ -25,6 +25,7 @@ from django.views.decorators.http import require_GET, require_POST
 from rest_framework.exceptions import ValidationError
 
 from apps.billing.go_escrow_balances import outstanding_flex_credits
+from apps.billing.purchase_terms import record_plan
 from apps.billing.renewal import (
     PREFIX,
     apply_verified_consent,
@@ -408,7 +409,7 @@ def _reconcile_verified_payment(reference):
         if record.plan_code == PLAN_CODE:
             lock_workspace(record.subscription.project.account_id)
             return settle_credit_pack(record)
-        plan = _plan_catalog().get(record.plan_code)
+        plan = record_plan(record, _plan_catalog)
         if not plan or (
             record.amount_minor != plan["amount_minor"]
             or record.currency != plan["currency"]
@@ -505,7 +506,7 @@ def _reconcile_verified_payment(reference):
                 update_fields=["provider", "plan_code", "status", "current_period_end", "metadata"]
             )
 
-        apply_verified_consent(subscription, record, payment)
+        apply_verified_consent(subscription, record, payment, plan)
         subscription.save(update_fields=["metadata", "updated_at"])
 
         project = subscription.project

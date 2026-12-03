@@ -42,6 +42,7 @@ def _as_minor(value):
 def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, currency):
     """Fetch provider-confirmed refund state; record once, adjust only unused full grants."""
     from apps.alerts.credits import PLAN_CODE, freeze_refunded_pack
+    from apps.billing.purchase_terms import record_plan
     from apps.billing.views import _paystack, _plan_catalog
 
     charge = BillingRecord.objects.filter(
@@ -246,7 +247,7 @@ def reconcile_paystack_refund(*, reference, refund_reference, amount_minor, curr
                 period_start__gte=record.occurred_at.date().replace(day=1),
                 events_ingested__gt=0,
             ).exists()
-            catalog = _plan_catalog().get(record.plan_code)
+            catalog = record_plan(record, _plan_catalog)
             if (
                 subscription.provider != ProjectSubscription.Provider.DIRECT
                 or subscription.plan_code != record.plan_code
