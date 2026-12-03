@@ -1,6 +1,6 @@
 # Hookstride — legal publication checklist
 
-Updated: 3 November 2026  
+Updated: 3 December 2026  
 Scope: `frontend-dev`. This is an implementation checklist, not a claim of
 regulatory registration or a legal opinion.
 
@@ -29,6 +29,16 @@ All pages are connected to the public footer and the cross-policy navigation.
 The docs footer links to core policies, and billing/support flows link to
 applicable rules. `frontend/scripts/audit-copy.mjs` and browser smoke tests
 cover policy presence, key copy, navigation and mobile overflow.
+
+## December release alignment
+
+The candidate clarifies legacy Team allowance windows, verified payment
+outcomes, notification credits and optional channels, self-service deletion
+(where enabled), plan-specific terminal retention and checkout session storage.
+Keep capability-dependent wording until staging and production activation are
+verified. Confirm the actual notification refund policy, current catalog,
+backup lifecycle, provider arrangements and legal operator particulars before
+publishing; do not represent implementation review as legal approval.
 
 ## Facts that MUST be confirmed by the operator before public commercial launch
 

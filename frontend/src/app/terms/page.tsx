@@ -18,6 +18,7 @@ export default function TermsPage() {
   return (
     <LegalShell
       title="Terms of Service"
+      lastUpdated="3 December 2026"
       intro="The agreement for using Hookstride's developer platform and event-delivery infrastructure."
     >
       <p>
@@ -71,7 +72,7 @@ export default function TermsPage() {
           override this description.
         </p>
         <p>
-          Hookstride is not an email/SMS/push sender, payment processor, MQTT
+          Hookstride is not a general-purpose email/SMS/push sender, payment processor, MQTT
           broker, live collaboration service, data warehouse, or substitute for
           your application's business logic. Third-party API connections or
           adapters must be built or enabled separately. Our documentation
@@ -145,7 +146,10 @@ export default function TermsPage() {
           Free, Team, and Flex offerings are subject to the prices, quotas, and
           features shown at checkout. Team is a prepaid 30-day access period
           with a fixed allowance for each paid period; Flex uses prepaid event
-          credits. Team automatic renewal is optional, requires explicit consent
+          credits. Existing purchases retain their agreed allowance window.
+          Optional operational alerts and prepaid notification credits, where
+          enabled, are separate from event allowances and require opt-in for
+          paid usage. Team automatic renewal is optional, requires explicit consent
           and an eligible reusable card, and can be cancelled in Billing.
           Workspace allowances are shared across projects. New outbound
           events and manual replays consume one unit; outbound fan-out consumes
@@ -245,7 +249,10 @@ export default function TermsPage() {
           >
             account support
           </Link>
-          . Closure and access revocation do not automatically remove records
+          . Where self-service deletion is available, you may request account
+          deletion in account settings after the required identity confirmation.
+          Shared workspaces may require ownership arrangements before deletion.
+          Closure and access revocation do not automatically remove records
           subject to valid legal, security, accounting, or retention
           requirements. We may suspend or terminate access for serious abuse,
           persistent nonpayment, legal prohibition, or material breach. Where
