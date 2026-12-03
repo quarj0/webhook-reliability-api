@@ -987,3 +987,60 @@ def test_ops_desk_rate_limit_outage_fails_closed(client, access_assertion, monke
                            content_type="application/json").status_code == 200
         ticket.refresh_from_db()
         assert ticket.assigned_to_id == staff.pk
+
+
+@pytest.mark.django_db
+def test_commercial_policy_requires_supervisor_and_audits_versioned_drafts(
+    client, access_assertion,
+):
+    from copy import deepcopy
+
+    from django.contrib.admin.models import LogEntry
+
+    from apps.billing.views import _plan_catalog
+    from apps.operator_dashboard.models import CommercialPolicy
+
+    url = "/internal/operator/commercial-settings/"
+    assert client.get(url).status_code == 403
+    staff = get_user_model().objects.create_user(
+        username="commercial-operator", email=EMAIL, is_staff=True,
+    )
+    headers = {"X-Hookstride-Operator-Assertion": access_assertion()}
+    original = client.get(url, headers=headers)
+    assert original.status_code == 200
+    data = original.json()
+    assert data["state"] == "draft"
+    assert data["live_activation_available"] is False
+    assert data["can_edit"] is False
+    assert data["configuration"]["plans"]["free"]["event_units"] == 50_000
+    assert data["configuration"]["plans"]["team"]["price_minor"] == 19_900
+    assert data["configuration"]["plans"]["flex"]["event_units"] == 25_000
+    original_catalog = _plan_catalog()
+    changed = deepcopy(data["configuration"])
+    changed["plans"]["team"]["price_minor"] = 20_900
+    body = {"expected_revision": data["revision"], "configuration": changed}
+    assert client.post(url, body, content_type="application/json", headers=headers).status_code == 403
+    staff.is_superuser = True
+    staff.save(update_fields=["is_superuser"])
+    invalid = deepcopy(body)
+    invalid["configuration"]["plans"]["team"]["event_units"] = True
+    assert client.post(
+        url, invalid, content_type="application/json", headers=headers,
+    ).status_code == 400
+    invalid = deepcopy(body)
+    invalid["configuration"]["plans"]["team"]["secret"] = "not accepted"
+    assert client.post(
+        url, invalid, content_type="application/json", headers=headers,
+    ).status_code == 400
+    saved = client.post(url, body, content_type="application/json", headers=headers)
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == data["revision"] + 1
+    assert CommercialPolicy.objects.get(pk=1).configuration == changed
+    assert _plan_catalog() == original_catalog
+    assert LogEntry.objects.filter(
+        user=staff, change_message__startswith="ops:commercial.draft:",
+    ).count() == 1
+    assert client.post(
+        url, body, content_type="application/json", headers=headers,
+    ).status_code == 409
+    assert "no-store" in saved.headers["Cache-Control"]
