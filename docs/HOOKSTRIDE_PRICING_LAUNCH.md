@@ -48,14 +48,26 @@ Free/Team plan values are non-secret settings in `config/settings.py`.
 
 Changing catalog amounts or quantities while checkout references are outstanding
 can reject a valid old-price Team charge or apply the wrong Flex quantity.
-Before switching a live environment, stop new manual checkout reservations and
-automatic renewal reservations using the existing deployment controls; leave
-payment verification and reconciliation operational. Reconcile all unresolved
+Use a compatibility deployment first, explicitly retaining the old
+`BILLING_PLANS_JSON` and old `CONTROL_DEFAULT_EVENT_QUOTA`. Set
+`HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=1` across every API and billing worker
+in the existing Compose application, including both slots during a rolling
+deployment. Keep Paystack credentials and all verification/reconciliation
+tasks enabled. Verify that both manual checkout paths and automatic renewal
+reservations refuse new charges while existing references still verify.
+Wait for any pre-pause requests to finish and reconcile all unresolved
 old-catalog transactions with Paystack (including ambiguous or late results).
 Do not switch until operator verification confirms no old checkout can still
-settle; otherwise retain the old catalog. Do not change a successful payment
+settle; otherwise retain the old catalog. With reservations still paused,
+remove the catalog override, set the approved Free default, validate the
+new runtime catalog on every serving API and billing worker, and coordinate
+the corresponding frontend release. Only then resume reservations by
+clearing the pause. This is an emergency/deployment guard, not a business
+pricing setting; Ops live editing must eventually preserve checkout snapshots. Do not change a successful payment
 record, purchased Team quota, or existing Flex balance. Existing consent is
 price-bound; obtain new consent before charging the revised Team price.
+An early Team extension with a different quota is unavailable until the
+existing paid pass ends; same-quota early extensions remain supported.
 
 Existing direct Free projects provisioned with the old 1,000 default require
 an operator-reviewed update to 50,000. Inspect exact affected rows and

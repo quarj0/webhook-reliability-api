@@ -374,6 +374,10 @@ WEBHOOK_RECONCILE_BATCH_SIZE = env_optional_int("WEBHOOK_RECONCILE_BATCH_SIZE", 
 
 CONTROL_TOKEN_TTL_HOURS = env_optional_int("CONTROL_TOKEN_TTL_HOURS", 720)
 CONTROL_DEFAULT_EVENT_QUOTA = env_optional_int("CONTROL_DEFAULT_EVENT_QUOTA", 50000)
+# Deployment-only emergency/cutover guard; never disables payment verification.
+HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED = env_optional_bool(
+    "HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED", False,
+)
 # Independent included operational notification admission caps, disabled by default.
 HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_HOUR")
 HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH = env_optional_int("HOOKSTRIDE_WORKSPACE_ALERTS_PER_MONTH")

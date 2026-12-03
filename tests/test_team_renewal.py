@@ -58,6 +58,41 @@ class TeamRenewalTests(TestCase):
         self.sub.current_period_end = timezone.now() - timedelta(seconds=1)
         self.sub.save(update_fields=["current_period_end"])
 
+    def test_reservation_pause_does_not_block_verified_payment(self):
+        record = self.checkout(auto_renew=True)
+        with override_settings(HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=True):
+            with self.assertRaises(ValidationError):
+                self.checkout(reference="whr_paused")
+            self.assertEqual(self.verify(record), "succeeded")
+            self.expire()
+            self.assertIsNone(reserve_renewal(self.sub.pk))
+        self.assertIsNotNone(reserve_renewal(self.sub.pk))
+
+    def test_revised_quota_cannot_refill_an_existing_team_pass(self):
+        from django.conf import settings
+
+        old_catalog = {
+            **settings.HOOKSTRIDE_DIRECT_PLANS,
+            "team": {
+                **settings.HOOKSTRIDE_DIRECT_PLANS["team"],
+                "amount_minor": 9900, "monthly_event_quota": 100000,
+            },
+        }
+        new_plan = self.plan
+        with override_settings(HOOKSTRIDE_DIRECT_PLANS=old_catalog):
+            self.plan = _plan_catalog()["team"]
+            self.assertEqual(self.verify(self.checkout()), "succeeded")
+        consume_event_quota(self.project, quantity=100000)
+        self.plan = new_plan
+        with self.assertRaises(ValidationError):
+            self.checkout(reference="whr_revised_early")
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        self.expire()
+        self.assertEqual(self.verify(self.checkout(reference="whr_revised_new")), "succeeded")
+        self.assertEqual(
+            usage_snapshot(self.project)["events_remaining"], new_plan["monthly_event_quota"],
+        )
+
     def test_manual_checkout_does_not_enroll(self):
         self.assertEqual(self.verify(self.checkout()), "succeeded")
         self.sub.refresh_from_db()
@@ -197,7 +232,8 @@ class TeamRenewalTests(TestCase):
                 self.verify(self.checkout(reference="whr_escrow_renewal")), "succeeded",
             )
             self.assertEqual(
-                usage_snapshot(self.project)["events_remaining"], self.plan["monthly_event_quota"] - 90003,
+                usage_snapshot(self.project)["events_remaining"],
+                self.plan["monthly_event_quota"] - 90003,
             )
         with patch("django.utils.timezone.now", return_value=period_end):
             self.assertEqual(

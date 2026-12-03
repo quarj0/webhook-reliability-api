@@ -2,6 +2,7 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -9,7 +10,7 @@ from rest_framework.test import APIClient
 from apps.controlplane.models import AccountMembership, ProjectSubscription
 from apps.projects.creation import create_project
 from apps.webhooks.models import Account, APIKey, Project
-from apps.webhooks.usage import consume_event_quota
+from apps.webhooks.usage import EventQuotaExceeded, consume_event_quota
 from tests.project_fixtures import grant_test_team
 
 
@@ -77,6 +78,21 @@ class UsageAllowanceAPITests(TestCase):
         self.assertEqual(data["events_remaining"], 49996)
         self.assertEqual(data["allowance_window"], "calendar_month")
         self.assertIsNone(data["flex_credits_remaining"])
+
+    def test_free_exhaustion_resets_only_at_next_calendar_month(self):
+        quota = settings.CONTROL_DEFAULT_EVENT_QUOTA
+        end = datetime(2026, 11, 30, 23, 59, tzinfo=UTC)
+        with patch("django.utils.timezone.now", return_value=end):
+            consume_event_quota(self.project, quantity=quota)
+            with self.assertRaises(EventQuotaExceeded):
+                consume_event_quota(self.project)
+            data, _ = self.reports(self.project)
+            self.assertEqual(data["events_remaining"], 0)
+        with patch("django.utils.timezone.now", return_value=end + timedelta(minutes=1)):
+            consume_event_quota(self.project)
+            data, _ = self.reports(self.project)
+            self.assertEqual(data["events_remaining"], quota - 1)
+            self.assertEqual(data["allowance_window"], "calendar_month")
 
     def test_flex_only_reports_available_credits(self):
         ProjectSubscription.objects.filter(project=self.project).update(
