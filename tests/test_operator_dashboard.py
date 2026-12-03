@@ -1019,7 +1019,9 @@ def test_commercial_policy_requires_supervisor_and_audits_versioned_drafts(
     changed = deepcopy(data["configuration"])
     changed["plans"]["team"]["price_minor"] = 20_900
     body = {"expected_revision": data["revision"], "configuration": changed}
-    assert client.post(url, body, content_type="application/json", headers=headers).status_code == 403
+    assert client.post(
+        url, body, content_type="application/json", headers=headers,
+    ).status_code == 403
     staff.is_superuser = True
     staff.save(update_fields=["is_superuser"])
     invalid = deepcopy(body)
