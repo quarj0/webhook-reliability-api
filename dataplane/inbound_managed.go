@@ -67,7 +67,7 @@ func (s *managedInboundSources) get(ctx context.Context, id string) (inboundSour
 		return inboundSource{}, false, invalid
 	}
 	for _, route := range source.Routes {
-		if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) || !validRouteConditions(route.Conditions) {
+		if !routePattern.MatchString(route.Pattern) || !uuidPattern.MatchString(route.Destination) || !route.validConditions() {
 			return inboundSource{}, false, invalid
 		}
 	}

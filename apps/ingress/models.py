@@ -67,9 +67,19 @@ class IncomingSource(models.Model):
         self._check_advanced_routes()
 
     def _check_advanced_routes(self):
+        if self._state.adding or not self.routes.exclude(
+            conditions={}, condition_signature=""
+        ).exists():
+            return
+        previous = type(self).objects.filter(pk=self.pk).values(
+            "go_managed", "provider", "routing"
+        ).first()
         if (
-            not self._state.adding and (self.uses_go or self.routing != self.Routing.RULES)
-            and self.routes.exclude(conditions={}, condition_signature="").exists()
+            self.routing != self.Routing.RULES
+            or not previous
+            or previous["go_managed"] != self.go_managed
+            or previous["provider"] != self.provider
+            or previous["routing"] != self.routing
         ):
             raise ValidationError(
                 "Remove or convert advanced routes before changing source runtime or routing mode."
@@ -164,7 +174,7 @@ class EventRoute(models.Model):
             or (self.is_active and not advanced_route_available(self.source))
         ):
             raise ValidationError(
-                "Advanced conditions require an eligible Django rule source and no legacy selector."
+                "Advanced conditions require an eligible rule source and no legacy selector."
             )
         self.condition_signature = condition_signature(self.conditions)
         fields = kwargs.get("update_fields")
