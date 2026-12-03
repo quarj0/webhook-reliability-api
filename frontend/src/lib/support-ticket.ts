@@ -44,7 +44,7 @@ export type TicketDetail = {
   category: string;
   priority: string;
   status: string;
-  notes: { content: string; public: boolean; created_at: string }[];
+  notes: { content: string; public: boolean; customer?: boolean; created_at: string }[];
   conversation: { role: string; content: string }[];
 };
 

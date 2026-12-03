@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
+import { CustomerAnnouncements } from "@/components/customer-announcements";
 import { LogoutButton } from "@/components/logout-button";
 import { DashboardSidebar } from "@/components/dashboard-sidebar";
 import { WorkspaceTitle } from "@/components/workspace-title";
@@ -65,6 +66,7 @@ export default async function DashboardLayout({
           </div>
         </header>
         <main id="main" tabIndex={-1} className="console-main">
+          <CustomerAnnouncements />
           {children}
           <footer className="console-footer">
             <span>Hookstride</span>
