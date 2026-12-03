@@ -63,7 +63,10 @@ export default function BillingPolicyPage() {
           at the end of that period; calendar months do not reset Team usage
           for purchases governed by the paid-period allowance. Existing Team
           purchases retain the allowance window promised when purchased,
-          including calendar-month resets where applicable. A change to future
+          including calendar-month resets where applicable. Early extensions
+          and automatic renewals of legacy passes retain their existing
+          allowance contract; a new manual purchase after expiry may use the
+          current terms. A change to future
           purchase terms does not shorten or refill an existing paid period.
           An early verified renewal queues the next period without refilling the
           current one. Flex credits carry forward until used while eligible.
@@ -164,7 +167,7 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="6. Refund eligibility">
         <p>
-          You may request a refund of an unused prepaid purchase within
+          You may request a refund of an unused prepaid Team or Flex purchase within
           <strong> 14 calendar days</strong> after a confirmed payment. The
           standard eligibility conditions are:
         </p>
@@ -182,14 +185,16 @@ export default function BillingPolicyPage() {
             been spent on accepted or replayed events.
           </li>
           <li>
-            For notification credit purchases, the purchased credits must
-            remain unused for standard unused-purchase eligibility.
-          </li>
-          <li>
             The purchase is not associated with fraud, abusive use, or a
             previously settled chargeback.
           </li>
         </ul>
+        <p>
+          Notification credit refund requests are reviewed by support based on
+          the applicable purchase terms, usage and mandatory legal rights.
+          The standard Team and Flex eligibility window does not establish
+          a separate notification credit refund commitment.
+        </p>
         <p>
           We review unused-purchase requests against usage and processor
           records. Partial use, technical service incidents, and purchases older

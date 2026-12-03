@@ -20,7 +20,6 @@ export default function PrivacyPage() {
       title="Privacy Policy"
       lastUpdated="3 December 2026"
       intro="How we handle account information, usage records and personal data associated with webhook delivery."
-      lastUpdated="8 November 2026"
     >
       <p>
         This Privacy Policy explains how information is processed when you visit
@@ -201,9 +200,11 @@ export default function PrivacyPage() {
       </LegalSection>
       <LegalSection title="9. Retention and deletion">
         <p>
-          <strong>Webhook event history:</strong> default retention for terminal
-          events and associated attempts is 7 days on Free, 30 days on Flex and
-          90 days on Team. Scheduled pruning removes eligible records based on
+          <strong>Webhook event history:</strong> retention depends on the
+          active plan and deployment. Where plan-specific pruning is enabled,
+          the configured defaults are 7 days on Free, 30 days on Flex and
+          90 days on Team. Otherwise the configured deployment-wide retention
+          window applies. Scheduled pruning removes eligible records based on
           the active workspace entitlement and completion time. These windows
           are configurable, not exact deletion deadlines.
           Pending and in-flight events may be retained while processing,

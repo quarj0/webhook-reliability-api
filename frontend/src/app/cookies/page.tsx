@@ -16,7 +16,6 @@ export default function CookiesPage() {
       title="Cookie and Storage Policy"
       lastUpdated="3 December 2026"
       intro="Why we use browser storage, and the controls available to you."
-      lastUpdated="8 November 2026"
     >
       <p>
         Hookstride uses essential cookies to sign users in and protect their

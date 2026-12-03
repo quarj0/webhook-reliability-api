@@ -16,7 +16,6 @@ export default function DataProcessingPage() {
       title="Data Processing Addendum"
       lastUpdated="3 December 2026"
       intro="Responsibilities, safeguards and instructions for personal data carried through Hookstride."
-      lastUpdated="8 November 2026"
     >
       <p>
         This Data Processing Addendum ("DPA") supplements the
@@ -190,9 +189,10 @@ export default function DataProcessingPage() {
       <LegalSection title="11. Return, deletion and retention">
         <p>
           Customers may retrieve available event history through supported APIs
-          during the applicable retention period. Default terminal-event
-          retention is 7 days on Free, 30 days on Flex and 90 days on Team,
-          subject to applicable configuration and active entitlement. Associated incoming payload cleanup
+          during the applicable retention period. Where plan-specific pruning
+          is enabled, the configured defaults are 7 days on Free, 30 days on Flex and 90 days on Team.
+          Otherwise the configured deployment-wide retention window applies.
+          Associated incoming payload cleanup
           follows eligible delivery cleanup. Minimal payload-free replay
           receipts may remain for a longer default of 365 days. Pending events,
           invoices, audit records, backups or records preserved for a lawful
