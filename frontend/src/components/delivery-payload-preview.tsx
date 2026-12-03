@@ -49,7 +49,7 @@ function PreviewEditor({projectId,format,mapping}:Props) {
   }
   return <div className="workspace-full delivery-setup-widget space-y-3">
     <h3>Preview delivery payload</h3>
-    <p className="workspace-muted text-sm">Use synthetic data only. This dry run uses the backend renderer and fixed example event metadata. No delivery, event creation, save or quota debit occurs.</p>
+    <p className="workspace-muted text-sm">Use synthetic data only. Preview the rendered JSON with example event metadata. This does not send a webhook, save settings, create an event or consume your event allowance.</p>
     <label className="workspace-field"><span>Sample event type</span><input value={eventType} maxLength={160} onChange={e=>{setEventType(e.target.value);setError("");}} /></label>
     <label className="workspace-field"><span>Sample JSON payload</span><textarea className="workspace-contract-json" rows={6} spellCheck={false} maxLength={16384} value={sample} onChange={e=>{setSample(e.target.value);setError("");}} /></label>
     <button type="button" className="workspace-button workspace-button-alt" disabled={busy||!raw} onClick={()=>void preview()}>{busy?"Rendering…":"Preview JSON"}</button>
