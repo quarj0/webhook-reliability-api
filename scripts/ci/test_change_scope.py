@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from change_scope import classify, validation_scope
+from change_scope import changed_files, classify, validation_scope
 
 
 class ScopeTests(unittest.TestCase):
@@ -73,6 +74,35 @@ class ScopeTests(unittest.TestCase):
             with self.subTest(branch=branch):
                 self.assertEqual(validation_scope(changes, f"refs/heads/{branch}", "push")[:3], (True, True, True))
         self.assertEqual(validation_scope(changes, "refs/heads/feature/test", "workflow_dispatch")[:3], (True, True, True))
+
+
+    def test_reverted_push_delta_is_not_lost(self):
+        before = "1" * 40
+        with (
+            patch("change_scope.subprocess.check_output", return_value="base"),
+            patch("change_scope.diff_paths", side_effect=[
+                [("M", "docs/README.md")],
+                [("M", "apps/ingress/views.py")],
+            ]) as diff,
+            patch("change_scope.Path.read_text", return_value='{"before":"' + before + '"}'),
+            patch.dict("change_scope.os.environ", {"GITHUB_EVENT_NAME": "push"}),
+        ):
+            changes = changed_files()
+        self.assertEqual(diff.call_count, 2)
+        self.assertEqual(
+            validation_scope(changes, "refs/heads/feature/test", "push")[:3],
+            (True, False, True),
+        )
+
+    def test_missing_push_base_is_not_a_docs_only_success(self):
+        with (
+            patch("change_scope.subprocess.check_output", return_value="base"),
+            patch("change_scope.diff_paths", return_value=[("M", "README.md")]),
+            patch("change_scope.Path.read_text", return_value="{}"),
+            patch.dict("change_scope.os.environ", {"GITHUB_EVENT_NAME": "push"}),
+            self.assertRaises(ValueError),
+        ):
+            changed_files()
 
 
 if __name__ == "__main__":
