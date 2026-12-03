@@ -64,3 +64,11 @@ test("malformed responses cannot confirm test admission", async () => {
   assert.equal(result.status, 202);
   assert.equal(result.data.id, id);
 });
+
+test("atomic creation is capability-gated and does not skip confirmation on legacy response", () => {
+  const form = readFileSync(new URL("../../src/components/destination-create-form.tsx", import.meta.url), "utf8");
+  const manager = readFileSync(new URL("../../src/components/destination-manager.tsx", import.meta.url), "utf8");
+  assert.match(form, /const atomic = atomicContractAvailable && configureNow/);
+  assert.match(form, /mappingMatches\(saved.field_map, contract.field_map\)/);
+  assert.match(manager, /if \(contractReady\) setTesting\(destination\);\s*else setConfiguring\(destination\)/);
+});
