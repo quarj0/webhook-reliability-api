@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 
 import { djangoFetch, readResponse } from "@/lib/backend";
 import {
+  MFA_COOKIE,
   SESSION_COOKIE,
+  cookieOptions,
   sessionToken,
   validRequestOrigin,
 } from "@/lib/session";
@@ -11,6 +13,16 @@ import {
   ERASURE_BROWSER_COOKIE,
   erasureCookieOptions,
 } from "@/lib/account-erasure-cookie";
+
+export async function GET() {
+  const session = await sessionToken();
+  const browser = (await cookies()).get(ERASURE_BROWSER_COOKIE)?.value;
+  const ready = Boolean(session && browser && /^[0-9a-f]{64}$/.test(browser));
+  return NextResponse.json(
+    ready ? { ready: true } : { detail: "Open the link in the original signed-in browser." },
+    { status: ready ? 200 : 403, headers: { "Cache-Control": "private, no-store" } },
+  );
+}
 
 export async function POST(request: Request) {
   if (!validRequestOrigin(request))
@@ -51,12 +63,8 @@ export async function POST(request: Request) {
         ...erasureCookieOptions,
         maxAge: 0,
       });
-      response.cookies.set(SESSION_COOKIE, "", {
-        path: "/",
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        maxAge: 0,
-      });
+      response.cookies.set(SESSION_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
+      response.cookies.set(MFA_COOKIE, "", { ...cookieOptions(), maxAge: 0 });
     }
     return response;
   } catch {

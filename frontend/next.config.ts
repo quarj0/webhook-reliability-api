@@ -6,6 +6,13 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Enforced baseline excludes script-src so existing Next/Vinext hydration
   // keeps working. Nonce-based script-src needs separate staging validation.
+  async redirects() {
+    return [{
+      source: "/dashboard/account/confirm",
+      destination: "/account/deletion/confirm",
+      permanent: false,
+    }];
+  },
   async headers() {
     const securityHeaders = [
       {
@@ -29,6 +36,10 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/dashboard/:path*",
+        headers: [{ key: "Cache-Control", value: "private, no-store" }],
+      },
+      {
+        source: "/account/deletion/:path*",
         headers: [{ key: "Cache-Control", value: "private, no-store" }],
       },
       {
