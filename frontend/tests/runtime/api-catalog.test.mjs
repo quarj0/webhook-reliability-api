@@ -104,3 +104,22 @@ test("all static documentation fragments resolve to existing sections or unique 
   for (const source of sources) for (const match of source.matchAll(/(?:href=|\[)"(?:\/docs)?#([^"]+)"/g))
     assert.ok(ids.has(match[1]), "Missing documentation fragment: " + match[1]);
 });
+
+test("advanced routing and payload preview document capability-dependent contracts", () => {
+  const byKey = new Map(endpoints.map(e => [e.method + " " + e.path, e]));
+  const route = byKey.get("POST /control/v1/projects/{project_id}/incoming/routes/");
+  assert.equal(route.auth, "control");
+  assert.equal(route.body.conditions.mode, "all");
+  assert.deepEqual(route.response.conditions, route.body.conditions);
+  assert.match(route.description, /advanced_conditions: true/);
+  assert.match(route.description, /older servers may ignore them/);
+  assert.ok(byKey.has("GET /control/v1/projects/{project_id}/incoming/sources/"));
+  assert.equal(byKey.get("POST /api/v1/routes/").body.conditions, undefined);
+  const preview = byKey.get("POST /control/v1/projects/{project_id}/delivery-preview/");
+  assert.equal(preview.auth, "control");
+  assert.equal(preview.body.payload_format, "mapped");
+  assert.equal(Buffer.byteLength(preview.response.body), preview.response.bytes);
+  assert.deepEqual(JSON.parse(preview.response.body), {event:"order.completed",order_id:"example-123"});
+  assert.match(preview.description, /no delivery/);
+  assert.ok(byKey.has("GET /control/v1/projects/{project_id}/delivery-preview/"));
+});

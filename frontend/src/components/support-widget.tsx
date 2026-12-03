@@ -582,7 +582,7 @@ export function SupportWidget() {
           detail?: string;
         };
         if (response.status === 409 && humanSupportAvailable) setHumanTicket("");
-        throw new Error(problem.detail || "Support could not answer.");
+        throw new Error(problem.detail || "We couldn’t answer your question. Please try again or contact our support team.");
       }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -732,7 +732,7 @@ export function SupportWidget() {
         in_app?: boolean;
       };
       if (!response.ok || !data.reference) {
-        throw new Error(data.detail || "Could not create the ticket.");
+        throw new Error(data.detail || "We couldn’t create your support ticket. Please try again.");
       }
       setTicketReference(data.reference);
       if (humanSupportAvailable && data.in_app && data.ticket_id) {
@@ -952,7 +952,7 @@ export function SupportWidget() {
                   <p>
                     Reference: <strong>{ticketReference}</strong>
                   </p>
-                  <p>We&apos;ll review it and respond by email.</p>
+                  <p>Keep your reference number for follow-up.</p>
                 </div>
               ) : (
                 <form
@@ -1037,7 +1037,7 @@ export function SupportWidget() {
                       failures, integrations or billing.
                     </p>
                     <p className="hs-support-private-note">
-                      Never share API keys, signing secrets or recovery codes.
+                      For your security, do not share API keys, signing secrets or recovery codes.
                     </p>
                   </div>
                 )}
@@ -1052,7 +1052,7 @@ export function SupportWidget() {
                     {message.role === "assistant" ? (
                       <div className="hs-support-bubble">
                         <SupportMarkdown
-                          content={message.content || (busy ? "Thinking…" : "")}
+                          content={message.content || (busy ? "Preparing your response…" : "")}
                         />
                       </div>
                     ) : (
@@ -1100,7 +1100,7 @@ export function SupportWidget() {
                       !message.id.startsWith("pending-") &&
                       conversation && (
                         <div className="hs-support-feedback">
-                          <span>Helpful?</span>
+                          <span>Was this helpful?</span>
                           <button
                             type="button"
                             aria-label="Helpful answer"
@@ -1128,7 +1128,7 @@ export function SupportWidget() {
               )}
               {savedProjectStatus === "error" && (
                 <div role="alert">
-                  Could not verify your saved project.
+                  We couldn’t verify your saved project.
                   <button
                     type="button"
                     onClick={() => {

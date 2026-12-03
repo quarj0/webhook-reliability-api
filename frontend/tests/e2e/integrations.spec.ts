@@ -45,8 +45,8 @@ test("public integration guide accurately presents available providers and limit
   await expect(page.getByText(/not supported/i)).toBeVisible();
   await expect(page.getByText(/Multiple matching rules/)).toBeVisible();
   const features = page.locator(".integration-feature-list > div");
-  await expect(features).toHaveCount(6);
-  for (const title of ["JSON-field filtering", "Atomic outbound fan-out", "Destination authentication"]) {
+  await expect(features).toHaveCount(7);
+  for (const title of ["JSON-field filtering", "Advanced routing conditions", "Atomic outbound fan-out", "Destination authentication"]) {
     await expect(features.getByRole("heading", { name: title })).toBeVisible();
   }
   await expect(
