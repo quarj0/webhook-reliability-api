@@ -19,6 +19,9 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 20
+    outputs:
+      frontend_required: ${{ steps.scope.outputs.frontend_required }}
+      integration_required: ${{ steps.scope.outputs.integration_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -161,16 +164,16 @@ jobs:
         if: steps.scope.outputs.backend_required == 'true'
         run: uv run pytest
 
-  # All production validation belongs to this workflow. The existing Coolify
-  # workflow_run gate therefore waits for browser and integration checks too.
-  # Independent jobs check out the same SHA and use their own local resources.
-  # The workflow conclusion remains the deployment gate; no check is optional.
+  # One push entry point; reusable jobs retain their independent resources.
+  # Release and development integration branches always validate fully.
   frontend:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience'
+    needs: test
+    if: needs.test.outputs.frontend_required == 'true'
     uses: ./.github/workflows/frontend-ci.yml
 
   cross-stack:
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ops/ci-optimization' || github.ref == 'refs/heads/release/production-dependency-gate' || github.ref == 'refs/heads/feature/ops-console-resilience'
+    needs: test
+    if: needs.test.outputs.integration_required == 'true'
     uses: ./.github/workflows/integration-ci.yml
 
   dependency-audit:

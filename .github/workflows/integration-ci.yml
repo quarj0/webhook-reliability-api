@@ -1,19 +1,6 @@
 name: Django and Next.js integration
 on:
-  push:
-    branches: ['**', '!main', '!ops/ci-optimization', '!release/production-dependency-gate', '!feature/ops-console-resilience']
-    paths:
-      - 'apps/**'
-      - 'config/**'
-      - 'frontend/**'
-      - '!frontend/tests/e2e/**/*.spec.ts'
-      - 'manage.py'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - '.python-version'
-      - 'tests/e2e_devserver.py'
-      - '.github/workflows/integration-ci.yml'
-
+  # Automatic validation is orchestrated by CI; manual diagnostic runs remain available.
   workflow_dispatch:
   workflow_call:
 

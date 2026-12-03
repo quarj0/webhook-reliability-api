@@ -1,6 +1,6 @@
 import unittest
 
-from change_scope import classify
+from change_scope import classify, required_jobs
 
 
 class ScopeTests(unittest.TestCase):
@@ -48,6 +48,32 @@ class ScopeTests(unittest.TestCase):
             ),
             (True, False, []),
         )
+
+
+    def test_unified_job_selection(self):
+        cases = [
+            ([("M", "docs/README.md")], (False, False, False)),
+            ([("M", "apps/ingress/views.py")], (True, False, True)),
+            ([("M", "frontend/src/app/page.tsx")], (False, True, True)),
+            ([("M", "frontend/tests/e2e/smoke.spec.ts")], (False, True, False)),
+            ([("D", "frontend/tests/e2e/smoke.spec.ts")], (False, True, True)),
+            ([("M", "apps/webhooks/docs_catalog.json")], (True, True, True)),
+            ([("M", ".github/workflows/ci.yml")], (True, True, True)),
+            ([("M", "unknown.txt")], (True, True, True)),
+            ([("M", "apps/ingress/views.py"), ("M", "frontend/src/app/page.tsx")], (True, True, True)),
+            ([], (True, True, True)),
+        ]
+        for changes, expected in cases:
+            with self.subTest(changes=changes):
+                self.assertEqual(required_jobs(changes, "refs/heads/feature/example", "push"), expected)
+
+    def test_release_and_development_branches_are_not_scoped(self):
+        changes = [("M", "docs/README.md")]
+        for branch in ("main", "backend-dev", "frontend-dev", "release/example", "qa/example",
+                       "feature/ops-console-resilience", "fix/production-redis-dns"):
+            with self.subTest(branch=branch):
+                self.assertEqual(required_jobs(changes, f"refs/heads/{branch}", "push"), (True, True, True))
+        self.assertEqual(required_jobs(changes, "refs/heads/example", "workflow_dispatch"), (True, True, True))
 
 
 if __name__ == "__main__":
