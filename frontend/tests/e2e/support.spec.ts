@@ -1554,7 +1554,7 @@ test("a failed saved-project check cannot silently start a public conversation",
   const question = page.getByRole("textbox", { name: "Your support question" });
   await expect(
     page.getByRole("alert").filter({
-      hasText: "Unable to verify your saved project.",
+      hasText: "We couldn’t verify your saved project.",
     }),
   ).toBeVisible();
   await expect(question).toBeDisabled();
