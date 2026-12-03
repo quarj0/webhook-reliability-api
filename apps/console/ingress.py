@@ -12,17 +12,34 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 from django.views.decorators.http import require_POST
+from rest_framework.exceptions import PermissionDenied
 
+from apps.billing.ingress_capacity import lock_ingress_capacity, require_ingress_slot
+from apps.billing.reference_capacity import get_or_create_binding
 from apps.console.common import _console_action, _incoming_uuid, _render_console
 from apps.ingress.models import (
     EventRoute,
     IncomingSource,
-    ReferenceBinding,
     ReferenceRegistrationKey,
     new_source_secret,
 )
 from apps.ingress.verification import valid_event_pattern, valid_match_path
 from apps.webhooks.models import Endpoint
+
+
+def _capacity_console_action(request, *, action):
+    def guarded(project, membership, projects):
+        try:
+            return action(project, membership, projects)
+        except PermissionDenied as exc:
+            if not isinstance(exc.detail, dict) or exc.detail.get("code") not in (
+                "PROJECT_SOURCE_LIMIT", "PROJECT_ROUTE_LIMIT",
+                "PROJECT_REFERENCE_BINDING_LIMIT", "PROJECT_REGISTRATION_KEY_LIMIT",
+            ):
+                raise
+            messages.error(request, str(exc.detail["detail"]))
+            return redirect(f"/app/?project={project.pk}#connections")
+    return _console_action(request, action=guarded)
 
 
 @never_cache
@@ -90,6 +107,11 @@ def create_incoming_source(request):
                 is_active=True,
             )
         with transaction.atomic():
+            lock_ingress_capacity(project)
+            if provider != IncomingSource.Provider.STRIPE or secret:
+                require_ingress_slot(project, "source")
+            if destination and routing == IncomingSource.Routing.RULES:
+                require_ingress_slot(project, "route")
             source = IncomingSource.objects.create(
                 project=project,
                 name=name,
@@ -128,7 +150,7 @@ def create_incoming_source(request):
         messages.success(request, message)
         return redirect(f"/app/?project={project.id}#connections")
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
 
 
 @never_cache
@@ -170,13 +192,20 @@ def configure_incoming_source_secret(request):
                 projects,
                 error="Stripe's endpoint signing secret starts with whsec_.",
             )
-        source.signing_secret = secret
-        source.is_active = True
-        source.save(update_fields=["signing_secret", "is_active", "updated_at"])
+        with transaction.atomic():
+            if lock_ingress_capacity(project):
+                source = get_object_or_404(
+                    IncomingSource.objects.select_for_update(), pk=source.pk, project=project,
+                )
+                if not source.is_active:
+                    require_ingress_slot(project, "source")
+            source.signing_secret = secret
+            source.is_active = True
+            source.save(update_fields=["signing_secret", "is_active", "updated_at"])
         messages.success(request, "Provider secret saved. Incoming source is active.")
         return redirect(f"/app/?project={project.id}#connections")
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
 
 
 @never_cache
@@ -217,6 +246,8 @@ def create_incoming_route(request):
             )
         try:
             with transaction.atomic():
+                lock_ingress_capacity(project)
+                require_ingress_slot(project, "route")
                 EventRoute.objects.create(
                     source=source,
                     endpoint=endpoint,
@@ -235,7 +266,7 @@ def create_incoming_route(request):
         messages.success(request, "Routing rule added.")
         return redirect(f"/app/?project={project.id}#connections")
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
 
 
 @never_cache
@@ -268,7 +299,7 @@ def create_incoming_binding(request):
                 error="Enter an event reference up to 255 characters.",
             )
         with transaction.atomic():
-            binding, created = ReferenceBinding.objects.get_or_create(
+            binding, created = get_or_create_binding(
                 source=source,
                 reference=reference,
                 defaults={"endpoint": endpoint},
@@ -284,7 +315,7 @@ def create_incoming_binding(request):
         messages.success(request, "Reference assigned.")
         return redirect(f"/app/?project={project.id}#connections")
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
 
 
 @never_cache
@@ -338,7 +369,7 @@ def create_registration_key(request):
             },
         )
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
 
 
 @never_cache
@@ -359,4 +390,4 @@ def revoke_registration_key(request):
         messages.success(request, "Application registration key revoked.")
         return redirect(f"/app/?project={project.id}#connections")
 
-    return _console_action(request, action=action)
+    return _capacity_console_action(request, action=action)
