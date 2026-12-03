@@ -138,7 +138,9 @@ def reserve_checkout(project, user, *, reference, plan_code, plan, auto_renew=Fa
             and sub.current_period_end and sub.current_period_end > timezone.now()
             and sub.project.monthly_event_quota != plan["monthly_event_quota"]
         ):
-            raise ValidationError("The new Team allowance is available after your current pass ends.")
+            raise ValidationError(
+                "The new Team allowance is available after your current pass ends."
+            )
         if pending_renewal(sub):
             raise ValidationError("An automatic renewal payment is awaiting verification.")
         if auto_renew and (plan_code != "team" or not renewal_available()):

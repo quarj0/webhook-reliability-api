@@ -93,6 +93,33 @@ class TeamRenewalTests(TestCase):
             usage_snapshot(self.project)["events_remaining"], new_plan["monthly_event_quota"],
         )
 
+    @override_settings(HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=True)
+    def test_cutover_pause_blocks_new_checkout_but_allows_existing_verification(self):
+        with override_settings(HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED=False):
+            existing = self.checkout(True, reference="whr_before_cutover")
+        with self.assertRaisesMessage(ValidationError, "temporarily unavailable"):
+            self.checkout(reference="whr_during_cutover")
+        self.assertEqual(self.verify(existing), "succeeded")
+        self.expire()
+        self.assertIsNone(reserve_renewal(self.sub.pk))
+        self.assertEqual(BillingRecord.objects.count(), 1)
+
+    def test_early_checkout_cannot_replace_existing_purchased_team_quota(self):
+        from apps.webhooks.models import Project
+
+        self.assertEqual(self.verify(self.checkout()), "succeeded")
+        Project.objects.filter(pk=self.project.pk).update(monthly_event_quota=100_000)
+        consume_event_quota(self.project, quantity=100_000)
+        with self.assertRaisesMessage(ValidationError, "current pass ends"):
+            self.checkout(reference="whr_early_revised_price")
+        self.assertEqual(usage_snapshot(self.project)["events_remaining"], 0)
+        self.expire()
+        record = self.checkout(reference="whr_new_period")
+        self.assertEqual(self.verify(record), "succeeded")
+        self.assertEqual(
+            usage_snapshot(self.project)["events_remaining"], self.plan["monthly_event_quota"],
+        )
+
     def test_manual_checkout_does_not_enroll(self):
         self.assertEqual(self.verify(self.checkout()), "succeeded")
         self.sub.refresh_from_db()

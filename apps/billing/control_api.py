@@ -289,7 +289,9 @@ class BillingCheckoutView(ControlPlaneAuthenticatedView):
             lock_workspace(project.account_id)
             subscription = ProjectSubscription.objects.select_for_update().get(project=project)
             if settings.HOOKSTRIDE_BILLING_RESERVATIONS_PAUSED:
-                return Response({"detail": "New purchases are temporarily unavailable."}, status=503)
+                return Response(
+                    {"detail": "New purchases are temporarily unavailable."}, status=503,
+                )
             record = BillingRecord.objects.create(
                 subscription=subscription, provider=BillingRecord.Provider.DIRECT,
                 external_id=reference, plan_code=PLAN_CODE,

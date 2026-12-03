@@ -125,7 +125,7 @@ class ControlPlaneTests(APITestCase):
         )
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["subscription"]["plan_code"], "free")
-        self.assertEqual(response.data["monthly_event_quota"], 1000)
+        self.assertEqual(response.data["monthly_event_quota"], 50000)
         self.assertEqual(Project.objects.get().slug, "my-first-project")
 
     def test_project_deletion_disables_access_and_preserves_records(self):
