@@ -14,6 +14,9 @@ from apps.controlplane.models import ProjectSubscription
 from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 
 
+PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
+
+
 @dataclass(frozen=True)
 class IntakeConfiguration:
     disabled_reason: str | None = None
@@ -43,7 +46,7 @@ def read_configuration(
             .first()
         )
         if not project:
-            return IntakeConfiguration(disabled_reason="The Django project is missing or inactive.")
+            return IntakeConfiguration(disabled_reason=PROJECT_UNAVAILABLE)
 
         if (
             ProjectSubscription.objects.filter(project_id=project_id)

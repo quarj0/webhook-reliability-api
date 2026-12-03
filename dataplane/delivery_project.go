@@ -17,10 +17,10 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 			log.Fatal(err)
 		}
 	}
-	projects, err := managedDeliveryProjects(
-		os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID"),
-		os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS"),
-	)
+	allowIdle := os.Getenv("HOOKSTRIDE_GO_ALLOW_IDLE_WORKER") == "1"
+	pilot := os.Getenv("HOOKSTRIDE_GO_DELIVERY_PROJECT_ID")
+	list := os.Getenv("HOOKSTRIDE_GO_DELIVERY_WORKER_PROJECT_IDS")
+	projects, err := stagingDeliveryProjects(pilot, list, allowIdle)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -48,10 +48,21 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 		      AND column_name = 'event_id'
 		  )
 		  AND EXISTS (
+		    SELECT 1 FROM information_schema.columns
+		    WHERE table_schema = 'hookstride_data' AND table_name = 'projects'
+		      AND column_name = 'config_expires_at'
+		  )
+		  AND ($2::boolean OR EXISTS (
 		    SELECT 1 FROM hookstride_data.projects
 		    WHERE id = ANY($1::text[]::uuid[]) AND config_expires_at IS NOT NULL
-		  )`, projects).Scan(&ready); err != nil || !ready {
+		  ))`, projects, allowIdle).Scan(&ready); err != nil || !ready {
 		log.Fatal("delivery schema or synced project is unavailable")
+	}
+
+	if len(projects) == 0 {
+		log.Print("Go staging delivery worker idle: no projects selected")
+		<-ctx.Done()
+		return
 	}
 
 	extendedRecovery:=os.Getenv("HOOKSTRIDE_GO_EXTENDED_RECOVERY") == "1"
@@ -102,6 +113,14 @@ func runProjectWorker(ctx, startup context.Context, dsn string) {
 	worker.runClaims(ctx, parallelism, scheduler.runNext)
 	cancel()
 	<-pollDone
+}
+
+// Empty scope is never a wildcard and is accepted only in staging idle mode.
+func stagingDeliveryProjects(pilot, list string, allowIdle bool) ([]string, error) {
+	if allowIdle && pilot == "" && list == "" {
+		return []string{}, nil
+	}
+	return managedDeliveryProjects(pilot, list)
 }
 
 func newProjectDeliveryResolver(project string, key []byte) (func(deliveryJob) (deliveryTarget, error), error) {
