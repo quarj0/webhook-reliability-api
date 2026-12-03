@@ -1,15 +1,32 @@
 # Development routing acceptance
 
-Django is the control plane; Go is the target inbound/outbound data plane. Do not activate the legacy Django event-processing flag to satisfy Go acceptance. The production definitions and the application default remain unchanged. Use the separate Go capability flag only after verifying the deployed Go evaluator and synchronized configuration. Existing environment overrides take precedence. Ingress must already be enabled and its encryption and egress protections configured. The Go runtime must be the only processor for the tested project.
+Django owns configuration and authorization. Go owns inbound routing and outbound delivery. Do not enable legacy Django event processing to pass Go acceptance. This runbook is for development only; do not change production flags, projects, or deployments.
 
-**Blocked:** Steps 2–3 require the Go typed predicate evaluator, control-plane synchronization and reviewed capability activation (#497). Step 4 requires Go delivery-format and preview parity; the legacy Django preview is not acceptance. Do not run these steps against unsupported projects or treat a missing control as a test pass.
+## What can be tested
 
-After deploying the exact reviewed backend and frontend development heads and satisfying each prerequisite:
-1. Confirm migrations, API readiness, and worker health. Use a synthetic project that supports rule-based incoming routing and the supported delivery contract.
-2. Confirm the source listing returns advanced_conditions: true. Create all/any conditions through Incoming, and inspect the saved rules. Submit signed synthetic matching and nonmatching events; verify no misroutes, cross-project access or duplicate deliveries.
-3. Verify eq on number, boolean, string and null; exists for explicit null and absent fields. Reject invalid structures, overlapping legacy selectors, forbidden paths and over-limit conditions.
-4. Configure an envelope, raw JSON and mapped JSON destination; generate a synthetic preview; compare its body with an actual signed delivery, accounting for sample metadata. Verify no preview-side event, delivery, quota debit or saved settings.
-5. Verify retries and replay, fan-out, signature verification and authorization. Verify unsupported sources that do not support advanced conditions do not advertise these controls.
-6. Go-managed runtime parity remains a separate contract migration: the current Go evaluator uses ANDed string operators and its snapshot sync excludes typed conditions. Go's top-level allowlist/rename format is not the mapped JSON contract. Do not remove compatibility gates before versioned synchronization, exact semantic parity and acceptance tests pass.
+| Capability | Release evidence | Hosted dev gate |
+| --- | --- | --- |
+| Typed advanced conditions for Go-managed Custom sources | Evaluator and encrypted control-plane snapshot synchronization merged in #497 | Verify the deployed Go revision includes #497, synchronize the test project, and check the source advertises `advanced_conditions: true`. |
+| Typed advanced conditions for other Go providers | Not covered by #497 | Leave gated until the provider's managed ingress and typed-condition synchronization are both verified. |
+| Go payload transformation and delivery preview | Not delivered by #497 | Require the same Go delivery-format contract in preview and real delivery. A legacy Django preview or the Go top-level allowlist/rename format does not pass. |
 
-Never activate production features based solely on a successful build. Verify the deployed revision and record the browser and delivery acceptance results.
+## 1. Verify the dev deployment
+
+- Record the exact deployed Django, Go, and frontend revisions. Check migrations, API readiness, and worker health. A merged PR alone is not evidence of deployment or activation.
+- Use a disposable dev project configured for Go-managed Custom ingress and a test receiver you control. Confirm dev ingress, encrypted configuration synchronization, and egress protections are working, and that only Go processes that project's events.
+- After verifying the deployed Go revision and synchronized configuration, enable `WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED=1` in dev only. Inspect the effective configuration: existing environment overrides take precedence. Do not enable the unrelated legacy Django flag to make the controls appear.
+
+## 2. Test Custom routing through the dev site
+
+1. Open the dev dashboard's Incoming view. Confirm the selected Custom source exposes rule controls and the source list from `GET /control/v1/projects/{project_id}/incoming/sources/` returns `advanced_conditions: true` for that source. Missing or false means blocked, not passed.
+2. Save `all` and `any` conditions. Reload the page and verify the persisted rules match what you saved. Submit signed synthetic events that match and do not match; confirm that only intended destinations receive them, without duplicates. Verify unsupported sources do not expose advanced controls.
+3. Verify `eq` on numbers, booleans, strings, and explicit null; verify `exists` distinguishes a present null from an absent field. Confirm validation rejects invalid structures, legacy selectors mixed with typed conditions, disallowed paths, and over-limit conditions.
+4. Confirm fan-out, signature verification, retries, replay, and project authorization on the Go delivery path. Use only test destinations and synthetic events.
+
+## 3. Test payload transformation and preview once Go support ships
+
+1. Confirm `GET /control/v1/projects/{project_id}/delivery-preview/` returns `available: true` for the same Go-backed test project. If unavailable, record the gate as blocked.
+2. Through the dashboard, preview the envelope, raw JSON, and mapped JSON formats. For each format, compare the rendered body to an actual signed Go delivery of the same sample, accounting for sample metadata. Verify the signature against the transmitted bytes.
+3. Confirm preview does not save settings, create events or deliveries, debit quota, or contact the test destination. Confirm project authorization and supported validation errors.
+
+Record each step as pass, fail, or blocked, with the deployed revisions and observed browser or delivery evidence. Keep routing and payload-format results separate; a passing routing smoke test does not unblock payload preview or production.
