@@ -14,10 +14,10 @@ test("pricing defaults to USD estimates and loads rates without location lookup"
   });
   await page.goto("/#pricing");
   await expect(
-    page.locator("#pricing").getByText("≈ USD 7.92", { exact: true }),
+    page.locator("#pricing").getByText("≈ USD 15.92", { exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  await expect(page.getByText("Estimated · charged GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.getByText("Estimated · charged GHS 199.00", { exact: true })).toBeVisible();
   expect(lookups, "USD default loads the shared exchange-rate feed once").toBe(1);
 });
 
@@ -32,14 +32,14 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const free = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Free", exact: true }) });
   const team = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Team", exact: true }) });
   const flex = pricing.locator("article").filter({ has: page.getByRole("heading", { name: "Flex", exact: true }) });
-  await expect(free.getByRole("list", { name: "Included features" })).toContainText("1,000 event units / calendar month");
+  await expect(free.getByRole("list", { name: "Included features" })).toContainText("50,000 event units / calendar month");
   await expect(free).toContainText("No team invitations");
   await expect(free).toContainText("7 days of terminal delivery history");
-  await expect(team).toContainText("100,000 event units / 30-day period");
+  await expect(team).toContainText("250,000 event units / 30-day period");
   await expect(team).toContainText("90 days of terminal delivery history");
   await expect(team).toContainText("Unused units expire at period end");
   await expect(team).toContainText("Optional automatic renewal (eligible cards)");
-  await expect(flex).toContainText("10,000 prepaid event credits");
+  await expect(flex).toContainText("25,000 prepaid event credits");
   await expect(flex).toContainText("30 days of terminal delivery history");
   await expect(flex).toContainText("Unused active credits carry forward");
   for (const card of [free, team, flex]) {
@@ -48,9 +48,9 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   const option = (code: string) =>
     page.locator(".currency-option", { hasText: code });
   await option("EUR").click();
-  await expect(page.getByText("≈ EUR 6.93", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ EUR 13.93", { exact: true })).toBeVisible();
   await option("USD").click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
     page.getByText(/Reference rates dated 2026-11-11/),
@@ -69,7 +69,7 @@ test("actual pricing switches straight to the chosen currency and remembers it",
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
   await option("GHS").click();
   await expect(
-    page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
+    page.locator("#pricing").getByText("GHS 199.00", { exact: true }),
   ).toBeVisible();
   await expect(page.locator("#pricing").getByText(/≈/)).toHaveCount(0);
 });
@@ -81,7 +81,7 @@ test("a retired automatic preference falls back to USD", async ({ page }) => {
   await page.route("**/api/display-currency", (route) => route.fulfill({ json: feed }));
   await page.goto("/#pricing");
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
 });
 
 test("failed default USD conversion keeps exact GHS prices usable", async ({ page }) => {
@@ -91,7 +91,7 @@ test("failed default USD conversion keeps exact GHS prices usable", async ({ pag
   await page.goto("/#pricing");
   await expect(page.getByRole("radio", { name: /^USD/ })).toBeChecked();
   await expect(
-    page.locator("#pricing").getByText("GHS 99.00", { exact: true }),
+    page.locator("#pricing").getByText("GHS 199.00", { exact: true }),
   ).toBeVisible();
   await page.getByText("About currency conversion", { exact: true }).click();
   await expect(
@@ -108,9 +108,9 @@ test("saved GHS preference shows exact prices without a rates request", async ({
   });
   await page.goto("/#pricing");
   await expect(page.getByRole("radio", { name: /^GHS/ })).toBeChecked();
-  await expect(page.locator("#pricing").getByText("GHS 99.00", { exact: true })).toBeVisible();
+  await expect(page.locator("#pricing").getByText("GHS 199.00", { exact: true })).toBeVisible();
   expect(lookups).toBe(0);
   await page.locator(".currency-option", { hasText: "USD" }).click();
-  await expect(page.getByText("≈ USD 7.92", { exact: true })).toBeVisible();
+  await expect(page.getByText("≈ USD 15.92", { exact: true })).toBeVisible();
   expect(lookups).toBe(1);
 });

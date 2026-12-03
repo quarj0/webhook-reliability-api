@@ -292,14 +292,11 @@ for (const [group, policies] of [
         await expect(
           page.getByRole("heading", { name: heading, exact: true }),
         ).toBeVisible();
-        const revised = [
-          "/privacy",
-          "/cookies",
-          "/data-processing",
-          "/subprocessors",
-        ].includes(route);
+        const updated = route === "/acceptable-use"
+          ? "3 November 2026"
+          : "3 December 2026";
         await expect(
-          page.getByText(`Last updated ${revised ? "8" : "3"} November 2026`),
+          page.getByText(`Last updated ${updated}`),
         ).toBeVisible();
         await expect(
           page

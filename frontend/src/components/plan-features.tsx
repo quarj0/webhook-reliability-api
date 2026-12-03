@@ -11,8 +11,8 @@ export function PlanFeatures({
 }) {
   const paid = code !== "free";
   const credits = code === "flex";
-  const quota = plan ? plan.monthly_event_quota : code === "team" ? 100000 : 1000;
-  const creditCount = plan?.credits_per_purchase ?? 10000;
+  const quota = plan ? plan.monthly_event_quota : code === "team" ? 250000 : 50000;
+  const creditCount = plan?.credits_per_purchase ?? 25000;
   const features: Feature[] = [
     {
       text: credits

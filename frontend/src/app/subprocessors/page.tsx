@@ -15,7 +15,7 @@ export default function SubprocessorsPage() {
     <LegalShell
       title="Service Providers and Subprocessors"
       intro="How third-party processing supports Hookstride, and who receives information."
-      lastUpdated="8 November 2026"
+      lastUpdated="3 December 2026"
     >
       <p>
         We use service providers where necessary to operate Hookstride. Their
@@ -60,6 +60,10 @@ export default function SubprocessorsPage() {
           Hookstride delivers them. Those external applications and receiving
           endpoints are not automatically Hookstride subprocessors. Customers
           remain responsible for lawful disclosure and recipient security.
+          This also applies to customer-selected operational alert channels,
+          such as Slack or custom webhook receivers where enabled. Those
+          services receive the information needed for the selected alert and
+          may process it under their own terms.
         </p>
       </LegalSection>
       <LegalSection title="3. Data and international processing">

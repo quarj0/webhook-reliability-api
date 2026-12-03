@@ -14,6 +14,7 @@ export default function BillingPolicyPage() {
   return (
     <LegalShell
       title="Billing and Refund Policy"
+      lastUpdated="3 December 2026"
       intro="How prepaid access, event credits, usage, payment verification and refunds work."
     >
       <p>
@@ -28,38 +29,48 @@ export default function BillingPolicyPage() {
       <LegalSection title="1. Available plans">
         <ul>
           <li>
-            <strong>Free:</strong> a no-charge monthly allowance, currently
-            1,000 accepted events per workspace each calendar month. One active
-            project, 7 days of terminal delivery logs, and no team invitations.
+            <strong>Free:</strong> a no-charge event allowance per workspace,
+            resetting each calendar month. The current allowance and resource
+            limits are shown in the applicable plan and workspace settings.
           </li>
           <li>
             <strong>Team:</strong> a prepaid 30-day access period with a
-            fixed event allowance, currently 100,000 accepted event units
-            per workspace per paid period. Includes additional
-            projects, team invitations, and 90 days of terminal delivery logs.
+            fixed event allowance per workspace per paid period, subject to
+            the purchased entitlement. Includes paid workspace features and
+            applicable resource and retention limits.
           </li>
           <li>
-            <strong>Flex:</strong> prepaid blocks of event credits, currently
-            10,000 credits per bundle. Unused credits carry forward while your
+            <strong>Flex:</strong> prepaid blocks of event credits in the
+            quantity shown at checkout. Unused credits carry forward while your
             eligible Flex account remains active and are consumed when a new
             event is accepted or a replay is chargeable. The workspace shares
-            its credits across projects and includes team invitations and 30
-            days of terminal delivery logs.
+            its credits across projects and includes paid workspace features
+            and applicable resource and retention limits.
           </li>
         </ul>
         <p>
-          The published default prices are GHS 99 per Team period and GHS 30 per
-          Flex bundle. These are the standard catalog settings, not a substitute
-          for checking the actual amount shown by your project at checkout. Any
-          applicable taxes, processor charges or price changes will be displayed
-          before payment where required.
+          The standard revised offers are 50,000 event units per calendar
+          month on Free, GHS 199 for 250,000 event units per Team paid
+          30-day period, and GHS 30 for a bundle of 25,000 Flex credits.
+          Current prices, event allowances, project and integration limits,
+          and available notification offers are determined by the applicable
+          plan catalog and workspace entitlement. See the plan offer and
+          verified checkout for current amounts and quantities. Changes to
+          future offers do not alter the terms of a completed purchase.
         </p>
       </LegalSection>
       <LegalSection title="2. Prepaid access and renewal">
         <p>
           Paid plans are prepaid. Team provides one allowance for each paid
           30-day period beginning after verified activation. Unused units expire
-          at the end of that period; calendar months do not reset Team usage.
+          at the end of that period; calendar months do not reset Team usage
+          for purchases governed by the paid-period allowance. Existing Team
+          purchases retain the allowance window promised when purchased,
+          including calendar-month resets where applicable. Early extensions
+          and automatic renewals of legacy passes retain their existing
+          allowance contract; a new manual purchase after expiry may use the
+          current terms. A change to future
+          purchase terms does not shorten or refill an existing paid period.
           An early verified renewal queues the next period without refilling the
           current one. Flex credits carry forward until used while eligible.
           Team access may revert to Free or an eligible Flex entitlement at expiry.
@@ -74,8 +85,10 @@ export default function BillingPolicyPage() {
           money and non-reusable cards require manual renewal.
         </p>
         <p>
-          A pending checkout is not a successful payment. Billing status is
-          updated only after verification with the processor. Changing between
+          A pending checkout is not a successful payment. Payment success or
+          failure is determined from verified processor information. If the
+          processor has not resolved a transaction, its outcome remains
+          unconfirmed and no entitlement is added on that basis. Changing between
           paid plans may be limited while a prepaid Team period remains active
           or Flex credits remain unused.
         </p>
@@ -111,6 +124,25 @@ export default function BillingPolicyPage() {
           purchasing project before checkout.
         </p>
       </LegalSection>
+      <LegalSection title="Notification allowances and prepaid credits">
+        <p>
+          Where enabled, operational alerts have separate notification
+          allowances and limits. Extra notification credits are a distinct,
+          one-time prepaid purchase, shared within the purchasing workspace.
+          They do not increase event intake limits, renew a Team period or
+          replace Flex event credits. Paid notification usage requires explicit
+          opt-in and is subject to the available balance and applicable project
+          and workspace limits. The verified checkout displays the quantity,
+          price and currency before payment.
+        </p>
+        <p>
+          Notification availability and supported channels depend on the
+          deployment and project settings. Delivery to a customer-selected
+          channel is not guaranteed. Credits are added only after verified
+          payment. Refunds or reversals may adjust the remaining balance;
+          contact support for unused-purchase eligibility and reconciliation.
+        </p>
+      </LegalSection>
       <LegalSection title="5. Payment processing">
         <p>
           Supported direct checkout payments are handled through
@@ -138,7 +170,7 @@ export default function BillingPolicyPage() {
       </LegalSection>
       <LegalSection title="6. Refund eligibility">
         <p>
-          You may request a refund of an unused prepaid purchase within
+          You may request a refund of an unused prepaid Team or Flex purchase within
           <strong> 14 calendar days</strong> after a confirmed payment. The
           standard eligibility conditions are:
         </p>
@@ -160,6 +192,12 @@ export default function BillingPolicyPage() {
             previously settled chargeback.
           </li>
         </ul>
+        <p>
+          Notification credit refund requests are reviewed by support based on
+          the applicable purchase terms, usage and mandatory legal rights.
+          The standard Team and Flex eligibility window does not establish
+          a separate notification credit refund commitment.
+        </p>
         <p>
           We review unused-purchase requests against usage and processor
           records. Partial use, technical service incidents, and purchases older
