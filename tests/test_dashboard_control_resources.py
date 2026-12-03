@@ -205,6 +205,42 @@ class DashboardResourceContractTests(TestCase):
             404,
         )
 
+    @patch("apps.billing.control_api._paystack")
+    def test_plan_checkout_validates_displayed_quote_before_reserving_payment(self, provider):
+        overview = self.client.get(self.url("billing/"))
+        self.assertEqual(overview.status_code, 200, overview.data)
+        self.assertIs(overview.data["plan_quote_verification"], True)
+        for quote in (
+            {"expected_plan_amount_minor": 9800, "expected_plan_currency": "GHS"},
+            {"expected_plan_amount_minor": 9900, "expected_plan_currency": "USD"},
+            {"expected_plan_amount_minor": 9900},
+            {"expected_plan_currency": "GHS"},
+        ):
+            with self.subTest(quote=quote):
+                response = self.client.post(
+                    self.url("billing/checkout/"), {"plan_code": "team", **quote},
+                    format="json",
+                )
+                self.assertEqual(response.status_code, 409, response.data)
+                self.assertFalse(BillingRecord.objects.exists())
+                provider.assert_not_called()
+        provider.return_value = {
+            "authorization_url": "https://checkout.paystack.com/example-session",
+        }
+        response = self.client.post(
+            self.url("billing/checkout/"),
+            {
+                "plan_code": "team",
+                "expected_plan_amount_minor": 9900,
+                "expected_plan_currency": "GHS",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        provider.assert_called_once()
+        self.assertEqual(provider.call_args.kwargs["payload"]["amount"], "9900")
+        self.assertEqual(BillingRecord.objects.count(), 1)
+
     @patch("apps.billing.control_api._reconcile_verified_payment")
     def test_staging_and_production_payment_references_never_overlap(self, reconcile):
         reconcile.return_value = "succeeded"
