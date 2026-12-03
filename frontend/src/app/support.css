@@ -208,3 +208,81 @@
 .hs-support-history-delete { flex: 0 0 36px; display: grid; place-items: center; border: 1px solid #d6e1da; border-radius: 9px; background: transparent; color: inherit; cursor: pointer; }
 .hs-support-history-clear { padding: 7px 10px; border: 1px solid #d6e1da; border-radius: 7px; background: transparent; color: inherit; font-size: 12px; cursor: pointer; }
 [data-theme="dark"] :is(.hs-support-history-delete, .hs-support-history-clear) { border-color: #456051; }
+
+/* Accessible support palette. Keep text and its actual surface paired in both themes. */
+.hs-support {
+  --support-readable: #20382e;
+  --support-secondary: #465e52;
+  --support-link: #175b40;
+  --support-control-border: #71877a;
+  --support-focus: #176b4e;
+  --support-code-bg: #e5eee8;
+  --support-row-bg: #f5f9f6;
+}
+:is([data-theme="dark"], .dark) .hs-support {
+  --support-readable: #f0f6f0;
+  --support-secondary: #b8cec0;
+  --support-link: #a4e2bc;
+  --support-control-border: #81998a;
+  --support-focus: #a4e2bc;
+  --support-code-bg: #34463c;
+  --support-row-bg: #293d32;
+}
+.hs-support .hs-support-markdown :is(p, h4, li, strong, em, blockquote, th, td, code, pre) {
+  color: var(--support-readable);
+}
+.hs-support .hs-support-markdown :is(code, pre),
+.hs-support .hs-support-table th { background: var(--support-code-bg); }
+.hs-support .hs-support-markdown pre code { background: transparent; }
+.hs-support .hs-support-table tr:nth-child(even) td { background: var(--support-row-bg); }
+.hs-support .hs-support-table :is(th, td) { border-color: var(--support-control-border); }
+.hs-support .hs-support-markdown a,
+.hs-support .hs-support-markdown a :is(strong, em, code),
+.hs-support .hs-support-references a,
+.hs-support .hs-support-escalate,
+.hs-support .hs-support-back,
+.hs-support .hs-support-project-head button,
+.hs-support .hs-support-destination :is(a, .hs-support-once-secret button) {
+  color: var(--support-link);
+}
+.hs-support :is(.hs-support-header span, .hs-support-empty p, .hs-support-empty .hs-support-private-note,
+  .hs-support-message > span, .hs-support-references small, .hs-support-feedback,
+  .hs-support-ticket-form p, .hs-support-project-view p, .hs-support-project-health li small,
+  .hs-support-action-area small, .hs-support-action-review dt, .hs-support-destination-review dt,
+  .hs-support-nudge-dismiss, .hs-support-project-choice span) { color: var(--support-secondary); }
+.hs-support .hs-support-feedback button {
+  min-height: 24px;
+  border-color: var(--support-control-border);
+}
+.hs-support .hs-support-feedback button[aria-pressed="true"] {
+  color: var(--support-link);
+  border-color: var(--support-link);
+}
+.hs-support :is(input, textarea)::placeholder { color: var(--support-secondary); opacity: 1; }
+.hs-support :is(.hs-support-composer, .hs-support-ticket-form input, .hs-support-ticket-form select,
+  .hs-support-ticket-form textarea, .hs-support-destination-form input,
+  .hs-support-destination-form select, .hs-support-destination-form textarea,
+  .hs-support-action-area input, .hs-support-action-area select) { border-color: var(--support-control-border); }
+.hs-support .hs-support-composer:focus-within { outline: 2px solid var(--support-focus); outline-offset: 2px; }
+.hs-support :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--support-focus);
+  outline-offset: 2px;
+}
+.hs-support .hs-support-composer textarea:focus-visible { outline-offset: 0; }
+:is([data-theme="dark"], .dark) .hs-support .hs-support-empty h3 { color: var(--support-readable); }
+:is([data-theme="dark"], .dark) .hs-support .hs-support-project-choice:is(:hover, :focus-visible) {
+  background: #304a3b;
+  color: var(--support-readable);
+}
+:is([data-theme="dark"], .dark) .hs-support .hs-support-primary,
+:is([data-theme="dark"], .dark) .hs-support .hs-support-composer button {
+  background: #a4e2bc;
+  color: #173d39;
+}
+:is([data-theme="dark"], .dark) .hs-support .hs-support-message .hs-support-quick-actions > .hs-support-primary {
+  background: #244233;
+  color: var(--support-link);
+}
+@media (pointer: coarse) {
+  .hs-support .hs-support-feedback button { min-height: 44px; min-width: 44px; }
+}
