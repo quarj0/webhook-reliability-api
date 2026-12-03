@@ -1,19 +1,13 @@
 name: Django and Next.js integration
 on:
-  push:
-    branches: ['**']
-    paths:
-      - 'apps/**'
-      - 'config/**'
-      - 'frontend/**'
-      - 'tests/e2e_devserver.py'
-      - '.github/workflows/integration-ci.yml'
+  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-integration-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

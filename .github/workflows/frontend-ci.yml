@@ -1,16 +1,12 @@
 name: Next.js frontend CI
 on:
-  push:
-    branches: ['**']
-    paths:
-      - 'frontend/**'
-      - '.github/workflows/frontend-ci.yml'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: hookstride-frontend-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

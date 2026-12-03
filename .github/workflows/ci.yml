@@ -5,6 +5,7 @@ on:
   # Fork pull-request code is not executed on the persistent runner.
   push:
     branches: ['**']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,6 +20,9 @@ jobs:
     if: github.repository == 'quarj0/webhook-reliability-api'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride-ci]
     timeout-minutes: 30
+    outputs:
+      frontend_required: ${{ steps.scope.outputs.frontend_required }}
+      integration_required: ${{ steps.scope.outputs.integration_required }}
     steps:
       - name: Verify separate CI runner user
         run: |
@@ -32,29 +36,44 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Test change-scope classifier
+        run: python3 -m unittest discover -s scripts/ci -p 'test_change_scope.py'
+
+      - name: Determine feature-branch validation scope
+        id: scope
+        run: python3 scripts/ci/change_scope.py
 
       - name: Install uv
+        if: steps.scope.outputs.backend_required == 'true'
         uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
         with:
           version: latest-known
           enable-cache: true
 
       - name: Install Python 3.14.6
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv python install 3.14.6
 
       - name: Install dependencies
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv sync --frozen --all-groups
 
       - name: Django system check
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py check
 
       - name: Check migrations
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py makemigrations --check --dry-run
 
       - name: Validate OpenAPI schema
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py spectacular --file "$RUNNER_TEMP/schema.yml" --validate --fail-on-warn
 
       - name: Validate production settings
+        if: steps.scope.outputs.backend_required == 'true'
         env:
           WEBHOOK_SIGNING_ALLOW_PLAINTEXT: "0"
           WEBHOOK_SIGNING_KEYS: '{"k1":"dGVzdC1vbmx5LW91dGJvdW5kLWtleS1tYXRlcmlhbCE="}'
@@ -72,6 +91,7 @@ jobs:
         run: uv run python manage.py check --deploy --fail-level WARNING
 
       - name: Validate Coolify Compose with only three environment variables
+        if: steps.scope.outputs.backend_required == 'true'
         env:
           DATABASE_URL: "postgresql://user:ci-password@db.example.com/app_db?sslmode=require"
           DJANGO_ALLOWED_HOSTS: "api.example.com"
@@ -79,23 +99,37 @@ jobs:
         run: docker compose -f docker-compose.coolify.yml config --quiet
 
       - name: Verify offline static asset collection
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python manage.py collectstatic --settings=config.static_build_settings --noinput
 
       - name: Verify gevent runtime
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run python -c "import gevent; print(gevent.__version__)"
 
       - name: Lint
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run ruff check .
 
       - name: Test
+        if: steps.scope.outputs.backend_required == 'true'
         run: uv run pytest
+
+  frontend:
+    needs: test
+    if: needs.test.outputs.frontend_required == 'true'
+    uses: ./.github/workflows/frontend-ci.yml
+
+  cross-stack:
+    needs: test
+    if: needs.test.outputs.integration_required == 'true'
+    uses: ./.github/workflows/integration-ci.yml
 
   docker:
     # Production image builds run only after merging into main.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, contabo-hookstride]
     timeout-minutes: 45
-    needs: test
+    needs: [test, frontend, cross-stack]
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
