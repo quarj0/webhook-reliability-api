@@ -2,13 +2,13 @@
 
 import toast from "react-hot-toast";
 
-import { Fragment, FormEvent, useState } from "react";
+import { Fragment, FormEvent, useRef, useState } from "react";
 import Link from "next/link";
 
 import { DestinationSetupContract } from "@/components/destination-setup-contract";
 import { DestinationTestStep } from "@/components/destination-test-step";
 import { DestinationCreateForm } from "@/components/destination-create-form";
-import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation } from "@/lib/destination-pages";
+import { DESTINATION_PAGE_SIZE, destinationPageCount, showDestinationNavigation, parseDestinationCapacity, type DestinationCapacity } from "@/lib/destination-pages";
 import type { Destination } from "@/lib/types";
 import { OneTimeSecretModal } from "@/components/one-time-secret-modal";
 
@@ -31,20 +31,28 @@ export function DestinationManager({
   projectId,
   initial,
   pagination,
+  initialCapacity = null,
   canManage,
   reachabilityRequired,
+  atomicContractAvailable = false,
   recoveryHealthAvailable = false,
   apiOrigin,
 }: {
   projectId: string;
   initial: Destination[];
   pagination?: { page: number; count: number };
+  initialCapacity?: DestinationCapacity | null;
   canManage: boolean;
   reachabilityRequired?: boolean;
+  atomicContractAvailable?: boolean;
   recoveryHealthAvailable?: boolean;
   apiOrigin: string | null;
 }) {
   const [items, setItems] = useState(initial);
+  const [capacity, setCapacity] = useState(initialCapacity);
+  const [capacityKnown, setCapacityKnown] = useState(initialCapacity !== null);
+  const [capacityLoading, setCapacityLoading] = useState(false);
+  const capacityGeneration = useRef(0);
   const [total, setTotal] = useState(pagination?.count ?? initial.length);
   const [creating, setCreating] = useState(false);
   const currentPage = pagination?.page ?? 1;
@@ -61,6 +69,26 @@ export function DestinationManager({
   const base = "/api/projects/" + projectId + "/destinations";
   const dashboardRoot = "/dashboard/projects/" + projectId + "/destinations";
   const navigationLocked = busy || creating || Boolean(secret || testing || configuring || editingId);
+
+  async function refreshCapacity() {
+    const generation = ++capacityGeneration.current;
+    setCapacity(null);
+    setCapacityLoading(true);
+    try {
+      const response = await fetch(base + "/?page=1", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5000),
+      });
+      if (generation !== capacityGeneration.current || !response.ok) return;
+      const next = parseDestinationCapacity(response.headers);
+      setCapacity(next);
+      if (next) setCapacityKnown(true);
+    } catch {
+      // The backend remains authoritative; do not invent a count.
+    } finally {
+      if (generation === capacityGeneration.current) setCapacityLoading(false);
+    }
+  }
 
   function startEdit(item: Destination) {
     if (creating || busy || secret || testing || configuring) return;
@@ -134,6 +162,7 @@ export function DestinationManager({
       setTotal(count => Math.max(0, count - 1));
       if (editingId === item.id) setEditingId(null);
       toast.success("Destination deleted.");
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -154,6 +183,7 @@ export function DestinationManager({
       const data = (await response.json()) as Destination & Feedback;
       if (!response.ok || !data.id) {
         toast.error(errorMessage(data, "Could not update destination."));
+        if (data.code === "PROJECT_DESTINATION_LIMIT" || capacityKnown) void refreshCapacity();
         return;
       }
       setItems((items) =>
@@ -162,6 +192,7 @@ export function DestinationManager({
       toast.success(
         item.is_active ? "Destination paused." : "Destination activated.",
       );
+      if (capacityKnown) void refreshCapacity();
     } catch {
       toast.error("Could not connect to the destination service.");
     } finally {
@@ -210,22 +241,47 @@ export function DestinationManager({
           onDone={() => setSecret("")}
         />
       )}
+      {capacityKnown && (
+        <section className="workspace-card" aria-labelledby="destination-capacity-heading">
+          <div className="workspace-card-head">
+            <h2 id="destination-capacity-heading">Active destination capacity</h2>
+            <button type="button" className="workspace-button workspace-button-alt"
+              disabled={capacityLoading || navigationLocked} onClick={() => void refreshCapacity()}>
+              Refresh usage
+            </button>
+          </div>
+          <p role="status">
+            {capacityLoading ? "Refreshing capacity…" : capacity
+              ? capacity.active + " of " + capacity.limit + " active destinations"
+              : "Capacity unavailable. Refresh to check your current allowance."}
+          </p>
+          {capacity && <p>
+            {capacity.active >= capacity.limit
+              ? "No active slots remain. Pause a destination before adding or resuming another."
+              : (capacity.limit - capacity.active) + " active slots available."}
+            {" "}Editing and rotating secrets do not use additional slots.
+          </p>}
+        </section>
+      )}
       {canManage && currentPage === 1 && (
         <DestinationCreateForm
           projectId={projectId}
           reachabilityRequired={reachabilityRequired}
+          atomicContractAvailable={atomicContractAvailable}
           interactionLocked={Boolean(editingId || busy || secret || testing || configuring)}
           onBusyChange={setCreating}
-          onCreated={(destination, signingSecret) => {
+          onCreated={(destination, signingSecret, contractReady) => {
             // Defensive reset: an inserted row may evict the last edited row.
             setEditingId(null);
-            setConfiguring(destination);
+            if (contractReady) setTesting(destination);
+            else setConfiguring(destination);
             setItems((previous) => {
               const updated = [destination, ...previous.filter(item => item.id !== destination.id)];
               return pagination ? updated.slice(0, DESTINATION_PAGE_SIZE) : updated;
             });
             setTotal(count => count + 1);
             setSecret(signingSecret);
+            if (capacityKnown) void refreshCapacity();
           }}
         />
       )}
