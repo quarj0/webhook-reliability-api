@@ -493,6 +493,56 @@ def test_only_go_pilot_advertises_public_event_api(staging_project, settings):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_shopify_default_route_conditions_are_project_and_role_scoped(staging_project, settings):
+    from apps.ingress.models import EventRoute, IncomingSource
+
+    settings.WEBHOOK_INGRESS_ENABLED = True
+    settings.WEBHOOK_GO_ADVANCED_ROUTE_CONDITIONS_ENABLED = True
+    settings.WEBHOOK_INGRESS_ENCRYPTION_KEY = base64.urlsafe_b64encode(b"x" * 32).decode()
+    project = staging_project()
+    settings.GO_DASHBOARD_PROJECT_ID = str(project.id)
+    other_project = Project.objects.create(
+        account=project.account, name="Other project", slug=str(uuid4()),
+    )
+    source = IncomingSource.objects.create(
+        project=project, provider="shopify", name="Orders", routing="rules",
+        signing_secret="test-shopify-app-secret",
+    )
+    endpoint = Endpoint.objects.create(project=project, name="Receiver", url="https://example.com")
+    route = EventRoute.objects.create(
+        source=source, endpoint=endpoint, event_pattern="*",
+    )
+    user = get_user_model().objects.create_user(username="shopify-routing-user")
+    membership = AccountMembership.objects.create(
+        account=project.account, user=user, role=AccountMembership.Role.VIEWER,
+    )
+    _, token = ControlToken.issue(
+        user=user, name="Dashboard", expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    control = APIClient()
+    control.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+    path = f"/control/v1/projects/{project.id}/incoming/routes/{route.id}/conditions/"
+    conditions = {"mode": "any", "rules": [{"path": "order_number", "op": "exists"}]}
+    request = {"conditions": conditions}
+    assert control.patch(path, request, format="json").status_code == 403
+
+    membership.role = AccountMembership.Role.DEVELOPER
+    membership.save(update_fields=["role"])
+    other_path = path.replace(str(project.id), str(other_project.id))
+    assert control.patch(other_path, request, format="json").status_code == 404
+    route.refresh_from_db()
+    assert route.conditions == {}
+
+    response = control.patch(path, request, format="json")
+    assert response.status_code == 200, response.json()
+    route.refresh_from_db()
+    assert route.conditions == conditions
+    assert route.condition_signature
+    assert route.source_id == source.id and route.endpoint_id == endpoint.id
+    assert route.event_pattern == "*"
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("provider", ["shopify", "custom"])
 def test_dashboard_managed_source_routes_only_through_go(
     staging_project, monkeypatch, settings, request, provider
