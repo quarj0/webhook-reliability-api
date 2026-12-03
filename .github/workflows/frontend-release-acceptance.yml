@@ -30,7 +30,7 @@ jobs:
           run_install: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
-      - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs
+      - run: node --test tests/runtime/payment-status.test.mjs tests/runtime/workspace-allowance.test.mjs tests/runtime/activity-read.test.mjs tests/runtime/api-key-capacity.test.mjs
       - run: pnpm run build
       - run: pnpm run build:vinext
       - run: pnpm exec playwright install --with-deps chromium
