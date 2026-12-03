@@ -3,6 +3,7 @@ from datetime import timedelta
 from threading import Barrier
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import close_old_connections, connection
@@ -33,7 +34,7 @@ class WorkspaceEntitlementTests(TestCase):
     def test_free_limit_survives_replacing_project_and_counts_legacy_projects(self):
         legacy = Project.objects.create(account=self.workspace, name="Legacy", slug="legacy")
         consume_event_quota(legacy, quantity=300)
-        consume_event_quota(self.project, quantity=700)
+        consume_event_quota(self.project, quantity=settings.CONTROL_DEFAULT_EVENT_QUOTA - 300)
         with self.assertRaises(PermissionDenied):
             project_for(self.workspace, "blocked")
         Project.objects.filter(account=self.workspace).update(is_active=False)
