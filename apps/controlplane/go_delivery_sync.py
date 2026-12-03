@@ -4,11 +4,11 @@ import os
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from django.core.exceptions import ImproperlyConfigured, ValidationError
-
+from apps.ingress.delivery_contracts import validate_field_map
 from apps.webhooks.security import validate_public_webhook_url
 from apps.webhooks.signing_secrets import decrypt_signing_secret
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from django.core.exceptions import ImproperlyConfigured, ValidationError
 
 
 def delivery_config_key(value: str) -> bytes:
@@ -21,7 +21,9 @@ def delivery_config_key(value: str) -> bytes:
     return key
 
 
-def seal_destinations(project_id: UUID, destinations, key: bytes) -> tuple[tuple[UUID, bytes], ...]:
+def seal_destinations(
+    project_id: UUID, destinations, key: bytes, *, contracts=None,
+) -> tuple[tuple[UUID, bytes], ...]:
     cipher = AESGCM(key)
     sealed = []
     for destination_id, url, signing_ciphertext in destinations:
@@ -35,14 +37,41 @@ def seal_destinations(project_id: UUID, destinations, key: bytes) -> tuple[tuple
             ):
                 raise ValueError
             secret = decrypt_signing_secret(signing_ciphertext, destination_id, project_id)
-        except ValueError, ImproperlyConfigured, ValidationError:
+        except (ValueError, ImproperlyConfigured, ValidationError):
             raise ValidationError(
                 "Each active delivery destination needs HTTPS on port 443 "
                 "and an encrypted signing key."
             ) from None
         nonce = os.urandom(12)
-        aad = f"hookstride:go-destination:v1:{project_id}:{destination_id}".encode("ascii")
-        payload = json.dumps({"url": url, "secret": secret}).encode()
+        version = "v1"
+        config = {"url": url, "secret": secret}
+        if contracts is not None:
+            version = "v2"
+            try:
+                contract = contracts.get(destination_id)
+                mode = contract.payload_format if contract else "envelope"
+                mapping = validate_field_map(contract.field_map) if mode == "mapped" else {}
+                auth_mode = contract.auth_mode if contract else "signed"
+                credential = (
+                    contract.get_credential() if contract and auth_mode != "signed" else ""
+                )
+                if (
+                    mode not in {"envelope", "raw", "mapped"}
+                    or auth_mode not in {"signed", "bearer", "api_key"}
+                    or (auth_mode != "signed" and (
+                        not 1 <= len(credential) <= 512
+                        or any(not 33 <= ord(character) <= 126 for character in credential)
+                    ))
+                ):
+                    raise ValueError
+            except (ValueError, ImproperlyConfigured)  :
+                raise ValidationError("A Go destination delivery contract is invalid.") from None
+            config.update(
+                payload_contract={"payload_format": mode, "field_map": mapping},
+                auth_mode=auth_mode, credential=credential,
+            )
+        aad = f"hookstride:go-destination:{version}:{project_id}:{destination_id}".encode("ascii")
+        payload = json.dumps(config).encode()
         sealed.append((destination_id, nonce + cipher.encrypt(nonce, payload, aad)))
     return tuple(sealed)
 

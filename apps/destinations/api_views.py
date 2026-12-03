@@ -3,6 +3,20 @@
 Existing delivery API-key endpoints remain unchanged. All lookups are project-scoped.
 """
 
+from apps.billing.destination_capacity import destination_capacity
+from apps.controlplane.access import get_project_membership, require_role
+from apps.controlplane.base import ControlPlaneAuthenticatedView
+from apps.controlplane.models import AccountMembership
+from apps.destinations.reachability import require_reachable_destination
+from apps.events.go_history import uses_go_history
+from apps.ingress.models import EndpointDeliveryContract
+from apps.ingress.serializers import EndpointDeliveryContractSerializer
+from apps.webhooks.models import Endpoint, generate_signing_secret
+from apps.webhooks.serializers import (
+    EndpointCreateSerializer,
+    EndpointSecretRotationSerializer,
+    EndpointSerializer,
+)
 from django.conf import settings
 from django.db import transaction
 from django.db.models.deletion import ProtectedError
@@ -13,19 +27,9 @@ from rest_framework import serializers, status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from apps.billing.destination_capacity import destination_capacity
-from apps.controlplane.access import get_project_membership, require_role
-from apps.controlplane.base import ControlPlaneAuthenticatedView
-from apps.controlplane.models import AccountMembership
-from apps.destinations.capabilities import atomic_destination_contract_available
-from apps.destinations.reachability import require_reachable_destination
-from apps.ingress.models import EndpointDeliveryContract
-from apps.ingress.serializers import EndpointDeliveryContractSerializer
-from apps.webhooks.models import Endpoint, generate_signing_secret
-from apps.webhooks.serializers import (
-    EndpointCreateSerializer,
-    EndpointSecretRotationSerializer,
-    EndpointSerializer,
+from apps.destinations.capabilities import (
+    atomic_destination_contract_available,
+    go_destination_payload_available,
 )
 
 
@@ -177,6 +181,8 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
         if not settings.WEBHOOK_INGRESS_ENABLED:
             raise Http404
         project, _ = get_project_membership(request.user, project_id)
+        if uses_go_history(project) and not go_destination_payload_available(project):
+            raise Http404
         endpoint = get_object_or_404(Endpoint, pk=destination_id, project=project)
         contract = EndpointDeliveryContract.objects.filter(endpoint=endpoint).first()
         if contract:
@@ -198,6 +204,8 @@ class DestinationDeliveryContractView(ControlPlaneAuthenticatedView):
             raise Http404
         project, member = get_project_membership(request.user, project_id)
         require_role(member, AccountMembership.Role.DEVELOPER)
+        if uses_go_history(project) and not go_destination_payload_available(project):
+            raise Http404
         endpoint = get_object_or_404(
             Endpoint.objects.select_for_update(),
             pk=destination_id,

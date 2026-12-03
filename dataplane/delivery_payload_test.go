@@ -1,0 +1,153 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func mappedDeliveryFixture(t *testing.T) deliveryPayloadContract {
+	t.Helper()
+	var c deliveryPayloadContract
+	if err := json.Unmarshal([]byte(`{"payload_format":"mapped","field_map":{"data.amount":"payload.payment.total","data.id":"event.id","missing":"payload.obscure.field","flag":{"const":true},"tag":{"const":"<é>"}}}`), &c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestDeliveryContractPreviewMatchesSignedBody(t *testing.T) {
+	contract := mappedDeliveryFixture(t)
+	payload := json.RawMessage(`{"payment":{"total":9007199254740999},"ignored":"private"}`)
+	token := "whdr_" + strings.Repeat("a", 64)
+	project := "11111111-1111-1111-1111-111111111111"
+	seen := 0
+	a := api{publicProjectAPI: true, publicManagedIngress: true, previewAuthorization: func(ctx context.Context, digest [32]byte, requested string) error {
+		seen++
+		if requested != project || digest != sha256.Sum256([]byte(token+"\x00"+project)) {
+			return errAuthorization
+		}
+		return nil
+	}}
+	handler := a.routes()
+	reqData, _ := json.Marshal(payloadPreviewRequest{deliveryPayloadContract: contract, Payload: payload, EventType: "invoice.paid"})
+	for _, tt := range []struct {
+		path, key, project string
+		want               int
+	}{
+		{"/api/v1/delivery-preview/", "whrk_fixture", project, 401},
+		{"/api/v1/delivery-preview/", token, "22222222-2222-2222-2222-222222222222", 401},
+		{"/go/api/v1/delivery-preview/", token, project, 404},
+		{"/api/v1/delivery-preview/", token, project, 200},
+	} {
+		req := httptest.NewRequest("POST", tt.path, bytes.NewReader(reqData))
+		req.Header.Set("Authorization", "Bearer "+tt.key)
+		req.Header.Set("X-Hookstride-Project", tt.project)
+		res := httptest.NewRecorder()
+		handler.ServeHTTP(res, req)
+		if res.Code != tt.want {
+			t.Fatalf("status for %s = %d; want %d", tt.path, res.Code, tt.want)
+		}
+		if res.Code != 200 {
+			continue
+		}
+		var preview struct {
+			Body  string
+			Bytes int
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &preview); err != nil {
+			t.Fatal(err)
+		}
+		job := deliveryJob{id: previewEventID, createdAt: previewCreatedAt, eventType: "invoice.paid", payload: payload}
+		target := deliveryTarget{url: "https://example.com/webhook", secret: []byte("fixture-signing-key"), payloadContract: &contract, authMode: "api_key", credential: "fixture-receiver-key"}
+		delivery, err := signedDeliveryRequest(context.Background(), target, job, time.Unix(1780000000, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(delivery.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expected := `{"data":{"amount":9007199254740999,"id":"00000000-0000-4000-8000-000000000001"},"flag":true,"missing":null,"tag":"<é>"}`
+		if string(body) != expected || string(body) != preview.Body || len(body) != preview.Bytes {
+			t.Fatalf("preview and delivery differ: %q vs %q", preview.Body, body)
+		}
+		mac := hmac.New(sha256.New, target.secret)
+		mac.Write([]byte("1780000000."))
+		mac.Write(body)
+		if delivery.Header.Get("X-Webhook-Signature") != "v1="+hex.EncodeToString(mac.Sum(nil)) || delivery.Header.Get("X-Api-Key") != target.credential {
+			t.Fatal("signature or receiver credential missing")
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("database authentication called %d times, want 2", seen)
+	}
+}
+
+func TestDeliveryPayloadContractRejectsForbiddenOrAmplifiedMapping(t *testing.T) {
+	job := deliveryJob{id: previewEventID, createdAt: previewCreatedAt, eventType: "test.event", payload: json.RawMessage(`{"id":1}`)}
+	for _, raw := range []string{
+		`{"payload_format":"mapped","field_map":{"object":"payload","object.id":"event.id"}}`,
+		`{"payload_format":"mapped","field_map":{"constructor.key":"payload"}}`,
+		`{"payload_format":"mapped","field_map":{"result":"payload.__proto__.key"}}`,
+		`{"payload_format":"mapped","field_map":{"result":{"const":[]}}}`,
+		`{"payload_format":"raw","field_map":{"result":"payload"}}`,
+	} {
+		var c deliveryPayloadContract
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := renderDeliveryPayload(job, c); !errors.Is(err, errDeliveryPayloadContract) {
+			t.Fatalf("invalid contract accepted: %s", raw)
+		}
+	}
+	job.payload = json.RawMessage(`{"data":"` + strings.Repeat("x", 180<<10) + `"}`)
+	c := deliveryPayloadContract{Format: "mapped", FieldMap: map[string]json.RawMessage{"first": json.RawMessage(`"payload.data"`), "second": json.RawMessage(`"payload.data"`)}}
+	if _, err := renderDeliveryPayload(job, c); !errors.Is(err, errDeliveryPayloadContract) {
+		t.Fatal("unsafe amplification was accepted")
+	}
+}
+
+func TestGoDeliveryFormatSnapshotRemainsPinnedOnRetry(t *testing.T) {
+	ctx, pool := deliveryTestDatabase(t)
+	store := postgresStore{pool}
+	tenant := seedTenant(t, ctx, pool, 10)
+	id := seedDelivery(t, ctx, store, tenant)
+	scope := destinationScope{project: tenant.project, destination: tenant.endpoints[0]}
+	job, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || job == nil {
+		t.Fatalf("claim: %v", err)
+	}
+	original := deliveryTarget{payloadContract: &deliveryPayloadContract{Format: "mapped", FieldMap: map[string]json.RawMessage{"stored": json.RawMessage(`"event.id"`)}}, authMode: "bearer", credential: "nonpersistent-fixture"}
+	forged := *job
+	forged.lease = "22222222-2222-2222-2222-222222222222"
+	if _, err := store.freezeDeliveryContract(ctx, forged, original); !errors.Is(err, errDeliveryLeaseExpired) {
+		t.Fatalf("forged lease changed the snapshot: %v", err)
+	}
+	frozen, err := store.freezeDeliveryContract(ctx, *job, original)
+	if err != nil || frozen.Contract == nil || frozen.Contract.Format != "mapped" || frozen.AuthMode != "bearer" {
+		t.Fatalf("could not pin first contract: %+v, %v", frozen, err)
+	}
+	var raw string
+	if err := pool.QueryRow(ctx, "SELECT payload_contract_snapshot::text FROM hookstride_data.delivery_outbox WHERE event_id=$1::uuid", id).Scan(&raw); err != nil || strings.Contains(raw, original.credential) {
+		t.Fatalf("snapshot leaks receiver credential: %v", err)
+	}
+	makeDue(t, ctx, pool, id)
+	retry, err := store.claimDelivery(ctx, scope, deliveryLease)
+	if err != nil || retry == nil {
+		t.Fatalf("retry claim: %v", err)
+	}
+	changed := deliveryTarget{payloadContract: &deliveryPayloadContract{Format: "raw"}, authMode: "bearer", credential: "rotated"}
+	frozen, err = store.freezeDeliveryContract(ctx, *retry, changed)
+	if err != nil || frozen.Contract == nil || frozen.Contract.Format != "mapped" || frozen.AuthMode != "bearer" {
+		t.Fatalf("retry changed pinned contract: %+v, %v", frozen, err)
+	}
+}

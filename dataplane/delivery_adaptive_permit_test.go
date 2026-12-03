@@ -93,10 +93,10 @@ func TestDestinationAdaptivePermitCompetingWorkers(t *testing.T) {
 	defer receiver.Close()
 	defer unblock()
 	slowWorker:=deliveryWorker{store:store,target:deliveryTarget{
-		destinationScope{slow.project,slow.endpoints[0]},receiver.URL+"/slow",[]byte("fixture-slow"),
+		scope: destinationScope{slow.project,slow.endpoints[0]},url: receiver.URL+"/slow",secret: []byte("fixture-slow"),
 	},client:receiver.Client(),adaptiveDestination:true}
 	fastWorker:=deliveryWorker{store:store,target:deliveryTarget{
-		destinationScope{fast.project,fast.endpoints[0]},receiver.URL+"/fast",[]byte("fixture-fast"),
+		scope: destinationScope{fast.project,fast.endpoints[0]},url: receiver.URL+"/fast",secret: []byte("fixture-fast"),
 	},client:receiver.Client(),adaptiveDestination:true}
 	done:=make(chan error,2)
 	for range 2 {

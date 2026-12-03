@@ -165,7 +165,7 @@ func TestDeliveryLatencyUnderConcurrentIntake(t *testing.T) {
 			client := deliveryReceiverClient(nil, tc.parallel)
 			defer client.CloseIdleConnections()
 			worker := deliveryWorker{store: postgresStore{workerPool}, target: deliveryTarget{
-				destinationScope{tenant.project, tenant.endpoints[0]}, receiver.URL, []byte("fixture-secret"),
+				scope: destinationScope{tenant.project, tenant.endpoints[0]}, url: receiver.URL, secret: []byte("fixture-secret"),
 			}, client: client, notify: tc.notify, observe: func(o deliveryObservation) {
 				if o.attempt == 1 {
 					mu.Lock()

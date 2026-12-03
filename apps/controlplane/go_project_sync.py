@@ -2,16 +2,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from apps.billing.workspace_entitlements import workspace_entitlement
+from apps.controlplane.go_history_key import sync_history_key
+from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
+from apps.controlplane.models import ProjectSubscription
+from apps.ingress.models import EndpointDeliveryContract
+from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection, transaction
 
-from apps.billing.workspace_entitlements import workspace_entitlement
 from apps.controlplane.go_delivery_sync import seal_destinations, sync_destination_delivery
-from apps.controlplane.go_history_key import sync_history_key
-from apps.controlplane.go_inbound_sync import seal_managed_sources, sync_inbound_sources
-from apps.controlplane.models import ProjectSubscription
-from apps.webhooks.models import APIKey, Endpoint, Project, UsageMonthly
+from apps.destinations.capabilities import go_destination_payload_available
 
 PROJECT_UNAVAILABLE = "The Django project is missing or inactive."
 
@@ -101,11 +103,17 @@ def read_configuration(
                 keys=active_keys,
                 destinations=destination_names,
             )
+        contracts = None
+        if go_destination_payload_available(project):
+            contracts = EndpointDeliveryContract.objects.in_bulk(
+                destinations.values_list("id", flat=True),
+            )
         try:
             delivery = seal_destinations(
                 project_id,
                 destinations.values_list("id", "url", "signing_secret_ciphertext"),
                 delivery_key,
+                contracts=contracts,
             )
         except ValidationError as exc:
             return IntakeConfiguration(disabled_reason=exc.messages[0])

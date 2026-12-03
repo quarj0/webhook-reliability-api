@@ -57,8 +57,8 @@ func checkExtendedOutageBacklog(t *testing.T,backlog int) {
 		w.WriteHeader(204)
 	}))
 	defer receiver.Close()
-	worker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{owner.project,owner.endpoints[0]},receiver.URL+"/outage",[]byte("outage-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
-	fast:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{other.project,other.endpoints[0]},receiver.URL+"/healthy",[]byte("healthy-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	worker:=deliveryWorker{store:store,target:deliveryTarget{scope: destinationScope{owner.project,owner.endpoints[0]},url: receiver.URL+"/outage",secret: []byte("outage-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	fast:=deliveryWorker{store:store,target:deliveryTarget{scope: destinationScope{other.project,other.endpoints[0]},url: receiver.URL+"/healthy",secret: []byte("healthy-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
 	advance:=func() {
 		t.Helper()
 		if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.destination_dispatch_limits SET blocked_until=clock_timestamp()-interval '1 second' WHERE project_id=$1::uuid",owner.project);err!=nil {t.Fatal(err)}
@@ -129,8 +129,8 @@ func TestDeliveryExtendedOutagePauseAndExpiry(t *testing.T) {
 		if online.Load() {w.WriteHeader(204)} else {w.WriteHeader(503)}
 	}))
 	defer receiver.Close()
-	pauseWorker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{paused.project,paused.endpoints[0]},receiver.URL+"/paused",[]byte("pause-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
-	expiryWorker:=deliveryWorker{store:store,target:deliveryTarget{destinationScope{expired.project,expired.endpoints[0]},receiver.URL+"/expired",[]byte("expiry-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	pauseWorker:=deliveryWorker{store:store,target:deliveryTarget{scope: destinationScope{paused.project,paused.endpoints[0]},url: receiver.URL+"/paused",secret: []byte("pause-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
+	expiryWorker:=deliveryWorker{store:store,target:deliveryTarget{scope: destinationScope{expired.project,expired.endpoints[0]},url: receiver.URL+"/expired",secret: []byte("expiry-secret")},client:receiver.Client(),circuit:true,adaptiveDestination:true,extendedRecovery:true}
 	// An event accepted over seven days ago fails its next temporary
 	// receiver attempt; it must not be silently replayed or purged.
 	if _,err:=pool.Exec(ctx,"UPDATE hookstride_data.events SET created_at=clock_timestamp()-interval '8 days' WHERE id=$1::uuid",expiredID);err!=nil {t.Fatal(err)}
