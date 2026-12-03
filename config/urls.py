@@ -4,7 +4,6 @@ from django.urls import include, path
 from apps.controlplane import auth_views, billing, dashboard, mfa_views, workspace_views
 from apps.ingress.registration import RegisterReferenceView
 from apps.ingress.views import IncomingWebhookView
-
 from apps.operator_dashboard import desk as operator_desk
 from apps.operator_dashboard.commercial import CommercialPolicyView
 from apps.operator_dashboard.communications import AnnouncementsView
