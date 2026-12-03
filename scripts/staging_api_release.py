@@ -37,8 +37,7 @@ def require(condition, reason):
 
 def command(args, *, timeout=60):
     # Do not echo raw Docker/git output on error: inspect contains credentials.
-    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            timeout=timeout, check=False)
+    result = subprocess.run(args, capture_output=True, timeout=timeout, check=False)
     require(result.returncode == 0, "Command failed; inspect locally without sharing secrets.")
     return result.stdout
 
@@ -207,7 +206,9 @@ def inventory():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inventory", "prepare", "init", "switch", "recover", "stop"))
+    parser.add_argument(
+        "action", choices=("inventory", "prepare", "init", "switch", "recover", "stop")
+    )
     parser.add_argument("--slot", choices=("blue", "green"), default="blue")
     parser.add_argument("--image")
     parser.add_argument("--revision")
