@@ -59,22 +59,37 @@ class ScopeTests(unittest.TestCase):
             ([("M", "frontend/tests/e2e/smoke.spec.ts")], (False, True, False)),
             ([("D", "frontend/tests/e2e/old.spec.ts")], (False, True, True)),
             ([("M", "apps/webhooks/docs_catalog.json")], (True, True, True)),
-            ([("M", "frontend/src/app/page.tsx"), ("M", "apps/ingress/views.py")], (True, True, True)),
+            (
+                [("M", "frontend/src/app/page.tsx"), ("M", "apps/ingress/views.py")],
+                (True, True, True),
+            ),
             ([("M", ".github/workflows/ci.yml")], (True, True, True)),
             ([("M", "go-data-plane/main.go")], (True, True, True)),
             ([], (True, True, True)),
         ]
         for changes, expected in cases:
             with self.subTest(changes=changes):
-                self.assertEqual(validation_scope(changes, "refs/heads/feature/test", "push")[:3], expected)
+                self.assertEqual(
+                    validation_scope(changes, "refs/heads/feature/test", "push")[:3],
+                    expected,
+                )
 
     def test_development_release_and_manual_runs_keep_full_coverage(self):
         changes = [("M", "docs/README.md")]
-        for branch in ("main", "backend-dev", "frontend-dev", "release/candidate", "ops/consolidate-ci-triggers", "feature/ops-console-resilience"):
+        for branch in (
+            "main", "backend-dev", "frontend-dev", "release/candidate",
+            "ops/consolidate-ci-triggers", "feature/ops-console-resilience",
+            "qa/customer-feature-integration",
+        ):
             with self.subTest(branch=branch):
-                self.assertEqual(validation_scope(changes, f"refs/heads/{branch}", "push")[:3], (True, True, True))
-        self.assertEqual(validation_scope(changes, "refs/heads/feature/test", "workflow_dispatch")[:3], (True, True, True))
-
+                self.assertEqual(
+                    validation_scope(changes, f"refs/heads/{branch}", "push")[:3],
+                    (True, True, True),
+                )
+        self.assertEqual(
+            validation_scope(changes, "refs/heads/feature/test", "workflow_dispatch")[:3],
+            (True, True, True),
+        )
 
     def test_reverted_push_delta_is_not_lost(self):
         before = "1" * 40
