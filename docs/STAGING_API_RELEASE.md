@@ -53,9 +53,13 @@ durable journal blocks new switches on interruption; recover restores the
 previous healthy slot. No automatic deletion or stopping of API containers,
 no public DNS or route change. Retain both slots and private state for rollback.
 If preparation fails, inspect the specifically named rehearsal slot privately;
-do not remove the original Coolify API. After recording evidence, stop the
-private controller only when its journal is clean, remove only the two
-rehearsal containers and unset the CI pause to resume ordinary staging rollout.
+do not remove the original Coolify API. After recording evidence, use the same controller and its clean-journal gate:
+
+    python3 scripts/staging_api_release.py stop --infra-checkout /path/to/hookstride-infrastructure --deployments-fenced
+
+After the controller exits and no pending journal remains, remove only the two
+explicitly named rehearsal containers (not any Coolify service), then unset
+the CI pause to resume ordinary staging rollout.
 
 ## Release blockers
 

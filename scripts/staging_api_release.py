@@ -87,7 +87,7 @@ def environment(entries):
 def runtime_environment(source, image):
     current = environment(source["Config"]["Env"])
     defaults = environment(image["Config"].get("Env") or [])
-    require(HOST in current.get("DJANGO_ALLOWED_HOSTS", "").split(","),
+    require(HOST in {host.strip() for host in current.get("DJANGO_ALLOWED_HOSTS", "").split(",")},
             "Staging host not configured.")
     require(current.get("DJANGO_DEBUG") == "0" and current.get("DATABASE_URL")
             and current.get("DJANGO_SECRET_KEY"), "Incomplete staging configuration.")
@@ -185,7 +185,7 @@ def control(action, slot, checkout):
         temp.flush()
         command([sys.executable, temp.name, action, "--directory", str(STATE / "proxy"),
                  "--ports", *map(str, PORTS), "--host", HOST, "--slot", slot], timeout=100)
-    print(f"{action}: verified loopback cutover gate passed; both slots retained.")
+    print(f"{action}: reviewed controller completed; both slots retained.")
 
 
 def inventory():
@@ -207,7 +207,7 @@ def inventory():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("inventory", "prepare", "init", "switch", "recover"))
+    parser.add_argument("action", choices=("inventory", "prepare", "init", "switch", "recover", "stop"))
     parser.add_argument("--slot", choices=("blue", "green"), default="blue")
     parser.add_argument("--image")
     parser.add_argument("--revision")
