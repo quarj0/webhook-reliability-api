@@ -17,6 +17,27 @@ import type { BillingResponse } from "@/lib/console-entities";
 import { WorkspaceAccountingNote } from "@/components/workspace-accounting-note";
 import { PlanFeatures, UsageMeteringNote } from "@/components/plan-features";
 
+const resourceLabels: Record<string, string> = {
+  active_projects: "Active projects (workspace)",
+  active_api_keys: "Active API keys (project)",
+  active_destinations: "Active destinations (project)",
+  active_sources: "Active sources (project)",
+  active_routes: "Active routes (project)",
+  reference_bindings: "Stored reference bindings (project)",
+  registration_keys: "Active registration keys (project)",
+};
+function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
+  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
+  const limits = (catalog as Record<string, unknown>)[plan];
+  if (!limits || typeof limits !== "object") return null;
+  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
+    const value = (limits as Record<string, unknown>)[key];
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
+  });
+  if (!entries.length) return null;
+  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
+}
+
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
   currency +
@@ -50,6 +71,8 @@ function BillingManagerContent({
   projectLabel,
 }: BillingManagerProps) {
   const [busy, setBusy] = useState(false);
+  const [quoteStale, setQuoteStale] = useState(false);
+  const quoteVerified = initial.plan_quote_verification === true;
   const [optIn, setOptIn] = useState(false);
   const paidCheckoutPending = useRef(false);
   const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
@@ -88,12 +111,16 @@ function BillingManagerContent({
       status?: string;
       authorization_url?: string;
     };
+    if (endpoint === "/checkout" && response.status === 409) {
+      setQuoteStale(true);
+      throw new Error("Plan quote changed. Reload billing and confirm the updated price.");
+    }
     if (!response.ok)
       throw new Error(parsed.detail || "Billing operation failed.");
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending) return;
+    if (busy || renewalPending || quoteStale || !quoteVerified) return;
     const renew = plan === "team" && canOptIn && optIn;
     const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
     if (!window.confirm(
@@ -106,7 +133,7 @@ function BillingManagerContent({
     setBusy(true);
 
     try {
-      const reply = await act("/checkout", renew ? { plan_code: plan, auto_renew: true } : { plan_code: plan });
+      const reply = await act("/checkout", { plan_code: plan, auto_renew: renew, expected_plan_amount_minor: Math.round(initial.plans[plan].amount_major * 100), expected_plan_currency: initial.plans[plan].currency });
       if (!reply.authorization_url)
         throw new Error("Checkout URL unavailable.");
       const url = new URL(reply.authorization_url);
@@ -338,6 +365,7 @@ function BillingManagerContent({
           </div>
         </div>
         <CurrencyControls />
+        {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Available plans"
@@ -347,6 +375,7 @@ function BillingManagerContent({
               <span className="kicker">STARTER</span>
               <h3>Free</h3>
               <PlanFeatures code="free" />
+              <ResourceLimits catalog={initial.resource_limits} plan="free" />
             </div>
             <div className="billing-plan-controls">
               <strong>
@@ -371,6 +400,7 @@ function BillingManagerContent({
                 ) : (
                   <p>{plan.description}</p>
                 )}
+                <ResourceLimits catalog={initial.resource_limits} plan={code} />
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
@@ -400,7 +430,7 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy || renewalPending}
+                    disabled={busy || renewalPending || quoteStale || !quoteVerified}
                     onClick={() => void checkout(code)}
                   >
                     {busy
