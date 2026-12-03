@@ -87,8 +87,46 @@ def can_invite(account_id):
     return active_paid_subscriptions(account_id).exists()
 
 
+@dataclass(frozen=True)
+class WorkspaceProjectAllowance:
+    plan: str
+    active: int
+    limit: int | None
+
+    @property
+    def remaining(self):
+        return None if self.limit is None else max(0, self.limit - self.active)
+
+    @property
+    def can_create(self):
+        return self.limit is None or self.active < self.limit
+
+    def as_dict(self):
+        return {
+            "plan": self.plan,
+            "active_projects": self.active,
+            "active_project_limit": self.limit,
+            "remaining_project_slots": self.remaining,
+        }
+
+
+def workspace_project_allowance(account_id):
+    """Read-only advisory snapshot; enforce creation only under workspace lock.
+
+    Team takes precedence over Flex, as in the event entitlement. Multiple
+    purchases do not multiply infrastructure resource slots.
+    """
+    plans = set(active_paid_subscriptions(account_id).values_list("plan_code", flat=True))
+    if "team" in plans:
+        plan, limit = "team", settings.HOOKSTRIDE_TEAM_ACTIVE_PROJECT_LIMIT
+    elif "flex" in plans:
+        plan, limit = "flex", settings.HOOKSTRIDE_FLEX_ACTIVE_PROJECT_LIMIT
+    else:
+        plan, limit = "free", 1
+    active = Project.objects.filter(account_id=account_id, is_active=True).count()
+    return WorkspaceProjectAllowance(plan, active, limit)
+
+
 def can_add_project(account_id):
-    return not Project.objects.filter(account_id=account_id, is_active=True).exists() or (
-        active_paid_subscriptions(account_id).exists()
-    )
+    return workspace_project_allowance(account_id).can_create
 

@@ -4,11 +4,12 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.controlplane.models import AccountMembership, ControlToken, UserMFA
+from apps.ingress.models import EndpointDeliveryContract
 from apps.webhooks.models import Account, Endpoint, Event, Project
 
 
@@ -211,3 +212,107 @@ class DestinationManagementAPITests(TestCase):
                 validate_snapshot(
                     {**snapshot, field: value}, self.project.pk, self.destination.pk
                 )
+
+
+@override_settings(
+    WEBHOOK_INGRESS_ENABLED=True,
+    WEBHOOK_INGRESS_ENCRYPTION_KEY="YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWE=",
+)
+class AtomicDestinationCreationTests(TestCase):
+    def setUp(self):
+        account = Account.objects.create(name="Atomic", slug="atomic-receiver")
+        self.project = Project.objects.create(account=account, name="Atomic", slug="atomic")
+        self.owner = get_user_model().objects.create_user(
+            username="atomic-owner@example.test", email="atomic-owner@example.test",
+        )
+        AccountMembership.objects.create(
+            account=account, user=self.owner, role=AccountMembership.Role.OWNER,
+        )
+        UserMFA.objects.create(
+            user=self.owner, encrypted_secret="fixture-only", confirmed_at=timezone.now(),
+        )
+        _, token = ControlToken.issue(
+            user=self.owner, name="Atomic", expires_at=timezone.now() + timedelta(hours=1),
+            mfa_verified=True,
+        )
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.url = f"/control/v1/projects/{self.project.pk}/destinations/"
+        self.payload = {
+            "name": "Configured receiver", "url": "https://example.org/webhook",
+            "delivery_contract": {
+                "payload_format": "mapped", "field_map": {"id": "event.id"},
+                "auth_mode": "bearer", "credential": "fixture-private-token",
+            },
+        }
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_create_contract_and_receiver_together_without_echoing_credential(self, validate):
+        response = self.client.post(self.url, self.payload, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        endpoint = Endpoint.objects.get(project=self.project)
+        contract = EndpointDeliveryContract.objects.get(endpoint=endpoint)
+        self.assertEqual(contract.get_credential(), "fixture-private-token")
+        self.assertTrue(contract.credential_ciphertext.startswith("enc:v1:"))
+        self.assertEqual(response.data["signing_secret"], endpoint.signing_secret)
+        self.assertEqual(response.data["delivery_contract"]["payload_format"], "mapped")
+        self.assertTrue(response.data["delivery_contract"]["credential_configured"])
+        self.assertNotIn("fixture-private-token", str(response.data))
+        self.assertEqual(response["Cache-Control"], "private, no-store")
+        self.assertNotIn("signing_secret", self.client.get(self.url).data["results"][0])
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_invalid_contract_never_creates_receiver(self, validate):
+        for contract in (
+            {"auth_mode": "bearer"},
+            {"payload_format": "mapped", "field_map": {}},
+            {"auth_mode": "signed", "credential": "unused"},
+            {"payload_format": "raw", "field_map": {"id": "event.id"}},
+        ):
+            result = self.client.post(
+                self.url, {**self.payload, "delivery_contract": contract}, format="json",
+            )
+            self.assertEqual(result.status_code, 400)
+            self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_contract_storage_failure_rolls_back_endpoint(self, validate):
+        with (
+            patch.object(EndpointDeliveryContract, "save", side_effect=RuntimeError("fixture")),
+            self.assertRaises(RuntimeError),
+        ):
+            self.client.post(self.url, self.payload, format="json")
+        self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_unsupported_runtime_does_not_silently_create_default_receiver(self, validate):
+        with self.settings(WEBHOOK_INGRESS_ENABLED=False):
+            result = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(result.status_code, 400)
+        with patch("apps.destinations.capabilities.uses_go_history", return_value=True):
+            result = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(result.status_code, 400)
+        self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_distinct_go_delivery_project_rejects_atomic_contract(self, validate):
+        with self.settings(
+            GO_DELIVERY_PROJECT_ID=str(self.project.pk),
+            GO_DASHBOARD_PROJECT_ID=str(Account.objects.get(pk=self.project.account_id).pk),
+        ):
+            from apps.destinations.capabilities import atomic_destination_contract_available
+
+            self.assertFalse(atomic_destination_contract_available(self.project))
+            result = self.client.post(self.url, self.payload, format="json")
+            self.assertEqual(result.status_code, 400, result.data)
+            self.assertFalse(Endpoint.objects.filter(project=self.project).exists())
+            self.assertFalse(EndpointDeliveryContract.objects.filter(endpoint__project=self.project).exists())
+
+    @patch("apps.webhooks.serializers.validate_public_webhook_url")
+    def test_legacy_create_unchanged_when_contract_not_requested(self, validate):
+        data = {key: value for key, value in self.payload.items() if key != "delivery_contract"}
+        with self.settings(WEBHOOK_INGRESS_ENABLED=False):
+            result = self.client.post(self.url, data, format="json")
+        self.assertEqual(result.status_code, 201)
+        self.assertNotIn("delivery_contract", result.data)
+        self.assertFalse(EndpointDeliveryContract.objects.exists())
