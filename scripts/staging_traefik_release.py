@@ -63,7 +63,8 @@ def router_tls(source):
 
 
 def topology():
-    source = slots.live_source()
+    # Original router identity is required even if its inactive API has failed.
+    source = slots.live_source(require_healthy=False)
     tls = router_tls(source)
     proxy = slots.inspect("container", "coolify-proxy")
     slots.require(proxy["State"]["Running"], "Coolify proxy is not running.")
@@ -158,7 +159,9 @@ def probe(origin, path, token, expected, *, direct=False):
                       "Unexpected response or route marker.")
         if token:
             data = json.loads(response.read(65537))
-            slots.require(isinstance(data, dict) and bool(data.get("email")),
+            user = data.get("user") if isinstance(data, dict) else None
+            email = user.get("email") if isinstance(user, dict) else None
+            slots.require(isinstance(email, str) and bool(email.strip()),
                           "Authenticated probe did not return a profile.")
 
 

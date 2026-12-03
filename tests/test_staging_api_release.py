@@ -1,4 +1,5 @@
 from copy import deepcopy
+from unittest.mock import patch
 
 import pytest
 
@@ -71,3 +72,21 @@ def test_slots_are_loopback_only_and_no_workers():
         assert args[-len(COMMAND):] == COMMAND
         assert "--env-file" in args
         assert not any("celery" in arg or "migrate" in arg for arg in args)
+
+
+@pytest.mark.parametrize("running, health", [(False, "unhealthy"), (True, "unhealthy")])
+def test_topology_does_not_require_healthy_source(running, health):
+    source = fixture()
+    source["State"] = {"Running": running, "Health": {"Status": health}}
+    with pytest.raises(ReleaseError):
+        source_config(source)
+    assert PROJECT in source_config(source, require_healthy=False)
+    with (
+        patch("scripts.staging_api_release.docker", return_value=b"original"),
+        patch("scripts.staging_api_release.inspect", return_value=source),
+    ):
+        from scripts.staging_api_release import live_source
+
+        assert live_source(require_healthy=False) is source
+        with pytest.raises(ReleaseError):
+            live_source()

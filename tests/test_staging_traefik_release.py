@@ -1,5 +1,5 @@
 import json
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -144,3 +144,24 @@ def test_complete_requires_pending_transaction(tmp_path):
     tx = fixture(tmp_path)
     with pytest.raises(ReleaseError, match="No pending transaction"):
         tx.recover(complete=True)
+
+
+@pytest.mark.parametrize("profile, accepted", [
+    ({"user": {"email": "synthetic@example.invalid"}}, True),
+    ({"email": "synthetic@example.invalid"}, False),
+    ({"user": {"email": ""}}, False),
+    ({"user": {"email": True}}, False),
+    ({"user": []}, False),
+])
+def test_authenticated_probe_uses_real_profile_shape(monkeypatch, profile, accepted):
+    response = Mock(status=200, headers={route.HEADER: "blue"})
+    response.read.return_value = json.dumps(profile).encode()
+    opener = Mock()
+    opener.open.return_value = MagicMock()
+    opener.open.return_value.__enter__.return_value = response
+    monkeypatch.setattr(route.urllib.request, "build_opener", lambda *args: opener)
+    if accepted:
+        route.probe("https://api-dev.hookstride.com", "/control/v1/me/", "fixture", "blue")
+    else:
+        with pytest.raises(ReleaseError, match="did not return a profile"):
+            route.probe("https://api-dev.hookstride.com", "/control/v1/me/", "fixture", "blue")

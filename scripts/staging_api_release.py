@@ -52,14 +52,15 @@ def inspect(kind, identifier):
     return data[0]
 
 
-def source_config(source):
+def source_config(source, *, require_healthy=True):
     config = source["Config"]
     labels = config.get("Labels") or {}
     require(labels.get("com.docker.compose.project") == PROJECT, "Not Django staging.")
     require(labels.get("com.docker.compose.service") == "api", "Not the staging API.")
-    require(source["State"].get("Running"), "Source API not running.")
-    require(source["State"].get("Health", {}).get("Status") == "healthy",
-            "Source API must be healthy.")
+    if require_healthy:
+        require(source["State"].get("Running"), "Source API not running.")
+        require(source["State"].get("Health", {}).get("Status") == "healthy",
+                "Source API must be healthy.")
     require(config.get("Cmd") == COMMAND and not config.get("Entrypoint"),
             "Unexpected API command/entrypoint; inspect topology first.")
     require(not source.get("Mounts"), "Unexpected API mounts; inspect topology first.")
@@ -96,12 +97,13 @@ def runtime_environment(source, image):
     }
 
 
-def live_source():
-    ids = docker("ps", "--filter", f"label=com.docker.compose.project={PROJECT}",
+def live_source(*, require_healthy=True):
+    args = ["ps"] if require_healthy else ["ps", "-a"]
+    ids = docker(*args, "--filter", f"label=com.docker.compose.project={PROJECT}",
                  "--filter", "label=com.docker.compose.service=api", "-q").decode().split()
-    require(len(ids) == 1, "Expected one running Django staging API.")
+    require(len(ids) == 1, "Expected one Django staging API.")
     source = inspect("container", ids[0])
-    source_config(source)
+    source_config(source, require_healthy=require_healthy)
     return source
 
 
