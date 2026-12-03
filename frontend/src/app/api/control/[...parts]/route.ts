@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { parseDeliveryContract } from "@/lib/delivery-contract";
+import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
 
@@ -108,4 +110,29 @@ export async function DELETE(
   } catch {
     return NextResponse.json({ detail: "Operation unavailable." }, { status: 503 });
   }
+}
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ parts: string[] }> },
+) {
+  const { parts } = await context.params;
+  const validId = (value: string) => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+  const reply = (data: unknown, status: number) => NextResponse.json(data, {
+    status, headers: { "Cache-Control": "private, no-store" },
+  });
+  if (parts.length !== 5 || parts[0] !== "projects" || !validId(parts[1]) ||
+      parts[2] !== "destinations" || !validId(parts[3]) || parts[4] !== "delivery")
+    return reply({ detail: "Unsupported operation." }, 404);
+  const token = await sessionToken();
+  if (!token) return reply({ detail: "Not authenticated." }, 401);
+  const result = await boundedBackendRead(
+    signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+    response => response.json(), 4000,
+  );
+  if (!result?.ok) return reply({ detail: "Delivery settings unavailable." },
+    result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+  const contract = parseDeliveryContract(result.data, parts[3]);
+  return contract ? reply({ ...contract, endpoint: parts[3] }, 200) :
+    reply({ detail: "Delivery settings unavailable." }, 503);
 }

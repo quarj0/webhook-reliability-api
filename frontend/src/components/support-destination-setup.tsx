@@ -118,8 +118,9 @@ export function SupportDestinationSetup({
             <Check size={22} aria-hidden="true" />
             <h3>Destination created</h3>
             <p>
-              <strong>{created.name}</strong> is ready in this project.
+              <strong>{created.name}</strong> was created. Configure its delivery settings and test the receiver before sending application events.
             </p>
+            {!secret && <Link href={managementUrl + "/" + created.id + "/delivery"}>Configure delivery settings →</Link>}
             <Link href={managementUrl}>Open Destinations →</Link>
           </div>
         ) : reviewing ? (
