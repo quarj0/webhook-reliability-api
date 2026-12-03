@@ -744,17 +744,45 @@
       "method": "POST",
       "path": "/api/v1/routes/",
       "title": "Create event routing rule",
-      "description": "Forward signed events to a project-owned destination matching an event type and optional field.",
+      "description": "Forward verified incoming events to a project-owned destination. Match the event pattern and either an optional legacy field selector or 1–5 typed conditions (all/any, eq/exists). Advanced conditions require an eligible source; do not combine them with match_path or match_value.",
       "auth": "project",
       "body": {
         "source": "SOURCE_UUID",
-        "endpoint": "ENDPOINT_UUID",
-        "event_pattern": "order.*"
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
       },
       "response": {
         "id": "RULE_UUID",
         "source": "SOURCE_UUID",
-        "endpoint": "ENDPOINT_UUID"
+        "endpoint": "ENDPOINT_UUID",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
       },
       "status": 201
     },
@@ -943,7 +971,7 @@
       "method": "PUT",
       "path": "/api/v1/destinations/{id}/delivery/",
       "title": "Configure destination delivery",
-      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature. Control-token alternative: POST /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/ (developer or higher; ingress feature must be enabled).",
+      "description": "Choose standard envelope, original JSON or bounded field mapping; optionally add an encrypted Bearer token or X-Api-Key. Every delivery still carries the destination's HMAC signature. Control-token alternative: POST /control/v1/projects/{project_id}/destinations/{destination_id}/delivery/ (developer or higher; ingress feature must be enabled). Mapped JSON supports 1–24 nonoverlapping destination paths; missing source fields become null. No executable code. Availability depends on the destination and project.",
       "auth": "project",
       "body": {
         "payload_format": "mapped",
@@ -1160,7 +1188,8 @@
         "match_path": "",
         "match_value": "",
         "is_active": true,
-        "created_at": "2026-11-29T10:00:00Z"
+        "created_at": "2026-11-29T10:00:00Z",
+        "conditions": {}
       },
       "status": 200
     },
@@ -1169,7 +1198,7 @@
       "method": "PATCH",
       "path": "/api/v1/routes/{id}/",
       "title": "Update an event routing rule",
-      "description": "Change an existing supported project rule, including active status. Does not configure the development-only multi-condition evaluator. Runtime-managed sources require dashboard configuration.",
+      "description": "Update an eligible project route, including active status or typed conditions where supported. Advanced and legacy selectors cannot coexist. Go-managed sources require dashboard configuration.",
       "auth": "project",
       "body": {
         "is_active": false
@@ -1182,7 +1211,8 @@
         "match_path": "",
         "match_value": "",
         "is_active": false,
-        "created_at": "2026-11-29T10:00:00Z"
+        "created_at": "2026-11-29T10:00:00Z",
+        "conditions": {}
       },
       "status": 200
     },
@@ -1250,6 +1280,94 @@
             "next_attempt_at": null
           }
         ]
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/incoming/routes/",
+      "title": "Create an incoming routing rule",
+      "description": "Developer or higher. Source and active destination must belong to the project. The conditions object supports all/any, 1–5 rules, eq typed scalar or exists. A source must advertise advanced_conditions: true; Go-managed sources are not eligible. Invalid, unsupported or duplicate rules return 400.",
+      "auth": "control",
+      "body": {
+        "source": "SOURCE_UUID",
+        "endpoint": "DESTINATION_UUID",
+        "event_pattern": "order.*",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "response": {
+        "id": "RULE_UUID",
+        "conditions": {
+          "mode": "all",
+          "rules": [
+            {
+              "path": "data.status",
+              "op": "eq",
+              "value": "paid"
+            },
+            {
+              "path": "data.id",
+              "op": "exists"
+            }
+          ]
+        }
+      },
+      "status": 201
+    },
+    {
+      "group": "control",
+      "method": "GET",
+      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "title": "Check payload preview availability",
+      "description": "Developer or higher. Returns available: true for supported projects. A 404 means the feature or project is unavailable; do not attempt preview for unsupported projects.",
+      "auth": "control",
+      "body": null,
+      "response": {
+        "available": true
+      },
+      "status": 200
+    },
+    {
+      "group": "control",
+      "method": "POST",
+      "path": "/control/v1/projects/{project_id}/delivery-preview/",
+      "title": "Preview a destination payload",
+      "description": "Developer or higher. Dry run only: no delivery, configuration save, event creation or quota debit. Use synthetic JSON; request limit 24 KiB, sample payload limit 16 KiB (or lower project/system limit), output limit 64 KiB. Choose envelope, raw or mapped; nonmapped formats require an empty field_map. Invalid data returns 400, oversized request 413, unavailable project or runtime 404.",
+      "auth": "control",
+      "body": {
+        "payload_format": "mapped",
+        "field_map": {
+          "order_id": "payload.data.id",
+          "event": "event.type"
+        },
+        "event_type": "order.completed",
+        "payload": {
+          "data": {
+            "id": "example-123",
+            "status": "paid"
+          }
+        }
+      },
+      "response": {
+        "body": "{\"event\":\"order.completed\",\"order_id\":\"example-123\"}",
+        "bytes": 52,
+        "payload_format": "mapped",
+        "sample_event_id": "00000000-0000-4000-8000-000000000001",
+        "sample_created_at": "2026-01-01T00:00:00+00:00"
       },
       "status": 200
     }

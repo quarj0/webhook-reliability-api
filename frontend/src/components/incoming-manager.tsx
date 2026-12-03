@@ -872,7 +872,7 @@ export function IncomingManager({
                 {advanced && advancedAvailable && <label className="basis-full">
                   <span className="mb-2 block text-sm">Conditions (JSON)</span>
                   <textarea className="field w-full font-mono" rows={5} maxLength={4096} value={conditionText} disabled={busy} onChange={e => setConditionText(e.target.value)} />
-                  <span className="workspace-muted text-sm">Combine 1–5 rules using all or any. Operators: eq (typed scalar), exists (field present).</span>
+                  <span className="workspace-muted text-sm">Combine 1–5 rules using all (every rule) or any (at least one). Use eq for typed equality and exists for field presence. For example, match data.status to paid and require data.id. Use dotted object paths; do not combine with the legacy selector.</span>
                   {!conditions && <p role="status">Enter valid conditions before creating a route.</p>}
                 </label>}
                 {routeMode === "conditional" && !advanced && <>

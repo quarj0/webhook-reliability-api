@@ -159,6 +159,11 @@ export default function IntegrationsPage() {
                 </p>
               </div>
               <div>
+                <h3>Advanced routing conditions</h3>
+                <p>Eligible rule-based sources can combine typed JSON equality and field-presence checks. Availability depends on the source; unsupported connections retain their existing routing options.</p>
+                <Link href="/docs#advanced-routing">Advanced routing guide →</Link>
+              </div>
+              <div>
                 <h3>Trusted reference routing</h3>
                 <p>
                   When applications share a sender account, use restricted
@@ -183,7 +188,7 @@ export default function IntegrationsPage() {
                 <p>
                   Where delivery contracts are supported, choose a standard
                   envelope, original JSON or bounded field mapping from event
-                  fields, payload fields and scalar constants.
+                  fields, payload fields and scalar constants. Where supported, preview a synthetic sample before saving without sending a webhook.
                 </p>
                 <Link href="/docs#endpoint-put-api-v1-destinations-id-delivery">
                   Delivery formats →

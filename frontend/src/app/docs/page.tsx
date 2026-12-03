@@ -905,6 +905,21 @@ export default async function DocsPage() {
                 Register an application reference →
               </a>
             </div>
+            <div className="info-card" id="advanced-routing">
+              <h3>Advanced routing conditions</h3>
+              <p>For eligible rule-based incoming sources, select Use advanced conditions when creating a route. Combine one to five conditions with <code>all</code> (every rule) or <code>any</code> (at least one rule). The event pattern must also match.</p>
+              <pre className="json-preview"><code>{JSON.stringify({"mode":"all","rules":[{"path":"data.status","op":"eq","value":"paid"},{"path":"data.id","op":"exists"}]}, null, 2)}</code></pre>
+              <p>Use <code>eq</code> for typed scalar equality and <code>exists</code> to check field presence, including explicit null. Missing fields do not match equality. Numbers, strings and booleans are distinct. Use dotted object paths, not arrays or scripts. Do not combine advanced conditions with the legacy field selector.</p>
+              <p>Availability is source-specific. If the editor is absent, use the routing options shown for that source.</p>
+              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-incoming-routes">Routing API example →</a>
+            </div>
+            <div className="info-card" id="payload-transformation">
+              <h3>Payload transformation and preview</h3>
+              <p>Supported destination delivery contracts offer a standard envelope, original JSON or mapped JSON. Map one to 24 nonoverlapping output fields to payload paths, event metadata or scalar constants. Missing source fields become null.</p>
+              <pre className="json-preview"><code>{JSON.stringify({"payload_format":"mapped","field_map":{"order_id":"payload.data.id","event":"event.type"},"event_type":"order.completed","payload":{"data":{"id":"example-123","status":"paid"}}}, null, 2)}</code></pre>
+              <p>Where Preview delivery payload is available, use a synthetic sample and select Preview JSON before saving delivery settings. The preview returns the rendered body and byte count with fixed example event metadata. It never sends a webhook, creates an event, saves configuration or consumes event allowance.</p>
+              <a className="guide-link" href="#endpoint-post-control-v1-projects-project-id-delivery-preview">Preview API example →</a>
+            </div>
             <div className="info-card">
               <h3>Routing and delivery options</h3>
               <p>
