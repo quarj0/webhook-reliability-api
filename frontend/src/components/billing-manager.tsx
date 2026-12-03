@@ -8,13 +8,35 @@ import {
 } from "@/components/display-currency";
 import { formatMoney } from "@/lib/display-currency";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { parseNotificationCredits } from "@/lib/notification-credits";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Usage } from "@/lib/types";
 import type { BillingResponse } from "@/lib/console-entities";
 import { formatAllowanceCountdown, nextUtcMonth } from "@/lib/workspace-allowance";
 import { isUnresolvedPayment, paymentStatusLabel, paymentReturnMessage, isFinalVerification, verifyReturnedPayment } from "@/lib/payment-status";
+
+const resourceLabels: Record<string, string> = {
+  active_projects: "Active projects (workspace)",
+  active_api_keys: "Active API keys (project)",
+  active_destinations: "Active destinations (project)",
+  active_sources: "Active sources (project)",
+  active_routes: "Active routes (project)",
+  reference_bindings: "Stored reference bindings (project)",
+  registration_keys: "Active registration keys (project)",
+};
+function ResourceLimits({catalog, plan}: {catalog: unknown; plan: string}) {
+  if (!catalog || typeof catalog !== "object" || !Object.hasOwn(catalog, plan)) return null;
+  const limits = (catalog as Record<string, unknown>)[plan];
+  if (!limits || typeof limits !== "object") return null;
+  const entries = Object.entries(resourceLabels).flatMap(([key, label]) => {
+    const value = (limits as Record<string, unknown>)[key];
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? [{key, label, value}] : [];
+  });
+  if (!entries.length) return null;
+  return <div className="mt-3"><p><strong>Configured resource allowances</strong></p><dl>{entries.map(({key,label,value}) => <div className="flex justify-between gap-3" key={key}><dt>{label}</dt><dd>{value.toLocaleString()}</dd></div>)}</dl><p className="workspace-muted text-sm">Unlisted limits are not confirmed by this server.</p></div>;
+}
 
 const title = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const money = (currency: string, minor: number) =>
@@ -49,7 +71,12 @@ function BillingManagerContent({
   projectLabel,
 }: BillingManagerProps) {
   const [busy, setBusy] = useState(false);
+  const [quoteStale, setQuoteStale] = useState(false);
+  const quoteVerified = initial.plan_quote_verification === true;
   const [optIn, setOptIn] = useState(false);
+  const paidCheckoutPending = useRef(false);
+  const [paidCheckoutUnknown, setPaidCheckoutUnknown] = useState(false);
+  const notificationCredits = parseNotificationCredits(initial.notification_credits);
 
   const router = useRouter();
   const checkoutReturnKey = "hookstride:billing:checkout:" + projectId;
@@ -99,7 +126,7 @@ function BillingManagerContent({
     setClock(previous => previous && ({ ...previous, monthEnd: nextUtcMonth(previous.now) }));
   }, [calendarAllowance, clock, router]);
 
-  async function act(endpoint: string, data: Record<string, string | boolean>) {
+  async function act(endpoint: string, data: Record<string, string | boolean | number>) {
     const response = await fetch(base + endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -110,12 +137,16 @@ function BillingManagerContent({
       status?: string;
       authorization_url?: string;
     };
+    if (endpoint === "/checkout" && response.status === 409) {
+      setQuoteStale(true);
+      throw new Error("Plan quote changed. Reload billing and confirm the updated price.");
+    }
     if (!response.ok)
       throw new Error(parsed.detail || "Billing operation failed.");
     return parsed;
   }
   async function checkout(plan: string) {
-    if (busy || renewalPending) return;
+    if (busy || renewalPending || quoteStale || !quoteVerified) return;
     const renew = plan === "team" && canOptIn && optIn;
     const exact = formatMoney(initial.plans[plan].currency, initial.plans[plan].amount_major);
     if (!window.confirm(
@@ -128,7 +159,7 @@ function BillingManagerContent({
     setBusy(true);
 
     try {
-      const reply = await act("/checkout", renew ? { plan_code: plan, auto_renew: true } : { plan_code: plan });
+      const reply = await act("/checkout", { plan_code: plan, auto_renew: renew, expected_plan_amount_minor: Math.round(initial.plans[plan].amount_major * 100), expected_plan_currency: initial.plans[plan].currency });
       if (!reply.authorization_url)
         throw new Error("Checkout URL unavailable.");
       const url = new URL(reply.authorization_url);
@@ -148,6 +179,36 @@ function BillingManagerContent({
       setBusy(false);
     }
   }
+  async function buyNotificationCredits() {
+    const offer = notificationCredits?.offer;
+    if (!offer || busy || paidCheckoutPending.current || paidCheckoutUnknown) return;
+    if (!window.confirm("Buy " + offer.quantity.toLocaleString() + " notification credits for " +
+      formatMoney(offer.currency, offer.amount_minor / 100) + "? This is a one-time purchase, not an event plan or automatic renewal.")) return;
+    paidCheckoutPending.current = true;
+    setBusy(true);
+    try {
+      const response = await fetch(base + "/checkout", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan_code: "notification_credits", expected_quantity: offer.quantity, expected_amount_minor: offer.amount_minor }),
+        signal: AbortSignal.timeout(20000),
+      });
+      if (response.status === 409) {
+        toast.error("Quote changed. Refresh billing before purchasing.");
+        router.refresh(); return;
+      }
+      const result = await response.json();
+      if (!response.ok || typeof result.authorization_url !== "string") throw new Error("unconfirmed");
+      const url = new URL(result.authorization_url);
+      if (url.protocol !== "https:" || url.username || url.password ||
+          !(url.hostname === "paystack.com" || url.hostname.endsWith(".paystack.com"))) throw new Error("unconfirmed");
+      sessionStorage.setItem(checkoutReturnKey, "1");
+      window.location.assign(url.toString());
+    } catch {
+      setPaidCheckoutUnknown(true);
+      toast.error("Checkout not confirmed. Check billing history before trying again.");
+    } finally { paidCheckoutPending.current = false; setBusy(false); }
+  }
+
   async function cancelRenewal() {
     if (busy || !window.confirm("Turn off future automatic renewals? Your paid access remains valid. A payment already in progress may still complete.")) return;
     setBusy(true);
@@ -205,6 +266,20 @@ function BillingManagerContent({
   const returnMessage = paymentReturnMessage(returnedStatus);
   return (
     <div className="workspace-panels">
+      {notificationCredits && (notificationCredits.paid_admission_available || notificationCredits.balance > 0) && (
+        <section className="workspace-card" aria-labelledby="notification-credit-heading">
+          <div className="workspace-card-head"><div><h2 id="notification-credit-heading">Notification credits</h2>
+            <p>Separate workspace balance for opted-in extra notifications. Event credits and plan renewals are unaffected.</p></div></div>
+          <p><strong>{notificationCredits.balance.toLocaleString()}</strong> credits available</p>
+          {notificationCredits.offer && <div className="workspace-actions">
+            <button className="workspace-button" disabled={busy || paidCheckoutUnknown} onClick={() => void buyNotificationCredits()}>
+              Buy {notificationCredits.offer.quantity.toLocaleString()} credits · {formatMoney(notificationCredits.offer.currency, notificationCredits.offer.amount_minor / 100)}
+            </button>
+          </div>}
+          {paidCheckoutUnknown && <p role="alert">Checkout unconfirmed. Review payment history and refresh before attempting another purchase.</p>}
+          <Link href={"/dashboard/projects/" + projectId + "/alerts"} className="workspace-back">Manage paid alert preferences</Link>
+        </section>
+      )}
       {reference && (
         <section className="workspace-card" aria-labelledby="return-heading">
           <div className="workspace-card-head">
@@ -333,6 +408,7 @@ function BillingManagerContent({
           <h2 id="plan-heading">Upgrade</h2>
         </div>
         <CurrencyControls />
+        {(!quoteVerified || quoteStale) && <p role="status" className="workspace-muted">Plan checkout is unavailable until the current price can be verified. <button type="button" className="workspace-button workspace-button-alt" onClick={() => window.location.reload()}>Reload billing</button></p>}
         <div
           className="workspace-plan-grid billing-plan-options"
           aria-label="Upgrade and renewal options"
@@ -341,6 +417,7 @@ function BillingManagerContent({
             <article className="workspace-plan billing-plan-row" key={code}>
               <div className="billing-plan-copy">
                 <h3>{title(code)}</h3>
+                <ResourceLimits catalog={initial.resource_limits} plan={code} />
                 {code === "team" && canOptIn && !renewalEnabled && (
                   <label className="billing-renewal-choice">
                     <input type="checkbox" checked={optIn} disabled={busy} onChange={(event) => setOptIn(event.target.checked)} />
@@ -370,7 +447,7 @@ function BillingManagerContent({
                   <button
                     type="button"
                     className="workspace-button"
-                    disabled={busy || renewalPending}
+                    disabled={busy || renewalPending || quoteStale || !quoteVerified}
                     onClick={() => void checkout(code)}
                   >
                     {busy
