@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Guarded staging-only Traefik route switch. Retain the original Coolify API and both slots."""
+import argparse
+import fcntl
+import json
+import os
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+from urllib.error import URLError
+
+from scripts import staging_api_release as slots
+
+HOST = slots.HOST
+RULE = f"Host(`{HOST}`) && PathPrefix(`/`)"
+PRIORITY = 500
+ROUTER = "hookstride-staging-api-cutover"
+HEADER = "X-Hookstride-Cutover-Slot"
+DIRECTORY = Path("/data/coolify/proxy/dynamic")
+ROUTE = DIRECTORY / (ROUTER + ".yaml")
+JOURNAL = slots.STATE / "traefik.pending.json"
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def labels(data):
+    return {k.lower(): v for k, v in (data["Config"].get("Labels") or {}).items()}
+
+
+def router_tls(source):
+    data = labels(source)
+    router = "traefik.http.routers.https-0-" + slots.PROJECT + "-api-"
+    prefixes = [k[:-5] for k, v in data.items()
+                if k.startswith(router) and k.endswith(".rule") and v == RULE]
+    slots.require(len(prefixes) == 1, "Unexpected Django HTTPS route.")
+    prefix = prefixes[0]
+    slots.require(data.get(prefix + ".entrypoints", "").lower() == "https",
+                  "Unexpected Django HTTPS entrypoint.")
+    slots.require(data.get(prefix + ".middlewares") == "gzip-no-media",
+                  "Unexpected Django HTTPS middleware.")
+    slots.require(data.get("traefik.docker.network") == slots.PROJECT,
+                  "Unexpected Django proxy network.")
+    priority = int(data.get(prefix + ".priority", "0")) or len(RULE)
+    slots.require(0 < priority < PRIORITY, "Existing Django priority conflicts with adapter.")
+    tls = {}
+    for key, value in data.items():
+        if key == prefix + ".tls.certresolver":
+            tls["certResolver"] = value
+        elif key == prefix + ".tls.options":
+            tls["options"] = value
+        elif key == prefix + ".tls":
+            slots.require(value.lower() == "true", "Django TLS is not enabled.")
+        elif key.startswith(prefix + ".tls."):
+            raise slots.ReleaseError("Unexpected Django TLS configuration.")
+    slots.require(data.get(prefix + ".tls", "").lower() == "true" or tls,
+                  "Cannot establish existing Django TLS configuration.")
+    return tls
+
+
+def topology():
+    source = slots.live_source()
+    tls = router_tls(source)
+    proxy = slots.inspect("container", "coolify-proxy")
+    slots.require(proxy["State"]["Running"], "Coolify proxy is not running.")
+    slots.require(slots.PROJECT in proxy["NetworkSettings"]["Networks"],
+                  "Proxy does not share the staging API network.")
+    mounts = proxy["Mounts"]
+    slots.require(any(m["Source"] == "/data/coolify/proxy" and m["Destination"] == "/traefik"
+                      for m in mounts), "Unexpected proxy configuration mount.")
+    args = proxy["Config"].get("Cmd") or []
+    directories = [a.split("=", 1)[1].rstrip("/") for a in args
+                   if a.lower().startswith("--providers.file.directory=")]
+    slots.require(directories == ["/traefik/dynamic"], "Verify the file provider directory.")
+    slots.require(not any(a.lower() == "--providers.file.watch=false" for a in args),
+                  "File-provider watch is disabled.")
+    stat = DIRECTORY.stat()
+    slots.require(not DIRECTORY.is_symlink() and stat.st_uid == 0
+                  and not stat.st_mode & 0o022, "Proxy directory must be root-controlled.")
+    go = slots.docker("ps", "--filter", "label=com.docker.compose.project="
+                      "7lbpuzmgtypztq60rzkofsjd", "--filter",
+                      "label=com.docker.compose.service=go-api", "-q").decode().split()
+    slots.require(len(go) == 1, "Expected one staging Go API.")
+    go_labels = labels(slots.inspect("container", go[0]))
+    for route in ("hookstride-go-staging-api", "hookstride-go-staging-ingress"):
+        prefix = "traefik.http.routers." + route
+        slots.require(go_labels.get(prefix + ".priority") == "1000"
+                      and go_labels.get(prefix + ".rule", "").startswith(f"Host(`{HOST}`)"),
+                      "Go route priority or hostname changed.")
+    return tls
+
+
+def route_config(slot, tls):
+    target = slots.slot_name(slot)
+    return json.dumps({"http": {
+        "routers": {ROUTER: {
+            "rule": RULE, "priority": PRIORITY, "entryPoints": ["https"],
+            "tls": tls, "service": ROUTER,
+            "middlewares": ["gzip-no-media@docker", ROUTER],
+        }},
+        "services": {ROUTER: {"loadBalancer": {
+            "passHostHeader": True, "servers": [{"url": f"http://{target}:8000"}],
+        }}},
+        "middlewares": {ROUTER: {"headers": {"customResponseHeaders": {HEADER: slot}}}},
+    }}, sort_keys=True, indent=2) + "\n"
+
+
+def read_route(path):
+    slots.require(not path.is_symlink(), "Refusing linked route file.")
+    return path.read_text() if path.exists() else None
+
+
+def write_route(path, content, *, mode=0o644):
+    if content is None:
+        path.unlink(missing_ok=True)
+    else:
+        # Temporary filename is not a supported dynamic config suffix.
+        fd, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w") as tmp:
+                tmp.write(content)
+                tmp.flush()
+                os.fchmod(tmp.fileno(), mode)
+                os.fsync(tmp.fileno())
+            os.replace(name, path)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    fd = os.open(path.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def slot_for(content, tls):
+    if content is None:
+        return None
+    for slot in ("blue", "green"):
+        if content == route_config(slot, tls):
+            return slot
+    raise slots.ReleaseError("Unknown managed route contents; manual reconciliation required.")
+
+
+def probe(origin, path, token, expected, *, direct=False):
+    headers = {"Accept": "application/json", "Cache-Control": "no-cache", "Connection": "close"}
+    if direct:
+        headers.update({"Host": HOST, "X-Forwarded-Proto": "https"})
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    request = urllib.request.Request(origin + path, headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+    with opener.open(request, timeout=3) as response:
+        slots.require(response.status == 200 and response.headers.get(HEADER) == expected,
+                      "Unexpected response or route marker.")
+        if token:
+            data = json.loads(response.read(65537))
+            slots.require(isinstance(data, dict) and bool(data.get("email")),
+                          "Authenticated probe did not return a profile.")
+
+
+def wait(slot, token, *, direct=False):
+    origin = f"http://127.0.0.1:{slots.slot_port(slot)}" if direct else f"https://{HOST}"
+    expected = None if direct else slot
+    deadline = time.monotonic() + 35
+    consecutive = 0
+    while time.monotonic() < deadline:
+        try:
+            probe(origin, "/ready/", None, expected, direct=direct)
+            probe(origin, "/control/v1/me/", token, expected, direct=direct)
+            if not direct:
+                # A higher-priority Go route must not carry the Django marker.
+                probe(origin, "/go/health/", None, None)
+            consecutive += 1
+            if consecutive == 3:
+                return
+        except (URLError, OSError, ValueError, slots.ReleaseError):
+            consecutive = 0
+        time.sleep(0.5)
+    raise slots.ReleaseError("Readiness, authenticated profile or Go route gate did not stabilize.")
+
+
+def check_candidate(slot, token):
+    slots.check_slot(slot)
+    data = slots.inspect("container", slots.slot_name(slot))
+    slots.require(slots.PROJECT in data["NetworkSettings"]["Networks"],
+                  "Slot is not attached to Traefik's staging network.")
+    wait(slot, token, direct=True)
+
+
+class Transaction:
+    def __init__(self, route, journal, tls, check, accept):
+        self.route, self.journal, self.tls = route, journal, tls
+        self.check, self.accept = check, accept
+
+    def recover(self):
+        raw = read_route(self.journal)
+        if raw is None:
+            self.accept(slot_for(read_route(self.route), self.tls))
+            return
+        state = json.loads(raw)
+        slots.require(isinstance(state, dict) and set(state) == {"version", "old", "new"}
+                      and type(state["version"]) is int and state["version"] == 1
+                      and state["old"] != state["new"], "Invalid cutover journal.")
+        old = slot_for(state["old"], self.tls)
+        slot_for(state["new"], self.tls)
+        slots.require(read_route(self.route) in (state["old"], state["new"]),
+                      "Managed route changed during interrupted cutover.")
+        if old is not None:
+            self.check(old)
+        write_route(self.route, state["old"])
+        self.accept(old)
+        write_route(self.journal, None)
+
+    def switch(self, target):
+        slots.require(read_route(self.journal) is None, "Recover interrupted cutover first.")
+        previous = read_route(self.route)
+        old = slot_for(previous, self.tls)
+        self.accept(old)
+        if target is not None:
+            self.check(target)
+        candidate = route_config(target, self.tls) if target is not None else None
+        if candidate == previous:
+            return
+        write_route(self.journal, json.dumps({"version": 1, "old": previous, "new": candidate}),
+                    mode=0o600)
+        try:
+            write_route(self.route, candidate)
+            self.accept(target)
+        except Exception:
+            try:
+                self.recover()
+            except Exception:
+                raise slots.ReleaseError("Rollback failed. Keep all slots; run recover.") from None
+            raise slots.ReleaseError("Switch rejected; previous route restored.") from None
+        write_route(self.journal, None)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("preflight", "switch", "detach", "recover"))
+    parser.add_argument("--slot", choices=("blue", "green"))
+    parser.add_argument("--deployments-fenced", action="store_true")
+    args = parser.parse_args()
+    try:
+        slots.require(os.geteuid() == 0, "Use a private root operator session.")
+        tls = topology()
+        if args.action == "preflight":
+            print("Staging Traefik file provider, TLS, Django and Go routing verified.")
+            return
+        slots.require(args.deployments_fenced, "Suspend CI and Coolify deployments first.")
+        token = os.environ.get("HOOKSTRIDE_PROBE_TOKEN")
+        slots.require(token and not any(c in token for c in "\r\n"), "Synthetic token required.")
+        slots.require((args.action == "switch") == bool(args.slot), "Specify slot only on switch.")
+        slots.STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stat = slots.STATE.stat()
+        slots.require(not slots.STATE.is_symlink() and stat.st_uid == 0
+                      and not stat.st_mode & 0o077, "Private root state required.")
+        with (slots.STATE / "release.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            tx = Transaction(ROUTE, JOURNAL, tls, lambda slot: check_candidate(slot, token),
+                             lambda slot: wait(slot, token))
+            if args.action == "recover":
+                tx.recover()
+            else:
+                tx.switch(args.slot)
+        print("Staging route verified. Retain all API containers until drain is proven.")
+    except slots.ReleaseError as exc:
+        parser.exit(1, str(exc) + "\n")
+    except Exception:
+        # The private Docker inspect output and authenticated responses must never be logged.
+        parser.exit(1, "Staging route operation failed; inspect private state before retrying.\n")
+
+
+if __name__ == "__main__":
+    main()

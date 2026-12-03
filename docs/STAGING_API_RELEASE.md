@@ -4,9 +4,8 @@ This is an operator-run real Django API rehearsal, not a public traffic switch.
 The existing Coolify application remains authoritative until the real proxy
 topology has been reviewed. The pinned infrastructure controller is
 `263c625f320079f153a92c9330e9df3c54143039`.
-It deliberately only binds loopback. Do not publish its port or replace a
-Traefik route until a reviewed adapter preserves trusted proxy/client address,
-HTTPS headers, route priority, /go routing, and rollback.
+It deliberately only binds loopback. The separate reviewed Traefik adapter below
+uses direct Docker-network backends and does not publish the loopback proxy.
 
 ## First acceptance
 
@@ -61,12 +60,55 @@ After the controller exits and no pending journal remains, remove only the two
 explicitly named rehearsal containers (not any Coolify service), then unset
 the CI pause to resume ordinary staging rollout.
 
+## Public staging route rehearsal
+
+Only after the loopback rehearsal passes and ordinary deploys are fenced, use
+the staging-only adapter. It inspects the original Django route, shared
+network, existing TLS and middleware, Traefik file provider mount and Go
+priority. It fails closed if the actual configuration differs from the
+expected topology. It never edits the Coolify router or restarts Traefik.
+The file-provider HTTPS router matches only api-dev.hookstride.com, at
+priority 500 (above the original Django catchall, below both Go routes at 1000).
+The original HTTP redirect and Go routes remain unchanged. The proxy talks
+directly to named API slots on the same network, preserving the existing
+trusted proxy path. The adapter does not add retry middleware or replay writes.
+
+    python3 -m scripts.staging_traefik_release preflight
+
+When the original route, both candidates and independent synthetic traffic
+are ready, start the external authenticated continuity probe from the
+infrastructure repo, then:
+
+    python3 -m scripts.staging_traefik_release switch --slot blue --deployments-fenced
+    python3 -m scripts.staging_traefik_release switch --slot green --deployments-fenced
+    python3 -m scripts.staging_traefik_release switch --slot blue --deployments-fenced
+
+A single managed YAML file (JSON syntax) under the existing watched directory
+selects the upstream; atomic replacement and an fsynced private journal
+protect interrupted changes. The old route, candidate direct readiness,
+authenticated public profile, exact slot response marker and the Go health
+route must pass. If the switch fails, restore the previous file and verify
+it. If the process is interrupted or rollback cannot be verified:
+
+    python3 -m scripts.staging_traefik_release recover --deployments-fenced
+
+Retain both slots and the original Coolify API during all operations. To
+return to the existing Coolify route:
+
+    python3 -m scripts.staging_traefik_release detach --deployments-fenced
+
+Verify the original route with the external probe before cleanup. Never
+resume ordinary Coolify redeploys or remove a slot while the managed public
+route or either pending journal exists. A watched-file reload is not a
+guarantee of availability; verify externally under real synthetic load.
+Do not apply this to production.
+
 ## Release blockers
 
-This is the actual-image/API integration step, not a full zero-downtime
-deployment guarantee. Public Traefik adapter, external authenticated
-continuity/accepted-event reconciliation, actual process-kill rehearsal on
-staging, expand/contract migration and worker/scheduler rollout compatibility
-remain explicit gates. The production Django and Go schemas must share the
+This is the actual-image/API integration and public staging adapter, not a full
+zero-downtime deployment guarantee. External authenticated continuity,
+accepted-event reconciliation, actual process-kill rehearsal on staging,
+expand/contract migration and worker/scheduler rollout compatibility remain
+explicit gates. The production Django and Go schemas must share the
 existing VPS application database; do not create a second production app DB.
 No migration or production activation is authorized by this rehearsal.
