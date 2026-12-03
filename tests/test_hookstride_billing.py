@@ -119,7 +119,7 @@ class PricingAndMeteringTests(TestCase):
                 f"/app/projects/{project.pk}/billing/", secure=True
             )
         self.assertEqual(response.status_code, 200)
-        for text in ("Free", "Team", "Flex", GHS 199", "GHS 30", "250000"):
+        for text in ("Free", "Team", "Flex", "GHS 199", "GHS 30", "250000"):
             self.assertContains(response, text)
 
     @override_settings(PAYSTACK_SECRET_KEY="sk_test_mock")
