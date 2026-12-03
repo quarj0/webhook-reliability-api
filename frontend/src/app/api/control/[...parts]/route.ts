@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { parseDeliveryContract } from "@/lib/delivery-contract";
+import { readIngressCapacity } from "@/lib/ingress-capacity";
 import { boundedBackendRead } from "@/lib/bounded-backend-read";
 import { djangoFetch, readResponse } from "@/lib/backend";
 import { sessionToken, validRequestOrigin } from "@/lib/session";
@@ -121,6 +122,19 @@ export async function GET(
   const reply = (data: unknown, status: number) => NextResponse.json(data, {
     status, headers: { "Cache-Control": "private, no-store" },
   });
+  // Only expose the optional capacity snapshot, not arbitrary upstream list data.
+  if (parts.length === 4 && parts[0] === "projects" && validId(parts[1]) &&
+      parts[2] === "incoming" && (parts[3] === "sources" || parts[3] === "routes")) {
+    const token = await sessionToken();
+    if (!token) return reply({ detail: "Not authenticated." }, 401);
+    const result = await boundedBackendRead(
+      signal => djangoFetch("/control/v1/" + parts.join("/") + "/", { signal }, token),
+      response => response.json(), 4000,
+    );
+    if (!result?.ok) return reply({ detail: "Capacity unavailable." },
+      result && [401, 403, 404, 429].includes(result.status) ? result.status : 503);
+    return reply({ capacity: readIngressCapacity(result.data) }, 200);
+  }
   if (parts.length !== 5 || parts[0] !== "projects" || !validId(parts[1]) ||
       parts[2] !== "destinations" || !validId(parts[3]) || parts[4] !== "delivery")
     return reply({ detail: "Unsupported operation." }, 404);
